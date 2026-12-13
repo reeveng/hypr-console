@@ -486,11 +486,16 @@ impl<const KEY_SIZE: usize, const ROUNDS: usize> AESCipher<KEY_SIZE, ROUNDS> {
     };
     let Ok(position) = index(start);
 
-    match result.get(position..) {
-      Some(tail) => match tail.iter().all(|byte| *byte == padding_len).then_some(()) {
-        Some(()) => result.truncate(position),
-        None => {}
-      },
+    let padding_start = result
+      .get(position..)
+      .filter(|tail| tail.iter().all(|byte| *byte == padding_len))
+      .map(|_| start);
+
+    match padding_start {
+      Some(padding_byte) => {
+        let Ok(at) = index(padding_byte);
+        result.truncate(at);
+      }
       None => {}
     }
 

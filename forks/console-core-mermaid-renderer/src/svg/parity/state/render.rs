@@ -470,7 +470,7 @@ fn render_state_diagram_svg_with_plan(
 
     drop(_g_render_svg);
 
-    let mut viewbox_svg_scan = std::time::Duration::ZERO;
+    let mut viewbox_svg_scan = console_core_time::Duration::ZERO;
     let _g_viewbox = timing.section(&mut timings.viewbox);
     let _g_scan = timing.section(&mut viewbox_svg_scan);
     let geometry_bounds =

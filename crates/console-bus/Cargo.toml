@@ -10,6 +10,9 @@ name = "console_bus"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
+console-waiting.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-external-programs.workspace = true
 console-core-never.workspace = true

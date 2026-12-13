@@ -146,12 +146,12 @@ fn main() -> ExitCode {
 
   let Ok(shown) = fitted::<_, u64>(kept.len());
 
-  match ::core::primitive::bool::then_some(whole > shown, ()) {
-    ::core::option::Option::Some(()) => println!(
+  match ::core::cmp::PartialOrd::partial_cmp(&(whole), &(shown)) {
+    Some(::core::cmp::Ordering::Greater) => println!(
       "the last {} waits of {whole}. --all reads the rest\n",
       kept.len()
     ),
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(gathered) = summary::about(&entries);
@@ -200,11 +200,11 @@ fn read_lines(store: File, window: Option<u32>) -> Result<(VecDeque<String>, u64
       Some(many) => {
         let Ok(many_2) = index(many);
 
-        match ::core::primitive::bool::then_some(kept.len() > many_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(kept.len()), &(many_2)) {
+          Some(::core::cmp::Ordering::Greater) => {
             let _ = kept.pop_front();
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
       }
       None => {}

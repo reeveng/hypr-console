@@ -2,6 +2,7 @@
 
 mod readiness;
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::fs::File;
 use std::future::{Future, poll_fn, ready};
@@ -10,7 +11,6 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::task::Poll;
-use std::time::Duration;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
 use console_core_effect::async_effect::{AsyncClock, yield_now};

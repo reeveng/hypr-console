@@ -111,13 +111,13 @@
 
 pub mod filesystem;
 mod location;
-mod platform;
 mod reading;
 #[cfg(test)]
 mod scoped_tests;
 mod writing;
 
 use console_core_never::Never;
+use console_operating_system_files::transactions;
 use location::Location;
 use rustix::fs::{CWD, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -127,7 +127,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-pub use console_core_state_machine::portable::Effect;
+pub use console_core_state_machine::portable::{Effect, run_shared};
 pub use reading::{
   Reader, number, read, read_bounded_bytes, read_bounded_text, read_bytes, read_prefix,
   read_text, text_or_empty,
@@ -139,6 +139,7 @@ pub use writing::{
   write_and_sync,
 };
 
+#[derive(Clone)]
 pub struct LocalFiles;
 
 impl LocalFiles {
@@ -163,7 +164,7 @@ fn staging_path(live: &Path) -> Result<PathBuf, Never> {
   };
 
   let process = rustix::process::getpid().as_raw_pid();
-  let Ok(thread) = platform::stage_thread();
+  let Ok(thread) = transactions::stage_thread();
 
   name.push(format!(".{BESIDE}.{process}.{thread}"));
 
@@ -471,7 +472,7 @@ fn write_file_and_sync(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
     .write_all(bytes)
     .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
 
-  platform::sync_file(&file)
+  transactions::sync_file(&file)
     .map_err(|fault| Unwritten::Settling(at.to_path_buf(), io::Error::from(fault)))
 }
 
@@ -668,7 +669,7 @@ fn fill_staged(
     Replacement::Published => Ok(()),
     Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected => {
       before(WriteStep::SyncFile)
-        .and_then(|()| platform::sync_file(file).map_err(io::Error::from))
+        .and_then(|()| transactions::sync_file(file).map_err(io::Error::from))
         .map_err(|fault| Unwritten::Settling(at.to_path_buf(), fault))
     }
   }
@@ -795,6 +796,42 @@ mod tests {
     let resolved = fixture_directory(&here)?;
 
     Ok(resolved)
+  }
+
+  #[test]
+  fn creating_private_folders_keeps_every_new_directory_private() -> Result<(), Box<dyn Error>> {
+    let existing = somewhere("private-folders")?;
+    let parent = existing.join("parent");
+    let leaf = parent.join("leaf");
+
+    LocalFiles::run(filesystem::create_private_folders(&leaf))?;
+    LocalFiles::run(filesystem::create_private_folders(&leaf))?;
+
+    for path in [&parent, &leaf] {
+      let permissions = metadata(path)?;
+
+      assert_eq!(permissions.st_mode & 0o077, 0);
+    }
+
+    LocalFiles::run(filesystem::remove_folder_tree(&existing))?;
+
+    Ok(())
+  }
+
+  #[test]
+  fn opening_a_kernel_attribute_never_creates_a_missing_node() -> Result<(), Box<dyn Error>> {
+    let directory = somewhere("kernel-attribute")?;
+    let path = directory.join("control");
+    let opened = LocalFiles::run(filesystem::open_kernel_attribute(&path));
+    assert!(matches!(opened, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
+
+    LocalFiles::run(whole(&path, b"old value"))?;
+    let mut attribute = LocalFiles::run(filesystem::open_kernel_attribute(&path))?;
+    io::Write::write_all(&mut attribute, b"new")?;
+    let recorded = LocalFiles::run(filesystem::read(&path))?;
+    assert_eq!(recorded, b"new");
+
+    Ok(())
   }
 
   pub(super) fn metadata(at: &Path) -> io::Result<rustix::fs::Stat> {
@@ -966,6 +1003,37 @@ mod tests {
 
     assert_eq!(untouched, b"untouched");
     assert_eq!(names, vec![OsString::from("victim")]);
+
+    Ok(())
+  }
+
+  #[test]
+  fn opening_an_append_file_keeps_earlier_records_and_supports_two_writers()
+  -> Result<(), Box<dyn Error>> {
+    use filesystem::AppendFile;
+    use std::os::unix::fs::PermissionsExt;
+
+    let here = somewhere("append")?;
+    let at = here.join("journal");
+    let missing = LocalFiles::run(filesystem::open_append(&at, AppendFile::Existing));
+    assert!(matches!(missing, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
+
+    let mut first = LocalFiles::run(filesystem::open_append(&at, AppendFile::CreateIfMissing))?;
+    first.write_all(b"first\n")?;
+    let mut second = LocalFiles::run(filesystem::open_append(&at, AppendFile::CreateIfMissing))?;
+    second.write_all(b"second\n")?;
+    first.write_all(b"third\n")?;
+
+    let read = LocalFiles::run(read_bytes(&at))?;
+    assert_eq!(read, b"first\nsecond\nthird\n");
+
+    let private = here.join("private-journal");
+    let append = LocalFiles::run(filesystem::open_append(
+      &private,
+      AppendFile::CreatePrivateIfMissing,
+    ))?;
+    let metadata = filesystem::file_metadata().run(&mut &append)?;
+    assert_eq!(metadata.permissions().mode() & 0o077, 0);
 
     Ok(())
   }
@@ -1330,6 +1398,22 @@ mod tests {
       mode, 0o600,
       "writing a file over itself changed who may read it"
     );
+    Ok(())
+  }
+
+  #[test]
+  fn a_new_lock_record_is_private_and_closes_on_exec() -> Result<(), Box<dyn Error>> {
+    let here = somewhere("lock-record")?;
+    let at = here.join("picker.lock");
+    let file = LocalFiles::run(filesystem::open_lock_record(
+      &at,
+      filesystem::LockRecord::CreateIfMissing,
+    ))?;
+    let about = metadata(&at)?;
+    let flags = rustix::io::fcntl_getfd(&file)?;
+
+    assert_eq!(about.st_mode & 0o077, 0);
+    assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
     Ok(())
   }
 

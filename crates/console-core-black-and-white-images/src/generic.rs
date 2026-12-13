@@ -343,9 +343,11 @@ pub(crate) fn parse<'a>(
       let (head, tail) = data.split_last_chunk::<4>().ok_or(DecodeError::EndOfData)?;
       let rows = u32::from_be_bytes(*tail);
 
-      match ::core::primitive::bool::then_some(rows > info.size.height, ()) {
-        ::core::option::Option::Some(()) => return Err(DecodeError::InvalidDimension),
-        ::core::option::Option::None => info.size.height = rows,
+      match ::core::cmp::PartialOrd::partial_cmp(&(rows), &(info.size.height)) {
+        Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::InvalidDimension),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          info.size.height = rows
+        }
       }
 
       data = head;

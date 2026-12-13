@@ -1,6 +1,7 @@
 use crate::directional_position::DirectionalPosition;
 use crate::stream::Stream;
 use crate::{Length, LengthUnit};
+use console_core_computer_concepts::Equality;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Position {
@@ -23,10 +24,7 @@ impl Position {
       }
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsVerticalAnswer::Yes,
-      ::core::option::Option::None => crate::IsVerticalAnswer::No,
-    })
+    Ok(crate::IsVerticalAnswer::from(decided))
   }
 
   fn is_horizontal(
@@ -43,10 +41,7 @@ impl Position {
       }
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsHorizontalAnswer::Yes,
-      ::core::option::Option::None => crate::IsHorizontalAnswer::No,
-    })
+    Ok(crate::IsHorizontalAnswer::from(decided))
   }
 }
 
@@ -198,9 +193,9 @@ fn pair(
   depth: Option<Length>,
 ) -> Result<TransformOrigin, TransformOriginError> {
   let z = match depth {
-    Some(depth_2) => match (depth_2.unit == LengthUnit::Percent).then_some(()) {
-      Some(()) => return Err(TransformOriginError::ZIndexIsPercentage),
-      None => depth_2,
+    Some(depth_2) => match Equality::from(depth_2.unit == LengthUnit::Percent) {
+      Equality::Equal => return Err(TransformOriginError::ZIndexIsPercentage),
+      Equality::Unequal => depth_2,
     },
     None => {
       let Ok(default) = Length::new(0.0, LengthUnit::Px);
@@ -208,20 +203,17 @@ fn pair(
       default
     }
   };
-  let center_or_number = |position| {
-    matches!(
-      position,
-      Position::Length(_) | Position::DirectionalPosition(DirectionalPosition::Center)
-    )
-  };
   let Ok(horizontal) = first.is_horizontal();
   let Ok(vertical) = second.is_vertical();
-  let given_order = (center_or_number(first) && center_or_number(second))
-    || (horizontal == crate::IsHorizontalAnswer::Yes && vertical == crate::IsVerticalAnswer::Yes);
-
-  let (x, y) = match given_order.then_some(()) {
-    Some(()) => (first, second),
-    None => {
+  let (x, y) = match (first, second, horizontal, vertical) {
+    (
+      Position::Length(_) | Position::DirectionalPosition(DirectionalPosition::Center),
+      Position::Length(_) | Position::DirectionalPosition(DirectionalPosition::Center),
+      _,
+      _,
+    )
+    | (_, _, crate::IsHorizontalAnswer::Yes, crate::IsVerticalAnswer::Yes) => (first, second),
+    _ => {
       let Ok(first_vertical) = first.is_vertical();
       let Ok(second_horizontal) = second.is_horizontal();
 

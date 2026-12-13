@@ -14,15 +14,23 @@ name = "login-greeter"
 path = "src/bin/login-greeter.rs"
 
 [dependencies]
+console-operating-system-battery-local.workspace = true
+console-operating-system-battery.workspace = true
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-program-lifetime.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux = { workspace = true, features = ["raw-input"] }
 console-core-arguments.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-iteration.workspace = true
 console-core-number-conversion.workspace = true
+console-core-pixel-buffers.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true

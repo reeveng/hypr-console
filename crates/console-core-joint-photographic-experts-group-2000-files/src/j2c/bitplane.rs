@@ -19,6 +19,9 @@ use super::codestream::CodeBlockStyle;
 use super::decode::{DecompositionStorage, TileDecodeContext};
 use crate::error::{DecodeError, DecodingError, Result};
 use crate::reader::BitReader;
+use crate::states::{
+  NextStripeNeighbor, PassTermination, SelectiveBypass, ValidationMode, VerticalContext,
+};
 use console_core_number_conversion::{fixed_index, index, indices, wrapped};
 
 pub(crate) fn decode(
@@ -28,7 +31,7 @@ pub(crate) fn decode(
   style: &CodeBlockStyle,
   tile_ctx: &mut TileDecodeContext,
   storage: &DecompositionStorage<'_>,
-  validation: crate::states::ValidationMode,
+  validation: ValidationMode,
 ) -> Result<()> {
   let state = &mut tile_ctx.bit_plane_decode_context;
   state.reset(
@@ -46,7 +49,7 @@ pub(crate) fn decode(
     style.selective_arithmetic_coding_bypass,
     style.termination_on_each_pass,
   ) {
-    (false, false) => {
+    (SelectiveBypass::Disabled, PassTermination::AtSegmentEnd) => {
       let Ok(mut decoder) = ArithmeticDecoder::new(&buffers.combined_layers);
       let end = code_block
         .number_of_coding_passes
@@ -65,17 +68,18 @@ pub(crate) fn decode(
           .get(span)
           .ok_or(DecodingError::CodeBlockDecodeFailure)?;
         let passes = start.passes..end.passes.min(state.max_coding_passes);
-        let arithmetic = !style.selective_arithmetic_coding_bypass
-          || start.passes <= 9
-          || start.passes.is_multiple_of(3);
 
-        match arithmetic.then_some(()) {
-          Some(()) => {
-            let Ok(mut decoder) = ArithmeticDecoder::new(data);
+        match (
+          style.selective_arithmetic_coding_bypass,
+          start.passes,
+          start.passes.wrapping_rem(3),
+        ) {
+          (SelectiveBypass::Enabled, 10.., 1 | 2) => {
+            let Ok(mut decoder) = BypassDecoder::new(data);
             handle_coding_passes(passes, state, &mut decoder)?;
           }
-          None => {
-            let Ok(mut decoder) = BypassDecoder::new(data);
+          _ => {
+            let Ok(mut decoder) = ArithmeticDecoder::new(data);
             handle_coding_passes(passes, state, &mut decoder)?;
           }
         }
@@ -163,9 +167,9 @@ fn handle_coding_passes(
       _ => magnitude_refinement_pass(ctx, decoder)?,
     }
 
-    match ctx.style.reset_context_probabilities.then_some(()) {
-      Some(()) => ctx.reset_contexts()?,
-      None => {}
+    match ctx.style.reset_context_probabilities {
+      crate::states::ContextReset::Reset => ctx.reset_contexts()?,
+      crate::states::ContextReset::Retain => {}
     }
   }
 
@@ -176,9 +180,9 @@ fn check_segmentation_symbol(
   ctx: &mut BitPlaneDecodeContext,
   decoder: &mut impl BitDecoder,
 ) -> Result<()> {
-  match ctx.style.segmentation_symbols.then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match ctx.style.segmentation_symbols {
+    crate::states::SegmentationSymbols::Included => {}
+    crate::states::SegmentationSymbols::Omitted => return Ok(()),
   }
 
   let mut symbol = 0u32;
@@ -492,9 +496,9 @@ impl BitPlaneDecodeContext {
     sub_band_type: SubBandType,
     code_block_style: &CodeBlockStyle,
     total_bitplanes: u8,
-    validation: crate::states::ValidationMode,
+    validation: ValidationMode,
   ) -> Result<()> {
-    let strict = matches!(validation, crate::states::ValidationMode::Strict);
+    let strict = matches!(validation, ValidationMode::Strict);
 
     let Ok(code_block_width) = code_block.rect.width();
     let Ok(code_block_height) = code_block.rect.height();
@@ -537,13 +541,11 @@ impl BitPlaneDecodeContext {
     self.style = *code_block_style;
     self.reset_contexts()?;
 
-    self.bitplanes = match ::core::primitive::bool::then_some(strict, ()) {
-      ::core::option::Option::Some(()) => total_bitplanes
+    self.bitplanes = match validation {
+      ValidationMode::Strict => total_bitplanes
         .checked_sub(code_block.missing_bit_planes)
         .ok_or(DecodingError::InvalidBitplaneCount)?,
-      ::core::option::Option::None => {
-        total_bitplanes.saturating_sub(code_block.missing_bit_planes)
-      }
+      ValidationMode::Lenient => total_bitplanes.saturating_sub(code_block.missing_bit_planes),
     };
 
     self.max_coding_passes = match self.bitplanes {
@@ -551,17 +553,13 @@ impl BitPlaneDecodeContext {
       _ => u8::wrapping_add(1, u8::wrapping_mul(3, u8::wrapping_sub(self.bitplanes, 1))),
     };
 
-    match ::core::primitive::bool::then_some(
-      self.max_coding_passes < code_block.number_of_coding_passes && strict,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Err(<crate::error::DecodeError as ::core::convert::From<
-          crate::error::DecodingError,
-        >>::from(DecodingError::TooManyCodingPasses));
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(self.max_coding_passes < code_block.number_of_coding_passes && strict))
+      .then_some(())
+      .ok_or_else(|| {
+        <crate::error::DecodeError as ::core::convert::From<crate::error::DecodingError>>::from(
+          DecodingError::TooManyCodingPasses,
+        )
+      })?;
 
     Ok(())
   }
@@ -733,11 +731,12 @@ impl BitPlaneDecodeContext {
     let Ok(neighbor_y) = neighbor.real_y();
     let Ok(y) = pos.real_y();
     Ok(
-      match (neighbor_y < self.height && neighbor_y.wrapping_shr(2) > y.wrapping_shr(2))
-        .then_some(())
-      {
-        Some(()) => crate::NextStripeNeighbor::Present,
-        None => crate::NextStripeNeighbor::Absent,
+      match (
+        neighbor_y.cmp(&self.height),
+        neighbor_y.wrapping_shr(2).cmp(&y.wrapping_shr(2)),
+      ) {
+        (core::cmp::Ordering::Less, core::cmp::Ordering::Greater) => NextStripeNeighbor::Present,
+        _ => NextStripeNeighbor::Absent,
       },
     )
   }
@@ -748,7 +747,7 @@ impl BitPlaneDecodeContext {
     let neighborhood = cell(&self.neighbor_significances, offset)?;
     let Ok(stripe) = self.neighbor_in_next_stripe(pos);
     let Ok(neighbors) = match (self.style.vertically_causal_context, stripe) {
-      (true, crate::NextStripeNeighbor::Present) => neighborhood.all_without_bottom(),
+      (VerticalContext::Causal, NextStripeNeighbor::Present) => neighborhood.all_without_bottom(),
       _ => neighborhood.all(),
     };
 
@@ -796,11 +795,10 @@ fn cleanup_cell<T: BitDecoder>(
   }
 
   let Ok(y) = position.real_y();
-  let run_candidate = (y.is_multiple_of(4) && ctx.height.wrapping_sub(y) >= 4).then_some(());
   let mut run = CleanupRun::SingleCoefficient;
 
-  match run_candidate {
-    Some(()) => {
+  match (y.wrapping_rem(4), ctx.height.wrapping_sub(y)) {
+    (0, 4..) => {
       run = CleanupRun::FourCoefficients;
 
       for row in 0..4 {
@@ -819,7 +817,7 @@ fn cleanup_cell<T: BitDecoder>(
         }
       }
     }
-    None => {}
+    _ => {}
   }
 
   let bit = match run {
@@ -1067,21 +1065,12 @@ fn decode_sign_bit<T: BitDecoder>(
     let right_sign = ctx.sign(right)?;
     let Ok(top) = pos.top();
     let top_sign = ctx.sign(top)?;
-    let bottom_sign = match ::core::primitive::bool::then_some(
-      ctx.style.vertically_causal_context
-        && (match (ctx.neighbor_in_next_stripe(pos))
-          .map(|state| matches!(state, crate::states::NextStripeNeighbor::Present))
-        {
-          Ok(value) => value,
-        }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => {
+    let Ok(stripe) = ctx.neighbor_in_next_stripe(pos);
+    let bottom_sign = match (ctx.style.vertically_causal_context, stripe) {
+      (VerticalContext::Causal, NextStripeNeighbor::Present) => 0,
+      _ => {
         let Ok(bottom) = pos.bottom();
-        let sign = ctx.sign(bottom)?;
-
-        sign
+        ctx.sign(bottom)?
       }
     };
 
@@ -1104,9 +1093,9 @@ fn decode_sign_bit<T: BitDecoder>(
 
   let (label, xor_bit) = context_label_sign_coding(pos, ctx)?;
   let raw = read_context_bit(ctx, decoder, label)?;
-  let sign_bit = match T::IS_BYPASS.then_some(()) {
-    Some(()) => raw,
-    None => raw ^ u32::from(xor_bit),
+  let sign_bit = match T::CODING_MODE {
+    CodingMode::Bypass => raw,
+    CodingMode::Arithmetic => raw ^ u32::from(xor_bit),
   };
   let Ok(sign) = wrapped(sign_bit);
   ctx.set_sign(pos, sign)?;
@@ -1230,14 +1219,19 @@ impl Position {
   }
 }
 
+enum CodingMode {
+  Arithmetic,
+  Bypass,
+}
+
 trait BitDecoder {
-  const IS_BYPASS: bool;
+  const CODING_MODE: CodingMode;
 
   fn read_bit(&mut self, context: &mut Context) -> Option<u32>;
 }
 
 impl BitDecoder for ArithmeticDecoder<'_> {
-  const IS_BYPASS: bool = false;
+  const CODING_MODE: CodingMode = CodingMode::Arithmetic;
 
   #[inline(always)]
   fn read_bit(&mut self, context: &mut Context) -> Option<u32> {
@@ -1257,7 +1251,7 @@ impl<'a> BypassDecoder<'a> {
 }
 
 impl BitDecoder for BypassDecoder<'_> {
-  const IS_BYPASS: bool = true;
+  const CODING_MODE: CodingMode = CodingMode::Bypass;
 
   fn read_bit(&mut self, _: &mut Context) -> Option<u32> {
     let Ok(bit) = self.0.read_bits_with_stuffing(1);

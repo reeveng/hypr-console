@@ -1,4 +1,5 @@
 use crate::sound;
+use crate::sound::StreamVolume;
 use console_application_settings_controls::level::{Muted, slider};
 use console_application_settings_controls::rows::{choices, turned};
 use console_core_controls::Switch;
@@ -57,7 +58,7 @@ pub(crate) fn sound_rows(
   }
 
   let Ok(apps) = sound::applications(playing);
-  let mut mix_changed = false;
+  let mut mix = StreamVolume::Default;
 
   for (app, streams) in &apps {
     let first = {
@@ -72,24 +73,31 @@ pub(crate) fn sound_rows(
     let Ok(said) = first.display_name();
     let target = sound::VolumeTarget::App(app.clone());
     let Ok(mut row) = volume_row(&said, streams, target, &controls);
-    let adjusted = streams
-      .iter()
-      .any(|stream| sound::adjusted(stream) == Ok(sound::StreamVolume::Adjusted));
-    mix_changed |= adjusted;
+    let adjusted = StreamVolume::from(
+      streams
+        .iter()
+        .any(|stream| sound::adjusted(stream) == Ok(StreamVolume::Adjusted)),
+    );
+
+    match adjusted {
+      StreamVolume::Adjusted => mix = StreamVolume::Adjusted,
+      StreamVolume::Default => {}
+    }
+
     let leveling = controls.bypassed.as_ref().and_then(|bypassed| {
       let key = ({
         let Ok(explicit_value) = app.leveling_key();
         explicit_value
       })?;
-      let enabled = match bypassed.contains(&key).then_some(()) {
-        Some(()) => Switch::Off,
-        None => Switch::On,
+      let enabled = match Membership::from(bypassed.contains(&key)) {
+        Membership::Included => Switch::Off,
+        Membership::Excluded => Switch::On,
       };
       Some((key, enabled))
     });
 
-    match { ::core::primitive::bool::then_some(adjusted || leveling.is_some(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match (adjusted, &leveling) {
+      (StreamVolume::Adjusted, _) | (StreamVolume::Default, Some(_)) => {
         let app_2 = app.clone();
         let reset = controls.reset;
         let change = controls.leveling;
@@ -98,9 +106,9 @@ pub(crate) fn sound_rows(
           let leveling_2 = leveling.clone();
           let mut actions = Vec::new();
 
-          match bool::then_some(adjusted, ()) {
-            Some(()) => actions.push("Reset to 100%"),
-            None => {}
+          match adjusted {
+            StreamVolume::Adjusted => actions.push("Reset to 100%"),
+            StreamVolume::Default => {}
           }
 
           match &leveling_2 {
@@ -118,9 +126,9 @@ pub(crate) fn sound_rows(
             Subject(""),
             &actions,
             Box::new(move |showing_2, selected_2| {
-              match bool::then_some(adjusted && selected_2 == 0, ()) {
-                Some(()) => reset(Some(&app_3)),
-                None => match &leveling_2 {
+              match (adjusted, selected_2) {
+                (StreamVolume::Adjusted, 0) => reset(Some(&app_3)),
+                (StreamVolume::Default, _) | (StreamVolume::Adjusted, 1..) => match &leveling_2 {
                   Some((key, enabled)) => {
                     let next = match enabled {
                       Switch::On => Switch::Off,
@@ -139,14 +147,14 @@ pub(crate) fn sound_rows(
         });
         row = menu;
       }
-      ::core::option::Option::None => {}
+      (StreamVolume::Default, None) => {}
     }
 
     rows.push(row);
   }
 
-  match ::core::primitive::bool::then_some(mix_changed, ()) {
-    ::core::option::Option::Some(()) => {
+  match mix {
+    StreamVolume::Adjusted => {
       let reset = controls.reset;
       let Ok(choose) = Handler::and_stay(move |showing| {
         reset(None);
@@ -155,15 +163,13 @@ pub(crate) fn sound_rows(
       let Ok(row) = Row::new("Reset App Volumes", Aside("100%"), choose);
       rows.push(row);
     }
-    ::core::option::Option::None => {
-      match { ::core::primitive::bool::then_some(apps.is_empty() && !outputs.is_empty(), ()) } {
-        ::core::option::Option::Some(()) => {
-          let Ok(row) = Row::placeholder("Nothing else is playing");
-          rows.push(row);
-        }
-        ::core::option::Option::None => {}
+    StreamVolume::Default => match (apps.first_key_value(), outputs.as_slice()) {
+      (None, [_, ..]) => {
+        let Ok(row) = Row::placeholder("Nothing else is playing");
+        rows.push(row);
       }
-    }
+      (None, []) | (Some(_), _) => {}
+    },
   }
 
   Ok(rows)
@@ -205,13 +211,7 @@ fn volume_row(
   target: sound::VolumeTarget,
   controls: &SoundControls,
 ) -> Result<Row, Never> {
-  let muted = match ::core::primitive::bool::then_some(
-    streams.iter().all(|stream| stream.mute == Muted::Yes),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => Muted::Yes,
-    ::core::option::Option::None => Muted::No,
-  };
+  let muted = Muted::from(streams.iter().all(|stream| stream.mute == Muted::Yes));
   let Ok(at) = sound::loudest(streams);
   let Ok(level) = console_application_settings_controls::level::said(at, muted);
   let Ok(standing) = slider(at);
@@ -414,5 +414,19 @@ mod tests {
     let Ok(rows) = sound(&[], "");
 
     assert_eq!(says(&rows), Ok(vec!["No audio output connected"]));
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

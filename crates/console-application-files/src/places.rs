@@ -1,6 +1,7 @@
 //! Which tabs there are, and the order the shoulders walk them in.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use console_core_iteration::{Endless, Step, iterate};
@@ -129,71 +130,125 @@ pub fn leading_to(places: &[Place], path: &Path, folder: Is) -> Result<Option<Le
   }))
 }
 
-pub const MOUNTS: &str = "/proc/mounts";
-
 pub const PLUGGED_IN: [&str; 3] = ["/run/media", "/media", "/mnt"];
 
-pub fn plugged_in(said: &str) -> Result<Vec<Place>, Never> {
-  let mut places: Vec<Place> = Vec::new();
-
-  for line in said.lines() {
-    let said_3 = match line.split_whitespace().nth(1) {
-      Some(said_2) => said_2,
-      None => continue,
-    };
-
-    let said_4 = unescaped(said_3)?;
-    let at = PathBuf::from(said_4);
-    let under = PLUGGED_IN
-      .iter()
-      .any(|root| at.starts_with(root) && at != Path::new(root));
-    let mount = match under.then_some(at) {
-      Some(matched) => matched,
-      None => continue,
-    };
-
-    let Ok(title) = paths::display_name(&mount);
-
-    let place = Place::new(&title, mount)?;
-
-    places.push(place);
-  }
-
-  Ok(places)
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Mount {
+  pub id: u64,
+  pub place: Place,
 }
 
-fn unescaped(said: &str) -> Result<String, Never> {
-  let unescaped = iterate((said, String::new()), |(rest, mut written)| {
-    let (before, after) = match rest.split_once('\\') {
-      Some(halves) => halves,
-      None => {
-        written.push_str(rest);
+pub(crate) enum MountChange {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for MountChange {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
+}
+
+pub(crate) fn mounted(said: &[u8]) -> Result<Vec<Mount>, Never> {
+  use std::collections::BTreeMap;
+
+  let mut paths = BTreeMap::new();
+
+  for (line_index, line) in said.split(|byte| *byte == b'\n').enumerate() {
+    let Ok(position) = console_core_number_conversion::fixed_index(line_index);
+    let mut fields = line.split(|byte| *byte == b' ');
+    let first = match fields.next() {
+      Some([]) | None => continue,
+      Some(field) => field,
+    };
+    let written = match std::str::from_utf8(first) {
+      Ok(value) => value,
+      Err(fault) => {
+        console_core_logging::warn!("Files: invalid mount table ID encoding: {fault}");
+        continue;
+      }
+    };
+    let id = match written.parse() {
+      Ok(value) => value,
+      Err(fault) => {
+        console_core_logging::warn!("Files: invalid mount table ID: {fault}");
+        continue;
+      }
+    };
+    let location = match fields.nth(3) {
+      Some(path) => path,
+      None => continue,
+    };
+    let Ok(removable_mount) = removable(location);
+
+    match removable_mount {
+      Some(place) => {
+        let _ = paths.insert(place.path.clone(), (position, Mount { id, place }));
+      }
+      None => {}
+    }
+  }
+
+  let mut mounted: Vec<_> = paths.into_values().collect();
+  mounted.sort_by_key(|(position, _)| *position);
+
+  Ok(mounted.into_iter().map(|(_, mount)| mount).collect())
+}
+
+fn removable(location: &[u8]) -> Result<Option<Place>, Never> {
+  let Ok(decoded) = unescaped(location);
+  let at = PathBuf::from(decoded);
+  let under = PLUGGED_IN
+    .iter()
+    .any(|root| at.starts_with(root) && at != Path::new(root));
+
+  Ok(under.then(|| {
+    let Ok(title) = paths::display_name(&at);
+    let Ok(place) = Place::new(&title, at);
+    place
+  }))
+}
+
+fn unescaped(said: &[u8]) -> Result<OsString, Never> {
+  let unescaped = iterate((said, Vec::new()), |(rest, mut written)| {
+    let (before, after) = match rest
+      .iter()
+      .position(|byte| *byte == b'\\')
+      .and_then(|at| rest.split_at_checked(at))
+    {
+      Some((before, [b'\\', after @ ..])) => (before, after),
+      Some(_) | None => {
+        written.extend_from_slice(rest);
 
         return Ok(Step::Halt(written));
       }
     };
 
-    written.push_str(before);
+    written.extend_from_slice(before);
 
     let read = match after.get(..3) {
-      Some(three) => match u8::from_str_radix(three, 8) {
-        Ok(byte) => Some(byte),
-        Err(_that_was_not_three_octal_digits) => None,
-      },
+      Some([b'0', b'4', b'0']) => Some(b' '),
+      Some([b'0', b'1', b'1']) => Some(b'\t'),
+      Some([b'0', b'1', b'2']) => Some(b'\n'),
+      Some([b'1', b'3', b'4']) => Some(b'\\'),
+      Some(_) => None,
       None => None,
     };
 
     let rest_3 = match read {
       Some(byte) => {
-        written.push(char::from(byte));
+        written.push(byte);
 
         match after.get(3..) {
           Some(rest_2) => rest_2,
-          None => "",
+          None => &[],
         }
       }
       None => {
-        written.push('\\');
+        written.push(b'\\');
 
         after
       }
@@ -203,8 +258,8 @@ fn unescaped(said: &str) -> Result<String, Never> {
   });
 
   Ok(match unescaped {
-    Ok(unescaped_2) => unescaped_2,
-    Err(Endless) => said.to_string(),
+    Ok(unescaped_2) => OsString::from_vec(unescaped_2),
+    Err(Endless) => OsString::from_vec(said.to_vec()),
   })
 }
 
@@ -348,13 +403,14 @@ mod tests {
   #[test]
   fn what_is_plugged_in_is_what_is_mounted_where_a_stick_lands() {
     let held = concat!(
-      "/dev/nvme0n1p2 / btrfs rw,relatime 0 0\n",
-      "tmpfs /run tmpfs rw 0 0\n",
-      "/dev/sda1 /run/media/someone/Field\\040Notes vfat rw 0 0\n",
-      "/dev/sdb1 /mnt/films ext4 rw 0 0\n",
+      "30 1 259:2 / / rw - btrfs /dev/nvme0n1p2 rw\n",
+      "31 30 0:23 / /run rw - tmpfs tmpfs rw\n",
+      "32 31 8:1 / /run/media/someone/Field\\040Notes rw - vfat /dev/sda1 rw\n",
+      "33 30 8:17 / /mnt/films rw - ext4 /dev/sdb1 rw\n",
     );
 
-    let Ok(places) = plugged_in(held);
+    let Ok(mounts) = mounted(held.as_bytes());
+    let places: Vec<_> = mounts.iter().map(|mount| mount.place.clone()).collect();
     let Ok(titles) = titles(&places);
 
     assert_eq!(titles, ["Field Notes", "films"]);
@@ -362,11 +418,12 @@ mod tests {
       places.first().map(|place| place.path.clone()),
       Some(PathBuf::from("/run/media/someone/Field Notes"))
     );
+    assert_eq!(mounts.first().map(|mount| mount.id), Some(32));
   }
 
   #[test]
   fn the_root_of_where_sticks_land_is_not_itself_a_stick() {
-    let Ok(places) = plugged_in("tmpfs /run/media tmpfs rw 0 0\n");
+    let Ok(places) = mounted(b"31 30 0:23 / /run/media rw - tmpfs tmpfs rw\n");
 
     assert!(places.is_empty());
   }

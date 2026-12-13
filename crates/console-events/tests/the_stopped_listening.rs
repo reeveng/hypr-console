@@ -16,8 +16,8 @@
 
 pub mod pool;
 
+use console_core_time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
-use std::time::Duration;
 
 use console_events::subscription::{Desired, Received, connect_at};
 use console_program_contract::EventGroup;
@@ -76,7 +76,9 @@ fn a_program_that_asks_again_is_told_what_is_true_now_rather_than_waiting_for_a_
     "the pool opened the source a second time for a program that had never left it"
   );
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }

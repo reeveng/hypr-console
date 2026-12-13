@@ -86,9 +86,11 @@ impl LineEdge {
     let Ok(scale) = grid_scale(bits);
     let Ok(a) = scale.point(start);
     let Ok(b) = scale.point(end);
-    let ([upper, lower], winding) = match (a.y > b.y).then_some(()) {
-      Some(()) => ([b, a], EdgeWinding::Reverse),
-      None => ([a, b], EdgeWinding::Forward),
+    let ([upper, lower], winding) = match ::core::cmp::PartialOrd::partial_cmp(&(a.y), &(b.y)) {
+      Some(::core::cmp::Ordering::Greater) => ([b, a], EdgeWinding::Reverse),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        ([a, b], EdgeWinding::Forward)
+      }
     };
     let Ok(formed) = LineSpan::new([upper, lower]);
 
@@ -148,9 +150,11 @@ impl LineSpan {
     let Ok(top) = fdot6::round(start.y);
     let Ok(bottom) = fdot6::round(end.y);
 
-    match (top < bottom).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match ::core::cmp::PartialOrd::partial_cmp(&(top), &(bottom)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(None);
+      }
     }
 
     let Ok(coefficient) = fdot16::fast_div(DeltaRatio {
@@ -250,10 +254,13 @@ impl QuadraticEdge {
     let Ok(a) = scale.point(first);
     let Ok(b) = scale.point(control);
     let Ok(c) = scale.point(last);
-    let ([start, middle, end], winding) = match (a.y > c.y).then_some(()) {
-      Some(()) => ([c, b, a], EdgeWinding::Reverse),
-      None => ([a, b, c], EdgeWinding::Forward),
-    };
+    let ([start, middle, end], winding) =
+      match ::core::cmp::PartialOrd::partial_cmp(&(a.y), &(c.y)) {
+        Some(::core::cmp::Ordering::Greater) => ([c, b, a], EdgeWinding::Reverse),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          ([a, b, c], EdgeWinding::Forward)
+        }
+      };
 
     let Ok(top) = fdot6::round(start.y);
     let Ok(bottom) = fdot6::round(end.y);
@@ -397,16 +404,21 @@ impl CubicEdge {
     let Ok(b) = scale.point(control);
     let Ok(c) = scale.point(control_2);
     let Ok(d) = scale.point(last);
-    let ([start, control_a, control_b, end], winding) = match (a.y > d.y).then_some(()) {
-      Some(()) => ([d, c, b, a], EdgeWinding::Reverse),
-      None => ([a, b, c, d], EdgeWinding::Forward),
-    };
+    let ([start, control_a, control_b, end], winding) =
+      match ::core::cmp::PartialOrd::partial_cmp(&(a.y), &(d.y)) {
+        Some(::core::cmp::Ordering::Greater) => ([d, c, b, a], EdgeWinding::Reverse),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          ([a, b, c, d], EdgeWinding::Forward)
+        }
+      };
     let Ok(top) = fdot6::round(start.y);
     let Ok(bottom) = fdot6::round(end.y);
 
-    match (top < bottom).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match ::core::cmp::PartialOrd::partial_cmp(&(top), &(bottom)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(None);
+      }
     }
 
     let xs = [start.x, control_a.x, control_b.x, end.x];

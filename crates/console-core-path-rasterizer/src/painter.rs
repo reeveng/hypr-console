@@ -1,9 +1,11 @@
 use crate::*;
 use alloc::borrow::Cow;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{
   nearest_f32_from_i64, nearest_f32_from_u64, toward_zero_i32,
 };
+use core::cmp::Ordering;
 
 use console_core_geometry::Size;
 use console_core_paths::{IsIdentityAnswer, PathStroker, SCALAR_MAX, Scalar, ScalarProximity};
@@ -219,25 +221,12 @@ impl PixmapMut<'_> {
     transform: Transform,
     mask: Option<&Mask>,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      matches!(
-        {
-          let Ok(explicit_value) = transform.is_identity();
-          explicit_value
-        },
-        console_core_paths::IsIdentityAnswer::Yes
-      ) && !matches!(
-        {
-          let Ok(size) = self.size();
-          let Ok(explicit_value) = DrawTiler::required(size);
-          explicit_value
-        },
-        crate::RequiredAnswer::Yes
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(size) = self.size();
+    let Ok(identity) = transform.is_identity();
+    let Ok(size) = self.size();
+    let Ok(tiling) = DrawTiler::required(size);
+
+    match (identity, tiling) {
+      (IsIdentityAnswer::Yes, crate::RequiredAnswer::No) => {
         let Ok(bounds) = size.at_origin();
         let clip = match bounds {
           Some(bounds_2) => bounds_2,
@@ -274,7 +263,7 @@ impl PixmapMut<'_> {
           }
         }
       }
-      ::core::option::Option::None => {
+      _ => {
         let path = {
           let Ok(explicit_value) = PathBuilder::from_rect(rect);
           explicit_value
@@ -326,13 +315,13 @@ impl PixmapMut<'_> {
     transform: Transform,
     mask: Option<&Mask>,
   ) -> Result<(), Never> {
-    match (stroke.width < 0.0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(stroke.width), &(0.0)) {
+      Some(::core::cmp::Ordering::Less) => {
         console_core_logging::warn!("negative stroke width isn't allowed");
 
         return Ok(());
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let Ok(resolution) = PathStroker::compute_resolution_scale(&transform);
@@ -535,13 +524,13 @@ impl PixmapMut<'_> {
 
     const OPAQUE_OPACITY: u32 = 1.0_f32.to_bits();
 
-    let direct = mask.is_none()
-      && paint.blend_mode == BlendMode::SourceOver
-      && paint.quality == FilterQuality::Nearest
-      && paint.opacity.to_bits() == OPAQUE_OPACITY;
-
-    match direct.then_some(()) {
-      Some(()) => {
+    match (
+      mask,
+      paint.blend_mode,
+      paint.quality,
+      paint.opacity.to_bits(),
+    ) {
+      (None, BlendMode::SourceOver, FilterQuality::Nearest, OPAQUE_OPACITY) => {
         let Ok(drawn) =
           crate::nearest_pixmap::draw(self, pixmap, rect, [patt_transform, transform]);
 
@@ -550,7 +539,7 @@ impl PixmapMut<'_> {
           crate::nearest_pixmap::Drawing::Unsupported => {}
         }
       }
-      None => {}
+      _ => {}
     }
 
     let paint_2 = Paint {
@@ -582,7 +571,7 @@ impl PixmapMut<'_> {
     &mut self,
     mask: &Mask,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
+    match Equality::from(
       ({
         let Ok(explicit_value) = self.size();
         explicit_value
@@ -590,13 +579,12 @@ impl PixmapMut<'_> {
         let Ok(explicit_value) = mask.size();
         explicit_value
       }),
-      (),
     ) {
-      ::core::option::Option::Some(()) => {
+      Equality::Unequal => {
         console_core_logging::warn!("Pixmap and Mask are expected to have the same size");
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let Ok(source) = PixmapRef::from_bytes(&[0, 0, 0, 0], 1, 1);
@@ -786,11 +774,11 @@ fn treat_as_hairline(
       let mut x = p.x.abs();
       let mut y = p.y.abs();
 
-      match ::core::primitive::bool::then_some(x < y, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(x), &(y)) {
+        Some(::core::cmp::Ordering::Less) => {
           core::mem::swap(&mut x, &mut y);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       x + y.half()
@@ -845,14 +833,12 @@ fn treat_as_hairline(
     explicit_value
   };
 
-  match ::core::primitive::bool::then_some(len0 <= 1.0 && len1 <= 1.0, ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(Some(len0.ave(len1)));
+  Ok(match (len0.partial_cmp(&1.0), len1.partial_cmp(&1.0)) {
+    (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
+      Some(len0.ave(len1))
     }
-    ::core::option::Option::None => {}
-  }
-
-  Ok(None)
+    _ => None,
+  })
 }
 
 pub(crate) fn is_too_big_for_math(
@@ -885,10 +871,7 @@ pub(crate) fn is_too_big_for_math(
       }) <= MAX)
   };
 
-  Ok(match ::core::primitive::bool::then_some(decided, ()) {
-    ::core::option::Option::Some(()) => crate::IsTooBigForMathAnswer::Yes,
-    ::core::option::Option::None => crate::IsTooBigForMathAnswer::No,
-  })
+  Ok(crate::IsTooBigForMathAnswer::from(decided))
 }
 
 pub(crate) struct DrawTiler {
@@ -902,12 +885,10 @@ impl DrawTiler {
   pub(crate) fn required(size: IntSize) -> Result<crate::RequiredAnswer, Never> {
     let Ok((width, height)) = size.dimensions();
 
-    Ok(
-      match (width > Self::MAX_DIMENSIONS || height > Self::MAX_DIMENSIONS).then_some(()) {
-        Some(()) => crate::RequiredAnswer::Yes,
-        None => crate::RequiredAnswer::No,
-      },
-    )
+    Ok(match (width, height) {
+      (0..=Self::MAX_DIMENSIONS, 0..=Self::MAX_DIMENSIONS) => crate::RequiredAnswer::No,
+      _ => crate::RequiredAnswer::Yes,
+    })
   }
 
   pub(crate) fn new(size: IntSize) -> Result<Option<Self>, Never> {

@@ -50,6 +50,20 @@ pub(crate) fn unsupported<T>(msg: impl Into<String>) -> Result<T> {
   >>::into(msg)))
 }
 
+enum Validation {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for Validation {
+  fn from(condition: bool) -> Self {
+    match condition {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit008_no_bool_param",
   expect(
@@ -61,8 +75,8 @@ pub(crate) fn ensure<M: Into<String>>(
   condition: bool,
   message: impl FnOnce() -> M,
 ) -> Result<()> {
-  match condition.then_some(()) {
-    Some(()) => Ok(()),
-    None => invalid(message()),
+  match Validation::from(condition) {
+    Validation::Valid => Ok(()),
+    Validation::Invalid => invalid(message()),
   }
 }

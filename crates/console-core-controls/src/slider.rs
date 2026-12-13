@@ -177,8 +177,8 @@ impl Slider {
     };
     let mut shapes = vec![Shape::Panel(rail)];
 
-    match ::core::primitive::bool::then_some(filled > 0, ()) {
-      ::core::option::Option::Some(()) => shapes.push(Shape::Panel(Panel {
+    match ::core::cmp::PartialOrd::partial_cmp(&(filled), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => shapes.push(Shape::Panel(Panel {
         size: Size {
           width: filled,
           height: thick,
@@ -186,7 +186,7 @@ impl Slider {
         fill: inks.set,
         ..rail
       })),
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let Ok(half_a_knob) = whole(track.knob.saturating_div(2));

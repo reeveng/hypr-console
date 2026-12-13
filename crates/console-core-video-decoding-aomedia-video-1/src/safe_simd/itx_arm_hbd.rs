@@ -60,7 +60,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, arcane, rite};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 #[cfg(target_arch = "aarch64")]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
@@ -1417,11 +1417,11 @@ pub(crate) fn hbd_supported(w: usize, h: usize) -> bool {
 #[rite(neon)]
 fn add_clip4(dst: &mut [u16], off: usize, delta: V, bd_max: V) {
   let arr = <&[u16; 4]>::try_from(&dst[off..off + 4]).expect("4 pixels");
-  let cur = vreinterpretq_s32_u32(vmovl_u16(safe_simd::vld1_u16(arr)));
+  let cur = vreinterpretq_s32_u32(vmovl_u16(aarch64::vld1_u16(arr)));
   let sum = vminq_s32(vmaxq_s32(vaddq_s32(cur, delta), vdupq_n_s32(0)), bd_max);
   let out = vmovn_u32(vreinterpretq_u32_s32(sum));
   let slot = <&mut [u16; 4]>::try_from(&mut dst[off..off + 4]).expect("4 pixels");
-  safe_simd::vst1_u16(slot, out);
+  aarch64::vst1_u16(slot, out);
 }
 #[cfg(target_arch = "aarch64")]
 pub(crate) fn hbd_dc_value(w: usize, h: usize, shift: u32, coeff: &mut [i32]) -> i32 {
@@ -1463,7 +1463,7 @@ pub(crate) fn add_row_hbd_neon(
 
   for x in (0..w).step_by(4) {
     let a = <&[i32; 4]>::try_from(&tmp_row[x..x + 4]).expect("4 lanes");
-    let delta = vshrq_n_s32::<4>(vaddq_s32(safe_simd::vld1q_s32(a), vdupq_n_s32(8)));
+    let delta = vshrq_n_s32::<4>(vaddq_s32(aarch64::vld1q_s32(a), vdupq_n_s32(8)));
     add_clip4(dst, x, delta, bd_max);
   }
 }
@@ -1571,7 +1571,7 @@ fn txfm_core<const W: usize, const H: usize>(
     for (x, v_element) in <[_]>::iter_mut(&mut v).enumerate() {
       let base = y0 + x * H;
       let a = <&[i32; 4]>::try_from(&coeff[base..base + 4]).expect("4 coeffs");
-      let t = safe_simd::vld1q_s32(a);
+      let t = aarch64::vld1q_s32(a);
       *v_element = match ::core::primitive::bool::then_some(is_rect2, ()) {
         ::core::option::Option::Some(()) => m181(t),
         ::core::option::Option::None => t,
@@ -1594,7 +1594,7 @@ fn txfm_core<const W: usize, const H: usize>(
       for (j, tj) in t.iter().enumerate() {
         let off = (y0 + j) * W + x0;
         let slot = <&mut [i32; 4]>::try_from(&mut tmp[off..off + 4]).expect("4 lanes");
-        safe_simd::vst1q_s32(slot, *tj);
+        aarch64::vst1q_s32(slot, *tj);
       }
     }
 
@@ -1609,7 +1609,7 @@ fn txfm_core<const W: usize, const H: usize>(
     for (y, u_element) in <[_]>::iter_mut(&mut u).enumerate() {
       let off = y * W + x0;
       let a = <&[i32; 4]>::try_from(&tmp[off..off + 4]).expect("4 lanes");
-      *u_element = safe_simd::vld1q_s32(a);
+      *u_element = aarch64::vld1q_s32(a);
     }
 
     apply1d::<H>(second, &mut u, col_clip_min, col_clip_max);
@@ -1617,7 +1617,7 @@ fn txfm_core<const W: usize, const H: usize>(
     for (y, u_element) in <[_]>::iter(&u).enumerate() {
       let off = y * W + x0;
       let slot = <&mut [i32; 4]>::try_from(&mut tmp[off..off + 4]).expect("4 lanes");
-      safe_simd::vst1q_s32(slot, *u_element);
+      aarch64::vst1q_s32(slot, *u_element);
     }
   }
 

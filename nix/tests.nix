@@ -25,17 +25,21 @@ let
     (name: !(builtins.pathExists (source + "/files${name}"))) manifest.files;
   unknown = builtins.tryEval (builtins.deepSeq
     (import ./manifest.nix (builtins.toFile "console-invalid-manifest" "[unexpected]\nentry\n")) true);
+  invalidFile = builtins.tryEval (builtins.deepSeq
+    (import ./manifest.nix (builtins.toFile "console-invalid-file-mode" "[files]\n/config later\n")) true);
   whitespace = import ./manifest.nix (builtins.toFile "console-whitespace-manifest"
-    "  # comment\n [packages] \n  example  \n\n[build]\nprogram\n");
+    "  # comment\n [packages] \n  example  \n\n[build]\nprogram\n[files]\n/config   once\n/other\n");
 in
 assert missingBinaries == [];
 assert unhandledPackages == [];
 assert missingFiles == [];
 assert builtins.length (unique manifest.build) == builtins.length manifest.build;
 assert !unknown.success;
+assert !invalidFile.success;
 assert whitespace.packages == [ "example" ];
+assert whitespace.files == [ "/config" "/other" ];
 {
-  passed = true;
+  state = "passed";
   binaryCount = builtins.length manifest.build;
   packageCount = builtins.length manifest.packages;
   fileCount = builtins.length manifest.files;

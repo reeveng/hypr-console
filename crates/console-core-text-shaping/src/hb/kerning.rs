@@ -16,7 +16,7 @@ use super::ot_layout::TableIndex;
 use super::ot_layout_common::lookup_flags;
 use super::ot_layout_gpos_table::attach_type;
 use super::ot_layout_gsubgpos::{OT::hb_ot_apply_context_t, skipping_iterator_t};
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::{hb_font_t, hb_mask_t};
 use crate::U32Set;
 
@@ -61,7 +61,7 @@ pub(crate) fn get_class(machine: &aat::StateTable, glyph_id: GlyphId, cache: &Cl
 }
 
 pub fn hb_ot_layout_kern(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &hb_font_t,
   scale: Scale,
   buffer: &mut hb_buffer_t,

@@ -31,17 +31,19 @@ pub fn pushed(stick: Thumbstick) -> Result<f64, Never> {
   let Thumbstick { value, range } = stick;
   let Ok(part) = axis::part(value, range);
 
-  match ::core::primitive::bool::then_some(part.abs() < DEADZONE, ()) {
-    ::core::option::Option::Some(()) => return Ok(0.0),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(part.abs()), &(DEADZONE)) {
+    Some(::core::cmp::Ordering::Less) => return Ok(0.0),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let past = (part.abs() - DEADZONE) / (1.0 - DEADZONE);
 
-  Ok(match ::core::primitive::bool::then_some(part > 0.0, ()) {
-    ::core::option::Option::Some(()) => past * past,
-    ::core::option::Option::None => -(past * past),
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(part), &(0.0)) {
+      Some(::core::cmp::Ordering::Greater) => past * past,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => -(past * past),
+    },
+  )
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -76,9 +78,9 @@ fn notches(amount: &mut WheelNotches, code: u16) -> Result<Vec<Output>, Never> {
 
   amount.0 -= whole;
 
-  let step = match ::core::primitive::bool::then_some(whole > 0.0, ()) {
-    ::core::option::Option::Some(()) => 1,
-    ::core::option::Option::None => -1,
+  let step = match ::core::cmp::PartialOrd::partial_cmp(&(whole), &(0.0)) {
+    Some(::core::cmp::Ordering::Greater) => 1,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => -1,
   };
   let Ok(many) = toward_zero_u32(whole.abs());
   let Ok(out) = Output::relative(code, step);

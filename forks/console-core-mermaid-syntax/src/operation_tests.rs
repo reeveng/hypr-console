@@ -5,7 +5,8 @@ mod tests {
     use merman_model::operation::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
+    use console_core_time::Duration;
 
     #[cfg(all(
         feature = "diagram-sequence",

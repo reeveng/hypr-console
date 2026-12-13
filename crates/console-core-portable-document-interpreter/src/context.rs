@@ -36,25 +36,32 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub(crate) const MAX_NESTED_INTERPRETATION_DEPTH: u32 = 50;
-pub(crate) const MAX_PAINT_NESTING: u32 = 16;
+const MAX_PAINT_NESTING: u32 = 16;
 pub(crate) const MAX_NESTED_PAINTS: u32 = 50_000;
 
 std::thread_local! {
     static NESTED_PAINTS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
 }
 
-pub(crate) fn take_nested_paint(depth: u32) -> Result<PaintBudget, Never> {
-  match ::core::primitive::bool::then_some(depth < 2, ()) {
-    ::core::option::Option::Some(()) => return Ok(PaintBudget::Granted),
-    ::core::option::Option::None => {}
+pub(crate) fn take_glyph_or_pattern_paint(depth: u32) -> Result<PaintBudget, Never> {
+  match depth.cmp(&MAX_PAINT_NESTING) {
+    core::cmp::Ordering::Greater => Ok(PaintBudget::Spent),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => take_nested_paint(depth),
+  }
+}
+
+fn take_nested_paint(depth: u32) -> Result<PaintBudget, Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(depth), &(2)) {
+    Some(::core::cmp::Ordering::Less) => return Ok(PaintBudget::Granted),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   Ok(NESTED_PAINTS.with(|spent| {
     let used = spent.get();
 
-    match ::core::primitive::bool::then_some(used >= MAX_NESTED_PAINTS, ()) {
-      ::core::option::Option::Some(()) => PaintBudget::Spent,
-      ::core::option::Option::None => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(used), &(MAX_NESTED_PAINTS)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => PaintBudget::Spent,
+      Some(::core::cmp::Ordering::Less) | None => {
         spent.set(used.saturating_add(1));
 
         PaintBudget::Granted
@@ -365,16 +372,16 @@ impl<'a> Context<'a> {
   }
 
   pub(crate) fn begin_nested_interpretation(&mut self) -> Result<Nesting, Never> {
-    match ::core::primitive::bool::then_some(
-      self.nesting_depth >= MAX_NESTED_INTERPRETATION_DEPTH,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(self.nesting_depth),
+      &(MAX_NESTED_INTERPRETATION_DEPTH),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         warn!("interpreter nesting depth exceeded");
 
         return Ok(Nesting::TooDeep);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(budget) = take_nested_paint(self.nesting_depth.saturating_add(1));

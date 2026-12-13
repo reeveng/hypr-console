@@ -17,8 +17,8 @@ use console_core_places::session::LocalSessions;
 use std::process::ExitCode;
 
 use console_application_media_viewer::card::{COMMAND, Worth};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use console_panel_user_interface::card::{App, open_app, refusal};
-use console_program_lifetime::threads::Exit;
 
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
@@ -35,32 +35,18 @@ fn main() -> ExitCode {
   match worth {
     Worth::None => ExitCode::SUCCESS,
     Worth::Opening => {
-      let viewing = console_operating_system_linux::cpu::provide(|cores| {
-        let Ok(code) = open_app(
-          &asked,
-          App {
-            who: console_application_media_viewer::WHO,
-            command: COMMAND,
-            card: |arguments: &[String]| console_application_media_viewer::card(arguments, cores),
-          },
-        );
-
-        Exit::<_, console_core_never::Never>::Success(code)
-      });
-      let Ok(ended) = console_operating_system_linux::Effect::run(
-        viewing,
-        &mut console_operating_system_linux::cpu::LocalTopology,
+      let Ok(workers) = SystemProcessorBudget::run(cores());
+      let Ok(code) = open_app(
+        &asked,
+        App {
+          who: console_application_media_viewer::WHO,
+          command: COMMAND,
+          card: |arguments: &[String]| console_application_media_viewer::card(arguments, workers),
+        },
       );
       let Ok(()) = LocalSessions::run(console_core_places::session::forget());
 
-      match ended {
-        Exit::Success(code) => code,
-        Exit::Failure(cause) => {
-          console_core_logging::warn!("viewer: {cause}");
-
-          ExitCode::FAILURE
-        }
-      }
+      code
     }
   }
 }

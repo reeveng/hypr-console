@@ -26,10 +26,14 @@ pub struct Start<'a> {
 }
 
 pub fn exec(start: &Start<'_>) -> Result<DispatchResult, Never> {
-  console_compositor::LocalCompositor::run(console_compositor::launch(
-    start.command,
-    &start.rules,
-  ))
+  console_compositor::LocalCompositor::run(launching(start))
+}
+
+#[must_use]
+pub(super) fn launching<Dependency: console_compositor::socket::Connection>(
+  start: &Start<'_>,
+) -> impl console_core_time::Effect<DispatchResult, Never, Dependency> {
+  console_compositor::launch(start.command, &start.rules)
 }
 
 pub fn split_exec_line(line: &str) -> Result<Start<'_>, Never> {

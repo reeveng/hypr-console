@@ -1,0 +1,17 @@
+[package]
+name = "console-battery-alert-settings"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Persist battery alert thresholds in the Console defaults."
+
+[dependencies]
+console-battery.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-defaults.workspace = true
+
+[lints]
+workspace = true

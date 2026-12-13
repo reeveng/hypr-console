@@ -1,9 +1,9 @@
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::fmt;
 use std::fs::File;
 use std::io;
 use std::process::{ExitCode, ExitStatus};
-use std::time::Duration;
 
 use console_application_settings::display::{self, Side};
 pub(super) use console_application_settings::display::{screen, selected};
@@ -133,13 +133,8 @@ fn expected(
 }
 
 pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
-  let Ok(script) = setup::configure_outputs(&[rule]);
-  let Ok(result) = console_compositor::LocalCompositor::run(script.run());
-
-  match result {
-    DispatchResult::Success => {}
-    DispatchResult::Failure(reason) => return Err(Fault::Rejected(reason)),
-  }
+  let applied_rule = console_compositor::LocalCompositor::run(setup::configure_output(rule, id))
+    .map_err(|fault| Fault::Rejected(fault.to_string()))?;
 
   let Ok(patience) = Schedule::asking_every(APPLY_WAIT, POLL);
   let Ok(applied) =
@@ -152,13 +147,13 @@ pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
 
       let current = match outputs
         .iter()
-        .find(|output| output.connector == rule.connector && output.id == id)
+        .find(|output| output.connector == applied_rule.connector && output.id == id)
       {
         Some(current) => current,
         None => return Ok(Some(Err(Fault::Disconnected))),
       };
 
-      Ok(match expected(rule, current, &outputs) {
+      Ok(match expected(applied_rule, current, &outputs) {
         Ok(Applied::Ready) => Some(Ok(())),
         Ok(Applied::Pending) => None,
       })

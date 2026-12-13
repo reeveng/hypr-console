@@ -58,7 +58,7 @@ use read_fonts::{
 };
 
 #[doc(inline)]
-pub use cpal::ColorRecord as Color;
+pub use cpal::ColorRecord;
 
 use std::{fmt::Debug, ops::Range};
 
@@ -69,7 +69,7 @@ use traversal::{
 pub use transform::Transform;
 
 use crate::prelude::{LocationRef, Size};
-use crate::string::StringId;
+use crate::string::NameId;
 
 use self::instance::{PaintId, resolve_paint};
 
@@ -483,14 +483,14 @@ impl<'a> ColorGlyphCollection<'a> {
 pub struct ColorPalette<'a> {
   cpal: cpal::Cpal<'a>,
   /// Preparsed subarray of color records for just this palette.
-  sub_array: &'a [Color],
+  sub_array: &'a [ColorRecord],
   /// This palette's index in the CPAL table.
   index: u16,
 }
 
 impl ColorPalette<'_> {
   /// Returns the colors contained within this palette.
-  pub fn colors(&self) -> &[Color] {
+  pub fn colors(&self) -> &[ColorRecord] {
     self.sub_array
   }
 
@@ -511,7 +511,7 @@ impl ColorPalette<'_> {
   }
 
   /// Returns this palette's label/name, if present.
-  pub fn label(&self) -> Option<StringId> {
+  pub fn label(&self) -> Option<NameId> {
     (self
       .cpal
       .palette_labels_array()
@@ -592,7 +592,7 @@ impl<'a> ColorPalettes<'a> {
 
   /// Returns the label/name for a given color, if present (labels are per-color, but shared
   /// across all palettes).
-  pub fn color_label(&self, color_index: u16) -> Option<StringId> {
+  pub fn color_label(&self, color_index: u16) -> Option<NameId> {
     let name_id = ({
       let Ok(value) = self
         .cpal
@@ -728,7 +728,7 @@ mod tests {
 
   #[test]
   fn cpal_test() {
-    use crate::color::Color;
+    use crate::color::ColorRecord;
     let cpal_font = font_test_data::COLRV0V1;
     let font = FontRef::new(cpal_font).unwrap();
     let palettes = font.color_palettes();
@@ -738,7 +738,7 @@ mod tests {
     assert_eq!(first_palette.colors().len(), 14);
     assert_eq!(
       first_palette.colors().first(),
-      Some(&Color {
+      Some(&ColorRecord {
         blue: 0,
         green: 0,
         red: 255,
@@ -759,7 +759,7 @@ mod tests {
     let second_palette = palettes.get(1).unwrap();
     assert_eq!(
       second_palette.colors().first(),
-      Some(&Color {
+      Some(&ColorRecord {
         blue: 74,
         green: 41,
         red: 42,
@@ -774,7 +774,7 @@ mod tests {
     let third_palette = palettes.get(2).unwrap();
     assert_eq!(
       third_palette.colors().first(),
-      Some(&Color {
+      Some(&ColorRecord {
         blue: 24,
         green: 113,
         red: 252,

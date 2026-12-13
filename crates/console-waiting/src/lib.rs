@@ -54,19 +54,27 @@ extern crate std;
 
 pub mod clock;
 pub mod control;
+mod polling;
 
 pub use console_core_schedules::Schedule;
 
 use clock::Clock;
-use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_schedules::{Decision, Elapsed, Lasting};
 pub use console_core_state_machine::portable::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ready {
   Yes,
   NotYet,
+}
+
+impl From<bool> for Ready {
+  fn from(ready: bool) -> Self {
+    match ready {
+      true => Self::Yes,
+      false => Self::NotYet,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,14 +120,14 @@ pub fn until_handed<TimeSource: Clock, Subject>(
       let Ok(seen) = ask(subject);
 
       Ok(match seen {
-        Ready::Yes => Some(()),
+        Ready::Yes => Some(Outcome::Happened),
         Ready::NotYet => None,
       })
     })
     .run(clock);
 
     Ok(match found {
-      Some(()) => Outcome::Happened,
+      Some(outcome) => outcome,
       None => Outcome::RanOut,
     })
   }
@@ -138,57 +146,7 @@ pub fn until_some_handed_result<TimeSource: Clock, Subject, Value, Failure>(
   handed: &mut Subject,
   look: impl Fn(&mut Subject) -> Result<Option<Value>, Failure>,
 ) -> impl Effect<Option<Value>, Failure, TimeSource> {
-  move |clock: &mut TimeSource| wait(clock, patience, handed, look)
-}
-
-fn wait<C: Clock, M, T, E>(
-  clock: &mut C,
-  patience: Schedule,
-  handed: &mut M,
-  look: impl Fn(&mut M) -> Result<Option<T>, E>,
-) -> Result<Option<T>, E> {
-  let Ok(began) = clock.elapsed();
-  let Ok(driver) = patience.driver();
-  let ended = console_core_iteration::iterate(
-    (clock, handed, driver, began),
-    |(timer, subject, mut schedule, this_try)| {
-      let found = match look(subject) {
-        Ok(found) => found,
-        Err(error) => return Ok(Step::Halt(Err(error))),
-      };
-
-      Ok(match found {
-        Some(answer) => Step::Halt(Ok(Some(answer))),
-        None => {
-          let Ok(now) = timer.elapsed();
-          let Ok(decided) = schedule.next(Elapsed {
-            total: now.saturating_sub(began),
-            this_try: now.saturating_sub(this_try),
-          });
-
-          match decided {
-            Decision::Finished => Step::Halt(Ok(None)),
-            Decision::Continue(gap) => {
-              let bounded = match patience.lasting {
-                Lasting::Forever => gap,
-                Lasting::UpTo(until) => gap.min(until.saturating_sub(now.saturating_sub(began))),
-              };
-
-              let Ok(()) = timer.pause(bounded);
-              let Ok(next_try) = timer.elapsed();
-
-              Step::Again((timer, subject, schedule, next_try))
-            }
-          }
-        }
-      })
-    },
-  );
-
-  match ended {
-    Ok(found) => found,
-    Err(_endless) => Ok(None),
-  }
+  move |clock: &mut TimeSource| polling::wait(clock, patience, handed, look)
 }
 
 #[cfg(test)]
@@ -196,23 +154,19 @@ mod tests {
   use super::*;
   use alloc::{string::String, vec, vec::Vec};
   use clock::TestClock;
+  use console_core_time::Duration;
   use core::cell::Cell;
-  use core::time::Duration;
-  #[cfg(feature = "std")]
-  use std::time::Instant;
 
   #[cfg(feature = "std")]
   #[test]
   fn a_thing_that_is_already_there_is_not_waited_for() {
-    let began = Instant::now();
+    let Ok(began) = clock::SystemMonotonicClock::observe();
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(30), Duration::from_secs(30));
     let Ok(waited) = clock::LiveClock::run(until(patience, || Ok(Ready::Yes)));
 
     assert_eq!(waited, Outcome::Happened);
-    assert!(
-      began.elapsed() < Duration::from_secs(1),
-      "it slept before it asked"
-    );
+    let Ok(elapsed) = clock::SystemMonotonicClock::elapsed_since(began);
+    assert!(elapsed < Duration::from_secs(1), "it slept before it asked");
   }
 
   #[cfg(feature = "std")]
@@ -257,10 +211,12 @@ mod tests {
       until_some_handed(patience, &mut asks, |count| {
         *count = (*count).saturating_add(1);
 
-        Ok(match ::core::primitive::bool::then_some(*count >= 3, ()) {
-          ::core::option::Option::Some(()) => Some(()),
-          ::core::option::Option::None => None,
-        })
+        Ok(
+          match ::core::cmp::PartialOrd::partial_cmp(&(*count), &(3)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Some(()),
+            Some(::core::cmp::Ordering::Less) | None => None,
+          },
+        )
       }),
       &mut clock,
     );
@@ -383,9 +339,9 @@ mod tests {
       asks.set(asks.get().saturating_add(1));
 
       Ok(
-        match ::core::primitive::bool::then_some(asks.get() >= 2, ()) {
-          ::core::option::Option::Some(()) => Some("here"),
-          ::core::option::Option::None => None,
+        match ::core::cmp::PartialOrd::partial_cmp(&(asks.get()), &(2)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Some("here"),
+          Some(::core::cmp::Ordering::Less) | None => None,
         },
       )
     }));
@@ -413,10 +369,12 @@ mod tests {
     let Ok(waited) = clock::LiveClock::run(until_handed(patience, &mut asks, |count| {
       *count = (*count).saturating_add(1);
 
-      Ok(match ::core::primitive::bool::then_some(*count >= 3, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      })
+      Ok(
+        match ::core::cmp::PartialOrd::partial_cmp(&(*count), &(3)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Ready::Yes,
+          Some(::core::cmp::Ordering::Less) | None => Ready::NotYet,
+        },
+      )
     }));
 
     assert_eq!(waited, Outcome::Happened);

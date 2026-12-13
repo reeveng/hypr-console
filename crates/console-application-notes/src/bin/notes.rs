@@ -51,8 +51,7 @@ use console_core_arguments::{
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::read_text;
 use console_core_color::Oklch;
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{Wearing, WearingError};
+use console_core_color::palette::{PaletteError, Wearing};
 use console_core_fonts::{EM, LETTERS};
 use console_core_geometry::{Containment, Point, Size};
 use console_core_internal_programs::InternalProgram;
@@ -284,7 +283,7 @@ struct App {
 #[derive(Debug)]
 enum NotesError {
   NoHome,
-  Palette(WearingError),
+  Palette(PaletteError),
   Surface(SurfaceError),
 }
 
@@ -311,7 +310,7 @@ fn main() -> ExitCode {
 fn run(arguments: &[String]) -> Result<(), NotesError> {
   let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or(NotesError::NoHome)?;
-  let wearing = LocalPalette::run(Wearing::worn()).map_err(NotesError::Palette)?;
+  let wearing = theme::LocalPalette::run(theme::current()).map_err(NotesError::Palette)?;
   let Ok(appearance) = Appearance::current();
   let folder = home_2.join(folder::FOLDER);
   let Ok(list) = List::of(&folder, None);
@@ -513,6 +512,7 @@ impl App {
       | PointerEvent::Scrolled { .. }
       | PointerEvent::Pinched { .. }
       | PointerEvent::Up
+      | PointerEvent::Cancelled
       | PointerEvent::Left => {}
     }
 
@@ -894,7 +894,7 @@ impl App {
           None => return Ok(Update::None),
         }
       }
-      PointerEvent::Left => {
+      PointerEvent::Cancelled | PointerEvent::Left => {
         let Ok(()) = self.selection.cancel();
         return Ok(Update::None);
       }
@@ -921,6 +921,7 @@ impl App {
       | PointerEvent::Scrolled { .. }
       | PointerEvent::Pinched { .. }
       | PointerEvent::Up
+      | PointerEvent::Cancelled
       | PointerEvent::Left => return Ok(Update::None),
     };
 
@@ -1358,7 +1359,7 @@ impl List {
           }
         }
       }
-      PointerEvent::Left => {
+      PointerEvent::Cancelled | PointerEvent::Left => {
         self.pressed = None;
 
         Choice::Stay(Update::None)
@@ -1462,7 +1463,7 @@ mod navigation_tests {
     height: 600,
   };
 
-  fn app_in(folder: PathBuf, view: View) -> Result<App, WearingError> {
+  fn app_in(folder: PathBuf, view: View) -> Result<App, PaletteError> {
     let Ok(appearance) = Appearance::current();
     let Ok(palette) = console_core_color::palette::read(include_str!(
       "../../../../files/usr/local/lib/console/palette.sh"

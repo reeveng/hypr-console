@@ -165,9 +165,9 @@ pub const RECORDED_SINCE: u64 = 1_790_123_959;
 
 pub fn recording_state(committed: u64) -> Result<Recorded, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(committed >= RECORDED_SINCE, ()) {
-      ::core::option::Option::Some(()) => Recorded::Yes,
-      ::core::option::Option::None => Recorded::No,
+    match ::core::cmp::PartialOrd::partial_cmp(&(committed), &(RECORDED_SINCE)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Recorded::Yes,
+      Some(::core::cmp::Ordering::Less) | None => Recorded::No,
     },
   )
 }

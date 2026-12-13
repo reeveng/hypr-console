@@ -1,11 +1,12 @@
 //! Approve Console updates with the lock screen’s credential controls.
 
-use console_core_color::palette::{LocalPalette, Wearing};
+use console_core_color::palette::Wearing;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_lock_screen::Method;
+use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::error::Error;
 use std::io::Write;
 use std::path::Path;
@@ -135,8 +136,9 @@ fn approve(approval: Approval<'_>, selection: Selection) -> Result<(), DialogErr
     Selection::Pattern => vec![Method::Pattern],
     Selection::Choose => available_methods()?,
   };
-  let wearing = LocalPalette::run(Wearing::worn())?;
-  let Ok(preferred) = console_lock_screen::preferred();
+  let wearing = LocalPalette::run(worn())?;
+  let Ok(preferred) =
+    console_lock_screen::LocalPreferences::run(console_lock_screen::preferred());
   let first = dialog::Selection {
     methods: &methods,
     preferred,

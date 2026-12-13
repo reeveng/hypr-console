@@ -5,11 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{Effect, Reader, Stored, Writer, filesystem, run_shared};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
 
 #[derive(Debug, Default)]
 pub struct Selection(BTreeMap<PathBuf, Visibility>);
@@ -25,8 +24,8 @@ enum Change {
   Unchanged,
 }
 
-fn location() -> io::Result<PathBuf> {
-  let Ok(state) = LocalPlaces::run(Base::State.ours());
+fn location(places: &mut impl Locations) -> io::Result<PathBuf> {
+  let Ok(state) = Base::State.ours().run(places);
   let root =
     state.ok_or_else(|| io::Error::other("Music Library state directory is unavailable"))?;
 
@@ -34,14 +33,18 @@ fn location() -> io::Result<PathBuf> {
 }
 
 impl Selection {
-  pub fn load() -> io::Result<Self> {
-    let path = location()?;
+  #[must_use]
+  pub fn load<Places: Locations, Files: Reader>() -> impl Effect<Self, io::Error, (Places, Files)>
+  {
+    |(places, files): &mut (Places, Files)| {
+      let path = location(places)?;
 
-    Self::load_from(&path)
+      Self::load_from(&path, files)
+    }
   }
 
-  fn load_from(path: &Path) -> io::Result<Self> {
-    let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(path));
+  fn load_from(path: &Path, files: &mut impl Reader) -> io::Result<Self> {
+    let Ok(stored) = console_core_atomic_writes::read(path).run(files);
 
     match stored {
       Stored::Absent => Ok(Self::default()),
@@ -81,8 +84,11 @@ impl Selection {
     })
   }
 
-  pub fn apply(changes: &[(PathBuf, Visibility)]) -> io::Result<()> {
-    Self::edit(|selection| {
+  #[must_use]
+  pub fn apply<Places: Locations, Files: FileSystem + Reader + Writer>(
+    changes: &[(PathBuf, Visibility)],
+  ) -> impl Effect<(), io::Error, (Places, Files)> {
+    Self::edit(move |selection| {
       for (track, visibility) in changes {
         let _old = selection.0.insert(track.clone(), *visibility);
       }
@@ -91,8 +97,12 @@ impl Selection {
     })
   }
 
-  pub fn copy_decision(from: &Path, to: &Path) -> io::Result<()> {
-    Self::edit(|selection| {
+  #[must_use]
+  pub fn copy_decision<'path, Places: Locations, Files: FileSystem + Reader + Writer>(
+    from: &'path Path,
+    to: &'path Path,
+  ) -> impl Effect<(), io::Error, (Places, Files)> {
+    Self::edit(move |selection| {
       let Ok(source) = selection.decision(from);
       let Ok(target) = selection.decision(to);
 
@@ -107,8 +117,11 @@ impl Selection {
     })
   }
 
-  pub fn forget(paths: &BTreeSet<&Path>) -> io::Result<()> {
-    match paths.len() {
+  #[must_use]
+  pub fn forget<Places: Locations, Files: FileSystem + Reader + Writer>(
+    paths: &BTreeSet<&Path>,
+  ) -> impl Effect<(), io::Error, (Places, Files)> {
+    move |services: &mut (Places, Files)| match paths.len() {
       0 => Ok(()),
       1.. => Self::edit(|selection| {
         let Ok(before) = console_core_number_conversion::fixed_index(selection.0.len());
@@ -122,34 +135,41 @@ impl Selection {
           Ordering::Equal => Change::Unchanged,
           Ordering::Less | Ordering::Greater => Change::Recorded,
         })
-      }),
+      })
+      .run(services),
     }
   }
 
-  fn edit(change: impl FnOnce(&mut Self) -> Result<Change, Never>) -> io::Result<()> {
-    let path = location()?;
+  #[must_use]
+  fn edit<Places: Locations, Files: FileSystem + Reader + Writer>(
+    change: impl FnOnce(&mut Self) -> Result<Change, Never>,
+  ) -> impl Effect<(), io::Error, (Places, Files)> {
+    move |(places, files): &mut (Places, Files)| Self::edit_with(change, places, files)
+  }
+
+  fn edit_with(
+    change: impl FnOnce(&mut Self) -> Result<Change, Never>,
+    places: &mut impl Locations,
+    files: &mut (impl FileSystem + Reader + Writer),
+  ) -> io::Result<()> {
+    let path = location(places)?;
     let parent = path
       .parent()
       .ok_or_else(|| io::Error::other("Music Library state has no directory"))?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      parent,
-    ))?;
-    let locked = LocalFiles::run(console_core_atomic_writes::open_lock_file(
-      &path.with_extension("lock"),
-    ))?;
-    locked.lock()?;
+    filesystem::create_folders(parent).run(files)?;
+    let locked =
+      console_core_atomic_writes::open_lock_file(&path.with_extension("lock")).run(files)?;
+    run_shared(filesystem::lock(), &locked)?;
 
-    let mut selection = Self::load_from(&path)?;
+    let mut selection = Self::load_from(&path, files)?;
     let Ok(changed) = change(&mut selection);
 
     match changed {
       Change::Recorded => {
         let Ok(text) = selection.encoded();
-        LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-          &path,
-          text.as_bytes(),
-        ))
-        .map_err(io::Error::other)
+        console_core_atomic_writes::whole_with_folders(&path, text.as_bytes())
+          .run(files)
+          .map_err(io::Error::other)
       }
       Change::Unchanged => Ok(()),
     }

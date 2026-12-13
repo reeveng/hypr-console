@@ -12,20 +12,21 @@
 //! `console_battery` decides when a threshold is reached and
 //! `console_application_settings::stopping` sets the available power actions and messages.
 
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use console_application_settings::stopping::{
   GRACE, LOOKING, Stop, card, for_the_journal, saved, stop,
 };
 use console_battery::Action::{Configured, Emergency};
-use console_battery::{Action, Cable, Charge, Step};
+use console_battery::{Action, Cable, Step, charge_limit};
 use console_core_arguments::{Operands, Subcommand, read_with};
 use console_core_never::Never;
 use console_notifications::reading::DoNotDisturb;
 use console_notifications::saying::{Content, StatePath, journal, raise_kept};
 use console_notifications::serving::load_inbox;
-use console_operating_system_linux::battery::charge_limit;
-use console_operating_system_linux::battery::{LocalBattery, charge};
+use console_operating_system_battery::charge;
+use console_operating_system_battery::charge_limit::set;
+use console_operating_system_battery_local::LocalBattery;
 use console_sound_effects::catalogue::Sound;
 use console_sound_effects::{Degree, SoundEffects};
 use console_waiting::{Schedule, until_some};
@@ -85,8 +86,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(said) = LocalBattery::run(charge());
-  let Ok(now) = Charge::of(&said);
+  let Ok(now) = LocalBattery::run(charge());
   let Ok(emergency_percent) = now.emergency();
 
   match (action, emergency_percent) {
@@ -140,15 +140,13 @@ fn set_charge_limit(values: &[String]) -> core::result::Result<ExitCode, Never> 
     }
   };
 
-  Ok(
-    match LocalBattery::run(charge_limit::set(battery, percent)) {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(fault) => {
-        eprintln!("Could not set {battery} to {percent}%: {fault}");
-        ExitCode::FAILURE
-      }
-    },
-  )
+  Ok(match LocalBattery::run(set(battery, percent)) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      eprintln!("Could not set {battery} to {percent}%: {fault}");
+      ExitCode::FAILURE
+    }
+  })
 }
 
 fn announce(action: Action, percent: i32, stop: Stop) -> Result<(), Never> {
@@ -261,14 +259,7 @@ fn request_stop(action: Action, percent: i32, stop: Stop) -> Result<Protection, 
       }
     };
 
-    #[cfg_attr(
-      dylint_lib = "explicit029_no_asking_per_item",
-      expect(
-        explicit029_no_asking_per_item,
-        reason = "each shutdown fallback may stop the machine; only try the next one if this one failed and power has not returned"
-      )
-    )]
-    let mut command = Command::new(program);
+    let Ok(mut command) = console_core_external_programs::command_for(program);
     command.args(rest);
 
     match console_program_lifetime::Effect::run(
@@ -311,8 +302,7 @@ enum PowerChange {
 }
 
 fn power_change() -> Result<Option<PowerChange>, Never> {
-  let said = LocalBattery::run(charge())?;
-  let now = Charge::of(&said)?;
+  let Ok(now) = LocalBattery::run(charge());
   let Ok(cable) = now.filling.cable();
 
   Ok(match cable {

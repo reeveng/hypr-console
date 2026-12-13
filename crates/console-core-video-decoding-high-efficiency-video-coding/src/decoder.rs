@@ -22,7 +22,8 @@ use crate::error::{Error, Result, ensure, invalid};
 use crate::params::{Layout, PictureTool, Pps, ScalingList, Sps, Vps, Vui};
 use crate::picture::{Completeness, Crop, Format, Frame, FrameRef, Identity, Publication};
 use crate::slice::{
-  NalHeader, NalKind, RandomAccess, SliceHeader, SliceType, SublayerReference, nal_type,
+  NalHeader, NalKind, RandomAccess, SliceHeader, SliceSegment, SliceType, SublayerReference,
+  nal_type,
 };
 use crate::slicedec::{F_INTRA, F_SKIP, PicState, SliceDecoder, SliceJob};
 use crate::{ColorInfo, DecodeQuality, Picture, Plane};
@@ -109,6 +110,26 @@ enum Sequence {
   FirstPicture,
   Decoding,
   AfterEnd,
+}
+
+#[derive(Clone, Copy)]
+enum PictureBoundary {
+  FirstSegment,
+  Continuation,
+}
+
+enum FormatChange {
+  Unchanged,
+  Changed,
+}
+
+impl From<bool> for FormatChange {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
 }
 
 pub struct Decoder {
@@ -290,9 +311,9 @@ impl Decoder {
       };
       let Ok(state) = picture.frame.completeness();
 
-      match (state == Completeness::Pending && remaining <= max_queue).then_some(()) {
-        Some(()) => break,
-        None => {}
+      match (state, remaining.cmp(&max_queue)) {
+        (Completeness::Pending, core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => break,
+        (_, _) => {}
       }
 
       let picture_3 = match self.out_queue.pop_front() {
@@ -407,11 +428,11 @@ impl Decoder {
     let layout_2 = ParameterSnapshot::new(layout);
     let Ok(scaling) = scaling_matrices(pps, sps);
 
-    match (self.layout_cache.len() > 8).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.layout_cache.len()), &(8)) {
+      Some(::core::cmp::Ordering::Greater) => {
         self.layout_cache.pop_front();
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     self.layout_cache.push_back(CachedLayout {
@@ -432,25 +453,28 @@ impl Decoder {
 
   fn handle_slice(&mut self, payload: &[u8], hdr: NalHeader, pts: i64) -> Result<()> {
     let Ok(rbsp) = unescape_rbsp(payload);
-    let first = rbsp.first().is_some_and(|byte| byte & 0x80 != 0);
+    let boundary = rbsp
+      .first()
+      .map_or(PictureBoundary::Continuation, |byte| match byte & 0x80 {
+        0 => PictureBoundary::Continuation,
+        _ => PictureBoundary::FirstSegment,
+      });
 
-    match first.then_some(()) {
-      Some(()) => {
+    match boundary {
+      PictureBoundary::FirstSegment => {
         let Ok(()) = self.submit_pending();
       }
-      None => {}
+      PictureBoundary::Continuation => {}
     }
 
-    let skip = matches!(hdr.kind(), NalKind::Rasl)
-      && (self.rasl == RaslPolicy::Skip || matches!(self.sequence, Sequence::FirstPicture));
-
-    match skip.then_some(()) {
-      Some(()) => {
+    match (hdr.kind(), self.rasl, &self.sequence) {
+      (NalKind::Rasl, RaslPolicy::Skip, _) | (NalKind::Rasl, _, Sequence::FirstPicture) => {
         let Ok(mut stats) = progress_lock(&self.progress.stats);
+        let first = matches!(boundary, PictureBoundary::FirstSegment);
         stats.skipped_rasl = stats.skipped_rasl.wrapping_add(u64::from(first));
         return Ok(());
       }
-      None => {}
+      (_, _, _) => {}
     }
 
     let prev = self.pending.as_ref().map(|pending| &pending.last_header);
@@ -458,15 +482,17 @@ impl Decoder {
     sps.check_supported()?;
     pps.check_supported()?;
 
-    match (first, &self.pending) {
-      (true, _) => self.start_picture(&header, &sps, &pps, pts)?,
-      (false, Some(pending)) => {
+    match (boundary, &self.pending) {
+      (PictureBoundary::FirstSegment, _) => self.start_picture(&header, &sps, &pps, pts)?,
+      (PictureBoundary::Continuation, Some(pending)) => {
         ensure(
           ParameterSnapshot::ptr_eq(&pending.job.pps, &pps),
           || "PPS changed within a picture",
         )?;
       }
-      (false, None) => return invalid("slice segment without the first slice of its picture"),
+      (PictureBoundary::Continuation, None) => {
+        return invalid("slice segment without the first slice of its picture");
+      }
     }
 
     let pending = match self.pending.as_mut() {
@@ -475,9 +501,11 @@ impl Decoder {
     };
     let refs = build_ref_lists(&header, &pending.rps)?;
 
-    match header.dependent.then_some(()) {
-      Some(()) => {}
-      None => pending.last_header = header.clone(),
+    let Ok(segment) = header.segment_kind();
+
+    match segment {
+      SliceSegment::Dependent => {}
+      SliceSegment::Independent => pending.last_header = header.clone(),
     }
 
     let Ok(mut stats) = progress_lock(&self.progress.stats);
@@ -558,11 +586,11 @@ impl Decoder {
         || previous.log2_ctb != sps.log2_ctb
     });
 
-    match changed.then_some(()) {
-      Some(()) => {
+    match FormatChange::from(changed) {
+      FormatChange::Changed => {
         let Ok(()) = self.dpb.flush(&mut outs);
       }
-      None => {}
+      FormatChange::Unchanged => {}
     }
 
     self.active_sps = Some(ParameterSnapshot::clone(sps));
@@ -995,8 +1023,8 @@ fn make_picture(o: &Output) -> core::result::Result<Picture, console_core_never:
   let Ok([y, u, v]) = o.frame.copy_cropped(crop);
   let (ccw, cch) = (cw.div_ceil(2), ch.div_ceil(2));
   let bd = o.meta.bit_depth;
-  let conv = |p: Vec<u16>| match ::core::primitive::bool::then_some(bd <= 8, ()) {
-    ::core::option::Option::Some(()) => Plane::U8(
+  let conv = |p: Vec<u16>| match ::core::cmp::PartialOrd::partial_cmp(&(bd), &(8)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Plane::U8(
       p.into_iter()
         .map(|v_2| {
           let Ok(numeric_value) = wrapped::<_, u8>(v_2);
@@ -1004,7 +1032,7 @@ fn make_picture(o: &Output) -> core::result::Result<Picture, console_core_never:
         })
         .collect(),
     ),
-    ::core::option::Option::None => Plane::U16(p),
+    Some(::core::cmp::Ordering::Greater) | None => Plane::U16(p),
   };
 
   let Ok(y_stride) = console_core_number_conversion::index(cw);

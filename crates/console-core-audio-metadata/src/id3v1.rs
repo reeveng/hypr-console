@@ -31,7 +31,7 @@ pub(crate) fn genre_name(number: u8) -> Result<Option<&'static str>, Never> {
     126 => Some("Goa music"),
     133 => Some("Negerpunk"),
     _other => {
-      let Ok(name) = console_core_audio_decoding_interfaces::genres::genre_name(number);
+      let Ok(name) = crate::genres::genre_name(number);
 
       name.copied()
     }

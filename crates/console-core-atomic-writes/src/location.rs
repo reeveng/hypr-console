@@ -74,7 +74,7 @@ pub(super) fn open_directory(at: &Path) -> Result<OwnedFd, Errno> {
     1.. => at,
   };
 
-  super::platform::open_directory(path)
+  console_operating_system_files::transactions::open_directory(path, DIRECTORY, walk_directory)
 }
 
 pub(super) fn walk_directory(at: &Path, traversing: OFlags) -> Result<OwnedFd, Errno> {
@@ -108,6 +108,10 @@ fn starting_directory(at: &Path) -> Result<&Path, Never> {
 }
 
 pub(super) fn make_directories(at: &Path) -> Result<OwnedFd, Errno> {
+  make_directories_with_mode(at, Mode::from_raw_mode(0o755))
+}
+
+pub(super) fn make_directories_with_mode(at: &Path, mode: Mode) -> Result<OwnedFd, Errno> {
   let Ok(start) = starting_directory(at);
   let mut directory = open_directory(start)?;
 
@@ -120,7 +124,7 @@ pub(super) fn make_directories(at: &Path) -> Result<OwnedFd, Errno> {
         parent
       }
       Component::Normal(name) => {
-        let child = descend(&directory, name)?;
+        let child = descend(&directory, name, mode)?;
         child
       }
       Component::Prefix(_prefix) => return Err(Errno::INVAL),
@@ -130,18 +134,18 @@ pub(super) fn make_directories(at: &Path) -> Result<OwnedFd, Errno> {
   Ok(directory)
 }
 
-fn descend(directory: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+fn descend(directory: &OwnedFd, name: &OsStr, mode: Mode) -> Result<OwnedFd, Errno> {
   match rustix::fs::openat(directory, name, DIRECTORY | OFlags::CLOEXEC, Mode::empty()) {
     Ok(opened) => Ok(opened),
-    Err(Errno::NOENT) => make_child(directory, name),
+    Err(Errno::NOENT) => make_child(directory, name, mode),
     Err(fault) => Err(fault),
   }
 }
 
-fn make_child(directory: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+fn make_child(directory: &OwnedFd, name: &OsStr, mode: Mode) -> Result<OwnedFd, Errno> {
   let open = || rustix::fs::openat(directory, name, DIRECTORY | OFlags::CLOEXEC, Mode::empty());
 
-  match rustix::fs::mkdirat(directory, name, Mode::from_raw_mode(0o755)) {
+  match rustix::fs::mkdirat(directory, name, mode) {
     Ok(()) => {
       rustix::fs::fsync(directory)?;
       open()
@@ -149,4 +153,15 @@ fn make_child(directory: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
     Err(Errno::EXIST) => open(),
     Err(fault) => Err(fault),
   }
+}
+
+pub(super) fn checked(at: &Path) -> std::io::Result<&Path> {
+  for component in at.components() {
+    match component {
+      Component::ParentDir => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+      Component::RootDir | Component::CurDir | Component::Normal(_) | Component::Prefix(_) => {}
+    }
+  }
+
+  Ok(at)
 }

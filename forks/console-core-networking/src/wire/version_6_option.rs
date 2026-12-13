@@ -374,13 +374,18 @@ impl<'a> Representation<'a> {
   }
 }
 
-/// A iterator for IPv6 options.
+#[derive(Debug)]
+enum OptionsPosition {
+  Reading(usize),
+  Finished,
+  Failed,
+}
+
+/// An iterator for IPv6 options.
 #[derive(Debug)]
 pub struct InternetProtocolVersion6OptionsIterator<'a> {
-  pos: usize,
-  length: usize,
+  position: OptionsPosition,
   data: &'a [u8],
-  hit_error: bool,
 }
 
 impl<'a> InternetProtocolVersion6OptionsIterator<'a> {
@@ -389,11 +394,8 @@ impl<'a> InternetProtocolVersion6OptionsIterator<'a> {
   /// header).
   #[must_use]
   pub fn new(data: &'a [u8]) -> InternetProtocolVersion6OptionsIterator<'a> {
-    let length = data.len();
     InternetProtocolVersion6OptionsIterator {
-      pos: 0,
-      hit_error: false,
-      length,
+      position: OptionsPosition::Reading(0),
       data,
     }
   }
@@ -403,27 +405,26 @@ impl<'a> Iterator for InternetProtocolVersion6OptionsIterator<'a> {
   type Item = Result<Representation<'a>>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match { ::core::primitive::bool::then_some(self.pos < self.length && !self.hit_error, ()) } {
-      ::core::option::Option::Some(()) => {
-        match InternetProtocolVersion6Option::new_checked(&self.data[self.pos..]) {
-          Ok(hdr) => match Representation::parse(&hdr) {
-            Ok(repr) => {
-              self.pos += repr.buffer_len();
-              Some(Ok(repr))
-            }
-            Err(e) => {
-              self.hit_error = true;
-              Some(Err(e))
-            }
-          },
-          Err(e) => {
-            self.hit_error = true;
-            Some(Err(e))
-          }
-        }
+    let position = match self.position {
+      OptionsPosition::Reading(position) => position,
+      OptionsPosition::Finished | OptionsPosition::Failed => return None,
+    };
+    let bytes = match self.data.get(position..) {
+      Some([]) | None => {
+        self.position = OptionsPosition::Finished;
+        return None;
       }
-      ::core::option::Option::None => None,
-    }
+      Some(bytes) => bytes,
+    };
+    let option = InternetProtocolVersion6Option::new_checked(bytes)
+      .and_then(|header| Representation::parse(&header));
+    self.position = match &option {
+      Ok(representation) => {
+        OptionsPosition::Reading(position.saturating_add(representation.buffer_len()))
+      }
+      Err(_) => OptionsPosition::Failed,
+    };
+    Some(option)
   }
 }
 

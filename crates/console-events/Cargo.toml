@@ -14,6 +14,9 @@ name = "console-events"
 path = "src/bin/console-events.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-file-watching.workspace = true
+console-operating-system-file-watching-local.workspace = true
 console-events-wire.workspace = true
 console-core-tracing.workspace = true
 console-core-interprocess-communication.workspace = true
@@ -21,6 +24,7 @@ console-core-effect = { workspace = true, features = ["host"] }
 console-compositor.workspace = true
 console-concurrency.workspace = true
 console-core-arguments.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
@@ -45,7 +49,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
 console-program-runtime.workspace = true
 console-core-temporary-directories.workspace = true
 criterion.workspace = true

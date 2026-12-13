@@ -11,6 +11,7 @@ use core::{fmt, str};
 use console_browser_site_isolation::{
   Browser, Opening, Parent, Permission, Sandbox, Site, SiteIsolationError, Tab,
 };
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_web_engine::{
   Event, FrameLayout, Page, Request, decoded_event, decoded_request, encoded_event,
@@ -203,9 +204,9 @@ fn finish_browser(
   let root_budget = kernel.budget(root, root_job)?;
   let remaining_objects = kernel.object_count()?;
 
-  match (root_budget == budget_before && remaining_objects == objects_before).then_some(()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(BAD_STATE),
+  match Equality::from(root_budget == budget_before && remaining_objects == objects_before) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(BAD_STATE),
   }
 }
 
@@ -265,14 +266,10 @@ fn exercise_sandbox(
 ) -> Result<(), SiteIsolationError> {
   let allocation = kernel.create_memory(renderer.process, ByteCount(0))?;
 
-  match ::core::primitive::bool::then_some(
-    kernel.replace_as_executable(renderer.process, allocation, resource)
-      == Err(HandleError::DeniedByPolicy(Condition::ReplaceAsExecutable)),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(BAD_STATE),
-  }
+  (kernel.replace_as_executable(renderer.process, allocation, resource)
+    == Err(HandleError::DeniedByPolicy(Condition::ReplaceAsExecutable)))
+  .then_some(())
+  .ok_or_else(|| BAD_STATE)?;
 
   kernel.close(renderer.process, allocation)?;
   log(format_args!(
@@ -284,27 +281,19 @@ fn exercise_sandbox(
     browser.send(kernel, site, reload.as_bytes())?;
   }
 
-  match ::core::primitive::bool::then_some(
-    browser.send(kernel, site, reload.as_bytes())
-      == Err(SiteIsolationError::Kernel(HandleError::ChannelFull)),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(BAD_STATE),
-  }
+  (browser.send(kernel, site, reload.as_bytes())
+    == Err(SiteIsolationError::Kernel(HandleError::ChannelFull)))
+  .then_some(())
+  .ok_or_else(|| BAD_STATE)?;
 
   log(format_args!(
     "the renderer read nothing, and the browser was stopped after {WAITING_MESSAGES_LIMIT} messages: the channel holds no more"
   ));
   let Ok(browser_process) = browser.process();
 
-  match ::core::primitive::bool::then_some(
-    kernel.create_memory(browser_process, BROWSER_SHARE) == Err(HandleError::OverBudget),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(BAD_STATE),
-  }
+  (kernel.create_memory(browser_process, BROWSER_SHARE) == Err(HandleError::OverBudget))
+    .then_some(())
+    .ok_or_else(|| BAD_STATE)?;
 
   log(format_args!(
     "the browser asked for as much memory as its whole job was given, and was refused",
@@ -325,9 +314,9 @@ fn check_site_closed(
   let budget = browser.budget(kernel)?;
   let after = kernel.object_count()?;
 
-  match ::core::primitive::bool::then_some(budget == before && after == objects, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(BAD_STATE),
+  match Equality::from(budget == before && after == objects) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(BAD_STATE),
   }
 }
 
@@ -379,12 +368,11 @@ fn exchange_frame(
   let site_after = browser.site_budget(kernel, site)?;
   let remaining_objects = kernel.object_count()?;
 
-  match ::core::primitive::bool::then_some(
+  match Equality::from(
     browser_after == browser_before && site_after == site_before && remaining_objects == objects,
-    (),
   ) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(BAD_STATE),
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(BAD_STATE),
   }
 }
 
@@ -523,17 +511,15 @@ fn frame_pixels<'a>(
   let Ok(event) = decoded_event(line);
   let Ok(readable) = Rights::from_rights(&[Right::Read, Right::Transfer]);
 
-  match ::core::primitive::bool::then_some(event == Some(Event::Frame(expected)), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(HandleError::BadState),
-  }
+  (event == Some(Event::Frame(expected)))
+    .then_some(())
+    .ok_or_else(|| HandleError::BadState)?;
 
   let actual = kernel.handle_rights(process, frame)?;
 
-  match ::core::primitive::bool::then_some(actual == readable, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(HandleError::BadState),
-  }
+  (actual == readable)
+    .then_some(())
+    .ok_or_else(|| HandleError::BadState)?;
 
   let pixels = kernel.read_memory(process, frame)?;
   FrameLayout::rgba(expected)

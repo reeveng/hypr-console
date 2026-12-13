@@ -13,6 +13,7 @@
 //! frame into when someone wants to look at one.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_computer_concepts::Equality;
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -180,9 +181,9 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
       }
     };
 
-    let inner_edge = match ::core::primitive::bool::then_some(placement == Placement::Left, ()) {
-      ::core::option::Option::Some(()) => room.width.saturating_sub(fitting.thin),
-      ::core::option::Option::None => 0,
+    let inner_edge = match Equality::from(placement == Placement::Left) {
+      Equality::Equal => room.width.saturating_sub(fitting.thin),
+      Equality::Unequal => 0,
     };
     let Ok(progress_x) = fitted::<_, u32>(progress.at.x);
     assert_eq!(progress_x, inner_edge);

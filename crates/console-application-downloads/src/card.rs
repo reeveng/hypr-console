@@ -42,6 +42,7 @@ use crate::standing::{
 use crate::store::{self, Kind};
 use console_actor::Actor;
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing,
@@ -49,6 +50,10 @@ use console_panel_user_interface::page::{
 use console_program_contract::{Effect, Event};
 
 type Panel = Actor<Downloads>;
+
+fn download_folder(kind: Kind) -> Result<std::path::PathBuf, Never> {
+  console_core_atomic_writes::Effect::run(getting::into(kind), &mut (LocalPlaces, LocalFiles))
+}
 
 fn at(held: &Panel, tab: u32) -> Result<Tab, Never> {
   Ok(match held.get() {
@@ -161,7 +166,7 @@ fn looked(kind: Kind, result: Option<Looked>) -> Result<Looked, Never> {
 }
 
 fn folder(kind: Kind) -> Result<String, Never> {
-  let Ok(into) = getting::into(kind);
+  let Ok(into) = download_folder(kind);
 
   Ok(match into.file_name() {
     Some(named) => match named.to_str() {
@@ -192,7 +197,7 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Ve
         None => return Ok(Vec::new()),
       };
 
-      let Ok(into) = getting::into(kind);
+      let Ok(into) = download_folder(kind);
       let Ok(looking_for) = looking_for(held, tab, kind, searches);
 
       let Ok(rows) = rows::rows(
@@ -244,7 +249,7 @@ fn chose(held: &Panel, tab: u32, kind: Kind, found: &Found) -> Result<Handler, N
   let found_2 = found.clone();
 
   Handler::and_stay(move |showing| {
-    let Ok(into) = getting::into(kind);
+    let Ok(into) = download_folder(kind);
     let Ok(have) = LocalFiles::run(getting::holds(&into, &found_2.id));
     let Ok(folder) = folder(kind);
 
@@ -351,7 +356,7 @@ fn fetched_together(
     .iter()
     .filter(|found| wanted.contains(&found.id))
   {
-    let Ok(into) = getting::into(kind);
+    let Ok(into) = download_folder(kind);
     let Ok(have) = LocalFiles::run(getting::holds(&into, &found.id));
     let Ok(folder) = folder(kind);
 

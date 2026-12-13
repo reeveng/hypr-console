@@ -19,7 +19,7 @@ use console_core_audio_decoding_interfaces::meta::{
 };
 use console_core_audio_decoding_interfaces::probe::{Descriptor, Instantiate, QueryDescriptor};
 use console_core_audio_decoding_interfaces::support_format;
-use console_core_audio_decoding_tags::riff;
+use console_core_audio_metadata::playback::riff;
 use console_core_byte_streams::{MediaSourceStream, ReadBytes};
 use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;

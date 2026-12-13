@@ -5,7 +5,7 @@ use super::font_funcs::FontFuncsDispatch;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::HB_OT_SHAPE_NORMALIZATION_MODE_NONE;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::*;
 use crate::BufferFlags;
@@ -28,7 +28,7 @@ impl GlyphInfo {
 fn collect_features_hangul(planner: &mut hb_ot_shape_planner_t) {
   planner.ot_map.add_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ljmo");
+      let Ok(value) = Tag::new(b"ljmo");
       value
     },
     F_NONE,
@@ -36,7 +36,7 @@ fn collect_features_hangul(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.add_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"vjmo");
+      let Ok(value) = Tag::new(b"vjmo");
       value
     },
     F_NONE,
@@ -44,7 +44,7 @@ fn collect_features_hangul(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.add_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"tjmo");
+      let Ok(value) = Tag::new(b"tjmo");
       value
     },
     F_NONE,
@@ -54,7 +54,7 @@ fn collect_features_hangul(planner: &mut hb_ot_shape_planner_t) {
 
 fn override_features_hangul(planner: &mut hb_ot_shape_planner_t) {
   planner.ot_map.disable_feature({
-    let Ok(value) = hb_tag_t::new(b"calt");
+    let Ok(value) = Tag::new(b"calt");
     value
   });
 }
@@ -68,15 +68,15 @@ fn data_create_hangul(map: &hb_ot_map_t) -> hangul_shape_plan_t {
     mask_array: [
       0,
       map.get_1_mask({
-        let Ok(value) = hb_tag_t::new(b"ljmo");
+        let Ok(value) = Tag::new(b"ljmo");
         value
       }),
       map.get_1_mask({
-        let Ok(value) = hb_tag_t::new(b"vjmo");
+        let Ok(value) = Tag::new(b"vjmo");
         value
       }),
       map.get_1_mask({
-        let Ok(value) = hb_tag_t::new(b"tjmo");
+        let Ok(value) = Tag::new(b"tjmo");
         value
       }),
     ],
@@ -132,11 +132,7 @@ fn is_zero_width_char(face: &mut FontFuncsDispatch, c: Codepoint) -> bool {
   }
 }
 
-fn preprocess_text_hangul(
-  _: &hb_ot_shape_plan_t,
-  face: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) {
+fn preprocess_text_hangul(_: &ShapePlan, face: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   buffer.allocate_var(GlyphInfo::HANGUL_SHAPING_FEATURE_VAR);
 
   buffer.clear_output();
@@ -378,11 +374,7 @@ fn preprocess_text_hangul(
   buffer.sync();
 }
 
-fn setup_masks_hangul(
-  plan: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) {
+fn setup_masks_hangul(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   let hangul_plan = plan.data::<hangul_shape_plan_t>();
   for info in buffer.info_slice_mut() {
     info.mask |= hangul_plan.mask_array[({

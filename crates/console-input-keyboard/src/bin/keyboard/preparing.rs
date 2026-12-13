@@ -5,12 +5,12 @@
 use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError, TrySendError, sync_channel};
 
-use console_concurrency::HostWorkers;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_core_parallel_execution::Workers;
-use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
+use console_core_time::Effect;
+use console_draw_painting::text::{FontCatalog, FontEnvironment};
 use console_input_keyboard::configuration::Configuration;
 use console_wayland::buffer::PreparedFrame;
 use console_wayland::scale::Scale;
@@ -45,14 +45,28 @@ pub(super) struct Ready {
   pub(super) fonts: FontCatalog,
 }
 
-struct PaintOpening {
+pub(super) struct PaintOpening {
   configuration: Configuration,
   view: KeyboardState,
   device: Size<u32>,
 }
 
 impl Opening {
-  pub(super) fn start(configuration: &Configuration, view: KeyboardState) -> Result<Self, Never> {
+  #[must_use]
+  pub(super) fn start<Dependency: Workers>(
+    configuration: &Configuration,
+    view: KeyboardState,
+    paint: impl FnOnce(PaintOpening) -> io::Result<Ready> + Send + 'static,
+  ) -> impl Effect<Self, Never, Dependency> {
+    move |workers: &mut Dependency| Self::start_with(configuration, view, paint, workers)
+  }
+
+  fn start_with(
+    configuration: &Configuration,
+    view: KeyboardState,
+    paint: impl FnOnce(PaintOpening) -> io::Result<Ready> + Send + 'static,
+    workers: &impl Workers,
+  ) -> Result<Self, Never> {
     let Ok(device) = view.scale.device(Size {
       width: view.size.0,
       height: view.size.1,
@@ -61,19 +75,19 @@ impl Opening {
       .saturating_mul(u64::from(device.height))
       .saturating_mul(4);
 
-    match (1..=MAX_BYTES).contains(&bytes).then_some(()) {
-      Some(()) => {}
-      None => return Ok(Self::None),
+    match RangeMembership::from((1..=MAX_BYTES).contains(&bytes)) {
+      RangeMembership::Within => {}
+      RangeMembership::Outside => return Ok(Self::None),
     }
 
-    let effect = PaintOpening {
+    let opening = PaintOpening {
       configuration: configuration.clone(),
       view,
       device,
     };
     let (returning, ready) = sync_channel(1);
-    let started = HostWorkers.start("keyboard opening frame".to_owned(), move || {
-      match effect.paint() {
+    let started = workers.start("keyboard opening frame".to_owned(), move || {
+      match paint(opening) {
         Ok(prepared) => match returning.try_send(prepared) {
           Ok(()) => {}
           Err(TrySendError::Disconnected(stale) | TrySendError::Full(stale)) => drop(stale),
@@ -106,18 +120,38 @@ impl Opening {
 }
 
 impl PaintOpening {
-  fn paint(self) -> io::Result<Ready> {
-    let Ok((fonts, painted)) = LocalFontEnvironment::run(FontCatalog::discover_with(|| {
-      PreparedFrame::paint(self.device, |pixels| {
-        self.view.paint(&self.configuration, pixels, self.device)
+  #[must_use]
+  pub(super) fn paint<Dependency: FontEnvironment>(
+    self,
+  ) -> impl Effect<Ready, io::Error, Dependency> {
+    move |environment: &mut Dependency| {
+      let Ok((fonts, painted)) = FontCatalog::discover_with(|| {
+        PreparedFrame::paint(self.device, |pixels| {
+          self.view.paint(&self.configuration, pixels, self.device)
+        })
       })
-    }));
-    let pixels = painted?;
+      .run(environment);
+      let pixels = painted?;
 
-    Ok(Ready {
-      view: self.view,
-      pixels,
-      fonts,
-    })
+      Ok(Ready {
+        view: self.view,
+        pixels,
+        fonts,
+      })
+    }
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

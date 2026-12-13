@@ -1,5 +1,7 @@
 use crate::StrictNum;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::num::FpCategory;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, nearest_f32_from_u64};
@@ -13,9 +15,6 @@ use crate::path::{PathSegment, PathSegmentsIter, PathVerb};
 use crate::path_builder::PathBuilder;
 use crate::path_geometry;
 use crate::scalar::Scalar;
-
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use crate::NoStdFloat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[cfg_attr(
@@ -60,44 +59,26 @@ impl StrokeDash {
     )
   )]
   pub fn new(dash_array: Vec<f32>, dash_offset: f32) -> Result<Option<Self>, Never> {
-    let offset = match FiniteF32::new(dash_offset) {
-      Some(offset) => offset,
-      None => return Ok(None),
-    };
+    let validated = || {
+      let finite_offset = FiniteF32::new(dash_offset)?;
+      let valid_count = !dash_array.is_empty() && dash_array.len().is_multiple_of(2);
+      valid_count.then_some(())?;
+      let has_negative = dash_array.iter().any(|length| *length < 0.0);
+      (!has_negative).then_some(())?;
+      let interval_len = NonZeroPositiveF32::new(dash_array.iter().sum())?;
+      let Ok(offset) = adjust_dash_offset(Distance(finite_offset.get()), interval_len);
+      let Ok(located) = find_first_interval(&dash_array, offset);
+      let first = located?;
 
-    match (dash_array.len() < 2 || !dash_array.len().is_multiple_of(2)).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
-    }
-
-    match dash_array.iter().any(|length| *length < 0.0).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
-    }
-
-    let total: f32 = dash_array.iter().sum();
-    let interval_len = match NonZeroPositiveF32::new(total) {
-      Some(period) => period,
-      None => return Ok(None),
-    };
-    let Ok(offset_2) = adjust_dash_offset(Distance(offset.get()), interval_len);
-    let Ok(first) = find_first_interval(&dash_array, offset_2);
-    let first_3 = match first {
-      Some(first_2) => first_2,
-      None => return Ok(None),
-    };
-
-    match (offset_2.0 >= 0.0 && offset_2.0 < interval_len.get() && first_3.length.0 >= 0.0)
-      .then_some(())
-    {
-      Some(()) => Ok(Some(Self {
+      ((0.0..interval_len.get()).contains(&offset.0) && first.length.0 >= 0.0).then_some(Self {
         array: dash_array,
-        offset: offset_2,
+        offset,
         interval_len,
-        first: first_3,
-      })),
-      None => Ok(None),
-    }
+        first,
+      })
+    };
+
+    Ok(validated())
   }
 
   fn advance(&self, current: Interval) -> Result<Option<Interval>, Never> {
@@ -249,13 +230,16 @@ fn find_first_interval(dash_array: &[f32], start: Distance) -> Result<Option<Int
   let mut offset = start.0;
 
   for (index, gap) in dash_array.iter().copied().enumerate() {
-    let runs_past = offset > gap
-      || (offset.partial_cmp(&gap) == Some(core::cmp::Ordering::Equal)
-        && !matches!(gap.classify(), core::num::FpCategory::Zero));
-
-    match runs_past.then_some(()) {
-      Some(()) => offset -= gap,
-      None => {
+    match (offset.partial_cmp(&gap), gap.classify()) {
+      (Some(Ordering::Greater), _)
+      | (
+        Some(Ordering::Equal),
+        FpCategory::Normal | FpCategory::Subnormal | FpCategory::Infinite,
+      ) => {
+        offset -= gap;
+      }
+      (Some(Ordering::Equal), FpCategory::Zero | FpCategory::Nan)
+      | (Some(Ordering::Less) | None, _) => {
         let Ok(position) = fixed_index(index);
 
         return Ok(Some(Interval {
@@ -330,7 +314,10 @@ fn dash_contour(
   path: &mut PathBuilder,
   fuel: u32,
 ) -> Result<Option<u32>, Never> {
-  let mut skip_first = matches!(contour.closure, MeasuredClosure::Closed);
+  let mut first_dash = match contour.closure {
+    MeasuredClosure::Closed => FirstDash::Deferred,
+    MeasuredClosure::Open => FirstDash::Draw,
+  };
   let mut segment_start = SegmentStart::MoveTo;
   let mut distance = 0.0;
   let mut interval = dash.first;
@@ -350,8 +337,8 @@ fn dash_contour(
     segment_start = SegmentStart::MoveTo;
     let end = distance + interval.length.0;
 
-    match (interval.index.is_multiple_of(2) && !skip_first).then_some(()) {
-      Some(()) => {
+    match (interval.index & 1, first_dash) {
+      (0, FirstDash::Draw) => {
         segment_start = SegmentStart::ContinueContour;
         let Ok(()) = contour.push_segment(
           DistanceSpan {
@@ -362,11 +349,11 @@ fn dash_contour(
           path,
         );
       }
-      None => {}
+      (_, FirstDash::Deferred) | (1.., FirstDash::Draw) => {}
     }
 
     distance = end;
-    skip_first = false;
+    first_dash = FirstDash::Draw;
     spent = spent.saturating_add(1);
     let Ok(next) = dash.advance(interval);
     interval = match next {
@@ -385,10 +372,8 @@ fn dash_contour(
     | ::core::option::Option::None => {}
   }
 
-  match (matches!(contour.closure, MeasuredClosure::Closed) && dash.first.index.is_multiple_of(2))
-    .then_some(())
-  {
-    Some(()) => {
+  match (&contour.closure, dash.first.index & 1) {
+    (MeasuredClosure::Closed, 0) => {
       let Ok(()) = contour.push_segment(
         DistanceSpan {
           start: Distance(0.0),
@@ -398,10 +383,15 @@ fn dash_contour(
         path,
       );
     }
-    None => {}
+    (MeasuredClosure::Open, _) | (MeasuredClosure::Closed, 1..) => {}
   }
 
   Ok(Some(spent))
+}
+
+enum FirstDash {
+  Deferred,
+  Draw,
 }
 
 const MAX_T_VALUE: u32 = 0x3FFF_FFFF;
@@ -797,9 +787,12 @@ impl ContourMeasure {
   }
 
   fn location(&self, distance: Distance) -> Result<Option<Location>, Never> {
-    match (distance.0 >= 0.0 && distance.0 <= self.length.0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match (
+      distance.0.partial_cmp(&0.0),
+      distance.0.partial_cmp(&self.length.0),
+    ) {
+      (Some(Ordering::Equal | Ordering::Greater), Some(Ordering::Equal | Ordering::Less)) => {}
+      (Some(Ordering::Less) | None, _) | (_, Some(Ordering::Greater) | None) => return Ok(None),
     }
 
     let ::core::result::Result::Ok(position) = ::console_core_number_conversion::fixed_index(
@@ -1092,15 +1085,26 @@ enum Curvature {
   Subdivide,
 }
 
+impl From<bool> for Curvature {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Subdivide,
+      false => Self::Flat,
+    }
+  }
+}
+
 fn quadratic_curvature(points: [Point; 3], tolerance: Distance) -> Result<Curvature, Never> {
   let [first, control, end] = points;
   let dx = control.x.half() - (first.x + end.x).half().half();
   let dy = control.y.half() - (first.y + end.y).half().half();
 
-  Ok(match (dx.abs().max(dy.abs()) > tolerance.0).then_some(()) {
-    Some(()) => Curvature::Subdivide,
-    None => Curvature::Flat,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(dx.abs().max(dy.abs())), &(tolerance.0)) {
+      Some(::core::cmp::Ordering::Greater) => Curvature::Subdivide,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Curvature::Flat,
+    },
+  )
 }
 
 fn cubic_curvature(points: [Point; 4], tolerance: Distance) -> Result<Curvature, Never> {
@@ -1114,12 +1118,9 @@ fn cubic_curvature(points: [Point; 4], tolerance: Distance) -> Result<Curvature,
     .abs()
     .max((near_second.y - second.y).abs());
 
-  Ok(
-    match (deviation_first > tolerance.0 || deviation_second > tolerance.0).then_some(()) {
-      Some(()) => Curvature::Subdivide,
-      None => Curvature::Flat,
-    },
-  )
+  Ok(Curvature::from(
+    deviation_first > tolerance.0 || deviation_second > tolerance.0,
+  ))
 }
 
 fn along_line(points: [Point; 2], at: CurveRatio) -> Result<Point, Never> {

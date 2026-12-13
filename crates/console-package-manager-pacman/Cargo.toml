@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-waiting.workspace = true
+console-core-processes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-core-time.workspace = true
 console-core-bounded-reads.workspace = true
 console-program-lifetime.workspace = true
 console-core-external-programs.workspace = true

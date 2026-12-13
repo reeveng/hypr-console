@@ -143,7 +143,7 @@ fn a_failed_search_clears_progress_and_can_be_retried() -> Result<(), Box<dyn Er
 #[test]
 fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
 -> Result<(), Box<dyn Error>> {
-  use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+  use std::{fs, os::unix::fs::PermissionsExt};
 
   let area = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("finder-reply"),
@@ -158,10 +158,14 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
   let output = |args: &[&str]| {
     console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      Command::new(env!("CARGO_BIN_EXE_downloads-find"))
-        .env("PATH", &area)
-        .env("XDG_CACHE_HOME", &cache)
-        .args(args),
+      {
+        let Ok(prepared_command) =
+          console_core_external_programs::command_for(env!("CARGO_BIN_EXE_downloads-find"));
+        prepared_command
+      }
+      .env("PATH", &area)
+      .env("XDG_CACHE_HOME", &cache)
+      .args(args),
     )
   };
   let cached = console_application_downloads::store::found_at(&cache, Kind::Sound)?;

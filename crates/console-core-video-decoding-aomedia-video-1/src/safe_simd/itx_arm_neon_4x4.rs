@@ -6,7 +6,7 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, arcane, rite};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -22,7 +22,7 @@ type Lanes = [int16x4_t; 4];
 #[rite(neon)]
 fn idct_4h([first, second, third, fourth]: Lanes) -> Result<Lanes, Never> {
   let [a, b, c, d, ..] = IDCT_COEFFS;
-  let factors = safe_simd::vld1_s16(&[a, b, c, d]);
+  let factors = aarch64::vld1_s16(&[a, b, c, d]);
   let odd_sum = vmlal_lane_s16::<2>(vmull_lane_s16::<3>(second, factors), fourth, factors);
   let odd_difference = vmlsl_lane_s16::<3>(vmull_lane_s16::<2>(second, factors), fourth, factors);
   let even_sum = vmlal_lane_s16::<0>(vmull_lane_s16::<0>(first, factors), third, factors);
@@ -43,7 +43,7 @@ fn idct_4h([first, second, third, fourth]: Lanes) -> Result<Lanes, Never> {
 #[rite(neon)]
 fn iadst_4h([first, second, third, fourth]: Lanes) -> Result<Lanes, Never> {
   let [a, b, c, d, ..] = IADST4_COEFFS;
-  let factors = safe_simd::vld1_s16(&[a, b, c, d]);
+  let factors = aarch64::vld1_s16(&[a, b, c, d]);
   let spread = vaddw_s16(vsubl_s16(first, third), fourth);
   let positive = vmlal_lane_s16::<2>(
     vmlal_lane_s16::<1>(vmull_lane_s16::<0>(first, factors), third, factors),
@@ -130,9 +130,9 @@ fn add_pair(pixels: [&mut [u8; 4]; 2], residuals: [int16x4_t; 2]) -> Result<(), 
   let [primary, secondary] = residuals;
   let residual = vrshrq_n_s16::<4>(vcombine_s16(primary, secondary));
   let mut bytes = [a, b, c, d, e, f, g, h];
-  let current = safe_simd::vld1_u8(&bytes);
+  let current = aarch64::vld1_u8(&bytes);
   let wide = vaddw_u8(vreinterpretq_u16_s16(residual), current);
-  safe_simd::vst1_u8(&mut bytes, vqmovun_s16(vreinterpretq_s16_u16(wide)));
+  aarch64::vst1_u8(&mut bytes, vqmovun_s16(vreinterpretq_s16_u16(wide)));
   let [r0, r1, r2, r3, r4, r5, r6, r7] = bytes;
   *first = [r0, r1, r2, r3];
   *second = [r4, r5, r6, r7];
@@ -184,10 +184,10 @@ pub(crate) fn transform_4x4_neon(
       let (groups, _unused) = coefficients.as_chunks::<4>();
       let input = match groups {
         [g0, g1, g2, g3] => [
-          safe_simd::vld1_s16(g0),
-          safe_simd::vld1_s16(g1),
-          safe_simd::vld1_s16(g2),
-          safe_simd::vld1_s16(g3),
+          aarch64::vld1_s16(g0),
+          aarch64::vld1_s16(g1),
+          aarch64::vld1_s16(g2),
+          aarch64::vld1_s16(g3),
         ],
         _wrong_shape => return Err(EINVAL),
       };

@@ -2,37 +2,40 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
+use console_core_places::{LocalPlaces, Locations};
+use console_core_time::Duration;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_browser_renderer::{
   Effect, LocalRenderer, MAX_SIDE, RendererChannel, invalid, validate,
 };
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_byte_sources::{ByteSource, resize_read_buffer};
 use console_core_geometry::{Point, Size};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
 use console_core_state_machine::portable::run_shared;
 use console_core_time::MonotonicClock;
-use console_core_web_engine::{DownloadState, Event, FrameLayout, Request, decoded_event};
+use console_core_web_engine::{
+  DownloadState, Event, FindDirection, FrameLayout, Request, decoded_event,
+};
 use console_default_applications::engines;
 use console_input_key_symbols::Keysym;
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Picture, Pixels};
 use console_panel_user_interface::ui::surface::retained::{Area, Patch};
 use console_panel_user_interface::ui::surface::{
-  Closed, KeyPress, LayerSupport, Part, PointerEvent, Surface, Visible, Window,
+  Closed, KeyPress, LayerSupport, Part, PhysicalKeyPress, PointerEvent, Surface, Visible, Window,
 };
 use console_waiting::clock::SystemMonotonicClock;
 
@@ -44,13 +47,14 @@ use crate::downloads::{self, LocalDownloadActions, open_in_desktop};
 use crate::engine_start::{self, EngineStart};
 use crate::file_picker::{self, Picker, VerticalOffset};
 use crate::presentation::{self, Backdrop, Presentation, Redraw};
-use crate::reader::{Article, Mode, Reader, ReaderText, ScrollPixels, TextSize};
+use crate::reader::{Article, Mode, Reader, ReaderText, TextSize};
 use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Worker};
 use crate::settings;
 use crate::toolbar::{
   self, Action, ButtonAvailability, Direction, DownloadsPanel, EntryMode, MAX_TABS, PageLoad,
   Status, TabLabel, TextPrompt, Toolbar, ToolbarChange,
 };
+use console_panel_user_interface::scrolling::LogicalPixels;
 
 const WINDOW: Size<u32> = Size {
   width: 1100,
@@ -327,8 +331,6 @@ struct PaintedToolbar {
   pixels: Vec<u8>,
   changed: Option<Patch>,
 }
-
-const MAX_RGBA_BYTES: u64 = 16_777_216;
 
 fn launch_arguments(mut args: Vec<OsString>) -> Result<Vec<String>, OsString> {
   let operand = match args.as_mut_slice() {
@@ -1569,13 +1571,16 @@ impl Browser {
       let Ok(path) = console_core_file_uniform_resource_locators::path(address);
       path.filter(|candidate| candidate.is_absolute())
     });
-    let usable = path.filter(|candidate| match candidate.metadata() {
-      Ok(metadata) => metadata.is_file(),
-      Err(fault) => {
-        console_core_logging::debug!("cannot select {candidate:?} for upload: {fault}");
-        false
-      }
-    });
+    let usable =
+      path.filter(
+        |candidate| match LocalFiles::run(filesystem::metadata(candidate)) {
+          Ok(metadata) => metadata.is_file(),
+          Err(fault) => {
+            console_core_logging::debug!("cannot select {candidate:?} for upload: {fault}");
+            false
+          }
+        },
+      );
 
     let file = match usable {
       Some(known) => known,
@@ -1650,9 +1655,13 @@ impl Browser {
     match self.active.find.as_str() {
       "" => {}
       query => {
+        let search = match direction {
+          Direction::Next => FindDirection::Next,
+          Direction::Previous => FindDirection::Previous,
+        };
         LocalRenderer::run(self.request(Request::Find {
           text: query.to_owned(),
-          backward: matches!(direction, Direction::Previous),
+          direction: search,
         }))?;
       }
     }
@@ -1673,6 +1682,28 @@ impl Browser {
     };
 
     Ok(())
+  }
+
+  fn physical_keyboard(&mut self, press: PhysicalKeyPress) -> io::Result<Closed> {
+    let Ok(downloads) = self.download_view.visibility();
+
+    match (&self.file_picker, downloads) {
+      (None, download_view::Visibility::Hidden) => {
+        let Ok(action) = self.toolbar.tab_shortcut(press);
+
+        match action {
+          Some(shortcut) => {
+            let closed = self.action(shortcut)?;
+            let Ok(()) = self.toolbar.focus();
+            return Ok(closed);
+          }
+          None => {}
+        }
+      }
+      (Some(_), _) | (_, download_view::Visibility::Visible) => {}
+    }
+
+    self.keyboard(press.translated)
   }
 
   fn keyboard(&mut self, press: KeyPress) -> io::Result<Closed> {
@@ -1918,7 +1949,7 @@ impl Browser {
         }
       }
       (Ok(download_view::Visibility::Visible), PointerEvent::Scrolled { by }) => {
-        let Ok(()) = self.download_view.scroll(ScrollPixels(by));
+        let Ok(()) = self.download_view.scroll(LogicalPixels(by));
         return Ok(Closed::No);
       }
       (Ok(download_view::Visibility::Hidden), _)
@@ -1927,6 +1958,7 @@ impl Browser {
         PointerEvent::Moved { .. }
         | PointerEvent::Pinched { .. }
         | PointerEvent::Up
+        | PointerEvent::Cancelled
         | PointerEvent::Left,
       ) => {}
     }
@@ -1952,7 +1984,7 @@ impl Browser {
 
         match &mut self.active.page.reader {
           Reader::Open { article, .. } => {
-            let Ok(()) = article.scroll(ScrollPixels(by), self.viewport.height);
+            let Ok(()) = article.scroll(LogicalPixels(by), self.viewport.height);
             self.active.page.redraw = Redraw::Requested;
           }
           Reader::Pending { .. } => {}
@@ -1964,6 +1996,7 @@ impl Browser {
         Ok(Closed::No)
       }
       PointerEvent::Moved { .. }
+      | PointerEvent::Cancelled
       | PointerEvent::Left
       | PointerEvent::Pinched { .. }
       | PointerEvent::Up => Ok(Closed::No),
@@ -2312,6 +2345,7 @@ fn picker_pointer(
     PointerEvent::Moved { .. }
     | PointerEvent::Pinched { .. }
     | PointerEvent::Up
+    | PointerEvent::Cancelled
     | PointerEvent::Left => Ok(PickerPointer::Ignored),
   }
 }
@@ -2365,7 +2399,7 @@ impl PageFrame {
       FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid viewport frame"))?;
     console_browser_renderer::LocalRenderer::run(validate(&descriptor, layout))?;
     resize_pixels(&mut self.receiving, layout)?;
-    File::from(descriptor).read_exact_at(&mut self.receiving, 0)?;
+    File::from(descriptor).read_at(0, &mut self.receiving)?;
     let bytes = std::mem::take(&mut self.receiving);
     let Ok(picture) = Pixels::packed(size, bytes);
 
@@ -2430,23 +2464,17 @@ impl ToolbarFrame {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the only allocation length below is checked against the explicit 16 MiB RGBA budget before converting to a native slice position"
-  )
-)]
 fn resize_pixels(pixels: &mut Vec<u8>, layout: FrameLayout) -> io::Result<()> {
-  let () = (layout.bytes <= MAX_RGBA_BYTES)
-    .then_some(())
-    .ok_or_else(|| invalid("oversized framebuffer"))?;
+  const MAX_RGBA_BYTES: u64 = 16_777_216;
 
-  let length =
-    console_core_number_conversion::checked_index(layout.bytes).map_err(io::Error::other)?;
-  pixels.resize(length, 0);
+  match layout.bytes.cmp(&MAX_RGBA_BYTES) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Greater => {
+      return Err(invalid("oversized framebuffer"));
+    }
+  }
 
-  Ok(())
+  resize_read_buffer(pixels, layout.bytes).map_err(io::Error::from)
 }
 
 fn fill_toolbar<'a>(
@@ -2988,10 +3016,47 @@ struct SmokeCheck {
   trash_root: Option<PathBuf>,
 }
 
+struct SmokeConfiguration {
+  duration: Duration,
+  trash_root: Option<PathBuf>,
+}
+
+impl SmokeConfiguration {
+  #[must_use]
+  fn read<Dependency: Locations>(engine: Renderer) -> impl Effect<Self, Never, Dependency> {
+    move |locations: &mut Dependency| {
+      let default = match engine {
+        Renderer::WebKit => 100,
+        Renderer::Chromium | Renderer::Servo => 40,
+      };
+      let Ok(timeout) = locations.variable_text("CONSOLE_BROWSER_CHECK_TIMEOUT");
+      let seconds = match timeout {
+        Some(text) => match text.parse::<u64>() {
+          Ok(seconds) => seconds,
+          Err(fault) => {
+            console_core_logging::debug!("invalid browser check timeout {text:?}: {fault}");
+
+            default
+          }
+        },
+        None => default,
+      };
+      let Ok(trash) = locations.variable("CONSOLE_BROWSER_CHECK_TRASH_ROOT");
+
+      Ok(Self {
+        duration: Duration::from_secs(seconds),
+        trash_root: trash.map(PathBuf::from),
+      })
+    }
+  }
+}
+
 impl SmokeCheck {
-  fn new(engine: Renderer, now: Instant) -> io::Result<Self> {
-    let Ok(duration) = smoke_duration(engine);
-    let Ok(trash_root) = smoke_trash_root();
+  fn new(engine: Renderer, now: Instant, configuration: SmokeConfiguration) -> io::Result<Self> {
+    let SmokeConfiguration {
+      duration,
+      trash_root,
+    } = configuration;
     let deadline = now
       .checked_add(duration)
       .ok_or_else(|| io::Error::other("browser check deadline is too far away"))?;
@@ -3093,49 +3158,6 @@ impl SmokeCheck {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "the smoke-test driver reads its private download fixture directory once at startup"
-  )
-)]
-fn smoke_trash_root() -> Result<Option<PathBuf>, Never> {
-  Ok(std::env::var_os("CONSOLE_BROWSER_CHECK_TRASH_ROOT").map(PathBuf::from))
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "the browser fixture passes one CONSOLE_BROWSER_CHECK_TIMEOUT value to this window and never changes it during a run"
-  )
-)]
-fn smoke_duration(engine: Renderer) -> Result<Duration, Never> {
-  let default = match engine {
-    Renderer::WebKit => 100,
-    Renderer::Chromium | Renderer::Servo => 40,
-  };
-  let seconds = match std::env::var("CONSOLE_BROWSER_CHECK_TIMEOUT") {
-    Ok(text) => match text.parse::<u64>() {
-      Ok(seconds) => seconds,
-      Err(fault) => {
-        console_core_logging::debug!("invalid browser check timeout {text:?}: {fault}");
-
-        default
-      }
-    },
-    Err(std::env::VarError::NotPresent) => default,
-    Err(fault) => {
-      console_core_logging::debug!("cannot read the browser check timeout: {fault}");
-
-      default
-    }
-  };
-
-  Ok(Duration::from_secs(seconds))
-}
-
 impl Browser {
   fn first_pixel(&self) -> Result<Option<[u8; 4]>, Never> {
     Ok(
@@ -3166,11 +3188,11 @@ impl Browser {
   }
 
   fn read_input(&mut self) -> io::Result<Closed> {
-    let Ok(presses) = self.surface.key_presses();
+    let Ok(presses) = self.surface.physical_key_presses();
     let Ok(pointers) = self.surface.pointer_events();
 
     for press in presses {
-      let closed = self.keyboard(press)?;
+      let closed = self.physical_keyboard(press)?;
 
       match closed {
         Closed::Yes => return Ok(Closed::Yes),
@@ -3314,6 +3336,7 @@ impl WindowRun<'_> {
       let mut arguments = vec![RESUME.spelling, &text];
 
       for (flag, worker) in [
+        (CHROMIUM_WORKER, &browser.programs.chromium),
         (SERVO_WORKER, &browser.programs.servo),
         (WEBKIT_WORKER, &browser.programs.webkit),
       ] {
@@ -3328,7 +3351,7 @@ impl WindowRun<'_> {
       }
 
       match LocalSessions::run(console_core_places::session::publish(
-        env!("CARGO_BIN_NAME"),
+        env!("CARGO_PKG_NAME"),
         &arguments,
       )) {
         Ok(()) => self.remembered = Some(text),
@@ -3422,7 +3445,8 @@ fn show(
   let check = match test {
     Some(engine) => {
       let Ok(now) = clock.now();
-      let started = SmokeCheck::new(engine, now)?;
+      let Ok(configuration) = LocalPlaces::run(SmokeConfiguration::read(engine));
+      let started = SmokeCheck::new(engine, now, configuration)?;
 
       Some(started)
     }
@@ -3448,6 +3472,12 @@ struct RendererOverrides<'a> {
   webkit: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+enum WorkerPaths {
+  Requested,
+  Restored,
+}
+
 trait WorkerLocations: Sync {
   fn current_executable(&self) -> io::Result<PathBuf>;
 
@@ -3464,8 +3494,6 @@ impl WorkerLocations for LocalWorkerLocations {
   }
 
   fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never> {
-    use console_core_places::Locations;
-
     let Ok(path) = LocalPlaces.variable("CONSOLE_BROWSER_SERVO_WORKER");
     Ok(path.map(PathBuf::from))
   }
@@ -3479,12 +3507,14 @@ impl RendererPrograms {
   #[must_use = "run the effect to discover renderer programs"]
   fn discover<Dependency: WorkerLocations>(
     overrides: RendererOverrides<'_>,
+    paths: WorkerPaths,
   ) -> impl Effect<Self, io::Error, Dependency> {
-    move |locations: &mut Dependency| Self::discover_with(overrides, locations)
+    move |locations: &mut Dependency| Self::discover_with(overrides, paths, locations)
   }
 
   fn discover_with(
     overrides: RendererOverrides<'_>,
+    paths: WorkerPaths,
     locations: &impl WorkerLocations,
   ) -> io::Result<Self> {
     let executable = locations.current_executable()?;
@@ -3502,23 +3532,32 @@ impl RendererPrograms {
       ),
       (overrides.webkit, "console-browser-renderer-webkit", None),
     ];
-    let paths =
+    let discovered =
       console_concurrency::map_with_threads(3, &candidates, |&(requested, name, staged)| {
-        match requested {
-          Some(path) => Some(PathBuf::from(path)),
-          None => staged
-            .and_then(|path| {
+        let worker = match (paths, requested) {
+          (WorkerPaths::Requested, Some(path)) => Some(PathBuf::from(path)),
+          (WorkerPaths::Restored, Some(path)) => {
+            let Ok(existing) = available_worker(PathBuf::from(path), locations);
+
+            existing
+          }
+          (_, None) => None,
+        };
+
+        worker
+          .or_else(|| {
+            staged.and_then(|path| {
               let Ok(found) = available_worker(path.to_owned(), locations);
               found
             })
-            .or_else(|| {
-              let Ok(nearby) = available_worker(executable.with_file_name(name), locations);
-              nearby
-            }),
-        }
+          })
+          .or_else(|| {
+            let Ok(nearby) = available_worker(executable.with_file_name(name), locations);
+            nearby
+          })
       })
       .map_err(|_worker_panicked| io::Error::other("browser worker discovery failed"))?;
-    let [chromium, servo, webkit] = <[Option<PathBuf>; 3]>::try_from(paths)
+    let [chromium, servo, webkit] = <[Option<PathBuf>; 3]>::try_from(discovered)
       .map_err(|_| io::Error::other("incomplete browser worker discovery"))?;
 
     Ok(Self {
@@ -3603,7 +3642,11 @@ fn start_browser(
     workers,
   }: BrowserLaunch<'_>,
 ) -> Result<(), Box<dyn Error>> {
-  let programs = RendererPrograms::discover(workers).run(&mut LocalWorkerLocations)?;
+  let paths = match restored.as_ref() {
+    Some(_window) => WorkerPaths::Restored,
+    None => WorkerPaths::Requested,
+  };
+  let programs = RendererPrograms::discover(workers, paths).run(&mut LocalWorkerLocations)?;
   let chosen = programs.initial_engine(engine)?;
   let Ok(available) = programs.available();
   let saved_engine = restored
@@ -3724,7 +3767,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
   let address_3 = match address {
     Some(address_2) => address_2,
     None => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-application-browser: enter a web address, local file path, or search term"
       );
 
@@ -3760,7 +3803,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
   Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {
-      eprintln!("console-application-browser: {error}");
+      console_core_logging::warn!("console-application-browser: {error}");
       ExitCode::FAILURE
     }
   })
@@ -4058,6 +4101,45 @@ mod tests {
     assert!(matches!(programs.preferred(), Ok(Renderer::Servo)));
     programs.servo = None;
     assert!(matches!(programs.preferred(), Ok(Renderer::WebKit)));
+  }
+
+  #[test]
+  fn restored_worker_paths_can_fall_back_to_the_current_installation() -> io::Result<()> {
+    struct Installation(PathBuf);
+
+    impl WorkerLocations for Installation {
+      fn current_executable(&self) -> io::Result<PathBuf> {
+        Ok(self.0.join("console-application-browser"))
+      }
+
+      fn staged_servo_worker(&self) -> Result<Option<PathBuf>, Never> {
+        Ok(None)
+      }
+
+      fn metadata(&self, at: &Path) -> io::Result<std::fs::Metadata> {
+        LocalFiles::run(filesystem::metadata(at))
+      }
+    }
+
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("browser-restored-worker"),
+    )
+    .map_err(io::Error::other)?;
+    let worker = at.join("console-browser-renderer-chromium");
+    LocalFiles::run(console_core_atomic_writes::whole(&worker, b"")).map_err(io::Error::other)?;
+    let mut installation = Installation(at);
+    let programs = RendererPrograms::discover(
+      RendererOverrides {
+        chromium: Some("missing-browser-worker"),
+        servo: None,
+        webkit: None,
+      },
+      WorkerPaths::Restored,
+    )
+    .run(&mut installation)?;
+
+    assert_eq!(programs.chromium, Some(worker));
+    LocalFiles::run(filesystem::remove_folder_tree(installation.0))
   }
 
   #[test]

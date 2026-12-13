@@ -16,6 +16,7 @@ use crate::object::{Dict, Name, ObjectIdentifier, PdfBoolean};
 use crate::sync::HashMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 use console_core_number_conversion::index;
 use core::ops::Deref;
 
@@ -156,12 +157,9 @@ pub(crate) fn get(
   })
   .ok_or(InvalidEncryption)?;
 
-  match ::core::primitive::bool::then_some(filter.deref() != b"Standard", ()) {
-    ::core::option::Option::Some(()) => {
-      return Err(DecryptionError::UnsupportedAlgorithm);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(filter.deref() != b"Standard"))
+    .then_some(())
+    .ok_or_else(|| DecryptionError::UnsupportedAlgorithm)?;
 
   let encryption_v = ({
     let Ok(explicit_value) = dict.get::<u8>(V);
@@ -247,23 +245,23 @@ pub(crate) fn get(
     })
     .ok_or(InvalidEncryption)?;
 
-    match ::core::primitive::bool::then_some(raw < 0, ()) {
-      ::core::option::Option::Some(()) => u32::from_be_bytes(
+    match ::core::cmp::PartialOrd::partial_cmp(&(raw), &(0)) {
+      Some(::core::cmp::Ordering::Less) => u32::from_be_bytes(
         ({
           let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(raw);
           numeric_value
         })
         .to_be_bytes(),
       ),
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(raw);
         numeric_value
       }
     }
   };
 
-  let mut decryption_key = match ::core::primitive::bool::then_some(revision <= 4, ()) {
-    ::core::option::Option::Some(()) => {
+  let mut decryption_key = match ::core::cmp::PartialOrd::partial_cmp(&(revision), &(4)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       let key = decryption_key_rev1234(
         password,
         metadata,
@@ -277,16 +275,16 @@ pub(crate) fn get(
 
       key
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Greater) | None => {
       decryption_key_rev56(dict, revision, password, &owner_string, &user_string)?
     }
   };
 
-  match ::core::primitive::bool::then_some(encryption_v == 4 && decryption_key.len() < 16, ()) {
-    ::core::option::Option::Some(()) => {
+  match (encryption_v, decryption_key.len()) {
+    (4, ..=15) => {
       decryption_key.resize(16, 0);
     }
-    ::core::option::Option::None => {}
+    (_, _) => {}
   }
 
   Ok(match algorithm {
@@ -529,18 +527,16 @@ impl CryptDictionary {
       (::core::option::Option::None, alternate) => alternate,
     };
 
-    match ::core::primitive::bool::then_some(cfm == DecryptorTag::Aes128, ()) {
-      ::core::option::Option::Some(()) => {
+    match cfm {
+      DecryptorTag::Aes128 => {
         length = 16;
       }
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(cfm == DecryptorTag::Aes256, ()) {
-          ::core::option::Option::Some(()) => {
-            length = 32;
-          }
-          ::core::option::Option::None => {}
+      DecryptorTag::None | DecryptorTag::Rc4 | DecryptorTag::Aes256 => match cfm {
+        DecryptorTag::Aes256 => {
+          length = 32;
         }
-      }
+        DecryptorTag::None | DecryptorTag::Rc4 | DecryptorTag::Aes128 => {}
+      },
     }
 
     Ok(Some(Self {
@@ -625,19 +621,19 @@ fn compute_hash_rev56(
       _ => return Err(InvalidEncryption),
     };
 
-    match ::core::primitive::bool::then_some(round >= 64, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(round), &(64)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let last_byte = encrypted.last().copied().ok_or(InvalidEncryption)?;
         let Ok(last_value) = console_core_number_conversion::wrapped::<_, u16>(last_byte);
 
-        match ::core::primitive::bool::then_some(last_value <= round.wrapping_sub(32), ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(last_value), &(round.wrapping_sub(32))) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
             break;
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Greater) | None => {}
         }
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
   }
 
@@ -736,10 +732,9 @@ fn authenticate_user_password_rev234(
     _ => return Err(InvalidEncryption),
   };
 
-  match ::core::primitive::bool::then_some(matches, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(DecryptionError::PasswordProtected),
-  }
+  (matches)
+    .then_some(())
+    .ok_or(DecryptionError::PasswordProtected)
 }
 
 fn user_password_rev34(decryption_key: &[u8], id: &[u8]) -> Result<Vec<u8>, DecryptionError> {
@@ -814,32 +809,28 @@ fn decryption_key_rev56(
     Some(user_bytes),
     revision,
   )?;
-  let (encrypted_key_name, encryption_key) =
-    match ::core::primitive::bool::then_some(owner_candidate == owner_hash, ()) {
-      ::core::option::Option::Some(()) => {
-        let owner_key = compute_hash_rev56(
-          truncated_password,
-          owner_key_salt,
-          Some(user_bytes),
-          revision,
-        )?;
-        (OE, owner_key)
-      }
-      ::core::option::Option::None => {
-        let user_candidate =
-          compute_hash_rev56(truncated_password, user_validation_salt, None, revision)?;
+  let (encrypted_key_name, encryption_key) = match Equality::from(owner_candidate == owner_hash) {
+    Equality::Equal => {
+      let owner_key = compute_hash_rev56(
+        truncated_password,
+        owner_key_salt,
+        Some(user_bytes),
+        revision,
+      )?;
+      (OE, owner_key)
+    }
+    Equality::Unequal => {
+      let user_candidate =
+        compute_hash_rev56(truncated_password, user_validation_salt, None, revision)?;
 
-        match ::core::primitive::bool::then_some(user_candidate != user_hash, ()) {
-          ::core::option::Option::Some(()) => {
-            return Err(DecryptionError::PasswordProtected);
-          }
-          ::core::option::Option::None => {}
-        }
+      (!(user_candidate != user_hash))
+        .then_some(())
+        .ok_or_else(|| DecryptionError::PasswordProtected)?;
 
-        let user_key = compute_hash_rev56(truncated_password, user_key_salt, None, revision)?;
-        (UE, user_key)
-      }
-    };
+      let user_key = compute_hash_rev56(truncated_password, user_key_salt, None, revision)?;
+      (UE, user_key)
+    }
+  };
 
   let Ok(dictionary_value) = dict.get::<object::String<'_>>(encrypted_key_name);
   let encrypted_key = dictionary_value.ok_or(InvalidEncryption)?;

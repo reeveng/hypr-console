@@ -262,8 +262,8 @@ const ALIKE: [(&[&str], &str); 23] = [
       "crates/console-core-video-decoding-aomedia-video-1/src/decode.rs::splat_intraref",
       "crates/console-core-video-decoding-aomedia-video-1/src/filmgrain.rs::get_random_number",
       "crates/console-core-video-decoding-aomedia-video-1/src/filmgrain.rs::row_seed",
-      "crates/console-core-video-decoding-aomedia-video-1/src/getbits.rs::get_bits",
-      "crates/console-core-video-decoding-aomedia-video-1/src/getbits.rs::get_sbits",
+      "crates/console-core-aomedia-video-1-entropy-decoding/src/headers.rs::get_bits",
+      "crates/console-core-aomedia-video-1-entropy-decoding/src/headers.rs::get_sbits",
       "crates/console-core-video-decoding-aomedia-video-1/src/ipred.rs::dc_gen_left",
       "crates/console-core-video-decoding-aomedia-video-1/src/ipred.rs::dc_gen_top",
       "crates/console-core-video-decoding-aomedia-video-1/src/ipred.rs::get_filter_strength",
@@ -278,8 +278,8 @@ const ALIKE: [(&[&str], &str); 23] = [
       "crates/console-core-video-decoding-aomedia-video-1/src/looprestoration.rs::sgr_5x5_rust",
       "crates/console-core-video-decoding-aomedia-video-1/src/looprestoration.rs::sgr_mix_rust",
       "crates/console-core-video-decoding-aomedia-video-1/src/looprestoration.rs::six_neighbors",
-      "crates/console-core-video-decoding-aomedia-video-1/src/msac.rs::rav1d_msac_decode_bool_equi_rust",
-      "crates/console-core-video-decoding-aomedia-video-1/src/msac.rs::rav1d_msac_decode_bool_rust",
+      "crates/console-core-aomedia-video-1-entropy-decoding/src/range.rs::decode_bool_equi_rust",
+      "crates/console-core-aomedia-video-1-entropy-decoding/src/range.rs::decode_bool_rust",
       "crates/console-core-video-decoding-aomedia-video-1/src/owned_recon.rs::for_rows",
       "crates/console-core-video-decoding-aomedia-video-1/src/owned_recon.rs::for_rows_mut",
       "crates/console-core-video-decoding-aomedia-video-1/src/owned_recon.rs::get",
@@ -1054,7 +1054,7 @@ const NOT_YET: [&[&str]; 4] = [
   ],
   &[
     "crates/console-input-controller/src/reading.rs::path_from_environment",
-    "crates/console-panel-user-interface/src/description.rs::where_to",
+    "crates/console-panel-user-interface-description/src/lib.rs::where_to",
   ],
   &[
     "crates/console-notifications/src/serving.rs::inbox_path",
@@ -1077,7 +1077,9 @@ fn root() -> Result<PathBuf, Never> {
     None => crate_directory,
   };
 
-  match workspace.canonicalize() {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&workspace),
+  ) {
     Ok(found) => Ok(found),
     Err(_not_there) => Ok(workspace.to_path_buf()),
   }
@@ -1106,6 +1108,15 @@ enum Meaning {
   AnyName,
 }
 
+impl From<bool> for Meaning {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Named,
+      false => Self::AnyName,
+    }
+  }
+}
+
 fn meaning(
   said: &str,
   (before, after): (Option<&TokenTree>, Option<&TokenTree>),
@@ -1126,10 +1137,7 @@ fn meaning(
     || called
     || reached;
 
-  Ok(match ::core::primitive::bool::then_some(meant, ()) {
-    ::core::option::Option::Some(()) => Meaning::Named,
-    ::core::option::Option::None => Meaning::AnyName,
-  })
+  Ok(Meaning::from(meant))
 }
 
 fn flatten(stream: TokenStream) -> Result<Vec<String>, Never> {
@@ -1178,12 +1186,9 @@ fn flatten(stream: TokenStream) -> Result<Vec<String>, Never> {
         Some(TokenTree::Literal(literal)) => {
           let said = literal.to_string();
 
-          match ::core::primitive::bool::then_some(
-            said.starts_with('"') || said.starts_with('r'),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => into.push("\"\"".to_string()),
-            ::core::option::Option::None => into.push(said),
+          match said.as_bytes().first() {
+            Some(b'"' | b'r') => into.push("\"\"".to_string()),
+            Some(_) | None => into.push(said),
           }
         }
         Some(TokenTree::Ident(ident)) => {
@@ -1212,9 +1217,9 @@ fn shape(body: &syn::Block) -> Result<Option<BTreeSet<u64>>, Never> {
   let Ok(run) = index(RUN);
 
   Ok(
-    match ::core::primitive::bool::then_some(long < SHORTEST, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(
+    match ::core::cmp::PartialOrd::partial_cmp(&(long), &(SHORTEST)) {
+      Some(::core::cmp::Ordering::Less) => None,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Some(
         tokens
           .windows(run.max(1))
           .map(|run_2| {
@@ -1235,17 +1240,14 @@ enum Caller {
 }
 
 fn asked_by(attributes: &[syn::Attribute]) -> Result<Caller, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      attributes
-        .iter()
-        .any(|attribute| attribute.path().is_ident("test")),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Caller::ByATest,
-      ::core::option::Option::None => Caller::ByTheTree,
-    },
-  )
+  let test = attributes
+    .iter()
+    .any(|attribute| attribute.path().is_ident("test"));
+
+  Ok(match Membership::from(test) {
+    Membership::Included => Caller::ByATest,
+    Membership::Excluded => Caller::ByTheTree,
+  })
 }
 
 struct Reading<'a> {
@@ -1282,9 +1284,9 @@ impl<'ast> Visit<'ast> for Reading<'_> {
   }
 
   fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-    match item.trait_ {
-      Some(_) => {}
-      None => syn::visit::visit_item_impl(self, item),
+    match Membership::from(item.trait_.is_some()) {
+      Membership::Included => {}
+      Membership::Excluded => syn::visit::visit_item_impl(self, item),
     }
   }
 
@@ -1381,12 +1383,12 @@ fn similar_pairs() -> Result<Vec<Pair>, Never> {
       let holders = holding.entry(run).or_default();
 
       for (earlier, former) in holders.iter() {
-        match met.insert(*earlier).then_some(()) {
-          Some(()) => {
+        match Membership::from(met.insert(*earlier)) {
+          Membership::Included => {
             let Ok(pair) = compare(former, function);
             alike.extend(pair);
           }
-          None => {}
+          Membership::Excluded => {}
         }
       }
 
@@ -1437,9 +1439,9 @@ fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
     .saturating_mul(ALIKE_NUMERATOR)
     .div_ceil(ALIKE_DENOMINATOR);
 
-  match (first.min(second) >= minimum.max(MET)).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match ::core::cmp::PartialOrd::partial_cmp(&(first.min(second)), &(minimum.max(MET))) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less) | None => return Ok(None),
   }
 
   let Ok(shared) = fitted::<_, u32>(one.shape.intersection(&other.shape).count());
@@ -1447,10 +1449,12 @@ fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
   let score = f64::from(shared) / f64::from(either);
   let threshold = f64::from(ALIKE_NUMERATOR) / f64::from(ALIKE_DENOMINATOR);
 
-  Ok(match (shared >= MET && score >= threshold).then_some(()) {
-    Some(()) => Some((one.named.clone(), other.named.clone(), score)),
-    None => None,
-  })
+  Ok(
+    match Membership::from(shared >= MET && score >= threshold) {
+      Membership::Included => Some((one.named.clone(), other.named.clone(), score)),
+      Membership::Excluded => None,
+    },
+  )
 }
 
 fn without_line(named: &str) -> Result<&str, Never> {
@@ -1544,9 +1548,9 @@ fn every_group_let_stay_is_still_alike() {
     .filter_map(|(one, other, _)| {
       let (Ok(one_2), Ok(other_2)) = (without_line(one), without_line(other));
 
-      match ::core::primitive::bool::then_some(allowed.contains(&(one_2, other_2)), ()) {
-        ::core::option::Option::Some(()) => Some([one_2, other_2]),
-        ::core::option::Option::None => None,
+      match Membership::from(allowed.contains(&(one_2, other_2))) {
+        Membership::Included => Some([one_2, other_2]),
+        Membership::Excluded => None,
       }
     })
     .flatten()
@@ -1562,4 +1566,18 @@ fn every_group_let_stay_is_still_alike() {
     stale.is_empty(),
     "a function no longer alike the rest of its group is a line to delete rather than a permission to keep: {stale:?}"
   );
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

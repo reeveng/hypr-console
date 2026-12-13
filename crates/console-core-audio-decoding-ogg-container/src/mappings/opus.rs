@@ -9,7 +9,7 @@ use console_core_audio_decoding_interfaces::codecs::{CODEC_TYPE_OPUS, CodecParam
 use console_core_audio_decoding_interfaces::errors::Result;
 use console_core_audio_decoding_interfaces::meta::MetadataBuilder;
 use console_core_audio_decoding_interfaces::units::TimeBase;
-use console_core_audio_decoding_tags::vorbis;
+use console_core_audio_metadata::playback::vorbis;
 use console_core_byte_streams::{BufReader, ReadBytes};
 use console_core_number_conversion::{fitted, index};
 

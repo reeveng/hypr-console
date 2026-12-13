@@ -8,16 +8,17 @@
 //! compositor. A socket disappearing is not proof that its process exited.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_computer_concepts::Equality;
+use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 use console_compositor::{ActiveWorkspace, Clients, Layers, Monitors, Query, Question, Request};
 use console_core_external_programs::{Effect, LocalPrograms, Programs};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use console_program_lifetime::Still;
 use console_screen::Screen;
 use console_waiting::clock::{Clock, LiveClock};
@@ -77,7 +78,10 @@ impl Inside {
   }
 
   pub fn command(&self, program: &str) -> Result<Command, Never> {
-    self.in_environment(Command::new(program))
+    self.in_environment({
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    })
   }
 
   fn control(&self) -> Result<Command, Never> {
@@ -156,15 +160,7 @@ impl Inside {
       let Ok(mut asking) = self.command("grim");
       let taken = programs.capture(asking.args(["-o", name, "-"]));
 
-      Ok(
-        match ::core::primitive::bool::then_some(
-          taken.is_ok_and(|done| done.status.success()),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(Ready::from(taken.is_ok_and(|done| done.status.success())))
     })
   }
 
@@ -190,12 +186,9 @@ impl Inside {
       let Ok(monitors) = self.monitor_names();
 
       Ok(
-        match ::core::primitive::bool::then_some(
-          monitors.contains(named) == (want == Ready::Yes),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        match Equality::from(monitors.contains(named) == (want == Ready::Yes)) {
+          Equality::Equal => Ready::Yes,
+          Equality::Unequal => Ready::NotYet,
         },
       )
     }))
@@ -218,7 +211,9 @@ impl Inside {
 
     match arrived {
       Outcome::Happened => {}
-      Outcome::RanOut => eprintln!("console-desktop: {HEADLESS} never appeared"),
+      Outcome::RanOut => {
+        console_core_logging::warn!("console-desktop: {HEADLESS} never appeared")
+      }
     }
 
     let Ok(made) = nested::made_headless(screen);
@@ -228,7 +223,9 @@ impl Inside {
     match sized {
       Outcome::Happened => {}
       Outcome::RanOut => {
-        eprintln!("console-desktop: {HEADLESS} never took the mode it was given");
+        console_core_logging::warn!(
+          "console-desktop: {HEADLESS} never took the mode it was given"
+        );
       }
     }
 
@@ -238,7 +235,9 @@ impl Inside {
 
     match alone {
       Outcome::Happened => {}
-      Outcome::RanOut => eprintln!("console-desktop: {WINDOWED} would not go away"),
+      Outcome::RanOut => {
+        console_core_logging::warn!("console-desktop: {WINDOWED} would not go away")
+      }
     }
 
     Ok(match (arrived, sized, alone) {
@@ -264,10 +263,7 @@ impl Inside {
         monitor.named == HEADLESS && monitor.size == Some((i64::from(wide), i64::from(tall)))
       });
 
-      Ok(match ::core::primitive::bool::then_some(took, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      })
+      Ok(Ready::from(took))
     }))
   }
 
@@ -304,10 +300,7 @@ impl Inside {
 
       before = Some(now_3);
 
-      Ok(match ::core::primitive::bool::then_some(same, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      })
+      Ok(Ready::from(same))
     })
   }
 
@@ -352,10 +345,13 @@ impl Inside {
       let Ok(came) = until_handed(patience, programs, |commands| {
         let Ok(surfaces) = self.surfaces().run(commands);
 
-        Ok(match surfaces.difference(was).next() {
-          Some(_) => Ready::Yes,
-          None => Ready::NotYet,
-        })
+        Ok(
+          surfaces
+            .difference(was)
+            .next()
+            .as_ref()
+            .map_or(Ready::NotYet, |_| Ready::Yes),
+        )
       })
       .run(clock);
 
@@ -398,7 +394,9 @@ impl Inside {
 
     match there {
       Outcome::Happened => {}
-      Outcome::RanOut => eprintln!("console-desktop: {workspace} never came to the front"),
+      Outcome::RanOut => {
+        console_core_logging::warn!("console-desktop: {workspace} never came to the front")
+      }
     }
 
     let Ok(_still) = LiveClock::run(self.wait_for_a_still_screen(&mut programs));
@@ -483,8 +481,8 @@ impl Inside {
     let Ok(bars) = self.talking_to(console_onscreen::BAR);
 
     for bar in &bars {
-      let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
-        console_operating_system_linux::program_lifetime::signal(
+      let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
+        console_operating_system_process_supervision_local::signal(
           *bar,
           rustix::process::Signal::TERM,
         ),
@@ -499,10 +497,7 @@ impl Inside {
         there == Process::Present
       });
 
-      Ok(match ::core::primitive::bool::then_some(left, ()) {
-        ::core::option::Option::Some(()) => Ready::NotYet,
-        ::core::option::Option::None => Ready::Yes,
-      })
+      Ok(Ready::from(!left))
     }));
 
     Ok(())
@@ -548,9 +543,9 @@ impl Inside {
             Err(_unreadable) => return None,
           };
 
-          match ::core::primitive::bool::then_some(named.trim() == program, ()) {
-            ::core::option::Option::Some(()) => {}
-            ::core::option::Option::None => return None,
+          match Equality::from(named.trim() == program) {
+            Equality::Equal => {}
+            Equality::Unequal => return None,
           }
 
           let held = match console_core_atomic_writes::LocalFiles::run(
@@ -626,20 +621,15 @@ impl Inside {
       patience,
       &mut starting,
       |(daemon_2, clearing_2, processes)| {
-        let Ok(still) =
-          console_operating_system_linux::program_lifetime::LocalChildren::run(daemon_2.still());
+        let Ok(still) = console_program_lifetime::LocalChildren::run(daemon_2.still());
 
         Ok(match still {
           Still::Ended => Ready::Yes,
-          Still::Running => match ::core::primitive::bool::then_some(
+          Still::Running => Ready::from(
             processes
               .capture(clearing_2)
               .is_ok_and(|done| done.status.success() && !done.stdout.is_empty()),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => Ready::Yes,
-            ::core::option::Option::None => Ready::NotYet,
-          },
+          ),
         })
       },
     )
@@ -674,8 +664,7 @@ impl Inside {
       Some(daemon) => daemon,
       None => return Ok(()),
     };
-    let Ok(still) =
-      console_operating_system_linux::program_lifetime::LocalChildren::run(daemon.still());
+    let Ok(still) = console_program_lifetime::LocalChildren::run(daemon.still());
 
     match still {
       Still::Running => {}
@@ -688,8 +677,7 @@ impl Inside {
 
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
     let Ok(_went) = until_handed(patience, &mut daemon, |daemon_2| {
-      let Ok(still_2) =
-        console_operating_system_linux::program_lifetime::LocalChildren::run(daemon_2.still());
+      let Ok(still_2) = console_program_lifetime::LocalChildren::run(daemon_2.still());
 
       Ok(match still_2 {
         Still::Running => Ready::NotYet,

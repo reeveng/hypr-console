@@ -166,6 +166,7 @@ pub enum Touch {
   Down(Point<i32>),
   Moved(Point<i32>),
   Up,
+  Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,7 +247,12 @@ impl Pattern {
           Ok(Clicked::Submitted(secret))
         }
       },
-      (Touch::Moved(_) | Touch::Up, None) => Ok(Clicked::Traced(lifted)),
+      (Touch::Cancelled, Some(_)) => {
+        let Ok(cleared) = self.cleared();
+
+        Ok(Clicked::Traced(cleared))
+      }
+      (Touch::Moved(_) | Touch::Up | Touch::Cancelled, None) => Ok(Clicked::Traced(lifted)),
     }
   }
 
@@ -315,9 +321,9 @@ impl Pattern {
 fn join_dot(pattern: &Pattern, on: u32) -> Result<Pattern, Never> {
   let mut path = pattern.path.clone();
 
-  match ::core::primitive::bool::then_some(pattern.path.contains(&on), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => path.push(on),
+  match Membership::from(pattern.path.contains(&on)) {
+    Membership::Included => {}
+    Membership::Excluded => path.push(on),
   }
 
   Ok(Pattern {
@@ -362,21 +368,23 @@ fn passed_over(path: &[u32], from: Point<i32>, to: Point<i32>) -> Result<Vec<u32
         x: f64::from(dot.centre.x) - start.x,
         y: f64::from(dot.centre.y) - start.y,
       };
-      let along = match ::core::primitive::bool::then_some(long > 0.0, ()) {
-        ::core::option::Option::Some(()) => {
+      let along = match ::core::cmp::PartialOrd::partial_cmp(&(long), &(0.0)) {
+        Some(::core::cmp::Ordering::Greater) => {
           ((there.x * run.x + there.y * run.y) / long).clamp(0.0, 1.0)
         }
-        ::core::option::Option::None => 0.0,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0.0,
       };
       let off = Point {
         x: there.x - along * run.x,
         y: there.y - along * run.y,
       };
 
-      match ::core::primitive::bool::then_some(off.x * off.x + off.y * off.y <= REACH * REACH, ())
-      {
-        ::core::option::Option::Some(()) => Some((along, at)),
-        ::core::option::Option::None => None,
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(off.x * off.x + off.y * off.y),
+        &(REACH * REACH),
+      ) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Some((along, at)),
+        Some(::core::cmp::Ordering::Greater) | None => None,
       }
     })
     .collect();
@@ -456,11 +464,11 @@ fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Opt
     Direction::Right => (across, down),
   };
 
-  Ok(match ::core::primitive::bool::then_some(along > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(along), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       Some(along.saturating_add(off.saturating_abs().saturating_mul(2)))
     }
-    ::core::option::Option::None => None,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
   })
 }
 
@@ -474,7 +482,7 @@ mod tests {
   use super::*;
   use console_core_number_conversion::toward_zero_i32;
   use core::error::Error;
-  use std::collections::{HashSet, VecDeque};
+  use std::collections::{HashMap, VecDeque, hash_map::Entry};
 
   type Failure = Box<dyn Error>;
 
@@ -658,7 +666,7 @@ mod tests {
       Direction::Left,
       Direction::Right,
     ];
-    let mut reached = HashSet::from([start.at]);
+    let mut reached = HashMap::from([(start.at, ())]);
     let mut pending = VecDeque::from([start.at]);
 
     for () in DOTS.iter().map(|_| ()).chain([()]) {
@@ -670,9 +678,12 @@ mod tests {
       for direction in every {
         let Ok(next) = toward(here, direction);
 
-        match ::core::primitive::bool::then_some(reached.insert(next), ()) {
-          ::core::option::Option::Some(()) => pending.push_back(next),
-          ::core::option::Option::None => {}
+        match reached.entry(next) {
+          Entry::Vacant(unreached) => {
+            unreached.insert(());
+            pending.push_back(next);
+          }
+          Entry::Occupied(_) => {}
         }
       }
     }
@@ -818,6 +829,25 @@ mod tests {
   }
 
   #[test]
+  fn an_interrupted_pattern_is_cleared_before_the_contacts_lift() -> Result<(), Failure> {
+    let Ok(fresh) = Pattern::new();
+    let [a, b] = each(['a', 'b'], centre_of)?;
+    let clicked = touch_all(
+      &fresh,
+      &[Touch::Down(a), Touch::Moved(b), Touch::Cancelled, Touch::Up],
+    )?;
+
+    match clicked {
+      Clicked::Traced(pattern) => {
+        assert!(pattern.path.is_empty());
+        assert_eq!(pattern.finger, None);
+        Ok(())
+      }
+      Clicked::Submitted(_) => Err(Box::from("a cancelled touch submitted")),
+    }
+  }
+
+  #[test]
   fn a_finger_follows_every_sample_and_the_line_ends_under_it() -> Result<(), Failure> {
     let Ok(fresh) = Pattern::new();
     let halfway = Point { x: 300, y: 100 };
@@ -926,5 +956,19 @@ mod tests {
     assert_eq!(spelled, "ab");
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

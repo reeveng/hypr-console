@@ -14,10 +14,14 @@ name = "console-control-center"
 path = "src/bin/console-control-center.rs"
 
 [dependencies]
+console-core-pointer.workspace = true
+console-core-time.workspace = true
 console-notifications.workspace = true
 console-operating-system-linux.workspace = true
 console-compositor.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-external-programs.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true

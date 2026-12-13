@@ -81,10 +81,11 @@
 //! other half, because a fault that repeats faster than it can be read is a
 //! fault no one reads.
 
+use console_core_time::{Duration, MonotonicClock, monotonic_time};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::io::{self, ErrorKind, IoSlice, Read, Write};
+use std::io::{self, ErrorKind, IoSlice};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -92,27 +93,24 @@ use std::sync::Arc;
 use std::sync::mpsc::{
   Receiver, SendError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
-use std::time::Duration;
 
-use console_core_effect::{Cause, Clock, Exit, Layer, LiveClock, acquire_release};
+use console_core_effect::{Cause, Clock, Exit, Layer, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, fixed_index, index};
-use console_core_time::monotonic_time;
+use console_core_number_conversion::{fixed_index, index};
 use console_core_tracing::{Descriptor, Observation, Span, log};
-use console_operating_system_linux::Effect;
 use console_operating_system_linux::latch::{self, Latch};
 pub use console_operating_system_linux::unix_stream::LocalSocket;
-use console_operating_system_linux::unix_stream::{Connector, Listeners};
+use console_operating_system_linux::{Effect, descriptor_wait, run_shared, unix_stream};
 use console_program_contract::{Change, EventGroup};
-use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
+use rustix::event::{PollFd, PollFlags};
 
 use crate::Unserved;
 use crate::endpoint::Endpoint;
+pub use crate::host::{Host, LocalRelay};
 use crate::ipc::{self, Fault, Reply, Request, Trace};
 use crate::pool::{Pool, Who};
-use crate::sources::{self, Origin, Subscribed, Workers};
+use crate::sources::{Origin, Subscribed, Workers};
 use crate::wire::{self, Message};
 use crate::workspace::{self, Published};
 
@@ -204,12 +202,17 @@ impl Publisher {
   }
 
   fn wake(&self) -> Result<(), Never> {
-    match rustix::io::write(self.wake.as_ref(), &[1]) {
-      Ok(_) => {}
-      Err(rustix::io::Errno::AGAIN | rustix::io::Errno::PIPE) => return Ok(()),
-      Err(fault) => {
-        console_core_logging::warn!("console-events: could not wake the pool: {fault}")
-      }
+    match run_shared(latch::signal(), self.wake.as_ref()) {
+      Ok(()) => {}
+      Err(fault) => match (
+        fault.kind() == ErrorKind::WouldBlock,
+        fault.kind() == ErrorKind::BrokenPipe,
+      ) {
+        (true, _) | (_, true) => {}
+        (false, false) => {
+          console_core_logging::warn!("console-events: could not wake the pool: {fault}");
+        }
+      },
     }
 
     Ok(())
@@ -378,7 +381,7 @@ enum Publication {
 }
 
 #[must_use]
-pub fn serve<Dependency: Connector + Listeners>(
+pub fn serve<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
 ) -> impl Effect<(), Unserved, Dependency> {
@@ -386,13 +389,13 @@ pub fn serve<Dependency: Connector + Listeners>(
 }
 
 #[must_use]
-pub fn serve_traced<Dependency: Connector + Listeners>(
+pub fn serve_traced<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
 ) -> impl Effect<(), Unserved, Dependency> {
-  move |sockets: &mut Dependency| {
-    let Ok(clock) = LiveClock::started();
+  move |host: &mut Dependency| {
+    let Ok(clock) = host.clock();
     let ended = scoped(
       socket,
       holding,
@@ -400,7 +403,7 @@ pub fn serve_traced<Dependency: Connector + Listeners>(
       &clock,
       None,
       None::<(Descriptor, fn(Observation))>,
-      sockets,
+      host,
     );
 
     match ended {
@@ -413,14 +416,14 @@ pub fn serve_traced<Dependency: Connector + Listeners>(
 
 #[doc = "Serve until the owner signals the stop descriptor, then release clients, sources and the socket."]
 #[must_use]
-pub fn serve_until<Dependency: Connector + Listeners>(
+pub fn serve_until<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
   clock: &impl Clock,
   stopped: BorrowedFd<'_>,
 ) -> impl Effect<(), Cause<Unserved>, Dependency> {
-  move |sockets: &mut Dependency| {
+  move |host: &mut Dependency| {
     outcome(scoped(
       socket,
       holding,
@@ -428,21 +431,22 @@ pub fn serve_until<Dependency: Connector + Listeners>(
       clock,
       Some(stopped),
       None::<(Descriptor, fn(Observation))>,
-      sockets,
+      host,
     ))
   }
 }
 
-#[doc = "Serve with the Linux source, the relay clock and journal tracing."]
+#[doc = "Serve the supplied sources with the relay clock and journal tracing."]
 #[must_use]
-pub fn serve_live<Dependency: Connector + Listeners>(
+pub fn serve_live<Dependency: Host>(
   socket: &Path,
+  holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
-  clock: &LiveClock,
+  clock: &impl Clock,
   descriptor: Descriptor,
   stopped: Option<BorrowedFd<'_>>,
 ) -> impl Effect<(), Cause<Unserved>, Dependency> {
-  move |sockets: &mut Dependency| {
+  move |host: &mut Dependency| {
     let tracing = match trace {
       Trace::Quiet => None,
       Trace::Enabled => Some((descriptor, |observation| {
@@ -451,13 +455,7 @@ pub fn serve_live<Dependency: Connector + Listeners>(
     };
 
     outcome(scoped(
-      socket,
-      |group, say| sources::LocalSources::run(sources::hold_at(*clock, group, say)),
-      trace,
-      clock,
-      stopped,
-      tracing,
-      sockets,
+      socket, holding, trace, clock, stopped, tracing, host,
     ))
   }
 }
@@ -488,17 +486,17 @@ where
     reason = "Exit includes worker and listening socket cleanup failures"
   )
 )]
-pub(crate) fn scoped<Sockets: Connector + Listeners>(
+pub(crate) fn scoped<Dependency: Host>(
   socket: &Path,
   holding: impl Fn(&EventGroup, Publisher) -> io::Result<Subscribed>,
   trace: Trace,
   clock: &impl Clock,
   stopped: Option<BorrowedFd<'_>>,
   tracing: Option<(Descriptor, impl Fn(Observation))>,
-  sockets: &mut Sockets,
+  host: &mut Dependency,
 ) -> Exit<(), Unserved> {
   let Ok(service_layer) = Layer::scoped(
-    |_: &mut Sockets| {
+    |_: &mut Dependency| {
       let span = tracing.map(|(descriptor, record)| {
         let Ok(span) = Span::started(clock, record, descriptor);
 
@@ -518,15 +516,15 @@ pub(crate) fn scoped<Sockets: Connector + Listeners>(
       Ok(())
     },
   );
-  service_layer.provide(sockets, |sockets_2, context| {
+  service_layer.provide(host, |services_host, context| {
     let Ok(services) = context.service();
 
-    Endpoint::provide(socket, sockets_2, |listener| {
+    Endpoint::provide(socket, services_host, |relay_host, listener| {
       let Ok(worker_resource) = acquire_release(
-        |_: &mut ()| Ok(Workers::default()),
+        |_: &mut Dependency| Ok(Workers::default()),
         |workers: Workers, _exit: &Exit<(), Unserved>| close_workers(workers),
       );
-      worker_resource.scoped(&mut (), |_, workers| {
+      worker_resource.scoped(relay_host, |worker_host, workers| {
         let served = run(
           listener,
           &services.holding,
@@ -534,6 +532,7 @@ pub(crate) fn scoped<Sockets: Connector + Listeners>(
           services.clock,
           stopped,
           workers,
+          worker_host,
         );
 
         match served {
@@ -574,10 +573,14 @@ fn run(
   clock: &impl Clock,
   stopped: Option<BorrowedFd<'_>>,
   workers: &mut Workers,
+  host: &mut impl Host,
 ) -> Result<Exit<(), Unserved>, Unserved> {
-  let waking = latch::LocalWakeups::run(latch::pipe()).map_err(Unserved::Waking)?;
+  let waking = latch::pipe()
+    .run(host.wakeups())
+    .map_err(Unserved::Waking)?;
   let Latch { waiting, saying } = waking;
-  let workspace_wake = saying.try_clone().map_err(Unserved::Waking)?;
+  let workspace_wake =
+    run_shared(latch::duplicate_writer(), &saying).map_err(Unserved::Waking)?;
   let Ok((sources, published)) = publication_channel(saying);
 
   let Ok(latest) = stale();
@@ -599,62 +602,73 @@ fn run(
     trace,
   };
 
-  let served = iterate((serving, Door::Open), |(mut serving_2, door)| {
-    let Ok(before_wait) = clock.elapsed();
-    let ready = match ready(&serving_2, listening, &waiting, door, before_wait, stopped) {
-      Ok(ready) => ready,
-      Err(fault) => return Ok(Step::Halt(Exit::Failure(Cause::Fail(fault)))),
-    };
-    let Ok(now) = clock.elapsed();
-    let Ok(()) = expire_requests(&mut serving_2, now);
+  let served = iterate(
+    (serving, Door::Open, host),
+    |(mut serving_2, door, services)| {
+      let Ok(before_wait) = clock.elapsed();
+      let ready = match ready(
+        &serving_2,
+        listening,
+        &waiting,
+        door,
+        before_wait,
+        stopped,
+        services,
+      ) {
+        Ok(ready) => ready,
+        Err(fault) => return Ok(Step::Halt(Exit::Failure(Cause::Fail(fault)))),
+      };
+      let Ok(now) = clock.elapsed();
+      let Ok(()) = expire_requests(&mut serving_2, now);
 
-    let mut door_2 = match door {
-      Door::Resting => Door::Retrying,
-      Door::Open | Door::Retrying => door,
-    };
+      let mut door_2 = match door {
+        Door::Resting => Door::Retrying,
+        Door::Open | Door::Retrying => door,
+      };
 
-    for (watched, flags) in ready {
-      match watched {
-        Watched::Stop => return Ok(Step::Halt(Exit::Failure(Cause::Interrupt))),
-        Watched::Latch => {
-          let Ok(()) = latch::LocalWakeups::run(latch::drain(&waiting));
-          serving_2.publishing = Publication::Queued;
-          let Ok(()) = workspace_updates(&mut serving_2);
+      for (watched, flags) in ready {
+        match watched {
+          Watched::Stop => return Ok(Step::Halt(Exit::Failure(Cause::Interrupt))),
+          Watched::Latch => {
+            let Ok(()) = latch::drain(&waiting).run(services.wakeups());
+            serving_2.publishing = Publication::Queued;
+            let Ok(()) = workspace_updates(&mut serving_2);
 
-          match (flags & (PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
-            0 => {}
-            _ => {
-              let fault = std::io::Error::from(ErrorKind::BrokenPipe);
+            match (flags & (PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
+              0 => {}
+              _ => {
+                let fault = std::io::Error::from(ErrorKind::BrokenPipe);
 
-              return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
-                fault,
-              )))));
+                return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
+                  fault,
+                )))));
+              }
             }
           }
-        }
-        Watched::Door => {
-          let Ok(let_in) = let_in(&mut serving_2, listening, door_2);
+          Watched::Door => {
+            let Ok(let_in) = let_in(&mut serving_2, listening, door_2, services.sockets());
 
-          door_2 = let_in;
-        }
-        Watched::Client(who) => {
-          let Ok(()) = read_client(&mut serving_2, who, flags, now);
+            door_2 = let_in;
+          }
+          Watched::Client(who) => {
+            let Ok(()) = read_client(&mut serving_2, who, flags, now, services.monotonic());
+          }
         }
       }
-    }
 
-    match serving_2.publishing {
-      Publication::Idle => {}
-      Publication::Queued => {
-        let Ok(publishing) = publish_pending(&mut serving_2, &published);
-        serving_2.publishing = publishing;
+      match serving_2.publishing {
+        Publication::Idle => {}
+        Publication::Queued => {
+          let Ok(publishing) = publish_pending(&mut serving_2, &published);
+          serving_2.publishing = publishing;
+        }
       }
-    }
 
-    let Ok(()) = flush(&mut serving_2);
+      let Ok(()) = flush(&mut serving_2);
 
-    Ok(Step::Again((serving_2, door_2)))
-  });
+      Ok(Step::Again((serving_2, door_2, services)))
+    },
+  );
 
   Ok(match served {
     Ok(exit) => exit,
@@ -669,6 +683,7 @@ fn ready(
   door: Door,
   now: Duration,
   stopped: Option<BorrowedFd<'_>>,
+  polling: &mut impl descriptor_wait::Polling,
 ) -> Result<Vec<(Watched, PollFlags)>, Unserved> {
   let mut watch = Vec::new();
   let mut which = Vec::new();
@@ -709,9 +724,11 @@ fn ready(
     .map(|due| due.saturating_sub(now));
   let Ok(breath) = breath(door, serving.publishing, request_wait);
 
-  match poll(&mut watch, breath.as_ref()) {
-    Ok(_) => {}
-    Err(rustix::io::Errno::INTR) => return Ok(Vec::new()),
+  match descriptor_wait::wait(&mut watch, breath).run(polling) {
+    Ok(descriptor_wait::Wake::Ready) => {}
+    Ok(descriptor_wait::Wake::TimedOut | descriptor_wait::Wake::Interrupted) => {
+      return Ok(Vec::new());
+    }
     Err(fault) => return Err(Unserved::Waiting(fault)),
   }
 
@@ -728,40 +745,25 @@ fn breath(
   door: Door,
   publishing: Publication,
   request_wait: Option<Duration>,
-) -> Result<Option<Timespec>, Never> {
+) -> Result<Option<Duration>, Never> {
   let service_wait = match (door, publishing) {
     (_, Publication::Queued) => Some(Duration::ZERO),
     (Door::Resting, Publication::Idle) => Some(BREATH),
     (Door::Open | Door::Retrying, Publication::Idle) => None,
   };
 
-  Ok(
-    [request_wait, service_wait]
-      .into_iter()
-      .flatten()
-      .min()
-      .map(|gap| {
-        let Ok(seconds) = fitted::<u64, Secs>(gap.as_secs());
-        let Ok(nanoseconds) = fitted::<u32, Nsecs>(gap.subsec_nanos());
-
-        Timespec {
-          tv_sec: seconds,
-          tv_nsec: nanoseconds,
-        }
-      }),
-  )
+  Ok([request_wait, service_wait].into_iter().flatten().min())
 }
 
 fn let_in(
   serving: &mut Serving<'_>,
   listening: &UnixListener,
   door: Door,
+  sockets: &mut impl unix_stream::Listeners,
 ) -> Result<Door, Never> {
-  let Ok(budget) = index(ACCEPTS_PER_TURN);
-
-  for accepted in listening.incoming().take(budget) {
-    let fault = match accepted {
-      Ok(stream) => {
+  for _ in 0..ACCEPTS_PER_TURN {
+    let fault = match unix_stream::accept(listening).run(sockets) {
+      Ok((stream, _address)) => {
         let Ok(()) = arrived(serving, stream);
 
         continue;
@@ -776,7 +778,7 @@ fn let_in(
       (Rejected::NotYet, Door::Retrying) => Door::Open,
       (Rejected::Interrupted, Door::Open | Door::Resting | Door::Retrying) => continue,
       (Rejected::Gone, Door::Open) => {
-        eprintln!("console-events: no one can be let in: {fault}");
+        console_core_logging::warn!("console-events: no one can be let in: {fault}");
 
         Door::Resting
       }
@@ -795,10 +797,15 @@ fn arrived(serving: &mut Serving<'_>, stream: UnixStream) -> Result<(), Never> {
     Ordering::Less => {}
   }
 
-  match stream.set_nonblocking(true) {
+  match run_shared(
+    unix_stream::stream_mode(unix_stream::Mode::Nonblocking),
+    &stream,
+  ) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!("console-events: a program connected and could not be read: {fault}");
+      console_core_logging::warn!(
+        "console-events: a program connected and could not be read: {fault}"
+      );
 
       return Ok(());
     }
@@ -835,18 +842,12 @@ fn expire_requests(serving: &mut Serving<'_>, now: Duration) -> Result<(), Never
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "arrived sets each client descriptor nonblocking before accepting requests"
-  )
-)]
 fn read_client(
   serving: &mut Serving<'_>,
   who: Who,
   flags: PollFlags,
   now: Duration,
+  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<(), Never> {
   match (flags & (PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)).bits() {
     0 => return Ok(()),
@@ -856,16 +857,13 @@ fn read_client(
   let mut buffer = [0_u8; 8 << 10];
 
   for _attempt in 0..READS_PER_TURN {
-    let socket = match serving.clients.get_mut(&who) {
-      Some(client) => &mut client.connection,
+    let socket = match serving.clients.get(&who) {
+      Some(client) => &client.connection,
       None => return Ok(()),
     };
-    let bytes = match socket.read(&mut buffer) {
-      Ok(0) => return let_go(serving, who),
-      Ok(many) => match buffer.get(..many) {
-        Some(present) => present,
-        None => return let_go(serving, who),
-      },
+    let bytes = match run_shared(unix_stream::read_available(&mut buffer), socket) {
+      Ok([]) => return let_go(serving, who),
+      Ok(bytes) => bytes,
       Err(fault) => {
         let Ok(refusal) = refused(&fault);
 
@@ -895,7 +893,7 @@ fn read_client(
           let Ok(()) = received(serving, who, message);
         }
         Ok(Some(Frame::Versioned { serial, request })) => {
-          let Ok(()) = requested(serving, who, serial, request);
+          let Ok(()) = requested(serving, who, serial, request, monotonic);
         }
         Ok(None) => {}
         Err(FrameError::TooLong) => {
@@ -991,7 +989,8 @@ impl WorkspaceDesk {
       vacant @ None => vacant,
     };
 
-    let wake = self.wake.try_clone().map_err(|_| Fault::Unavailable)?;
+    let wake =
+      run_shared(latch::duplicate_writer(), &self.wake).map_err(|_| Fault::Unavailable)?;
     let (source, worker) = workspace::Subscription::start(wake).map_err(|fault| {
       console_core_logging::warn!("console-events: starting the workspace source: {fault}");
       Fault::Unavailable
@@ -1013,9 +1012,10 @@ fn requested(
   who: Who,
   serial: RequestSerial,
   request: Result<Request, Fault>,
+  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<(), Never> {
   let reply = match request {
-    Ok(request_2) => answer_request(serving, who, &serial, request_2),
+    Ok(request_2) => answer_request(serving, who, &serial, request_2, monotonic),
     Err(fault) => Err(fault),
   };
   let Ok(snapshot_bytes) = fixed_index(serving.workspace.line.len());
@@ -1059,6 +1059,7 @@ fn answer_request(
   who: Who,
   serial: &RequestSerial,
   request: Request,
+  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<String, Fault> {
   match request {
     Request::Ping => Reply::Pong
@@ -1068,9 +1069,10 @@ fn answer_request(
       serving.workspace.start(serving.workers)?;
       let latest = &serving.workspace.latest;
       let current = latest.fresh_at.filter(|stamp| {
-        let Ok(now) =
-          console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
-        now.saturating_duration_since(*stamp) <= Duration::from_millis(u64::from(max_age_ms))
+        let Ok(now) = run_shared(monotonic_time(), monotonic);
+        let age = now.saturating_duration_since(*stamp);
+
+        age <= Duration::from_millis(u64::from(max_age_ms))
       });
       let payload = match current {
         Some(_within_the_limit) => latest.payload.as_str(),
@@ -1179,7 +1181,9 @@ fn received(serving: &mut Serving<'_>, who: Who, message: Message) -> Result<(),
     Message::Unsubscribe(event_group) => {
       let Ok(()) = serving.pool.unsubscribe(who, &event_group);
     }
-    Message::Publish(_) => eprintln!("console-events: {who} tried to tell the pool something"),
+    Message::Publish(_) => {
+      console_core_logging::warn!("console-events: {who} tried to tell the pool something")
+    }
   }
 
   Ok(())
@@ -1211,7 +1215,7 @@ fn hold(serving: &mut Serving<'_>, event_group: &EventGroup) -> Result<(), Never
     Subscribed::No => {
       let Ok(token) = wire::token(event_group);
 
-      eprintln!(
+      console_core_logging::warn!(
         "console-events: nothing here watches {token}, so anyone listening to it will \
                  hear nothing"
       );
@@ -1346,18 +1350,23 @@ fn wrote(client: &mut Client, newest: &str) -> Result<Wrote, Never> {
   };
   let batch = [IoSlice::new(first), IoSlice::new(second)];
 
-  Ok(match client.connection.write_vectored(&batch) {
-    Ok(0) => Wrote::Gone,
-    Ok(many) => {
-      drop(client.outbox.drain(..many));
+  Ok(
+    match run_shared(
+      unix_stream::write_vectored_available(&batch),
+      &client.connection,
+    ) {
+      Ok(0) => Wrote::Gone,
+      Ok(many) => {
+        drop(client.outbox.drain(..many));
 
-      Wrote::Retained
-    }
-    Err(fault) => match refused(&fault) {
-      Ok(Rejected::NotYet | Rejected::Interrupted) => Wrote::Retained,
-      Ok(Rejected::Gone) => Wrote::Gone,
+        Wrote::Retained
+      }
+      Err(fault) => match refused(&fault) {
+        Ok(Rejected::NotYet | Rejected::Interrupted) => Wrote::Retained,
+        Ok(Rejected::Gone) => Wrote::Gone,
+      },
     },
-  })
+  )
 }
 
 #[cfg(test)]
@@ -1455,7 +1464,7 @@ mod tests {
   #[test]
   fn stopping_preserves_a_named_source_cleanup_failure() -> io::Result<()> {
     let stop = latch::LocalWakeups::run(latch::pipe())?;
-    let Ok(worker) = sources::Worker::new(stop.saying, || {
+    let Ok(worker) = crate::sources::Worker::new(stop.saying, || {
       Exit::Failure(Cause::Sequential(
         Box::new(Cause::Interrupt),
         Box::new(Cause::Fail(io::Error::other("cleanup failed"))),

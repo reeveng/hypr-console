@@ -19,22 +19,28 @@ impl IntRect {
     &self,
     other: Self,
   ) -> core::result::Result<Self, console_core_never::Never> {
-    let disjoint =
-      self.x1 < other.x0 || other.x1 < self.x0 || self.y1 < other.y0 || other.y1 < self.y0;
+    use core::cmp::Ordering::Less;
 
-    Ok(match disjoint.then_some(()) {
-      Some(()) => Self {
-        x0: 0,
-        y0: 0,
-        x1: 0,
-        y1: 0,
+    Ok(
+      match (
+        self.x1.cmp(&other.x0),
+        other.x1.cmp(&self.x0),
+        self.y1.cmp(&other.y0),
+        other.y1.cmp(&self.y0),
+      ) {
+        (Less, _, _, _) | (_, Less, _, _) | (_, _, Less, _) | (_, _, _, Less) => Self {
+          x0: 0,
+          y0: 0,
+          x1: 0,
+          y1: 0,
+        },
+        _ => Self {
+          x0: self.x0.max(other.x0),
+          y0: self.y0.max(other.y0),
+          x1: self.x1.min(other.x1),
+          y1: self.y1.min(other.y1),
+        },
       },
-      None => Self {
-        x0: self.x0.max(other.x0),
-        y0: self.y0.max(other.y0),
-        x1: self.x1.min(other.x1),
-        y1: self.y1.min(other.y1),
-      },
-    })
+    )
   }
 }

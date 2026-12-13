@@ -4,6 +4,7 @@
 //! publishes beside it, and the controller's own touchpad. This is all of the
 //! deciding, and none of the opening.
 
+use console_core_computer_concepts::Equality;
 use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode};
 
 use console_core_geometry::Point;
@@ -26,7 +27,7 @@ use crate::effect::Effect;
 use crate::mode::{InputHandling, Mode};
 use crate::scroll::{Thumbstick, Wheel, pushed};
 use crate::touch::Axis;
-use crate::touch::Touch;
+use crate::touch::{Touch, TouchRequest};
 
 pub const CARRY_HELD: f64 = 0.5;
 
@@ -110,12 +111,12 @@ pub fn pulled(value: i32, (low, high): (i32, i32)) -> Result<Trigger, Never> {
   let span = f64::from(high.saturating_sub(low).max(1));
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      f64::from(value.saturating_sub(low)) / span > CARRY_HELD,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(f64::from(value.saturating_sub(low)) / span),
+      &(CARRY_HELD),
     ) {
-      ::core::option::Option::Some(()) => Trigger::Pressed,
-      ::core::option::Option::None => Trigger::Loose,
+      Some(::core::cmp::Ordering::Greater) => Trigger::Pressed,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Trigger::Loose,
     },
   )
 }
@@ -190,6 +191,27 @@ struct Stepping {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+enum Repeat {
+  #[default]
+  Idle,
+  Held(Stepping),
+}
+
+enum PressStatus {
+  AlreadyHeld,
+  New,
+}
+
+impl core::convert::From<bool> for PressStatus {
+  fn from(held: bool) -> Self {
+    match held {
+      true => Self::AlreadyHeld,
+      false => Self::New,
+    }
+  }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controller {
   pub mode: Mode,
   pub pulled: Pulled,
@@ -200,7 +222,7 @@ pub struct Controller {
   using: Option<Input>,
   holding: Vec<(&'static str, MappedAction)>,
   pressed_buttons: Vec<&'static str>,
-  stepping: Option<Stepping>,
+  repeat: Repeat,
   hat: (i32, i32),
   thumbstick: (f64, f64),
 }
@@ -265,9 +287,9 @@ impl Controller {
 
   fn now_using(&mut self, on: Input) -> Result<Vec<Effect>, Never> {
     match self.using {
-      Some(was) => match ::core::primitive::bool::then_some(was == on, ()) {
-        ::core::option::Option::Some(()) => return Ok(Vec::new()),
-        ::core::option::Option::None => {}
+      Some(was) => match Equality::from(was == on) {
+        Equality::Equal => return Ok(Vec::new()),
+        Equality::Unequal => {}
       },
       None => {}
     }
@@ -332,16 +354,17 @@ impl Controller {
     }
 
     let Ok(trigger) = trigger_of_axis(code);
+    let trigger_motion = trigger.map(|_axis| {
+      let Ok(pulled) = pulled(value, self.ranges.trigger);
 
-    match trigger {
-      Some(_) => {
-        let Ok(pulled) = pulled(value, self.ranges.trigger);
-
-        return Ok(match pulled {
-          Trigger::Pressed => Meant::Some,
-          Trigger::Loose => Meant::None,
-        });
+      match pulled {
+        Trigger::Pressed => Meant::Some,
+        Trigger::Loose => Meant::None,
       }
+    });
+
+    match trigger_motion {
+      Some(motion) => return Ok(motion),
       None => {}
     }
 
@@ -351,9 +374,9 @@ impl Controller {
     });
 
     Ok(
-      match ::core::primitive::bool::then_some(pushed.abs() > 0.0, ()) {
-        ::core::option::Option::Some(()) => Meant::Some,
-        ::core::option::Option::None => Meant::None,
+      match ::core::cmp::PartialOrd::partial_cmp(&(pushed.abs()), &(0.0)) {
+        Some(::core::cmp::Ordering::Greater) => Meant::Some,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Meant::None,
       },
     )
   }
@@ -405,15 +428,14 @@ impl Controller {
   }
 
   fn on_hat(&mut self, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
-    let was = match ::core::primitive::bool::then_some(code == AbsoluteAxisCode::ABS_HAT0X.0, ())
-    {
-      ::core::option::Option::Some(()) => std::mem::replace(&mut self.hat.0, value),
-      ::core::option::Option::None => std::mem::replace(&mut self.hat.1, value),
+    let was = match Equality::from(code == AbsoluteAxisCode::ABS_HAT0X.0) {
+      Equality::Equal => std::mem::replace(&mut self.hat.0, value),
+      Equality::Unequal => std::mem::replace(&mut self.hat.1, value),
     };
 
-    match ::core::primitive::bool::then_some(was == value, ()) {
-      ::core::option::Option::Some(()) => return Ok(Vec::new()),
-      ::core::option::Option::None => {}
+    match Equality::from(was == value) {
+      Equality::Equal => return Ok(Vec::new()),
+      Equality::Unequal => {}
     }
 
     let mut done = Vec::new();
@@ -444,9 +466,9 @@ impl Controller {
   }
 
   fn on_keys(&mut self, kind: EventType, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
-    match ::core::primitive::bool::then_some(kind == EventType::KEY, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Vec::new()),
+    match Equality::from(kind == EventType::KEY) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Vec::new()),
     }
 
     let Ok(key) = routing::button_of_key(code);
@@ -468,12 +490,9 @@ impl Controller {
   }
 
   fn press(&mut self, button: &'static str) -> Result<Vec<Effect>, Never> {
-    match ::core::primitive::bool::then_some(
-      self.holding.iter().any(|(down, _)| *down == button),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(Vec::new()),
-      ::core::option::Option::None => {}
+    match PressStatus::from(self.holding.iter().any(|(down, _)| *down == button)) {
+      PressStatus::AlreadyHeld => return Ok(Vec::new()),
+      PressStatus::New => {}
     }
 
     let Ok(held) = self.held_buttons();
@@ -487,15 +506,15 @@ impl Controller {
     };
     let Ok(holding) = console_core_number_conversion::fitted::<_, u32>(self.holding.len());
 
-    match ::core::primitive::bool::then_some(holding < AT_ONCE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(holding), &(AT_ONCE)) {
+      Some(::core::cmp::Ordering::Less) => {
         self.holding.push((button, action.clone()));
 
         let Ok(repeats) = action.repeats();
 
         match repeats {
           RepeatMode::WhileHeld => {
-            self.stepping = Some(Stepping {
+            self.repeat = Repeat::Held(Stepping {
               button,
               action: action.clone(),
               until: Seconds(STEP_AFTER),
@@ -505,7 +524,7 @@ impl Controller {
           RepeatMode::Once => {}
         }
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let Ok(acted) = buttons::acted(&action, ButtonPress::Down);
@@ -525,16 +544,13 @@ impl Controller {
       None => return Ok(Vec::new()),
     };
 
-    match ::core::primitive::bool::then_some(
-      self
-        .stepping
-        .as_ref()
-        .is_some_and(|held| held.button == button),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => self.stepping = None,
-      ::core::option::Option::None => {}
-    }
+    match &self.repeat {
+      Repeat::Held(held) => match Equality::from(held.button == button) {
+        Equality::Equal => self.repeat = Repeat::Idle,
+        Equality::Unequal => {}
+      },
+      Repeat::Idle => {}
+    };
 
     let Ok(acted) = buttons::acted(&action, ButtonPress::Up);
 
@@ -550,7 +566,7 @@ impl Controller {
   }
 
   fn let_go(&mut self) -> Result<Vec<Effect>, Never> {
-    self.stepping = None;
+    self.repeat = Repeat::Idle;
 
     let held = std::mem::take(&mut self.holding);
 
@@ -578,28 +594,31 @@ impl Controller {
     const ACROSS: u16 = AbsoluteAxisCode::ABS_X.0;
     const DOWN: u16 = AbsoluteAxisCode::ABS_Y.0;
 
-    match (kind, code) {
+    let request = match (kind, code) {
       (EventType::KEY, TOUCHED) => {
-        let down = match value {
+        let press = match value {
           1 => ButtonPress::Down,
           _ => ButtonPress::Up,
         };
 
-        self.finger.handle_press(down, now)
+        TouchRequest::Contact {
+          press,
+          observed: now,
+        }
       }
-      (EventType::KEY, PRESSED) => self.finger.pressed(value),
-      (EventType::ABSOLUTE, ACROSS) => {
-        let Ok(()) = self.finger.at(Axis::Sideways, value);
+      (EventType::KEY, PRESSED) => TouchRequest::Button(value),
+      (EventType::ABSOLUTE, ACROSS) => TouchRequest::AxisSample {
+        axis: Axis::Sideways,
+        value,
+      },
+      (EventType::ABSOLUTE, DOWN) => TouchRequest::AxisSample {
+        axis: Axis::Down,
+        value,
+      },
+      _ => return Ok(Vec::new()),
+    };
 
-        Ok(Vec::new())
-      }
-      (EventType::ABSOLUTE, DOWN) => {
-        let Ok(()) = self.finger.at(Axis::Down, value);
-
-        Ok(Vec::new())
-      }
-      _ => Ok(Vec::new()),
-    }
+    self.finger.apply(request)
   }
 
   pub fn tick(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
@@ -619,16 +638,16 @@ impl Controller {
   }
 
   fn tick_repeat(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
-    let held = match &mut self.stepping {
-      Some(held) => held,
-      None => return Ok(Vec::new()),
+    let held = match &mut self.repeat {
+      Repeat::Held(held) => held,
+      Repeat::Idle => return Ok(Vec::new()),
     };
 
     held.until.0 -= seconds.0;
 
-    match ::core::primitive::bool::then_some(held.until.0 > 0.0, ()) {
-      ::core::option::Option::Some(()) => return Ok(Vec::new()),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(held.until.0), &(0.0)) {
+      Some(::core::cmp::Ordering::Greater) => return Ok(Vec::new()),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     held.gap = Seconds((held.gap.0 * STEP_GATHER).max(STEP_FASTEST));
@@ -640,22 +659,21 @@ impl Controller {
   }
 
   pub fn wake(&self) -> Result<Wake, Never> {
-    let finger = match ::core::primitive::bool::then_some(self.finger.in_contact, ()) {
-      ::core::option::Option::Some(()) => Wake::Within(crate::touch::POLL),
-      ::core::option::Option::None => Wake::OnInput,
+    let Ok(finger) = self.finger.wake();
+
+    let stepping = match self.repeat {
+      Repeat::Held(_) => Wake::Within(POLL),
+      Repeat::Idle => Wake::OnInput,
     };
 
-    let stepping = match self.stepping {
-      Some(_) => Wake::Within(POLL),
-      None => Wake::OnInput,
-    };
-
-    let stick = match ::core::primitive::bool::then_some(
-      self.thumbstick.0.abs() > 0.0 || self.thumbstick.1.abs() > 0.0,
-      (),
+    let stick = match (
+      self.thumbstick.0.abs().partial_cmp(&0.0),
+      self.thumbstick.1.abs().partial_cmp(&0.0),
     ) {
-      ::core::option::Option::Some(()) => Wake::Within(POLL),
-      ::core::option::Option::None => Wake::OnInput,
+      (Some(core::cmp::Ordering::Greater), _) | (_, Some(core::cmp::Ordering::Greater)) => {
+        Wake::Within(POLL)
+      }
+      _resting => Wake::OnInput,
     };
 
     let Ok(sooner) = finger.sooner(stepping);

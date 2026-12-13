@@ -99,10 +99,15 @@ alone +command:
 # the rules in `console-architecture/tests` are asked over -- the crate is the
 # reading of them, not where they live. `just map-check` checks the saved map
 # and its facts on demand.
+#
+# The operating-system map draws its crate and IPC edges from Cargo metadata
+# and the kernel state machine. `just map operating-system` runs this part on
+# its own.
 
-# draw how the running desktop is connected
-map:
-    @cargo x map
+# draw the architecture maps, or regenerate only the operating-system map
+[positional-arguments]
+map *scope:
+    @cargo x map "$@"
 
 # validate the saved architecture map and its facts
 map-check: (test "architecture")

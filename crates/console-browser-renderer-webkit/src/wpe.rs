@@ -9,7 +9,7 @@ use std::ptr::{self, NonNull};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_web_engine::{Event, READER_SCRIPT, Request, encoded_event};
+use console_core_web_engine::{Event, FindDirection, READER_SCRIPT, Request, encoded_event};
 use console_input_key_symbols::Keysym;
 
 use crate::{Session, invalid, message};
@@ -28,20 +28,6 @@ const KEYBOARD: c_int = 2;
 const PRIMARY: c_uint = 1;
 const PRIMARY_HELD: c_uint = 1 << 8;
 const SETTINGS_SOURCE_APPLICATION: c_int = 1;
-
-enum FindDirection {
-  Next,
-  Previous,
-}
-
-impl From<bool> for FindDirection {
-  fn from(backward: bool) -> Self {
-    match backward {
-      true => Self::Previous,
-      false => Self::Next,
-    }
-  }
-}
 
 #[repr(C)]
 struct GError {
@@ -425,18 +411,12 @@ impl Active<'_, '_> {
     )
   )]
   fn resize(&self, size: Size<u32>) -> io::Result<()> {
-    let valid_dimensions = bool::then_some(
-      size.width > 0
-        && size.height > 0
-        && size.width <= crate::MAX_SIDE
-        && size.height <= crate::MAX_SIDE,
-      (),
-    );
-
-    match valid_dimensions {
-      Some(()) => {}
-      None => return Err(invalid("invalid WPE viewport size")),
-    }
+    (size.width > 0
+      && size.height > 0
+      && size.width <= crate::MAX_SIDE
+      && size.height <= crate::MAX_SIDE)
+      .then_some(())
+      .ok_or_else(|| invalid("invalid WPE viewport size"))?;
 
     let width = c_int::try_from(size.width).map_err(io::Error::other)?;
     let height = c_int::try_from(size.height).map_err(io::Error::other)?;
@@ -506,8 +486,8 @@ impl Active<'_, '_> {
         // SAFETY: the active view owns the page for the duration of the call.
         unsafe { webkit_web_view_set_zoom_level(self.page, f64::from(percent.clamp(25, 300)) / 100.0) };
       }
-      Request::Find { text, backward } => {
-        self.find(&text, FindDirection::from(backward))?;
+      Request::Find { text, direction } => {
+        self.find(&text, direction)?;
       }
       Request::Upload { .. } | Request::CopySelection | Request::ClosePopup | Request::Visible(_) => {}
       Request::Click(point) => {
@@ -896,25 +876,19 @@ unsafe fn frame(session: &Session<'_>, buffer: NonNull<c_void>) -> io::Result<()
   let width = u32::try_from(buffer_width).map_err(io::Error::other)?;
   let height = u32::try_from(buffer_height).map_err(io::Error::other)?;
   let size = Size { width, height };
-  let dimensions = bool::then_some(
-    width > 0 && height > 0 && width <= crate::MAX_SIDE && height <= crate::MAX_SIDE,
-    (),
-  );
-
-  match dimensions {
-    Some(()) => {}
-    None => return Err(invalid("invalid WPE buffer dimensions")),
-  }
+  (width > 0 && height > 0 && width <= crate::MAX_SIDE && height <= crate::MAX_SIDE)
+    .then_some(())
+    .ok_or_else(|| invalid("invalid WPE buffer dimensions"))?;
 
   // SAFETY: the live WPEBuffer is a GObject and the type function returns its SHM subtype.
   let is_shm = unsafe { g_type_check_instance_is_a(raw, wpe_buffer_shm_get_type()) };
-  let shared_memory = bool::then_some(is_shm != 0, ());
+  let shared_memory = BufferKind::from(is_shm != 0);
   let mut failure = ptr::null_mut();
   let raw_bytes = match shared_memory {
     // SAFETY: the subtype check established WPEBufferSHM and the buffer keeps its data alive.
-    Some(()) => unsafe { wpe_buffer_shm_get_data(raw) },
+    BufferKind::SharedMemory => unsafe { wpe_buffer_shm_get_data(raw) },
     // SAFETY: the buffer is live, the error output is writable, and the buffer owns the result.
-    None => unsafe { wpe_buffer_import_to_pixels(raw, &mut failure) },
+    BufferKind::Imported => unsafe { wpe_buffer_import_to_pixels(raw, &mut failure) },
   };
   let bytes = match NonNull::new(raw_bytes) {
     Some(pixels) => pixels,
@@ -930,8 +904,8 @@ unsafe fn frame(session: &Session<'_>, buffer: NonNull<c_void>) -> io::Result<()
   let Ok(length) = fixed_index(native_length);
   let stride = match shared_memory {
     // SAFETY: raw still refers to the validated WPEBufferSHM.
-    Some(()) => u64::from(unsafe { wpe_buffer_shm_get_stride(raw) }),
-    None => length
+    BufferKind::SharedMemory => u64::from(unsafe { wpe_buffer_shm_get_stride(raw) }),
+    BufferKind::Imported => length
       .checked_div(u64::from(height))
       .ok_or_else(|| invalid("empty WPE buffer"))?,
   };
@@ -940,12 +914,9 @@ unsafe fn frame(session: &Session<'_>, buffer: NonNull<c_void>) -> io::Result<()
     .checked_mul(stride)
     .and_then(|last| last.checked_add(row_bytes))
     .ok_or_else(|| invalid("WPE buffer extent overflows"))?;
-  let complete = bool::then_some(stride >= row_bytes && extent <= length, ());
-
-  match complete {
-    Some(()) => {}
-    None => return Err(invalid("WPE buffer has incomplete pixel rows")),
-  }
+  (stride >= row_bytes && extent <= length)
+    .then_some(())
+    .ok_or_else(|| invalid("WPE buffer has incomplete pixel rows"))?;
 
   let signed_length =
     console_core_number_conversion::checked_offset(extent).map_err(io::Error::other)?;
@@ -956,6 +927,35 @@ unsafe fn frame(session: &Session<'_>, buffer: NonNull<c_void>) -> io::Result<()
   // prefix fits within that storage and within Rust's maximum slice size.
   let pixel_data = unsafe { std::slice::from_raw_parts(pixels.as_ptr(), slice_length) };
   session.frame(size, stride, pixel_data)
+}
+
+#[derive(Clone, Copy)]
+enum BufferKind {
+  SharedMemory,
+  Imported,
+}
+
+impl From<bool> for BufferKind {
+  fn from(shared: bool) -> Self {
+    match shared {
+      true => Self::SharedMemory,
+      false => Self::Imported,
+    }
+  }
+}
+
+enum MainLoopReadiness {
+  Ready,
+  Blocked,
+}
+
+impl From<bool> for MainLoopReadiness {
+  fn from(ready: bool) -> Self {
+    match ready {
+      true => Self::Ready,
+      false => Self::Blocked,
+    }
+  }
 }
 
 #[cfg_attr(
@@ -1215,10 +1215,10 @@ fn drive_view(state: &Active<'_, '_>, address: &CStr) -> Result<(), Never> {
     .try_borrow()
     .is_ok_and(|failure| failure.is_none());
 
-  match bool::then_some(ready, ()) {
+  match MainLoopReadiness::from(ready) {
     // SAFETY: MainLoop holds its reference until this entire call returns.
-    Some(()) => unsafe { g_main_loop_run(state.main_loop) },
-    None => {}
+    MainLoopReadiness::Ready => unsafe { g_main_loop_run(state.main_loop) },
+    MainLoopReadiness::Blocked => {}
   }
 
   match state.source.get() {

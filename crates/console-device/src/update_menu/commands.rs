@@ -20,9 +20,9 @@ pub fn output<Dependency: UpdateProcesses>(
   move |processes: &mut Dependency| {
     let result = processes.capture(command)?;
 
-    match result.status.success().then_some(()) {
-      Some(()) => {}
-      None => {
+    match result.status.code() {
+      Some(0) => {}
+      Some(_) | None => {
         let Ok(details) = diagnostic(&result.stderr);
         return Err(UpdateError::from(format!(
           "{command:?} exited with {}: {details}",
@@ -50,9 +50,9 @@ pub fn checked<Dependency: UpdateProcesses>(
   move |processes: &mut Dependency| {
     let status = processes.wait(command)?;
 
-    match status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(UpdateError::from(format!(
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(UpdateError::from(format!(
         "{command:?} exited with {status}"
       ))),
     }

@@ -13,6 +13,7 @@
 //! with no pad has no B, so a tap that joins no dot is the same leaving: at
 //! login there is nowhere else to go, and here there always is.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_input_event_devices::presses::ButtonPress;
@@ -187,7 +188,7 @@ fn on_touch(drawing: Drawing, touch: Touch, effects: &mut Effects) -> Result<Dra
     (Touch::Up, Some(_), true) => stopped(drawing, effects),
     (Touch::Up, Some(_), false)
     | (Touch::Up, None, true | false)
-    | (Touch::Down(_) | Touch::Moved(_), Some(_) | None, true | false) => {
+    | (Touch::Down(_) | Touch::Moved(_) | Touch::Cancelled, Some(_) | None, true | false) => {
       let Ok(clicked) = pattern.touch(touch);
 
       on_click(drawing, clicked, effects)
@@ -209,19 +210,17 @@ fn submitted(drawing: Drawing, secret: Secret, effects: &mut Effects) -> Result<
   match (letters.chars().count() < fewest, drawing.step.clone()) {
     (true, step) => cleared(drawing, step, SHORT),
     (false, Step::Choosing) => cleared(drawing, Step::Confirming(secret), AGAIN),
-    (false, Step::Confirming(first)) => {
-      match ::core::primitive::bool::then_some(first == secret, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(()) = effects.offer_all([
-            Effect::Custom(LoginPatternEffect::Save(secret)),
-            Effect::Stop(Exit::Success),
-          ]);
+    (false, Step::Confirming(first)) => match Equality::from(first == secret) {
+      Equality::Equal => {
+        let Ok(()) = effects.offer_all([
+          Effect::Custom(LoginPatternEffect::Save(secret)),
+          Effect::Stop(Exit::Success),
+        ]);
 
-          Ok(drawing)
-        }
-        ::core::option::Option::None => cleared(drawing, Step::Choosing, APART),
+        Ok(drawing)
       }
-    }
+      Equality::Unequal => cleared(drawing, Step::Choosing, APART),
+    },
   }
 }
 

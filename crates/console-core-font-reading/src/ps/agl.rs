@@ -317,17 +317,11 @@ fn uni_to_unicode(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    !digits
-      .bytes()
-      .all(|byte| matches!(uppercase_hex(byte), Ok(crate::Presence::Present)))
-      || digits.len().wrapping_rem(4) != 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  let Ok(hex) = hexadecimal(digits);
+
+  match (hex, digits.len().wrapping_rem(4)) {
+    (HexDigits::Valid, 0) => {}
+    (HexDigits::Invalid, _) | (_, 1..) => return Ok(None),
   }
 
   let n_values = {
@@ -371,17 +365,11 @@ fn u_to_unicode(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    !value
-      .bytes()
-      .all(|byte| matches!(uppercase_hex(byte), Ok(crate::Presence::Present)))
-      || !(4..=6).contains(&value.len()),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  let Ok(hex) = hexadecimal(value);
+
+  match (hex, value.len()) {
+    (HexDigits::Valid, 4..=6) => {}
+    (HexDigits::Invalid, _) | (_, 0..=3 | 7..) => return Ok(None),
   }
 
   let uv = match match u32::from_str_radix(value, 16) {
@@ -392,15 +380,27 @@ fn u_to_unicode(
     None => return Ok(None),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      (0..=0xD7FF).contains(&uv) || (0xE000..=0x10FFFF).contains(&uv),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => char::from_u32(uv),
-      ::core::option::Option::None => None,
-    },
-  )
+  Ok(char::from_u32(uv))
+}
+
+enum HexDigits {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for HexDigits {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
+fn hexadecimal(digits: &str) -> Result<HexDigits, console_core_never::Never> {
+  Ok(HexDigits::from(digits.bytes().all(|byte| {
+    matches!(uppercase_hex(byte), Ok(crate::Presence::Present))
+  })))
 }
 
 enum CharIter<'a> {

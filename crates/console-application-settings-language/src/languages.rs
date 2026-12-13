@@ -29,6 +29,7 @@
 //! day this desktop speaks a second language. A machine without `iso-codes`
 //! draws the codes instead and says why once.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
@@ -43,8 +44,6 @@ pub const LANGUAGES: &str = "/usr/share/iso-codes/json/iso_639-3.json";
 pub const PLACES: &str = "/usr/share/iso-codes/json/iso_3166-1.json";
 
 const UTF8: &str = "UTF-8";
-
-const NO_ONE_CHOOSES: [&str; 2] = ["C", "POSIX"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Locale {
@@ -61,18 +60,25 @@ pub enum Made {
   No,
 }
 
+impl From<bool> for Made {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Locale {
   pub fn line(&self) -> Result<String, Never> {
     Ok(format!("{} {}", self.name, self.charset))
   }
 
   pub fn lang(&self) -> Result<String, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.name.contains('.'), ()) {
-        ::core::option::Option::Some(()) => self.name.clone(),
-        ::core::option::Option::None => format!("{}.{UTF8}", self.name),
-      },
-    )
+    Ok(match Membership::from(self.name.contains('.')) {
+      Membership::Included => self.name.clone(),
+      Membership::Excluded => format!("{}.{UTF8}", self.name),
+    })
   }
 }
 
@@ -113,14 +119,12 @@ pub fn read(named: Named<'_>) -> Result<Option<Locale>, Never> {
     None => NOTHING_SAID,
   };
 
-  let no_one = NO_ONE_CHOOSES.contains(&language);
-
-  match ::core::primitive::bool::then_some(language.is_empty() || no_one, ()) {
-    ::core::option::Option::Some(()) => Ok(None),
-    ::core::option::Option::None => Ok(Some(Locale {
+  match language {
+    "" | "C" | "POSIX" => Ok(None),
+    available => Ok(Some(Locale {
       name: name.to_string(),
       charset: charset.to_string(),
-      language: language.to_string(),
+      language: available.to_string(),
       place: place.to_string(),
       how: how.to_string(),
     })),
@@ -138,9 +142,9 @@ pub fn supported(said: &str) -> Result<Vec<Locale>, Never> {
       (Some(_), None) | (None, Some(_)) | (None, None) => continue,
     };
 
-    match ::core::primitive::bool::then_some(charset == UTF8, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match Equality::from(charset == UTF8) {
+      Equality::Equal => {}
+      Equality::Unequal => continue,
     }
 
     let one = read(Named { name, charset })?;
@@ -179,10 +183,7 @@ pub fn generation_state(generated: &[String], locale: &Locale) -> Result<Made, N
     said == wanted
   });
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Made::Yes,
-    ::core::option::Option::None => Made::No,
-  })
+  Ok(Made::from(found))
 }
 
 pub fn parse_lang(said: &str) -> Result<Option<String>, Never> {
@@ -213,13 +214,13 @@ pub fn generating(said: &str, line: Line<'_>) -> Result<String, Never> {
   for held in said.lines() {
     let bare = held.trim_start_matches('#').trim();
 
-    match ::core::primitive::bool::then_some(bare == line_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(bare == line_2) {
+      Equality::Equal => {
         written.push(line_2.to_string());
 
         found = Found::Yes;
       }
-      ::core::option::Option::None => written.push(held.to_string()),
+      Equality::Unequal => written.push(held.to_string()),
     }
   }
 
@@ -431,9 +432,9 @@ pub fn current_locale(
       let Ok(lang_2) = locale.lang();
       let Ok(said_2) = plainly(&lang_2);
 
-      match ::core::primitive::bool::then_some(said_2 == wanted, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(locale.clone())),
-        ::core::option::Option::None => {}
+      match Equality::from(said_2 == wanted) {
+        Equality::Equal => return Ok(Some(locale.clone())),
+        Equality::Unequal => {}
       }
     }
   }
@@ -659,5 +660,19 @@ eo UTF-8";
     let Ok(nothing) = current_locale(&languages, None);
 
     assert_eq!(nothing, None);
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

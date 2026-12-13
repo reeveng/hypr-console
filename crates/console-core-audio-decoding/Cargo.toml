@@ -15,7 +15,7 @@ console-core-audio-decoding-matroska-container = { path = "../console-core-audio
 console-core-audio-decoding-moving-picture-experts-group-audio = { path = "../console-core-audio-decoding-moving-picture-experts-group-audio" }
 console-core-audio-decoding-base-media-container = { path = "../console-core-audio-decoding-base-media-container" }
 console-core-audio-decoding-ogg-container = { path = "../console-core-audio-decoding-ogg-container" }
-console-core-audio-decoding-tags = { path = "../console-core-audio-decoding-tags" }
+console-core-audio-metadata = { workspace = true, features = ["playback"] }
 console-core-audio-decoding-uncompressed = { path = "../console-core-audio-decoding-uncompressed" }
 console-core-audio-decoding-vorbis = { path = "../console-core-audio-decoding-vorbis" }
 console-core-audio-decoding-wave-container = { path = "../console-core-audio-decoding-wave-container" }

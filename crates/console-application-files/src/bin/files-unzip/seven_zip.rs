@@ -55,7 +55,10 @@ fn copy_archive(from: &Path, snapshot: &Path) -> io::Result<()> {
     .then_some(())
     .ok_or_else(|| io::Error::new(INVALID, "the archive must be a regular file"))?;
   let input = LocalFiles::run(filesystem::open_read_only(from))?;
-  let metadata = input.metadata()?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &input,
+  )?;
   metadata
     .is_file()
     .then_some(())

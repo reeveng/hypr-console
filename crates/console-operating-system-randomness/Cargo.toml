@@ -1,0 +1,12 @@
+[package]
+name = "console-operating-system-randomness"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustix = { workspace = true, features = ["rand"] }
+
+[lints]
+workspace = true

@@ -15,6 +15,34 @@ use console_core_words::Words;
 
 use crate::{manifest::BuildName, unapplied::Unapplied, up_to_date::UpToDate};
 
+enum Executable {
+  Ready,
+  Invalid,
+}
+
+impl From<bool> for Executable {
+  fn from(executable: bool) -> Self {
+    match executable {
+      true => Self::Ready,
+      false => Self::Invalid,
+    }
+  }
+}
+
+enum BinaryContents {
+  Identical,
+  Different,
+}
+
+impl From<bool> for BinaryContents {
+  fn from(identical: bool) -> Self {
+    match identical {
+      true => Self::Identical,
+      false => Self::Different,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Programs {
   Compile,
@@ -35,12 +63,10 @@ pub enum State {
 
 impl State {
   pub fn up_to_date(self) -> Result<UpToDate, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self == State::Ok, ()) {
-        ::core::option::Option::Some(()) => UpToDate::Yes,
-        ::core::option::Option::None => UpToDate::No,
-      },
-    )
+    Ok(match self {
+      State::Ok => UpToDate::Yes,
+      State::Differs | State::NotFound | State::Unbuilt => UpToDate::No,
+    })
   }
 }
 
@@ -66,12 +92,9 @@ pub fn verify_prebuilt<'name, Dependency: filesystem::FileSystem>(
         .run(files)
         .map_err(|fault| Unapplied::Read(path.clone(), fault))?;
 
-      match ::core::primitive::bool::then_some(
-        checked.is_file() && checked.permissions().mode() & 0o111 != 0,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => return Err(Unapplied::NotAnExecutable(path)),
+      match Executable::from(checked.is_file() && checked.permissions().mode() & 0o111 != 0) {
+        Executable::Ready => {}
+        Executable::Invalid => return Err(Unapplied::NotAnExecutable(path)),
       }
     }
 
@@ -93,12 +116,10 @@ pub fn state<Dependency: filesystem::FileSystem>(
     Ok(match (built, current) {
       (Err(_not_built), _) => State::Unbuilt,
       (Ok(_), Err(_not_installed)) => State::NotFound,
-      (Ok(compiled), Ok(there)) => {
-        match ::core::primitive::bool::then_some(compiled == there, ()) {
-          ::core::option::Option::Some(()) => State::Ok,
-          ::core::option::Option::None => State::Differs,
-        }
-      }
+      (Ok(compiled), Ok(there)) => match BinaryContents::from(compiled == there) {
+        BinaryContents::Identical => State::Ok,
+        BinaryContents::Different => State::Differs,
+      },
     })
   }
 }

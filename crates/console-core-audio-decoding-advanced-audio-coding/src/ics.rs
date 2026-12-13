@@ -7,7 +7,8 @@
 use core::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error, unsupported_error};
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::fitted;
 
 use crate::lane::{Constraint, Fields, Grid, Lane, Sure, invalid};
@@ -55,11 +56,11 @@ pub(crate) enum Grouping {
   SameGroup,
 }
 
-impl From<FlagBit> for Grouping {
-  fn from(flag: FlagBit) -> Self {
+impl From<Bit> for Grouping {
+  fn from(flag: Bit) -> Self {
     match flag {
-      FlagBit::Zero => Self::NewGroup,
-      FlagBit::One => Self::SameGroup,
+      Bit::Zero => Self::NewGroup,
+      Bit::One => Self::SameGroup,
     }
   }
 }
@@ -105,8 +106,8 @@ impl IcsInfo {
     let reserved = bs.read_flag()?;
 
     match reserved {
-      FlagBit::One => return decode_error("aac: ics reserved bit set"),
-      FlagBit::Zero => {}
+      Bit::One => return decode_error("aac: ics reserved bit set"),
+      Bit::Zero => {}
     }
 
     let bits = bs.read_bits_leq32(2)?;
@@ -115,8 +116,8 @@ impl IcsInfo {
 
     self.window_sequence = sequence;
     self.window_shape = match kaiser_bessel {
-      FlagBit::One => WindowShape::KaiserBessel,
-      FlagBit::Zero => WindowShape::Sine,
+      Bit::One => WindowShape::KaiserBessel,
+      Bit::Zero => WindowShape::Sine,
     };
     self.window_groups = 1;
 
@@ -135,8 +136,8 @@ impl IcsInfo {
         let predictor_data_present = bs.read_flag()?;
 
         match predictor_data_present {
-          FlagBit::One => unsupported_error("aac: predictor data"),
-          FlagBit::Zero => Ok(()),
+          Bit::One => unsupported_error("aac: predictor data"),
+          Bit::Zero => Ok(()),
         }
       }
     }
@@ -450,8 +451,8 @@ impl Ics {
     let gain_control_data_present = bs.read_flag()?;
 
     match gain_control_data_present {
-      FlagBit::One => return invalid(),
-      FlagBit::Zero => {}
+      Bit::One => return invalid(),
+      Bit::Zero => {}
     }
 
     self.decode_spectrum(bs, lcg, tables)

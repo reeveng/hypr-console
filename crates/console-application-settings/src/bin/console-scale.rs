@@ -73,6 +73,11 @@ const BAR: &str = "console-bar.service";
 
 const HOME: &str = "console-home.service";
 
+enum PanelRefresh {
+  CompositorManaged,
+  RestartServices,
+}
+
 const APPLY: &str = "apply";
 
 const OUTPUT: Flag = Flag {
@@ -335,6 +340,21 @@ fn main() -> ExitCode {
   }
 
   drop(editing);
+  let Ok(control) = console_compositor::LocalCompositor::run(
+    |connection: &mut console_compositor::LocalCompositor| {
+      console_compositor::socket::Connection::native_control(connection)
+    },
+  );
+
+  let panels = control.map_or(PanelRefresh::RestartServices, |_| {
+    PanelRefresh::CompositorManaged
+  });
+
+  match panels {
+    PanelRefresh::CompositorManaged => return ExitCode::SUCCESS,
+    PanelRefresh::RestartServices => {}
+  }
+
   let Ok(mut asking) = Program::Systemctl.command();
 
   match console_program_lifetime::Effect::run(

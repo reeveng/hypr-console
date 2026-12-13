@@ -19,6 +19,10 @@ use console_core_never::Never;
 use console_core_time::Effect;
 use console_defaults::Store;
 use console_night_light::{Step, Temperature, curve, schedule};
+use console_operating_system_linux::timer::Timers;
+use console_operating_system_wall_clock::WallClock;
+use console_readiness::ServiceManager;
+use console_wayland::Connections;
 use console_wayland::client::globals::{Global, GlobalListContents};
 use console_wayland::client::protocol::{wl_output, wl_registry};
 use console_wayland::client::{
@@ -26,7 +30,7 @@ use console_wayland::client::{
 };
 use console_wayland::{registry, waiting};
 
-use super::clock::{MinuteTimer, Timers};
+use super::clock::MinuteTimer;
 
 pub enum Look {
   Scheduled,
@@ -188,23 +192,51 @@ fn matrix(temperature: Temperature, gamma: &GammaPercent) -> Result<[f64; 3], Ne
   Ok(gains.map(|gain| gain * factor))
 }
 
+pub struct Services<Wayland, Readiness, TimerService, Settings, Files> {
+  pub wayland: Wayland,
+  pub readiness: Readiness,
+  pub timers: TimerService,
+  pub location: (Settings, Files),
+}
+
 #[must_use = "run this effect to apply Night Light and handle display events"]
-pub fn run<TimerService: Timers, Settings: Store, Files: FileSystem + Reader>(
+pub fn run<
+  Wayland: Connections,
+  Readiness: ServiceManager,
+  TimerService: Timers + WallClock,
+  Settings: Store,
+  Files: FileSystem + Reader,
+>(
   look: Look,
   gamma: GammaPercent,
-) -> impl Effect<(), Box<dyn std::error::Error>, (TimerService, (Settings, Files))> {
-  move |(timers, location): &mut (TimerService, (Settings, Files))| {
-    run_with(look, gamma, timers, location)
+) -> impl Effect<
+  (),
+  Box<dyn std::error::Error>,
+  Services<Wayland, Readiness, TimerService, Settings, Files>,
+> {
+  move |services: &mut Services<Wayland, Readiness, TimerService, Settings, Files>| {
+    run_with(look, gamma, services)
   }
 }
 
 fn run_with(
   look: Look,
   gamma: GammaPercent,
-  timers: &mut impl Timers,
-  location: &mut (impl Store, impl FileSystem + Reader),
+  services: &mut Services<
+    impl Connections,
+    impl ServiceManager,
+    impl Timers + WallClock,
+    impl Store,
+    impl FileSystem + Reader,
+  >,
 ) -> Result<(), Box<dyn std::error::Error>> {
-  let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
+  let Services {
+    wayland,
+    readiness,
+    timers,
+    location,
+  } = services;
+  let connection = console_wayland::connect().run(wayland)?;
   let (globals, mut queue) = registry::queue::<Outputs>(&connection)?;
   let hand = queue.handle();
   let manager = globals
@@ -245,7 +277,7 @@ fn run_with(
   };
   display.refresh(timers, location)?;
   let _applied = display.queue.roundtrip(&mut display.outputs)?;
-  console_readiness::LocalServiceManager::run(console_readiness::ready())?;
+  console_readiness::ready().run(readiness)?;
   let finished: io::Result<()> = iterate(
     (display, timers, location),
     |(mut current, active_timers, active_location)| {
@@ -274,7 +306,7 @@ struct Display {
 impl Display {
   fn refresh(
     &mut self,
-    timers: &mut impl Timers,
+    timers: &mut (impl Timers + WallClock),
     location: &mut (impl Store, impl FileSystem + Reader),
   ) -> io::Result<()> {
     let tick = match self.clock.as_ref() {
@@ -322,7 +354,7 @@ impl Display {
 
   fn next(
     &mut self,
-    timers: &mut impl Timers,
+    timers: &mut (impl Timers + WallClock),
     location: &mut (impl Store, impl FileSystem + Reader),
   ) -> io::Result<()> {
     self.refresh(timers, location)?;

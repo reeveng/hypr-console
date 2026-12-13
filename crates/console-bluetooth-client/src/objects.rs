@@ -44,33 +44,21 @@ pub struct Objects {
 
 impl Objects {
   pub fn power(&self) -> Result<Power, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self
-          .adapters
-          .iter()
-          .any(|adapter| adapter.power == Power::On),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Power::On,
-        ::core::option::Option::None => Power::Off,
-      },
-    )
+    Ok(Power::from(
+      self
+        .adapters
+        .iter()
+        .any(|adapter| adapter.power == Power::On),
+    ))
   }
 
   pub fn discovery(&self) -> Result<Discovery, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self
-          .adapters
-          .iter()
-          .any(|adapter| adapter.discovery == Discovery::Searching),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Discovery::Searching,
-        ::core::option::Option::None => Discovery::NotSearching,
-      },
-    )
+    Ok(Discovery::from(
+      self
+        .adapters
+        .iter()
+        .any(|adapter| adapter.discovery == Discovery::Searching),
+    ))
   }
 
   pub fn device(&self, address: Address) -> Result<Option<&Device>, Never> {

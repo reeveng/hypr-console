@@ -61,13 +61,13 @@ struct Random(i32);
 
 impl Random {
   fn new(seed: i32) -> Result<Self, Never> {
-    let present = match (seed <= 0).then_some(()) {
-      Some(()) => {
+    let present = match ::core::cmp::PartialOrd::partial_cmp(&(seed), &(0)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
         let initial = (seed.unsigned_abs().wrapping_rem(INITIAL_RANDOM_MAX)).saturating_add(1);
         let Ok(signed) = fitted::<u32, i32>(initial);
         signed
       }
-      None => seed.min(POSITIVE_RANDOM_MAX),
+      Some(::core::cmp::Ordering::Greater) | None => seed.min(POSITIVE_RANDOM_MAX),
     };
 
     Ok(Self(present))
@@ -77,9 +77,11 @@ impl Random {
     let low = RANDOM_MULTIPLIER.saturating_mul(self.0.wrapping_rem(RANDOM_QUOTIENT));
     let high = RANDOM_REMAINDER.saturating_mul(self.0.wrapping_div(RANDOM_QUOTIENT));
     let next = low.saturating_sub(high);
-    self.0 = match (next <= 0).then_some(()) {
-      Some(()) => next.saturating_add(RANDOM_MAX),
-      None => next,
+    self.0 = match ::core::cmp::PartialOrd::partial_cmp(&(next), &(0)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+        next.saturating_add(RANDOM_MAX)
+      }
+      Some(::core::cmp::Ordering::Greater) | None => next,
     };
 
     Ok(self.0)
@@ -306,9 +308,9 @@ fn tile_axis(
       let lower = (span_2 * original).floor() / span_2;
       let upper = (span_2 * original).ceil() / span_2;
 
-      match (original / lower < upper / original).then_some(()) {
-        Some(()) => lower,
-        None => upper,
+      match ::core::cmp::PartialOrd::partial_cmp(&(original / lower), &(upper / original)) {
+        Some(::core::cmp::Ordering::Less) => lower,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => upper,
       }
     }
   };
@@ -417,10 +419,14 @@ impl AxisSample {
 
 impl Period {
   fn wrap_cell(&self, cell: i64) -> Result<i64, Never> {
-    Ok(match (cell >= self.wrap).then_some(()) {
-      Some(()) => cell.saturating_sub(self.width),
-      None => cell,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(cell), &(self.wrap)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          cell.saturating_sub(self.width)
+        }
+        Some(::core::cmp::Ordering::Less) | None => cell,
+      },
+    )
   }
 }
 

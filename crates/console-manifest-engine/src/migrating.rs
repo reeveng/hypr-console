@@ -24,9 +24,8 @@
 //! On a machine that has never applied, historical sweeps are remembered and
 //! setup migrations wait for the first installation to finish.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, LocalFiles};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_manifest_migrations::done::{self, KEPT, Outstanding};
@@ -35,18 +34,37 @@ use console_manifest_migrations::sweeping::{
   self, CopySetting, FirstApply, Migration, Rewrite, Step, Timing,
 };
 use console_package_manager::system::{self, Removal};
+use console_package_manager_nix::LocalNix;
 
 use crate::install::{self, User};
 use crate::machine::{self, Ran};
 use crate::pruning;
 use crate::unapplied::Unapplied;
 
+enum MigrationDirectory {
+  Usable,
+  Unavailable,
+}
+
+impl From<bool> for MigrationDirectory {
+  fn from(usable: bool) -> Self {
+    match usable {
+      true => Self::Usable,
+      false => Self::Unavailable,
+    }
+  }
+}
+
 pub fn attic() -> Result<PathBuf, Unapplied> {
   let Ok(date) = Program::Date.name();
 
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(date).args(["+%Y%m%d-%H%M%S"]),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(date);
+      prepared_command
+    }
+    .args(["+%Y%m%d-%H%M%S"]),
   )
   .map_err(Unapplied::WhatTimeItIs)?;
 
@@ -181,7 +199,16 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
 
       Ok(())
     }
-    Step::SetupNixDaemon => crate::nix_setup::run(),
+    Step::SetupNixDaemon => {
+      crate::nix_setup::setup().run(&mut (
+        LocalFiles,
+        machine::LocalCommands,
+        LocalNix::default(),
+      ))?;
+      println!("  {} is ready", crate::nix_setup::SOCKET);
+
+      Ok(())
+    }
     Step::RemoveIfEmpty(declared) => {
       let Ok(on) = install::on_machine(declared, user);
 
@@ -207,9 +234,9 @@ fn remove_if_empty(on: String) -> Result<(), Unapplied> {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
       );
 
-      match can_continue.then_some(()) {
-        Some(()) => Ok(()),
-        None => Err(Unapplied::Directory(PathBuf::from(on), fault)),
+      match MigrationDirectory::from(can_continue) {
+        MigrationDirectory::Usable => Ok(()),
+        MigrationDirectory::Unavailable => Err(Unapplied::Directory(PathBuf::from(on), fault)),
       }
     }
   }

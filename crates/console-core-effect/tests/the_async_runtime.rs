@@ -1,15 +1,15 @@
 #![cfg(feature = "host")]
 
+use console_core_time::Duration;
 use std::future::pending;
 use std::io;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::time::Duration;
 
 use console_core_effect::async_effect::{TestClock, deferred};
-use console_core_effect::{AsyncLayer, Cause, Effect, Exit, Runtime, Schedule};
+use console_core_effect::{AsyncLayer, Cause, Concurrency, Effect, Exit, Runtime, Schedule};
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 
@@ -35,7 +35,8 @@ fn a_later_failure_drains_an_earlier_pending_effect() -> io::Result<()> {
     }
   });
   let second = Effect::from_async(|_| async { Err("second failed") });
-  let run = Effect::collect_bounded(vec![first, second], NonZeroU32::MIN.saturating_add(1));
+  let concurrency = Concurrency::Bounded(NonZeroU32::MIN.saturating_add(1));
+  let run = Effect::all(vec![first, second], concurrency);
   let exit = Runtime::default().run(run.timeout(LIMIT, || "timed out"), ());
   assert!(matches!(exit, Exit::Failure(Cause::Fail("second failed"))));
   cleanup.try_recv().map_err(io::Error::other)
@@ -77,6 +78,132 @@ fn bounded_waves_return_submission_order_after_out_of_order_replies() -> io::Res
   finished.recv_timeout(LIMIT).map_err(io::Error::other)?;
   release.complete(());
   assert!(matches!(running.wait(), Exit::Success(values) if values == [1, 2, 3]));
+  Ok(())
+}
+
+#[test]
+fn a_rolling_batch_refills_a_slot_while_its_first_child_still_waits() -> io::Result<()> {
+  let (release, first_gate) = deferred();
+  let waiting = Mutex::new(Some(first_gate));
+  let (notify, third_started) = mpsc::sync_channel(1);
+  let first = Effect::from_async(move |_| {
+    let pending = waiting.lock().take();
+    async move {
+      let gate = pending.ok_or("first effect started twice")?;
+      gate.await.ok_or("first gate closed")?;
+      Ok(1)
+    }
+  });
+  let second = Effect::succeed(2);
+  let third = Effect::from_sync(move |_| {
+    notify
+      .try_send(())
+      .map_err(|_| "third effect did not report")?;
+    Ok(3)
+  });
+  let fourth = Effect::succeed(4);
+  let effects = Effect::all(vec![first, second, third, fourth], Concurrency::Inherit)
+    .pipe(|batch| batch.with_concurrency(NonZeroU32::MIN.saturating_add(1)))
+    .pipe(|batch| batch.timeout(LIMIT, || "batch stalled"));
+  let running = Runtime::default().start(effects, ())?;
+  third_started
+    .recv_timeout(LIMIT)
+    .map_err(io::Error::other)?;
+  release.complete(());
+
+  assert!(matches!(running.wait(), Exit::Success(values) if values == [1, 2, 3, 4]));
+  Ok(())
+}
+
+#[test]
+fn a_failed_traversal_does_not_prepare_queued_work() -> io::Result<()> {
+  let (created, starts) = mpsc::sync_channel(2);
+  let traversal = Effect::for_each_discard(vec![1, 2], Concurrency::default(), move |item| {
+    let recorded = created.try_send(*item).map_err(|_| "trace closed");
+    Effect::<(), Fault>::from_sync(move |_| recorded.and(Err("first failed")))
+  });
+  assert_eq!(starts.try_recv(), Err(TryRecvError::Empty));
+  let exit = Runtime::default().run(traversal, ());
+  assert!(matches!(exit, Exit::Failure(Cause::Fail("first failed"))));
+  assert_eq!(starts.try_iter().collect::<Vec<_>>(), [1]);
+  Ok(())
+}
+
+#[test]
+fn effect_pipes_share_services_and_keep_cleanup_failures() {
+  struct Label(Fault);
+
+  let program = Effect::<u32, Fault, u32>::from_portable(|| |service: &mut &u32| Ok(**service))
+    .pipe(|read| read.zip(Effect::suspend(|| Effect::succeed(2))))
+    .map(|(first, second)| first.saturating_add(second))
+    .tap(|value| {
+      let expected = *value;
+      Effect::from_sync(move |service: &u32| {
+        assert_eq!(expected, service.saturating_add(2));
+        Ok(())
+      })
+    });
+  assert!(matches!(
+    Runtime::default().run(program, 3),
+    Exit::Success(5)
+  ));
+
+  let failure = Effect::<(), Fault, u32>::fail(|| "work")
+    .ensuring(Effect::from_sync(|service: &u32| {
+      assert_eq!(*service, 3);
+      Err("cleanup")
+    }))
+    .map_error(Label)
+    .catch_error(|_| Effect::succeed(()))
+    .exit();
+  assert!(matches!(
+    Runtime::default().run(failure, 3),
+    Exit::Success(Exit::Failure(Cause::Sequential(work, cleanup)))
+      if matches!(*work, Cause::Fail(Label("work")))
+        && matches!(*cleanup, Cause::Fail(Label("cleanup")))
+  ));
+}
+
+#[test]
+fn repeat_uses_the_runtime_schedule_after_each_success() -> io::Result<()> {
+  let (report, attempts) = mpsc::sync_channel(3);
+  let work = Effect::<u32, Fault, AtomicU32>::from_sync(move |counter| {
+    let value = counter.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+    report.try_send(value).map_err(|_| "attempt trace closed")?;
+    Ok(value)
+  });
+  let Ok(spaced) = Schedule::spaced(TICK);
+  let Ok(schedule) = spaced.up_to(TICK.saturating_mul(2));
+  let clock = TestClock::default();
+  let running =
+    Runtime::with_test_clock(clock.clone()).start(work.repeat(schedule), AtomicU32::new(0))?;
+
+  for expected in [1, 2] {
+    assert_eq!(attempts.recv_timeout(LIMIT), Ok(expected));
+    clock.wait_for_sleepers(1, LIMIT)?;
+    clock.adjust(TICK);
+  }
+
+  assert!(matches!(running.wait(), Exit::Success(3)));
+  assert_eq!(attempts.try_recv(), Ok(3));
+  Ok(())
+}
+
+#[test]
+fn a_finalizer_effect_runs_with_services_after_interruption() -> io::Result<()> {
+  let (report, released) = mpsc::sync_channel(1);
+  let work = Effect::<(), Fault, u32>::sleep(TICK)
+    .ensuring(Effect::from_sync(move |service: &u32| {
+      report.try_send(*service).map_err(|_| "trace closed")
+    }))
+    .exit();
+  let clock = TestClock::default();
+  let running = Runtime::with_test_clock(clock.clone()).start(work, 12)?;
+  clock.wait_for_sleepers(1, LIMIT)?;
+  running.interrupt();
+
+  assert!(matches!(running.wait(), Exit::Failure(Cause::Interrupt)));
+  assert_eq!(released.try_recv(), Ok(12));
   Ok(())
 }
 

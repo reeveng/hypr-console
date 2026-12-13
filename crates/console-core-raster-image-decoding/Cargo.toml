@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Shared format selection and pixel decoding for raster images."
+description = "Shared format selection, decoding, and encoding for raster images."
 
 [features]
 default = ["std"]

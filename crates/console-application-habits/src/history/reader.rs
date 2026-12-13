@@ -1,6 +1,7 @@
 //! Read SQLite using the desktop's existing system tool. A private snapshot
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
+use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fmt;
@@ -207,22 +208,26 @@ fn run(
     .arg(sql);
   let output = services.capture(&mut command)?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => output
+  match output.status.code() {
+    Some(0) => output
       .stdout
       .split(|byte| *byte == b'\n')
       .filter(|line| !line.is_empty())
       .map(decode)
       .collect(),
-    None => {
-      let locked = std::str::from_utf8(&output.stderr)
-        .is_ok_and(|message| message.contains("locked") || message.contains("readonly"));
+    Some(_) | None => match std::str::from_utf8(&output.stderr) {
+      Ok(diagnostic) => {
+        let reason = ["locked", "readonly"]
+          .into_iter()
+          .find(|word| diagnostic.contains(*word));
 
-      match locked.then_some(()) {
-        Some(()) => Err(Failure::Locked),
-        None => Err(Failure::Query),
+        match reason {
+          Some("locked" | "readonly") => Err(Failure::Locked),
+          Some(_) | None => Err(Failure::Query),
+        }
       }
-    }
+      Err(_unreadable) => Err(Failure::Query),
+    },
   }
 }
 
@@ -260,19 +265,21 @@ impl Snapshot {
 
     for ((from, to), before) in files.iter().zip(&stamps) {
       match before {
-        Some(_) => {
+        SnapshotFile::Present(_) => {
           let _copied = filesystem::copy(from, to).run(filesystem)?;
         }
-        None => {}
+        SnapshotFile::Missing => {}
       }
     }
 
     for ((original, _), before) in files.iter().zip(stamps) {
       let after = stamp(original, filesystem)?;
 
-      match (before != after).then_some(()) {
-        Some(()) => return Err(io::Error::other("browser history changed while being read")),
-        None => {}
+      match Equality::from(before == after) {
+        Equality::Unequal => {
+          return Err(io::Error::other("browser history changed while being read"));
+        }
+        Equality::Equal => {}
       }
     }
 
@@ -322,12 +329,18 @@ impl From<Metadata> for Stamp {
   }
 }
 
-fn stamp(path: &Path, files: &mut impl FileSystem) -> io::Result<Option<Stamp>> {
+#[derive(PartialEq, Eq)]
+enum SnapshotFile {
+  Present(Stamp),
+  Missing,
+}
+
+fn stamp(path: &Path, files: &mut impl FileSystem) -> io::Result<SnapshotFile> {
   match filesystem::metadata(path).run(files) {
-    Ok(file) => Ok(Some(Stamp::from(file))),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(None),
-      None => Err(fault),
+    Ok(file) => Ok(SnapshotFile::Present(Stamp::from(file))),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(SnapshotFile::Missing),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
     },
   }
 }
@@ -336,7 +349,8 @@ fn stamp(path: &Path, files: &mut impl FileSystem) -> io::Result<Option<Stamp>> 
 mod tests {
   use super::*;
   use console_panel_user_interface::activity::{BrowserHistory, Coverage, Scope};
-  use std::fs;
+  use console_program_lifetime::{Cause, Detached, Exit, LocalChildren, acquire_release, let_go};
+
   use std::io::{BufReader, Write};
   use std::process::Stdio;
 
@@ -384,15 +398,26 @@ mod tests {
     let config = fixture.0.join("configured");
     let chromium = config.join("chromium/Profile 2");
     let broken = config.join("chromium/Profile 3");
-    fs::create_dir_all(&nested)?;
-    fs::create_dir_all(&chromium)?;
-    fs::create_dir_all(&broken)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&nested),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&chromium),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&broken),
+    )?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &wolf.join("profiles.ini"),
       b"[InstallSomething]\nPath=bad\n[Profile0]\nIsRelative=1\nPath=nested/profile\n",
     ))
     .map_err(io::Error::other)?;
-    std::os::unix::fs::symlink(&chromium, config.join("chromium/Duplicate"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(
+        &chromium,
+        config.join("chromium/Duplicate"),
+      ),
+    )?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &broken.join("History"),
       b"unreadable database",
@@ -464,29 +489,55 @@ mod tests {
       family: Family::Chromium,
     };
     let Ok(mut timeout) = Program::Timeout.command();
-    let mut holding = timeout
+    timeout
       .arg("10s")
       .arg(sqlite.get_program())
       .args(["-batch", "-bail"])
       .arg(&profile.database)
       .stdin(Stdio::piped())
-      .stdout(Stdio::piped())
-      .spawn()?;
-    let mut input = holding
-      .stdin
-      .take()
-      .ok_or_else(|| io::Error::other("SQLite stdin"))?;
-    let pipe = holding
-      .stdout
-      .take()
-      .ok_or_else(|| io::Error::other("SQLite stdout"))?;
+      .stdout(Stdio::piped());
+
+    let Ok(sqlite_process) = acquire_release(
+      |command: &mut Command| let_go().run(command),
+      |mut holding: Detached, _exit: &Exit<(), io::Error>| {
+        let status = LocalChildren::run(holding.wait())?;
+
+        match status.code() {
+          Some(0) => Ok(()),
+          Some(_) | None => Err(io::Error::other(format!("SQLite exited with {status}"))),
+        }
+      },
+    );
+    let outcome = sqlite_process.scoped(&mut timeout, |_, holding| {
+      match read_locked_profile(holding, sqlite.get_program(), &profile) {
+        Ok(()) => Exit::Success(()),
+        Err(fault) => Exit::Failure(Cause::Fail(fault)),
+      }
+    });
+
+    match outcome {
+      Exit::Success(()) => Ok(()),
+      Exit::Failure(Cause::Fail(fault)) => Err(fault),
+      Exit::Failure(cause) => Err(io::Error::other(cause.to_string())),
+    }
+  }
+
+  fn read_locked_profile(
+    holding: &mut Detached,
+    sqlite: &OsStr,
+    profile: &Profile,
+  ) -> io::Result<()> {
+    let Ok(stdin) = holding.take_stdin();
+    let mut input = stdin.ok_or_else(|| io::Error::other("SQLite stdin"))?;
+    let Ok(stdout) = holding.take_stdout();
+    let pipe = stdout.ok_or_else(|| io::Error::other("SQLite stdout"))?;
     writeln!(
       input,
       "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; {CHROMIUM_SETUP}"
     )?;
-    let output = console_operating_system_linux::program_lifetime::TimedReader::new(
+    let output = console_core_processes::pipe::TimedReader::new(
       std::os::fd::OwnedFd::from(pipe),
-      std::time::Duration::from_secs(10),
+      console_core_time::Duration::from_secs(10),
     )?;
     let Ok(mut lines) = console_core_bounded_reads::text_lines(BufReader::new(output), 128);
     let mode = lines.next().transpose()?;
@@ -498,25 +549,12 @@ mod tests {
     assert_eq!(ready.as_deref(), Some("ready"));
     let Ok(sql) = query(profile.family, BOUNDS);
     let direct = LocalHistory::run(|services: &mut LocalHistory| {
-      run(
-        sqlite.get_program(),
-        &profile.database,
-        &sql,
-        &["-readonly"],
-        services,
-      )
+      run(sqlite, &profile.database, &sql, &["-readonly"], services)
     });
     assert!(matches!(direct, Err(Failure::Locked)));
 
-    let result = LocalHistory::run(counts(sqlite.get_program(), &profile, BOUNDS))
-      .map_err(|fault| io::Error::other(fault.to_string()));
-    drop(input);
-    let status = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut holding,
-    )?;
-    assert!(status.success());
-    let found = result?;
+    let found = LocalHistory::run(counts(sqlite, profile, BOUNDS))
+      .map_err(|fault| io::Error::other(fault.to_string()))?;
     assert!(matches!(found.as_slice(), [row] if row.visits == 2));
 
     Ok(())

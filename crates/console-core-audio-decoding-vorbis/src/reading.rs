@@ -97,9 +97,9 @@ pub(crate) fn span_mut(list: &mut [f32], stretch: Stretch) -> Result<&mut [f32],
 pub(crate) fn tolerate_end(result: Result<(), Error>) -> Result<(), Error> {
   match result {
     Ok(()) => Ok(()),
-    Err(Error::IoError(fault)) => match bool::then_some(fault.kind() == ErrorKind::Other, ()) {
-      Some(()) => Ok(()),
-      None => Err(Error::IoError(fault)),
+    Err(Error::IoError(fault)) => match fault.kind().cmp(&ErrorKind::Other) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::IoError(fault)),
     },
     Err(Error::DecodeError(sentence)) => Err(Error::DecodeError(sentence)),
     Err(Error::SeekError(kind)) => Err(Error::SeekError(kind)),

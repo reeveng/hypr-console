@@ -20,6 +20,7 @@
 
 pub mod radio;
 pub mod reaching;
+pub mod switching_compositor;
 
 pub const DESKTOP_ENTRY: &str = "console.desktop";
 
@@ -114,11 +115,20 @@ pub fn startup_commands() -> Result<Vec<Vec<String>>, Never> {
   let Ok(mut handing) = Program::Systemctl.arguments(&["--user", "import-environment"]);
 
   handing.extend(HANDED_OVER.iter().map(|name| (*name).to_string()));
+  let Ok(mut clearing) = Program::Systemctl.arguments(&["--user", "unset-environment"]);
+  clearing.push(console_compositor::native::CONTROL_ENV.to_string());
+  let Ok(switch_path) = switching_compositor::socket().run(&mut console_core_places::LocalPlaces);
+
+  match switch_path {
+    Some(_socket) => handing.push(switching_compositor::SOCKET.to_owned()),
+    None => clearing.push(switching_compositor::SOCKET.to_owned()),
+  }
 
   let Ok(scale) = InternalProgram::Scale.path();
 
   Ok(vec![
     handing,
+    clearing,
     vec![scale.to_string(), "apply".to_string()],
     vec![
       "systemctl".to_string(),
@@ -181,20 +191,6 @@ impl SessionCommands for LocalSessionCommands {
   }
 }
 
-enum CommandResult {
-  Succeeded,
-  Failed,
-}
-
-impl From<bool> for CommandResult {
-  fn from(succeeded: bool) -> Self {
-    match succeeded {
-      true => Self::Succeeded,
-      false => Self::Failed,
-    }
-  }
-}
-
 #[must_use]
 pub fn run_each<'request, Dependency: SessionCommands>(
   what: &'request str,
@@ -223,23 +219,23 @@ fn execute(
       None => continue,
     };
 
-    let mut starting = Command::new(program);
+    let Ok(mut starting) = console_core_external_programs::command_for(program);
     starting.args(rest);
     let Ok(()) = console_response_times::not_a_press(&mut starting);
 
     match commands.wait(&mut starting) {
-      Ok(how) => match CommandResult::from(how.success()) {
-        CommandResult::Succeeded => {
+      Ok(how) => match how.code() {
+        Some(0) => {
           let Ok(plainly) = plainly(program);
           let Ok(()) = commands.mark(&mut waiting, &plainly);
         }
-        CommandResult::Failed => {
-          eprintln!("{program} said {how}");
+        Some(_) | None => {
+          console_core_logging::warn!("{program} said {how}");
           return Ok(());
         }
       },
       Err(why) => {
-        eprintln!("no {program} to run: {why}");
+        console_core_logging::warn!("no {program} to run: {why}");
         return Ok(());
       }
     }

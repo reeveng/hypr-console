@@ -1,4 +1,6 @@
 use console_core_atomic_writes::LocalFiles;
+use console_core_computer_concepts::Equality;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -54,9 +56,9 @@ fn checked(command: &mut Command) -> Result<(), Failure> {
   let status =
     console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Box::new(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(Box::new(io::Error::other(format!(
       "{command:?} exited with {status}"
     )))),
   }
@@ -64,29 +66,48 @@ fn checked(command: &mut Command) -> Result<(), Failure> {
 
 fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
   let python = venv.join("bin/python");
-  let created = match console_core_atomic_writes::LocalFiles::run(
+  let environment = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(&python),
   ) {
-    Ok(file) => file.is_file().then_some(()),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => None,
-      None => return Err(Box::new(fault)),
+    Ok(file) => Environment::from(file.is_file()),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Environment::Missing,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Box::new(fault));
+      }
     },
   };
 
-  match created {
-    Some(()) => {}
-    None => {
+  match environment {
+    Environment::Ready => {}
+    Environment::Missing => {
       let Ok(mut initializer) = Program::Python3.command();
       checked(initializer.args(["-m", "venv"]).arg(venv))?;
     }
   }
 
   checked(
-    Command::new(python)
-      .args(["-m", "pip", "install", "-r"])
-      .arg(data.join("requirements.txt")),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(python);
+      prepared_command
+    }
+    .args(["-m", "pip", "install", "-r"])
+    .arg(data.join("requirements.txt")),
   )
+}
+
+enum Environment {
+  Ready,
+  Missing,
+}
+
+impl From<bool> for Environment {
+  fn from(python_exists: bool) -> Self {
+    match python_exists {
+      true => Self::Ready,
+      false => Self::Missing,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -127,14 +148,14 @@ fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
       let entry = item?;
       let path = entry.path();
 
-      match (path.extension().and_then(|suffix| suffix.to_str()) == Some(extension)).then_some(())
+      match Equality::from(path.extension().and_then(|suffix| suffix.to_str()) == Some(extension))
       {
-        Some(()) => {
+        Equality::Equal => {
           let filename = path.file_name().ok_or("source has no filename")?;
           let output = Path::new(filename).with_extension("ttf");
           jobs.push(Job { kind, path, output });
         }
-        None => {}
+        Equality::Unequal => {}
       }
     }
   }
@@ -143,13 +164,13 @@ fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
 
   for pair in jobs.windows(2) {
     match pair {
-      [first, second] => match (first.output == second.output).then_some(()) {
-        Some(()) => {
+      [first, second] => match Equality::from(first.output == second.output) {
+        Equality::Equal => {
           return Err(Box::new(io::Error::other(
             "two font sources produce the same output name",
           )));
         }
-        None => {}
+        Equality::Unequal => {}
       },
       _ => {}
     }
@@ -171,22 +192,34 @@ fn generate(job: &Job, data: &Path, scratch: &Path, venv: &Path) -> Result<(), F
   match job.kind {
     Source::Ttx => {
       checked(
-        Command::new(venv.join("bin/ttx"))
-          .args(["--no-recalc-timestamp", "-b", "-o"])
-          .arg(&output)
-          .arg(&job.path),
+        {
+          let Ok(prepared_command) =
+            console_core_external_programs::command_for(venv.join("bin/ttx"));
+          prepared_command
+        }
+        .args(["--no-recalc-timestamp", "-b", "-o"])
+        .arg(&output)
+        .arg(&job.path),
       )?;
       checked(
-        Command::new(venv.join("bin/python"))
-          .arg(data.join("extract_glyphs.py"))
-          .arg(output),
+        {
+          let Ok(prepared_command) =
+            console_core_external_programs::command_for(venv.join("bin/python"));
+          prepared_command
+        }
+        .arg(data.join("extract_glyphs.py"))
+        .arg(output),
       )?;
     }
     Source::Features => checked(
-      Command::new(venv.join("bin/python"))
-        .arg(data.join("compile_fea.py"))
-        .arg(&job.path)
-        .arg(output),
+      {
+        let Ok(prepared_command) =
+          console_core_external_programs::command_for(venv.join("bin/python"));
+        prepared_command
+      }
+      .arg(data.join("compile_fea.py"))
+      .arg(&job.path)
+      .arg(output),
     )?,
   }
 
@@ -252,10 +285,7 @@ fn rebuild(venv: Option<&Path>) -> Result<(), Failure> {
     console_core_atomic_writes::filesystem::create_directory(scratch.join("extracted")),
   )?;
   let jobs = jobs(&data)?;
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let generated = for_each(cores, &jobs, |job| {
     generate(job, &data, &scratch, environment)
   })?;

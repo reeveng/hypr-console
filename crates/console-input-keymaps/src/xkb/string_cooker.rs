@@ -105,9 +105,9 @@ impl StringCooker {
       Entry::Occupied(known) => *known.get(),
       Entry::Vacant(first) => {
         let Ok(uncooked) = interner.get(string);
-        let cooked = match ::core::primitive::bool::then_some(uncooked.contains(&b'\\'), ()) {
-          ::core::option::Option::None => string,
-          ::core::option::Option::Some(()) => {
+        let cooked = match Membership::from(uncooked.contains(&b'\\')) {
+          Membership::Excluded => string,
+          Membership::Included => {
             let Ok(unescaped) = unescaped(map, diagnostics, interner, interned);
             unescaped
           }
@@ -367,6 +367,20 @@ impl Cooking<'_> {
         StringCookerError::InvalidUnicodeCodepoint(codepoint),
         digits,
       ),
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
     }
   }
 }

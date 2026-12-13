@@ -58,9 +58,9 @@ pub fn of(text: &str) -> Result<BTreeMap<String, String>, Never> {
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(whose.is_empty() || key.is_empty(), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match (whose, key) {
+      ("", _) | (_, "") => continue,
+      (_keyboard, _alphabet) => {}
     }
 
     let _ = every.insert(whose.to_string(), key.to_string());

@@ -16,12 +16,12 @@ let
     src = source;
     cargoLock.lockFile = src + "/Cargo.lock";
     nativeBuildInputs = [ pkgs.pkg-config pkgs.cargo-nextest ];
-    buildInputs = [ pkgs.wayland pkgs.pam pkgs.libxcrypt ];
+    buildInputs = [ pkgs.wayland pkgs.pam pkgs.libxcrypt pkgs.seatd pkgs.vulkan-loader ];
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
     # The all-features tests use portable_simd and Linux uses CommandExt::setsid.
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_process_supervision_linux";
     doCheck = false;
     auditable = false;
     dontFixup = true;

@@ -16,6 +16,7 @@ use crate::interpret::text::TextRenderingMode;
 use crate::pattern::Pattern;
 use crate::soft_mask::SoftMask;
 use crate::types::BlendMode;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::narrow_f32;
 use console_core_portable_document_functions::{Function, PdfSample};
@@ -335,8 +336,8 @@ pub(crate) fn handle_gs<'a>(
     let Ok(handled) = handle_gs_single(dict, key.clone(), context, parent_resources);
 
     match handled {
-      Some(()) => {}
-      None => {
+      GraphicsStateEntry::Applied | GraphicsStateEntry::Ignored => {}
+      GraphicsStateEntry::Invalid => {
         let Ok(_said) = key.as_str();
 
         warn!("invalid value in graphics state for {}", _said);
@@ -347,12 +348,18 @@ pub(crate) fn handle_gs<'a>(
   Ok(())
 }
 
-pub(crate) fn handle_gs_single<'a>(
+enum GraphicsStateEntry {
+  Applied,
+  Ignored,
+  Invalid,
+}
+
+fn handle_gs_single<'a>(
   dict: &Dict<'a>,
   key: Name<'_>,
   context: &mut Context<'a>,
   parent_resources: &Resources<'a>,
-) -> Result<Option<()>, Never> {
+) -> Result<GraphicsStateEntry, Never> {
   let Ok(word) = key.as_str();
   let Ok(state) = context.get_mut();
   let graphics = &mut state.graphics_state;
@@ -366,25 +373,25 @@ pub(crate) fn handle_gs_single<'a>(
       let Ok(found) = dict.get::<Number>(&key);
       let number = match found {
         Some(number) => number,
-        None => return Ok(None),
+        None => return Ok(GraphicsStateEntry::Invalid),
       };
       let Ok(cap) = convert_line_cap(LineCap(number));
 
       graphics.stroke_props.line_cap = cap;
 
-      Ok(Some(()))
+      Ok(GraphicsStateEntry::Applied)
     }
     "LJ" => {
       let Ok(found) = dict.get::<Number>(&key);
       let number = match found {
         Some(number) => number,
-        None => return Ok(None),
+        None => return Ok(GraphicsStateEntry::Invalid),
       };
       let Ok(join) = convert_line_join(LineJoin(number));
 
       graphics.stroke_props.line_join = join;
 
-      Ok(Some(()))
+      Ok(GraphicsStateEntry::Applied)
     }
     "TR" | "TR2" => {
       let Ok(transfer) = read_transfer_function(dict);
@@ -393,14 +400,14 @@ pub(crate) fn handle_gs_single<'a>(
         Transfer::Function(function) => {
           graphics.transfer_function = Some(function);
 
-          Ok(Some(()))
+          Ok(GraphicsStateEntry::Applied)
         }
         Transfer::Identity => {
           graphics.transfer_function = None;
 
-          Ok(Some(()))
+          Ok(GraphicsStateEntry::Applied)
         }
-        Transfer::Invalid => Ok(None),
+        Transfer::Invalid => Ok(GraphicsStateEntry::Invalid),
       }
     }
     "BM" => {
@@ -408,25 +415,29 @@ pub(crate) fn handle_gs_single<'a>(
 
       graphics.blend_mode = mode;
 
-      Ok(Some(()))
+      Ok(GraphicsStateEntry::Applied)
     }
     "D" => read_dash(dict, &key, &mut graphics.stroke_props),
     "SMask" => set_soft_mask(dict, context, parent_resources),
     "Font" => set_font(dict, context),
-    _ => Ok(Some(())),
+    _ => Ok(GraphicsStateEntry::Ignored),
   }
 }
 
-fn set_number(dict: &Dict<'_>, key: &Name<'_>, number: &mut f32) -> Result<Option<()>, Never> {
+fn set_number(
+  dict: &Dict<'_>,
+  key: &Name<'_>,
+  number: &mut f32,
+) -> Result<GraphicsStateEntry, Never> {
   let Ok(found) = dict.get::<f32>(key);
 
   Ok(match found {
     Some(found_2) => {
       *number = found_2;
 
-      Some(())
+      GraphicsStateEntry::Applied
     }
-    None => None,
+    None => GraphicsStateEntry::Invalid,
   })
 }
 
@@ -513,22 +524,22 @@ fn read_dash(
   dict: &Dict<'_>,
   key: &Name<'_>,
   stroke_props: &mut StrokeProps,
-) -> Result<Option<()>, Never> {
+) -> Result<GraphicsStateEntry, Never> {
   let Ok(found) = dict.get::<Array<'_>>(key);
   let array = match found {
     Some(array) => array,
-    None => return Ok(None),
+    None => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(mut parts) = array.iter::<Object<'_>>();
   let (dashes, phase) = match (parts.next(), parts.next()) {
     (Some(dashes), Some(phase)) => (dashes, phase),
-    _ => return Ok(None),
+    _ => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(dashes_2) = dashes.into_array();
   let Ok(phase_2) = phase.into_number();
   let (dashes_4, phase_4) = match (dashes_2, phase_2) {
     (Some(dashes_3), Some(phase_3)) => (dashes_3, phase_3),
-    _ => return Ok(None),
+    _ => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(phase_5) = phase_4.as_f32();
   let Ok(lengths) = dashes_4.iter::<f32>();
@@ -544,24 +555,24 @@ fn read_dash(
     })
     .collect();
 
-  Ok(Some(()))
+  Ok(GraphicsStateEntry::Applied)
 }
 
 fn set_soft_mask<'a>(
   dict: &Dict<'a>,
   context: &mut Context<'a>,
   parent_resources: &Resources<'a>,
-) -> Result<Option<()>, Never> {
+) -> Result<GraphicsStateEntry, Never> {
   let Ok(name) = dict.get::<Name<'_>>(SMASK);
 
   match name {
-    Some(name_2) => match ::core::primitive::bool::then_some(name_2.deref() == b"None", ()) {
-      ::core::option::Option::Some(()) => {
+    Some(name_2) => match Equality::from(name_2.deref() == b"None") {
+      Equality::Equal => {
         let Ok(state) = context.get_mut();
 
         state.graphics_state.soft_mask = None;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     },
     None => {
       let Ok(found) = dict.get::<Dict<'_>>(SMASK);
@@ -579,25 +590,25 @@ fn set_soft_mask<'a>(
     }
   }
 
-  Ok(Some(()))
+  Ok(GraphicsStateEntry::Applied)
 }
 
-fn set_font<'a>(dict: &Dict<'a>, context: &mut Context<'a>) -> Result<Option<()>, Never> {
+fn set_font<'a>(dict: &Dict<'a>, context: &mut Context<'a>) -> Result<GraphicsStateEntry, Never> {
   let Ok(found) = dict.get::<Array<'_>>(FONT);
   let array = match found {
     Some(array) => array,
-    None => return Ok(None),
+    None => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(mut parts) = array.iter::<Object<'_>>();
   let (font, size) = match (parts.next(), parts.next()) {
     (Some(font), Some(size)) => (font, size),
-    _ => return Ok(None),
+    _ => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(font_2) = font.into_dict();
   let Ok(size_2) = size.into_number();
   let (font_dict, size_4) = match (font_2, size_2) {
     (Some(font_3), Some(size_3)) => (font_3, size_3),
-    _ => return Ok(None),
+    _ => return Ok(GraphicsStateEntry::Invalid),
   };
   let Ok(size_5) = size_4.as_f32();
   let Ok(font_4) = context.resolve_font(&font_dict);
@@ -606,7 +617,7 @@ fn set_font<'a>(dict: &Dict<'a>, context: &mut Context<'a>) -> Result<Option<()>
   state.text_state.font_size = TextSpace(size_5);
   state.text_state.font = font_4;
 
-  Ok(Some(()))
+  Ok(GraphicsStateEntry::Applied)
 }
 
 fn convert_blend_mode(name: &str) -> Result<Option<BlendMode>, Never> {

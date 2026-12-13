@@ -3,9 +3,9 @@ use super::paint_server;
 use super::svgtree::{AId, FromValue, SvgNode};
 use crate::tree::ContextElement;
 use crate::{
-  ApproxEqUlps, Color, Fill, FillRule, LineCap, LineJoin, Opacity, Paint, Stroke,
-  StrokeMiterlimit, Units,
+  Color, Fill, FillRule, LineCap, LineJoin, Opacity, Paint, Stroke, StrokeMiterlimit, Units,
 };
+use console_core_computer_concepts::Equality;
 
 impl<'a, 'input: 'a> FromValue<'a, 'input> for LineCap {
   fn parse(_: SvgNode, _: AId, value: &str) -> Option<Self> {
@@ -68,11 +68,8 @@ pub(crate) fn resolve_fill(
   state: &converter::State,
   cache: &mut converter::Cache,
 ) -> core::result::Result<Option<Fill>, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(
-    state.paint_scope == super::converter::PaintScope::ClipOutline,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match state.paint_scope {
+    super::converter::PaintScope::ClipOutline => {
       let Ok(black) = Color::black();
       return Ok(Some(Fill {
         paint: Paint::Color(black),
@@ -87,7 +84,7 @@ pub(crate) fn resolve_fill(
         context_element: None,
       }));
     }
-    ::core::option::Option::None => {}
+    super::converter::PaintScope::Normal => {}
   }
 
   let mut sub_opacity = Opacity::ONE;
@@ -159,14 +156,11 @@ pub(crate) fn resolve_stroke(
   state: &converter::State,
   cache: &mut converter::Cache,
 ) -> core::result::Result<Option<Stroke>, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(
-    state.paint_scope == super::converter::PaintScope::ClipOutline,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match state.paint_scope {
+    super::converter::PaintScope::ClipOutline => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    super::converter::PaintScope::Normal => {}
   }
 
   let mut sub_opacity = Opacity::ONE;
@@ -283,13 +277,13 @@ fn convert_paint(
     Err(problem) => {
       console_core_logging::warn!("Invalid SVG paint for {aid}: {value:?}: {problem}");
 
-      match (aid == AId::Fill).then_some(()) {
-        Some(()) => {
+      match Equality::from(aid == AId::Fill) {
+        Equality::Equal => {
           let Ok(black) = console_core_scalable_vector_graphics_values::Color::black();
 
           console_core_scalable_vector_graphics_values::Paint::Color(black)
         }
-        None => return Ok(None),
+        Equality::Unequal => return Ok(None),
       }
     }
   };
@@ -461,11 +455,9 @@ fn conv_dasharray(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(list.iter().any(|n| n.is_sign_negative()), ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match crate::LengthValidity::from(list.iter().all(|length| length.is_sign_positive())) {
+    crate::LengthValidity::Valid => {}
+    crate::LengthValidity::Invalid => return Ok(None),
   }
 
   {
@@ -475,11 +467,9 @@ fn conv_dasharray(
       sum += *n;
     }
 
-    match ::core::primitive::bool::then_some(sum.approx_eq_ulps(&0.0, 4), ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match crate::ApproxZeroUlps::zero_proximity(&sum, 4) {
+      crate::ZeroProximity::NearZero => return Ok(None),
+      crate::ZeroProximity::Nonzero => {}
     }
   }
 

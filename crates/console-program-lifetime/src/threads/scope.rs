@@ -1,12 +1,13 @@
 //! Cooperative worker scopes and the exits of work and resource cleanup.
 
+use console_core_time::Duration;
 use std::fmt;
 use std::io;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use console_core_never::Never;
+use console_waiting::clock::SystemMonotonicClock;
 
 use super::{LocalThreads, ThreadService, spawn};
 use crate::{Cause, Defect, Effect, Exit};
@@ -171,21 +172,15 @@ struct Shutdown {
 }
 
 impl Shutdown {
-  #[cfg_attr(
-    all(dylint_lib = "explicit039_no_reading_the_clock", not(test)),
-    expect(
-      explicit039_no_reading_the_clock,
-      reason = "shutdown starts its wall-clock deadline at the thread boundary"
-    )
-  )]
   #[must_use]
   fn start(budget: Duration) -> Result<Self, Never> {
-    let started = Instant::now();
+    let Ok(started) = SystemMonotonicClock::observe();
     let (cancel, waiting) = sync_channel(1);
     let spawned = LocalThreads::run(spawn(
       thread::Builder::new().name(String::from("effect-shutdown")),
       move || {
-        let remaining = budget.saturating_sub(started.elapsed());
+        let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+        let remaining = budget.saturating_sub(elapsed);
 
         match waiting.recv_timeout(remaining) {
           Ok(()) => (),
@@ -336,8 +331,8 @@ mod tests {
 
   #[test]
   fn a_scope_signals_every_worker_before_joining_and_returns_all_exits() -> io::Result<()> {
+    use console_core_time::Duration;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-    use std::time::Duration;
 
     let budget = Duration::from_secs(2);
     let (stop_first, first_stopped) = sync_channel::<()>(1);

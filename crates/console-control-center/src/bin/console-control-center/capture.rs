@@ -1,18 +1,20 @@
 use std::io::{self, Write};
-use std::process::Stdio;
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, SyncSender};
-use std::time::Duration;
+use std::thread::Builder;
 
 use console_core_external_programs::Program;
 use console_core_geometry::Rectangle;
-use console_core_internal_programs::LocalInternalPrograms;
-use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, InternalProgram};
+use console_core_internal_programs::{
+  CLIPBOARD_COPY_TEXT, InternalProgram, InternalPrograms, LocalInternalPrograms,
+};
 use console_core_never::Never;
+use console_core_time::Duration;
 use console_operating_system_linux::program_runtime::commands::{
   CaptureBudget, capture_command, command_status,
 };
 use console_operating_system_linux::{Effect, screen_capture};
-use console_program_lifetime::{let_go, threads};
+use console_program_lifetime::{Detached, LocalChildren, let_go, threads};
 
 const OCR_LANGUAGES: &str = "eng+nld+fra";
 const OCR_BUDGET: CaptureBudget = CaptureBudget {
@@ -26,11 +28,70 @@ pub(super) enum Request {
   Screenshot(Option<Rectangle<i64>>),
 }
 
-pub(super) fn worker() -> io::Result<SyncSender<Request>> {
-  let (send, receive) = mpsc::sync_channel(0);
-  let thread = std::thread::Builder::new()
-    .name("screen-capture".to_string())
-    .spawn(move || {
+pub(super) trait Services {
+  fn pictures(&mut self) -> &mut impl screen_capture::Service;
+
+  fn clipboard(&mut self) -> &mut impl InternalPrograms;
+
+  fn spawn(&mut self, command: &mut Command) -> io::Result<Detached>;
+
+  fn wait(&mut self, child: &mut Detached) -> io::Result<ExitStatus>;
+
+  fn read_text(&mut self, command: &mut Command) -> io::Result<Output>;
+
+  fn say(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+}
+
+pub(super) struct Local {
+  pictures: screen_capture::Local,
+  clipboard: LocalInternalPrograms,
+  children: LocalChildren,
+}
+
+impl Default for Local {
+  fn default() -> Self {
+    Self {
+      pictures: screen_capture::Local,
+      clipboard: LocalInternalPrograms,
+      children: LocalChildren,
+    }
+  }
+}
+
+impl Services for Local {
+  fn pictures(&mut self) -> &mut impl screen_capture::Service {
+    &mut self.pictures
+  }
+
+  fn clipboard(&mut self) -> &mut impl InternalPrograms {
+    &mut self.clipboard
+  }
+
+  fn spawn(&mut self, command: &mut Command) -> io::Result<Detached> {
+    let_go().run(command)
+  }
+
+  fn wait(&mut self, child: &mut Detached) -> io::Result<ExitStatus> {
+    child.wait().run(&mut self.children)
+  }
+
+  fn read_text(&mut self, command: &mut Command) -> io::Result<Output> {
+    capture_command(OCR_BUDGET).run(command)
+  }
+
+  fn say(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
+    command_status(Duration::from_secs(10)).run(command)
+  }
+}
+
+#[must_use]
+pub(super) fn worker<Host: Services + Send + 'static, Threads: threads::ThreadService>(
+  mut host: Host,
+) -> impl Effect<SyncSender<Request>, io::Error, Threads> {
+  move |threads: &mut Threads| {
+    let (send, receive) = mpsc::sync_channel(0);
+    let builder = Builder::new().name("screen-capture".to_string());
+    let thread = threads::spawn(builder, move || {
       #[cfg_attr(
         dylint_lib = "explicit055_no_unbounded_loop",
         expect(
@@ -39,35 +100,37 @@ pub(super) fn worker() -> io::Result<SyncSender<Request>> {
         )
       )]
       for request in receive {
-        let Ok(()) = finish(request);
+        let Ok(()) = finish(request, &mut host);
       }
-    })?;
-  let Ok(()) = threads::let_go(thread);
-  Ok(send)
+    })
+    .run(threads)?;
+    let Ok(()) = threads::let_go(thread);
+    Ok(send)
+  }
 }
 
-fn finish(request: Request) -> Result<(), Never> {
+fn finish(request: Request, host: &mut impl Services) -> Result<(), Never> {
   match request {
-    Request::Text(region) => match capture(region) {
-      Ok(Captured::Copied) => notify("Text copied to clipboard"),
-      Ok(Captured::Empty) => notify("No text found in the selection"),
+    Request::Text(region) => match capture(region, host) {
+      Ok(Captured::Copied) => notify("Text copied to clipboard").run(host),
+      Ok(Captured::Empty) => notify("No text found in the selection").run(host),
       Err(fault) => {
         console_core_logging::warn!("text capture: {fault}");
-        notify("Couldn’t capture text")
+        notify("Couldn’t capture text").run(host)
       }
     },
     Request::Screenshot(region) => {
-      match screen_capture::screenshot(region).run(&mut screen_capture::Local) {
-        Ok(shot) => match shot.announce().run(&mut screen_capture::Local) {
+      match screen_capture::screenshot(region).run(host.pictures()) {
+        Ok(shot) => match shot.announce().run(host.pictures()) {
           Ok(()) => Ok(()),
           Err(fault) => {
             console_core_logging::warn!("couldn’t announce screenshot: {fault}");
-            notify("Screenshot saved to Pictures")
+            notify("Screenshot saved to Pictures").run(host)
           }
         },
         Err(fault) => {
           console_core_logging::warn!("screenshot: {fault}");
-          notify("Couldn’t save screenshot")
+          notify("Couldn’t save screenshot").run(host)
         }
       }
     }
@@ -79,8 +142,8 @@ enum Captured {
   Empty,
 }
 
-fn capture(region: Rectangle<i64>) -> io::Result<Captured> {
-  let text = recognize(region)?;
+fn capture(region: Rectangle<i64>, host: &mut impl Services) -> io::Result<Captured> {
+  let text = recognize(region, host)?;
   let text_2 = text.trim_end();
 
   match text_2.as_bytes() {
@@ -88,12 +151,12 @@ fn capture(region: Rectangle<i64>) -> io::Result<Captured> {
     [_, ..] => {}
   }
 
-  copy(text_2)?;
+  copy(text_2, host)?;
   Ok(Captured::Copied)
 }
 
-fn recognize(region: Rectangle<i64>) -> io::Result<String> {
-  let mut grim = screen_capture::stream(region).run(&mut screen_capture::Local)?;
+fn recognize(region: Rectangle<i64>, host: &mut impl Services) -> io::Result<String> {
+  let mut grim = screen_capture::stream(region).run(host.pictures())?;
   let Ok(picture) = grim.take_stdout();
   let Ok(mut reading) = Program::Tesseract.command();
 
@@ -102,7 +165,7 @@ fn recognize(region: Rectangle<i64>) -> io::Result<String> {
       reading.stdin(picture_2);
     }
     ::core::option::Option::None => {
-      match console_program_lifetime::LocalChildren::run(grim.wait()) {
+      match host.wait(&mut grim) {
         Ok(_reaped) => {}
         Err(fault) => {
           console_core_logging::warn!("waiting for grim after missing image stream: {fault}");
@@ -114,76 +177,67 @@ fn recognize(region: Rectangle<i64>) -> io::Result<String> {
   }
 
   reading.args(["stdin", "stdout", "--psm", "6", "-l", OCR_LANGUAGES]);
-  let text = capture_command(OCR_BUDGET).run(&mut reading);
+  let text = host.read_text(&mut reading);
   drop(reading);
-  let grabbed = console_program_lifetime::LocalChildren::run(grim.wait());
+  let grabbed = host.wait(&mut grim);
   let text_2 = text.map_err(|fault| io::Error::other(format!("tesseract: {fault}")))?;
   let grabbed_2 = grabbed?;
 
-  match CommandOutcome::from(grabbed_2.success()) {
-    CommandOutcome::Failed => {
+  match grabbed_2.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(io::Error::other(format!(
         "grim exited with {grabbed}",
         grabbed = grabbed_2
       )));
     }
-    CommandOutcome::Succeeded => {}
   }
 
-  match CommandOutcome::from(text_2.status.success()) {
-    CommandOutcome::Failed => {
+  match text_2.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(io::Error::other(format!(
         "tesseract exited with {}",
         text_2.status
       )));
     }
-    CommandOutcome::Succeeded => {}
   }
 
   String::from_utf8(text_2.stdout).map_err(io::Error::other)
 }
 
-fn copy(text: &str) -> io::Result<()> {
-  let Ok(mut copying) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
+fn copy(text: &str, host: &mut impl Services) -> io::Result<()> {
+  let Ok(mut copying) = InternalProgram::Clipboard.command().run(host.clipboard());
   copying
     .arg(CLIPBOARD_COPY_TEXT.spelling)
     .stdin(Stdio::piped());
-  let mut clipboard = console_program_lifetime::Effect::run(let_go(), &mut copying)?;
+  let mut clipboard = host.spawn(&mut copying)?;
   let Ok(input) = clipboard.take_stdin();
   let written = match input {
     Some(mut input_2) => input_2.write_all(text.as_bytes()),
     None => Err(io::Error::other("clipboard opened no text stream")),
   };
-  let status = console_program_lifetime::LocalChildren::run(clipboard.wait())?;
+  let status = host.wait(&mut clipboard)?;
   written?;
 
-  match CommandOutcome::from(status.success()) {
-    CommandOutcome::Failed => {
+  match status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(io::Error::other(format!(
         "clipboard copy exited with {status}"
       )));
     }
-    CommandOutcome::Succeeded => {}
   }
 
   Ok(())
 }
 
-enum CommandOutcome {
-  Succeeded,
-  Failed,
+#[must_use]
+pub(super) fn notify<Host: Services>(message: &str) -> impl Effect<(), Never, Host> {
+  move |host: &mut Host| notify_with(message, host)
 }
 
-impl From<bool> for CommandOutcome {
-  fn from(succeeded: bool) -> Self {
-    match succeeded {
-      true => Self::Succeeded,
-      false => Self::Failed,
-    }
-  }
-}
-
-pub(super) fn notify(message: &str) -> Result<(), Never> {
+fn notify_with(message: &str, host: &mut impl Services) -> Result<(), Never> {
   let options = console_notifications::delivery::Options {
     app_name: Some("Console"),
     expire_ms: Some(2500),
@@ -191,12 +245,12 @@ pub(super) fn notify(message: &str) -> Result<(), Never> {
   };
   let Ok(mut saying) = options.command(message, None);
   saying.stdin(Stdio::null());
-  let result = command_status(Duration::from_secs(10)).run(&mut saying);
+  let result = host.say(&mut saying);
 
   match result {
-    Ok(status) => match CommandOutcome::from(status.success()) {
-      CommandOutcome::Succeeded => {}
-      CommandOutcome::Failed => {
+    Ok(status) => match status.code() {
+      Some(0) => {}
+      Some(_) | None => {
         console_core_logging::warn!("screen capture notification exited with {status}")
       }
     },

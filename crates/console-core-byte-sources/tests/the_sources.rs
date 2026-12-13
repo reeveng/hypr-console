@@ -28,13 +28,13 @@ fn boundaries(source: &impl ByteSource) -> Result<(), Failure> {
 
   assert_eq!(
     source.read_at(3, &mut bytes).map_err(|fault| fault.kind()),
-    Err(SourceErrorKind::UnexpectedEof)
+    Err(Ok(SourceErrorKind::UnexpectedEof))
   );
   assert_eq!(
     source
       .read_at(u64::MAX, &mut bytes)
       .map_err(|fault| fault.kind()),
-    Err(SourceErrorKind::UnexpectedEof)
+    Err(Ok(SourceErrorKind::UnexpectedEof))
   );
 
   Ok(())
@@ -81,7 +81,9 @@ mod hosted {
       &[1, 2, 3, 4],
     ))?;
 
-    let mut file = std::fs::File::open(&path)?;
+    let mut file = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(&path),
+    )?;
 
     file.seek(SeekFrom::Start(1))?;
     boundaries(&file)?;
@@ -100,13 +102,15 @@ mod hosted {
 
     assert_eq!(returned_position, 1);
 
-    let unreadable = std::fs::File::open(directory)?;
+    let unreadable = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(directory),
+    )?;
 
     assert_eq!(
       unreadable
         .read_at(0, &mut [0u8; 1])
         .map_err(|fault| fault.kind()),
-      Err(SourceErrorKind::IsADirectory)
+      Err(Ok(SourceErrorKind::IsADirectory))
     );
 
     Ok(())
@@ -208,7 +212,7 @@ mod hosted {
     assert_eq!(bytes, [1, 2]);
     assert_eq!(
       source.read_at(2, &mut bytes).map_err(|fault| fault.kind()),
-      Err(SourceErrorKind::Other)
+      Err(Ok(SourceErrorKind::Other))
     );
 
     source.read_at(2, &mut bytes)?;

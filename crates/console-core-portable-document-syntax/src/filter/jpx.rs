@@ -1,4 +1,5 @@
 use crate::bit_reader::BitWriter;
+use crate::byte_reader::Advance;
 use crate::filter::FilterResult;
 use crate::math::round_f32;
 use crate::object::stream::{ImageColorSpace, ImageData, ImageDecodeParams};
@@ -95,8 +96,9 @@ pub(crate) fn decode(
     }
   };
 
-  match ::core::primitive::bool::then_some(bpc != 8, ()) {
-    ::core::option::Option::Some(()) => {
+  match bpc {
+    8 => {}
+    _ => {
       let Ok(cs_num_components) = cs.num_components();
       data_2 = match match scale(
         &data_2,
@@ -128,7 +130,6 @@ pub(crate) fn decode(
         explicit_value
       });
     }
-    ::core::option::Option::None => {}
   }
 
   Ok(Some(FilterResult {
@@ -154,14 +155,9 @@ fn scale(
 ) -> Result<Option<Vec<u8>>, Never> {
   let components_per_row = u64::from(num_components).wrapping_mul(u64::from(width));
 
-  match ::core::primitive::bool::then_some(
-    bit_per_component == 0 || bit_per_component > 32 || components_per_row == 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match (bit_per_component, components_per_row) {
+    (1..=32, 1..) => {}
+    (_, _) => return Ok(None),
   }
 
   let rows = match checked_index(components_per_row) {
@@ -170,11 +166,11 @@ fn scale(
   };
   let Ok(row_count) = fixed_index(rows.len());
 
-  match ::core::primitive::bool::then_some(row_count > u64::from(height), ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(row_count), &(u64::from(height))) {
+    Some(::core::cmp::Ordering::Greater) => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let row_bytes = components_per_row
@@ -207,9 +203,9 @@ fn scale(
       let Ok(scaled) = console_core_number_conversion::toward_zero_u32(f64::from(rounded));
       let Ok(written) = writer.write(scaled);
 
-      match written {
-        Some(_) => {}
-        None => return Ok(None),
+      match Advance::from(written) {
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
       }
     }
 

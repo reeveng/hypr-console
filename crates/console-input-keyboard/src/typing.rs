@@ -33,8 +33,11 @@
 //! in, and a repeat of that would be a keymap upload at every interval, so it
 //! types once.
 
+use console_core_computer_concepts::Equality;
+use console_core_interprocess_communication::shared_memory::SealedMemoryProvider;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_time::{Effect, MonotonicClock};
 use std::os::fd::AsFd;
 use std::time::Instant;
 
@@ -46,7 +49,7 @@ use protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manage
 
 use crate::key_repeat::RepeatMode;
 use crate::keymap::{Keymap, Layer};
-use crate::layout::{Drops, Kind, Layout, LayoutKind, modifiers, of};
+use crate::layout::{Drops, Kind, Layout, LayoutKind, LayoutRole, modifiers, of};
 use crate::shared_memory::keymap_file;
 use crate::surface::Board;
 use console_core_walking::{Ring, Step, where_it_is};
@@ -122,12 +125,10 @@ pub fn repeat_mode(
     | Kind::Compose => RepeatMode::Once,
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(before == after, ()) {
-      ::core::option::Option::Some(()) => types,
-      ::core::option::Option::None => RepeatMode::Once,
-    },
-  )
+  Ok(match Equality::from(before == after) {
+    Equality::Equal => types,
+    Equality::Unequal => RepeatMode::Once,
+  })
 }
 
 pub fn symbols(walk: &[LayoutKind]) -> Result<Option<LayoutKind>, Never> {
@@ -138,27 +139,37 @@ pub fn symbols(walk: &[LayoutKind]) -> Result<Option<LayoutKind>, Never> {
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`worn` is which alphabet the compositor is holding and `composing` is whether a dead key is waiting for its second press; either can be true of the other, and neither decides the other"
-  )
-)]
-pub struct Typist {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UploadedKeymap {
+  Unloaded,
+  Alphabet(Layer),
+}
+
+#[derive(Default)]
+enum Compose {
+  #[default]
+  Idle,
+  Armed,
+}
+
+pub struct Typist<Clock, Memory> {
   keys: VirtualKeyboard,
+  clock: Clock,
+  memory: Memory,
   alphabets: Vec<Keymap>,
-  worn: Option<Layer>,
+  worn: UploadedKeymap,
   since: Instant,
   pub held: u8,
-  pub composing: bool,
+  compose: Compose,
   pub showing: LayoutKind,
   pub walk: Vec<LayoutKind>,
   pub step: u32,
   pub last_alphabet: LayoutKind,
 }
 
-impl Typist {
+impl<Clock: MonotonicClock<Instant = Instant>, Memory: SealedMemoryProvider>
+  Typist<Clock, Memory>
+{
   pub fn new(
     manager: &zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
     seat: &wl_seat::WlSeat,
@@ -166,8 +177,10 @@ impl Typist {
     alphabets: Vec<Keymap>,
     walk: Vec<LayoutKind>,
     opening: Option<LayoutKind>,
-    since: Instant,
-  ) -> Result<Typist, Never> {
+    services: (Clock, Memory),
+  ) -> Result<Self, Never> {
+    let (clock, memory) = services;
+    let Ok(since) = clock.now();
     let Ok(keys) = VirtualKeyboard::new(manager, seat, hand);
     let showing = match opening
       .filter(|which| walk.contains(which))
@@ -185,11 +198,13 @@ impl Typist {
     };
     let mut typist = Typist {
       keys,
+      clock,
+      memory,
       alphabets,
-      worn: None,
+      worn: UploadedKeymap::Unloaded,
       since,
       held: modifiers::NONE,
-      composing: false,
+      compose: Compose::Idle,
       showing,
       walk,
       step,
@@ -201,13 +216,14 @@ impl Typist {
   }
 
   fn elapsed_ms(&self) -> Result<u32, Never> {
-    fitted(self.since.elapsed().as_millis())
+    let Ok(now) = self.clock.now();
+    fitted(now.saturating_duration_since(self.since).as_millis())
   }
 
   pub fn wear(&mut self, alphabet: Layer) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(self.worn == Some(alphabet), ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match Equality::from(self.worn == UploadedKeymap::Alphabet(alphabet)) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     let keymap = match self
@@ -219,7 +235,7 @@ impl Typist {
       None => return Ok(()),
     };
 
-    let (file, long) = match keymap_file(&keymap.bytes) {
+    let (file, long) = match keymap_file(&keymap.bytes).run(&mut self.memory) {
       Ok((file, long)) => (file, long),
       Err(_no_keymap_file) => return Ok(()),
     };
@@ -227,7 +243,7 @@ impl Typist {
     let Ok(long_2) = fitted(long);
 
     let Ok(()) = self.keys.keymap(file.as_fd(), long_2);
-    self.worn = Some(alphabet);
+    self.worn = UploadedKeymap::Alphabet(alphabet);
 
     Ok(())
   }
@@ -268,7 +284,7 @@ impl Typist {
       character
     );
 
-    let (file, long) = match keymap_file(&one) {
+    let (file, long) = match keymap_file(&one).run(&mut self.memory) {
       Ok((file, long)) => (file, long),
       Err(_no_keymap_file) => return Ok(()),
     };
@@ -278,7 +294,7 @@ impl Typist {
     let Ok(()) = self.keys.keymap(file.as_fd(), long_2);
     let Ok(()) = self.keys.set_depressed_modifiers(0);
     let Ok(()) = self.tap(SPARE);
-    self.worn = None;
+    self.worn = UploadedKeymap::Unloaded;
     let Ok(of) = of(self.showing);
     let Ok(()) = self.wear(of.alphabet);
     let held = self.held;
@@ -295,9 +311,10 @@ impl Typist {
     self.showing = which;
 
     let Ok(of) = of(which);
+    let Ok(role) = of.role();
 
-    match ::core::primitive::bool::then_some(of.primary, ()) {
-      ::core::option::Option::Some(()) => {
+    match role {
+      LayoutRole::Alphabet => {
         self.last_alphabet = which;
 
         let Ok(found) = where_it_is(&self.walk, &which);
@@ -307,7 +324,7 @@ impl Typist {
           None => {}
         }
       }
-      ::core::option::Option::None => {}
+      LayoutRole::Overlay => {}
     }
 
     let Ok(()) = self.wear(of.alphabet);
@@ -340,11 +357,11 @@ impl Typist {
     };
     self.walk = walk;
 
-    match (wanted_3 == self.last_alphabet).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Equality::from(wanted_3 == self.last_alphabet) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         self.held = modifiers::NONE;
-        self.composing = false;
+        self.compose = Compose::Idle;
         let Ok(()) = self.go(wanted_3);
         let Ok(()) = self.set_modifiers(self.held);
       }
@@ -359,39 +376,36 @@ impl Typist {
       1.. => {}
     }
 
-    let held_down = self.held & (modifiers::CONTROL | modifiers::ALT | modifiers::ALT_GRAPH) != 0
-      || self.composing;
-    let backward = way == Way::Back || self.held & (modifiers::SHIFT | modifiers::CAPS_LOCK) != 0;
+    let shortcuts = self.held & (modifiers::CONTROL | modifiers::ALT | modifiers::ALT_GRAPH);
+    let reverse = self.held & (modifiers::SHIFT | modifiers::CAPS_LOCK);
 
-    match (held_down, backward) {
-      (true, _) => {
-        self.held = modifiers::NONE;
-        self.composing = false;
-        self.step = 0;
-      }
-      (false, true) => {
-        self.step = match self.step {
-          0 => {
-            let Ok(many) = fitted::<_, u32>(self.walk.len());
-
-            many.saturating_sub(1)
-          }
-          step => step.saturating_sub(1),
-        };
-      }
-      (false, false) => {
+    self.step = match (&self.compose, shortcuts, way, reverse) {
+      (Compose::Idle, 0, Way::On, 0) => {
         let Ok(round) = Ring::of(&self.walk);
 
-        self.step = match round {
+        match round {
           Some(ring) => {
             let Ok(went) = ring.step(self.step, Step::Forward);
 
             went
           }
           None => THE_FIRST_ONE,
-        };
+        }
       }
-    }
+      (Compose::Idle, 0, Way::Back, _) | (Compose::Idle, 0, Way::On, 1..) => match self.step {
+        0 => {
+          let Ok(many) = fitted::<_, u32>(self.walk.len());
+
+          many.saturating_sub(1)
+        }
+        step => step.saturating_sub(1),
+      },
+      (Compose::Armed, _, _, _) | (Compose::Idle, 1.., _, _) => {
+        self.held = modifiers::NONE;
+        self.compose = Compose::Idle;
+        THE_FIRST_ONE
+      }
+    };
 
     let Ok(step) = index(self.step);
 
@@ -406,31 +420,27 @@ impl Typist {
   }
 
   pub fn pressed(&mut self, kind: Kind, force: u8, reset: Drops) -> Result<After, Never> {
-    match ::core::primitive::bool::then_some(self.composing, ()) {
-      ::core::option::Option::Some(()) => {
-        self.composing = false;
-
-        match kind {
-          Kind::Code {
-            held: Some(shelf), ..
-          } => {
-            let Ok(()) = self.go(shelf);
-            return Ok(After::Draw);
-          }
-          Kind::Code { held: None, .. }
-          | Kind::Pad
-          | Kind::EndRow
-          | Kind::Mod(_)
-          | Kind::Copy { .. }
-          | Kind::Layout(_)
-          | Kind::Back
-          | Kind::Next
-          | Kind::Language
-          | Kind::Symbols
-          | Kind::Compose => {}
+    match std::mem::take(&mut self.compose) {
+      Compose::Armed => match kind {
+        Kind::Code {
+          held: Some(shelf), ..
+        } => {
+          let Ok(()) = self.go(shelf);
+          return Ok(After::Draw);
         }
-      }
-      ::core::option::Option::None => {}
+        Kind::Code { held: None, .. }
+        | Kind::Pad
+        | Kind::EndRow
+        | Kind::Mod(_)
+        | Kind::Copy { .. }
+        | Kind::Layout(_)
+        | Kind::Back
+        | Kind::Next
+        | Kind::Language
+        | Kind::Symbols
+        | Kind::Compose => {}
+      },
+      Compose::Idle => {}
     }
 
     Ok(match kind {
@@ -439,20 +449,16 @@ impl Typist {
         let Ok(()) = self.set_modifiers(held);
         let Ok(()) = self.tap(code);
 
-        match ::core::primitive::bool::then_some(
-          reset == Drops::Modifiers || self.held != modifiers::NONE,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        let after = match (reset, self.held) {
+          (Drops::None, modifiers::NONE) => After::Still,
+          (_, _) => {
             self.held &= modifiers::CAPS_LOCK;
-            let Ok(()) = self.set_modifiers(self.held);
             After::Draw
           }
-          ::core::option::Option::None => {
-            let Ok(()) = self.set_modifiers(self.held);
-            After::Still
-          }
-        }
+        };
+        let Ok(()) = self.set_modifiers(self.held);
+
+        after
       }
       Kind::Copy { code, shifted } => {
         let which = match self.held & (modifiers::SHIFT | modifiers::CAPS_LOCK) {
@@ -507,7 +513,7 @@ impl Typist {
         }
       }
       Kind::Compose => {
-        self.composing = !self.composing;
+        self.compose = Compose::Armed;
         After::Draw
       }
       Kind::Pad | Kind::EndRow => After::Still,

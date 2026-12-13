@@ -53,23 +53,29 @@ fn read_delta(
   Some(value)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Adjustment {
+  Unchanged,
+  Changed,
+}
+
 fn apply_value(
   ctx: &mut hb_ot_apply_context_t,
   idx: usize,
   data: &FontData,
   mut offset: usize,
   format: ValueFormat,
-) -> Option<bool> {
+) -> Option<Adjustment> {
   let scale = ctx.scale;
   let pos = &mut ctx.buffer.pos[idx];
   let is_horizontal = ctx.buffer.direction.is_horizontal();
-  let mut worked = false;
+  let mut has_nonzero_value = false;
 
   let Ok(x_placement) = format.contains(ValueFormat::X_PLACEMENT);
   match x_placement {
     Presence::Present => {
       let value = read_value(data, &mut offset)?;
-      worked |= value != 0;
+      has_nonzero_value |= value != 0;
       pos.x_offset += scale.scale_x(value);
     }
     Presence::Absent => {}
@@ -79,7 +85,7 @@ fn apply_value(
   match y_placement {
     Presence::Present => {
       let value = read_value(data, &mut offset)?;
-      worked |= value != 0;
+      has_nonzero_value |= value != 0;
       pos.y_offset += scale.scale_y(value);
     }
     Presence::Absent => {}
@@ -89,7 +95,7 @@ fn apply_value(
   match (x_advance, is_horizontal) {
     (Presence::Present, true) => {
       let value = read_value(data, &mut offset)?;
-      worked |= value != 0;
+      has_nonzero_value |= value != 0;
       pos.x_advance += scale.scale_x(value);
     }
     (Presence::Present, false) => offset += 2,
@@ -100,7 +106,7 @@ fn apply_value(
   match (y_advance, is_horizontal) {
     (Presence::Present, false) => {
       let value = read_value(data, &mut offset)?;
-      worked |= value != 0;
+      has_nonzero_value |= value != 0;
       pos.y_advance -= scale.scale_y(value);
     }
     (Presence::Present, true) => offset += 2,
@@ -110,7 +116,12 @@ fn apply_value(
   let Ok(device_fields) = format.intersects(ValueFormat::ANY_DEVICE_OR_VARIDX);
   let variation_store = match (device_fields, &ctx.face.ot_tables.var_store) {
     (Overlap::Intersecting, Some(variation_store)) => variation_store,
-    _ => return Some(worked),
+    _ => {
+      return Some(match has_nonzero_value {
+        true => Adjustment::Changed,
+        false => Adjustment::Unchanged,
+      });
+    }
   };
   let coords = ctx.face.ot_tables.coords;
 
@@ -118,7 +129,7 @@ fn apply_value(
   match x_placement_device {
     Presence::Present => {
       let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      worked |= delta != 0.0;
+      has_nonzero_value |= delta != 0.0;
       pos.x_offset += scale.scale_x_f(delta);
     }
     Presence::Absent => {}
@@ -128,7 +139,7 @@ fn apply_value(
   match y_placement_device {
     Presence::Present => {
       let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      worked |= delta != 0.0;
+      has_nonzero_value |= delta != 0.0;
       pos.y_offset += scale.scale_y_f(delta);
     }
     Presence::Absent => {}
@@ -138,7 +149,7 @@ fn apply_value(
   match (x_advance_device, is_horizontal) {
     (Presence::Present, true) => {
       let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      worked |= delta != 0.0;
+      has_nonzero_value |= delta != 0.0;
       pos.x_advance += scale.scale_x_f(delta);
     }
     (Presence::Present, false) => offset += 2,
@@ -149,11 +160,14 @@ fn apply_value(
   match (y_advance_device, is_horizontal) {
     (Presence::Present, false) => {
       let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      worked |= delta != 0.0;
+      has_nonzero_value |= delta != 0.0;
       pos.y_advance -= scale.scale_y_f(delta);
     }
     (Presence::Present, true) | (Presence::Absent, _) => {}
   }
 
-  Some(worked)
+  Some(match has_nonzero_value {
+    true => Adjustment::Changed,
+    false => Adjustment::Unchanged,
+  })
 }

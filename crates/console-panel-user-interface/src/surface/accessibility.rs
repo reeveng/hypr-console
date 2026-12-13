@@ -70,12 +70,12 @@ impl ActionHandler for Requests {
         | Action::ScrollUp
     );
 
-    match (request.target_tree == TreeId::ROOT && supported).then_some(()) {
-      Some(()) => {}
+    let allowed = match (request.target_tree == TreeId::ROOT && supported).then_some(request) {
+      Some(supported_request) => supported_request,
       None => return,
-    }
+    };
 
-    match self.0.try_send(request) {
+    match self.0.try_send(allowed) {
       Ok(()) | Err(TrySendError::Full(_)) => {
         let Ok(()) = frames::tell(Notice::Accessibility);
       }
@@ -168,12 +168,12 @@ impl Bridge {
     state: &State,
     view: &Panelled,
   ) -> Result<(), Never> {
-    match (focus != self.focus).then_some(()) {
-      Some(()) => {
+    match (focus != self.focus).then_some(focus) {
+      Some(next) => {
         self
           .adapter
-          .update_window_focus_state(focus == KeyboardFocus::Here);
-        self.focus = focus;
+          .update_window_focus_state(next == KeyboardFocus::Here);
+        self.focus = next;
       }
       None => {}
     }
@@ -325,13 +325,11 @@ impl Snapshot {
     let mut rows = BTreeMap::new();
     let Ok(mut window) = named(Role::Window, name);
 
-    match (state.asking.is_none() && state.sure.is_none() && !state.rows.is_empty()).then_some(())
-    {
-      Some(()) => {
-        window.add_action(Action::ScrollDown);
-        window.add_action(Action::ScrollUp);
-      }
-      None => {}
+    let scroll = state.asking.is_none() && state.sure.is_none() && !state.rows.is_empty();
+    let scrolling = scroll.then_some([Action::ScrollDown, Action::ScrollUp]);
+
+    for action in scrolling.into_iter().flatten() {
+      window.add_action(action);
     }
 
     let Ok(prompt) = snapshot.prompt_node(ids, state);
@@ -464,8 +462,8 @@ impl Snapshot {
       Some((index, _)) => {
         let entry = rows.entry(index).or_default();
 
-        match (hit.lands == Lands::Row(index)).then_some(()) {
-          Some(()) => entry.parent = Some(id),
+        match (hit.lands == Lands::Row(index)).then_some(id) {
+          Some(parent) => entry.parent = Some(parent),
           None => entry.controls.push(id),
         }
       }
@@ -568,25 +566,26 @@ impl Snapshot {
       None => return Ok(None),
     };
 
-    match (request.target_tree != TreeId::ROOT || !node.supports_action(request.action))
-      .then_some(())
+    let allowed = match (request.target_tree == TreeId::ROOT
+      && node.supports_action(request.action))
+    .then_some(request)
     {
-      Some(()) => return Ok(None),
-      None => {}
-    }
+      Some(supported) => supported,
+      None => return Ok(None),
+    };
 
-    match (request.target_node == ROOT).then_some(()) {
-      Some(()) => {
+    match allowed.target_node {
+      ROOT => {
         return Ok(Some(Requested {
-          action: request.action,
+          action: allowed.action,
           target: None,
-          data: request.data,
+          data: allowed.data,
         }));
       }
-      None => {}
+      _ => {}
     }
 
-    let hit = self.targets.get(&request.target_node).filter(|target| {
+    let hit = self.targets.get(&allowed.target_node).filter(|target| {
       let hit = match target {
         Target::Region(hit) | Target::Choice { picker: hit, .. } => hit,
       };
@@ -594,9 +593,9 @@ impl Snapshot {
     });
 
     Ok(hit.map(|target| Requested {
-      action: request.action,
+      action: allowed.action,
       target: Some(*target),
-      data: request.data,
+      data: allowed.data,
     }))
   }
 }
@@ -831,12 +830,12 @@ fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
     ),
   };
 
-  match (!row.aside.is_empty()).then_some(()) {
-    Some(()) => {
-      let Ok(aside) = safe_text(&row.aside);
+  match row.aside.as_str() {
+    "" => {}
+    detail => {
+      let Ok(aside) = safe_text(detail);
       node.set_description(aside);
     }
-    None => {}
   }
 
   match row.key.as_ref() {
@@ -849,8 +848,8 @@ fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
     page::Action::None => {}
   }
 
-  match (row.does.is_some() || row.buttons.is_some()).then_some(()) {
-    Some(()) => node.add_action(Action::Click),
+  match (row.does.is_some() || row.buttons.is_some()).then_some(Action::Click) {
+    Some(action) => node.add_action(action),
     None => {}
   }
 
@@ -886,8 +885,8 @@ fn focused(state: &State, lands: Lands) -> Result<KeyboardFocus, Never> {
     ) => false,
   };
 
-  Ok(match matches.then_some(()) {
-    Some(()) => KeyboardFocus::Here,
+  Ok(match matches.then_some(KeyboardFocus::Here) {
+    Some(focused) => focused,
     None => KeyboardFocus::Elsewhere,
   })
 }

@@ -1,0 +1,19 @@
+error: `rustix::fs::open` reaches the host filesystem outside its owning boundary
+  --> $DIR/provider.rs:33:21
+   |
+LL |             let _ = rustix::fs::open("fixture", OFlags::RDONLY, Mode::empty());
+   |                     ^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_core_atomic_writes::filesystem` for ordinary file operations
+   = note: `#[deny(explicit108_owned_host_operations)]` on by default
+
+error: `rustix::fs::open` reaches the host filesystem outside its owning boundary
+  --> $DIR/provider.rs:41:13
+   |
+LL |     let _ = rustix::fs::open("fixture", OFlags::RDONLY, Mode::empty());
+   |             ^^^^^^^^^^^^^^^^
+   |
+   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_core_atomic_writes::filesystem` for ordinary file operations
+
+error: aborting due to 2 previous errors
+

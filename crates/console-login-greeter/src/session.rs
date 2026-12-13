@@ -39,6 +39,7 @@ pub fn heard(
     }
     PointerEvent::Moved { .. }
     | PointerEvent::Up
+    | PointerEvent::Cancelled
     | PointerEvent::Scrolled { .. }
     | PointerEvent::Pinched { .. }
     | PointerEvent::Left => None,
@@ -67,6 +68,7 @@ pub fn touch(event: PointerEvent, logical: Option<Size<u32>>) -> Result<Option<T
     PointerEvent::Down { at } => room(at).map(Touch::Down),
     PointerEvent::Moved { at } => room(at).map(Touch::Moved),
     PointerEvent::Up => Some(Touch::Up),
+    PointerEvent::Cancelled => Some(Touch::Cancelled),
     PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. } | PointerEvent::Left => None,
   })
 }

@@ -293,7 +293,7 @@ pub fn events<CompositorConnection: Connection>()
       .run(connection)
       .map_err(|why| match why {
         Unplaced::Sessionless => Error::Sessionless,
-        Unplaced::Compositorless => Error::Compositorless,
+        Unplaced::Compositorless | Unplaced::UsesConsoleControl => Error::Compositorless,
       })
   }
 }

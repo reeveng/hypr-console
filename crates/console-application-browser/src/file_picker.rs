@@ -390,8 +390,7 @@ impl From<bool> for FolderRead {
 mod tests {
   use super::*;
   use crate::downloads::Staging;
-  use std::fs;
-  use std::os::unix::fs::symlink;
+  use console_core_atomic_writes::LocalFiles;
 
   #[test]
   fn the_picker_lists_link_targets_by_type_and_ignores_broken_links() -> io::Result<()> {
@@ -400,15 +399,21 @@ mod tests {
     )?;
     let parent = fixture.as_ref();
     let folder = parent.join("picker");
-    fs::create_dir(&folder)?;
+    LocalFiles::run(filesystem::create_directory(&folder))?;
     let directory = parent.join("directory");
-    fs::create_dir(&directory)?;
+    LocalFiles::run(filesystem::create_directory(&directory))?;
     let file = parent.join("file");
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&file, b""))
       .map_err(|fault| io::Error::other(fault.to_string()))?;
-    symlink(&directory, folder.join("z-directory"))?;
-    symlink(&file, folder.join("a-file"))?;
-    symlink(parent.join("missing"), folder.join("dangling"))?;
+    LocalFiles::run(filesystem::symbolic_link(
+      &directory,
+      folder.join("z-directory"),
+    ))?;
+    LocalFiles::run(filesystem::symbolic_link(&file, folder.join("a-file")))?;
+    LocalFiles::run(filesystem::symbolic_link(
+      parent.join("missing"),
+      folder.join("dangling"),
+    ))?;
 
     let entries = list(&folder, &mut console_core_atomic_writes::LocalFiles)?;
     let labels: Vec<_> = entries.iter().map(|entry| entry.label.as_str()).collect();

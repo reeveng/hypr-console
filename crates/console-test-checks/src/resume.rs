@@ -76,14 +76,14 @@
 
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Stdio;
 
 use console_compositor::Window;
 use console_core_never::Never;
-use console_operating_system_linux::program_lifetime::BoundToParent;
+use console_operating_system_process_supervision_local::BoundToParent;
 use console_program_lifetime::Still;
 use console_resume::SAVE_EVERY;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, failed, same};
@@ -219,7 +219,7 @@ fn refused(_stage: &mut Here) -> CheckResult {
     LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(KEEPER));
   let at = ours("refused")?;
 
-  let mut command = Command::new(&keeper);
+  let Ok(mut command) = console_core_external_programs::command_for(&keeper);
 
   command
     .arg(UNKNOWN)
@@ -230,7 +230,7 @@ fn refused(_stage: &mut Here) -> CheckResult {
     .stderr(Stdio::null());
 
   let mut running = match console_operating_system_linux::Effect::run(
-    console_operating_system_linux::program_lifetime::alongside(),
+    console_operating_system_process_supervision_local::alongside(),
     &mut command,
   ) {
     Ok(running) => running,
@@ -243,8 +243,7 @@ fn refused(_stage: &mut Here) -> CheckResult {
     patience,
     &mut running,
     |running_2| {
-      let Ok(still) =
-        console_operating_system_linux::program_lifetime::LocalChildren::run(running_2.still());
+      let Ok(still) = console_program_lifetime::LocalChildren::run(running_2.still());
 
       Ok(match still {
         Still::Ended => Ready::Yes,
@@ -272,18 +271,17 @@ fn ended(mut running: BoundToParent, waited: Outcome) -> CheckResult {
       REFUSING.as_secs()
     )),
     Outcome::Happened => {
-      let how =
-        match console_operating_system_linux::program_lifetime::LiveClock::run(running.wait()) {
-          Ok(how) => how,
-          Err(fault) => return failed(format!("what {KEEPER} ended as: {fault}")),
-        };
+      let how = match console_waiting::clock::LiveClock::run(running.wait()) {
+        Ok(how) => how,
+        Err(fault) => return failed(format!("what {KEEPER} ended as: {fault}")),
+      };
 
-      match ::core::primitive::bool::then_some(how.success(), ()) {
-        ::core::option::Option::Some(()) => failed(format!(
+      match how.code() {
+        Some(0) => failed(format!(
           "{KEEPER} {UNKNOWN} ended saying all was well, so a word no one wrote it \
                      for is a word it takes"
         )),
-        ::core::option::Option::None => Ok(()),
+        Some(_) | None => Ok(()),
       }
     }
   }

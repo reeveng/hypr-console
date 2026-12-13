@@ -22,7 +22,8 @@ use crate::go::{DragSeconds, LegionGo, MIDDLE};
 use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_number_conversion::{duration_from_seconds, fitted, index, toward_zero_i32};
+use console_core_number_conversion::{fitted, index, toward_zero_i32};
+use console_core_time::SaturatingDuration;
 use console_waiting::clock::Clock;
 
 const DRAG_STEPS: i32 = 8;
@@ -233,7 +234,7 @@ impl Step {
         Ok(())
       }
       Step::Wait(seconds) => {
-        let Ok(gap) = duration_from_seconds(*seconds);
+        let SaturatingDuration(gap) = SaturatingDuration::from(*seconds);
         let Ok(()) = go.wait(gap);
 
         Ok(())

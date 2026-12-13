@@ -101,6 +101,15 @@ pub enum Shade {
   Other,
 }
 
+impl From<bool> for Shade {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Same,
+      false => Self::Other,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shades<'a> {
   pub one: &'a str,
@@ -125,10 +134,7 @@ pub fn near(shades: Shades<'_>) -> Result<Shade, Never> {
     }
   });
 
-  Ok(match ::core::primitive::bool::then_some(alike, ()) {
-    ::core::option::Option::Some(()) => Shade::Same,
-    ::core::option::Option::None => Shade::Other,
-  })
+  Ok(Shade::from(alike))
 }
 
 pub fn grounded(screen: &mut impl Viewport) -> CheckResult {
@@ -172,12 +178,11 @@ pub fn showing_a_picture(said: &str, names: &[String]) -> Result<String, Uncheck
     None => NOTHING_SAID,
   };
 
-  match ::core::primitive::bool::then_some(names.iter().any(|named_2| named_2 == name), ()) {
-    ::core::option::Option::Some(()) => Ok(path.to_string()),
-    ::core::option::Option::None => {
-      Err(Unchecked::NotInTheTable(path.to_string(), names.to_vec()))
-    }
-  }
+  names
+    .iter()
+    .find(|&candidate| candidate == name)
+    .map(|_| path.to_string())
+    .ok_or_else(|| Unchecked::NotInTheTable(path.to_string(), names.to_vec()))
 }
 
 fn desktop(stage: &mut Desktop) -> CheckResult {

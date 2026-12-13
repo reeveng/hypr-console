@@ -298,17 +298,17 @@ fn trim_leaf_edge(doc: &mut Document, id: NodeId, edge: TrimEdge) -> Result<(), 
   };
 
   match edge {
-    TrimEdge::Leading => match text.strip_prefix(' ') {
-      Some(_) => {
+    TrimEdge::Leading => match crate::Presence::from(text.starts_with(' ')) {
+      crate::Presence::Present => {
         text.remove(0);
       }
-      None => {}
+      crate::Presence::Absent => {}
     },
-    TrimEdge::Trailing => match text.strip_suffix(' ') {
-      Some(_) => {
+    TrimEdge::Trailing => match crate::Presence::from(text.ends_with(' ')) {
+      crate::Presence::Present => {
         text.pop();
       }
-      None => {}
+      crate::Presence::Absent => {}
     },
   }
 
@@ -341,10 +341,9 @@ fn trim_text_nodes(
   }
 
   let mut previous_nonempty = None;
-  let ::core::result::Result::Ok(last_pair) =
-    ::console_core_number_conversion::fixed_index(nodes.len().saturating_sub(2));
+  let Ok(last_pair) = console_core_number_conversion::fixed_index(nodes.len().saturating_sub(2));
 
-  for (index, pair) in nodes.windows(2).enumerate() {
+  for (index, pair) in (0u64..).zip(nodes.windows(2)) {
     let ((original_left, left_depth), (right, right_depth)) = match pair {
       [left, right] => (*left, *right),
       _ => continue,
@@ -378,12 +377,7 @@ fn trim_text_nodes(
 
     match (
       index == 0 && left_start && left_space == XmlSpace::Default && !trimmed_left.is_empty(),
-      index
-        == match ::console_core_number_conversion::index(last_pair) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }
-        && right_end
-        && right_space == XmlSpace::Default,
+      index == last_pair && right_end && right_space == XmlSpace::Default,
     ) {
       (true, _) => {
         let Ok(()) = trim_leaf_edge(doc, left, TrimEdge::Leading);
@@ -396,19 +390,11 @@ fn trim_text_nodes(
 
     let Ok(right_text) = leaf_text(doc, right);
 
-    match ::core::primitive::bool::then_some(
-      index
-        == match ::console_core_number_conversion::index(last_pair) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }
-        && left_end
-        && right_text.is_empty(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (index.cmp(&last_pair), left_end, right_text) {
+      (core::cmp::Ordering::Equal, true, "") => {
         let Ok(()) = trim_leaf_edge(doc, left, TrimEdge::Trailing);
       }
-      ::core::option::Option::None => {}
+      (_, _, _) => {}
     }
 
     let Ok(updated_left) = leaf_text(doc, left);
@@ -544,14 +530,9 @@ fn trim_text(
       _ => c,
     };
 
-    match ::core::primitive::bool::then_some(
-      space == XmlSpace::Default && c_2 == ' ' && c_2 == prev,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match (space, c_2, prev) {
+      (XmlSpace::Default, ' ', ' ') => continue,
+      (_, _, _) => {}
     }
 
     prev = c_2;

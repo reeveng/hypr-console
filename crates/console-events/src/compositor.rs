@@ -115,8 +115,8 @@ fn connection<E>(
 where
   E: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-  Effect::from_async(move |_| {
-    let opened = at()
+  Effect::from_sync(move |_| {
+    at()
       .map_err(|why| Fault::Locating(io::Error::other(why)))
       .and_then(|path| {
         let connected = console_operating_system_linux::Effect::run(
@@ -125,8 +125,7 @@ where
         );
 
         connected.map_err(|fault| Fault::Opening(path, fault))
-      });
-    ready(opened)
+      })
   })
 }
 

@@ -1,21 +1,35 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
+use std::ops::ControlFlow;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::{Path, PathBuf};
 
+use console_bus::connection::{Bus, ConnectionError, Connector, Effect};
+use console_bus::messages::{Kind, Message, Truth, Value};
+use console_compositor::native::{self, WorkspaceUpdate};
+use console_core_effect::{Cause, Clock, Exit, Fiber};
 use console_core_never::Never;
+use console_core_reconnect::retry_with;
 use console_events::again::{self, Worthwhile};
 use console_events::subscription::{Delivery, Subscriptions};
-use console_operating_system_linux::latch;
+use console_operating_system_linux::latch::{self, Ready, Wakeups};
+use console_operating_system_linux::unix_stream::LocalSocket;
 use console_program_contract::EventGroup;
 use rustix::io::Errno;
 
-use super::Woke;
+use super::{Woke, host::Services};
 
 pub(super) struct Source {
   from: Woke,
   reading: OwnedFd,
-  _subscription: Subscriptions,
+  _subscription: Subscription,
+}
+
+enum Subscription {
+  Desktop { _handle: Subscriptions },
+  Logind { _worker: Fiber<File, (), Never> },
+  Compositor { _worker: Fiber<File, (), Never> },
 }
 
 impl AsFd for Source {
@@ -28,23 +42,208 @@ pub(super) fn subscribed(
   from: Woke,
   group: &EventGroup,
   worth: Worthwhile,
+  services: &mut impl Services,
 ) -> io::Result<Source> {
-  let pipe = latch::LocalWakeups::run(latch::pipe())?;
+  let pipe = latch::pipe().run(services.wakeups())?;
   let writer = pipe.saying;
-  let Ok(subscription) = again::about_with(group, worth, move || match pulse(&writer) {
+  let Ok(subscription) = again::refresh_on(group, worth, move || match pulse(&writer) {
     Ok(()) => Delivery::Sent,
     Err(Errno::PIPE) => Delivery::Closed,
     Err(fault) => {
       console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
       Delivery::Closed
     }
-  });
+  })
+  .run(services.events());
 
   Ok(Source {
     from,
     reading: pipe.waiting,
-    _subscription: subscription,
+    _subscription: Subscription::Desktop {
+      _handle: subscription,
+    },
   })
+}
+
+const LOGIN_PATH: &str = "/org/freedesktop/login1";
+const LOGIN_MANAGER: &str = "org.freedesktop.login1.Manager";
+const PREPARE_FOR_SLEEP: &str = "PrepareForSleep";
+const SLEEP_MATCH: &str = concat!(
+  "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',",
+  "interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
+);
+
+pub(super) fn resume(services: &mut impl Services) -> io::Result<Source> {
+  let wake = latch::pipe().run(services.wakeups())?;
+  let stop = latch::pipe().run(services.wakeups())?;
+  let Ok((connection, signals, clock)) = services.resume_services();
+  let worker = Fiber::start(stop.saying, move || {
+    let Ok(_finished) = retry_with(
+      &mut (stop.waiting, wake.saying, connection, signals),
+      |(stopped, waking, bus, _)| match watch_resume(stopped, waking, bus) {
+        Ok(()) | Err(ConnectionError::Stopped) => ControlFlow::Break(()),
+        Err(fault) => {
+          console_core_logging::debug!("console-bar: logind resume subscription: {fault}");
+          ControlFlow::Continue(())
+        }
+      },
+      || clock.elapsed(),
+      |(stopped, _, _, wakeups), delay| match latch::wait(stopped.as_fd(), None, Some(delay))
+        .run(wakeups)
+      {
+        Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
+        Ok(Ready::Stopped) => ControlFlow::Break(()),
+        Err(fault) => {
+          console_core_logging::warn!("console-bar: waiting to reconnect to logind: {fault}");
+          ControlFlow::Break(())
+        }
+      },
+    );
+
+    Exit::Failure(Cause::Interrupt)
+  })
+  .run(services.threads())?;
+
+  Ok(Source {
+    from: Woke::Resume,
+    reading: wake.waiting,
+    _subscription: Subscription::Logind { _worker: worker },
+  })
+}
+
+pub(super) fn native_surfaces(
+  control: PathBuf,
+  services: &mut impl Services,
+) -> io::Result<Source> {
+  let wake = latch::pipe().run(services.wakeups())?;
+  let stop = latch::pipe().run(services.wakeups())?;
+  let Ok((_bus, signals, clock)) = services.resume_services();
+  let worker = Fiber::start(stop.saying, move || {
+    let Ok(_finished) = retry_with(
+      &mut (stop.waiting, wake.saying, LocalSocket, signals),
+      |(stopped, waking, sockets, wait)| match watch_compositor(
+        &control, stopped, waking, sockets, wait,
+      ) {
+        Ok(Ready::Stopped) => ControlFlow::Break(()),
+        Ok(Ready::Readable | Ready::Elapsed) => ControlFlow::Continue(()),
+        Err(fault) => {
+          console_core_logging::debug!("console-bar: compositor subscription: {fault}");
+          ControlFlow::Continue(())
+        }
+      },
+      || clock.elapsed(),
+      |(stopped, _, _, wait), delay| match latch::wait(stopped.as_fd(), None, Some(delay))
+        .run(wait)
+      {
+        Ok(Ready::Elapsed | Ready::Readable) => ControlFlow::Continue(()),
+        Ok(Ready::Stopped) => ControlFlow::Break(()),
+        Err(fault) => {
+          console_core_logging::warn!("console-bar: waiting for compositor: {fault}");
+          ControlFlow::Break(())
+        }
+      },
+    );
+
+    Exit::Failure(Cause::Interrupt)
+  })
+  .run(services.threads())?;
+
+  Ok(Source {
+    from: Woke::Surfaces,
+    reading: wake.waiting,
+    _subscription: Subscription::Compositor { _worker: worker },
+  })
+}
+
+fn watch_compositor(
+  control: &Path,
+  stopped: &OwnedFd,
+  wake: &File,
+  sockets: &mut LocalSocket,
+  wait: &mut impl Wakeups,
+) -> io::Result<Ready> {
+  let stream = native::subscribe(control, sockets)?;
+
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "the caller interrupts the blocking latch wait by closing the stop descriptor"
+    )
+  )]
+  loop {
+    let ready = latch::wait(stopped.as_fd(), Some(stream.as_fd()), None).run(wait)?;
+
+    match ready {
+      Ready::Stopped => return Ok(Ready::Stopped),
+      Ready::Elapsed => return Ok(Ready::Elapsed),
+      Ready::Readable => {}
+    }
+
+    let update = native::read_update(&stream)?;
+
+    match update {
+      WorkspaceUpdate::Changed => pulse(wake).map_err(io::Error::from)?,
+      WorkspaceUpdate::Pending => {}
+      WorkspaceUpdate::Disconnected => return Ok(Ready::Readable),
+    }
+  }
+}
+
+#[doc = "Refresh current readings after subscribing in case they changed while the system bus was unavailable."]
+fn watch_resume(
+  stopped: &OwnedFd,
+  wake: &File,
+  connection: &mut impl Connector,
+) -> Result<(), ConnectionError> {
+  let mut bus = Bus::system_until(stopped).run(connection)?;
+  Bus::subscribe(SLEEP_MATCH).run(&mut bus)?;
+  pulse(wake).map_err(io::Error::from)?;
+
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "the logind socket read wakes when the owner closes the stop descriptor"
+    )
+  )]
+  loop {
+    let message = Bus::receive().run(&mut bus)?;
+    let Ok(activity) = resumed(&message);
+
+    match activity {
+      Resume::Woke => pulse(wake).map_err(io::Error::from)?,
+      Resume::Other => {}
+    }
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Resume {
+  Woke,
+  Other,
+}
+
+#[must_use]
+fn resumed(message: &Message) -> Result<Resume, Never> {
+  Ok(
+    match (
+      message.kind,
+      message.path.as_deref(),
+      message.interface.as_deref(),
+      message.member.as_deref(),
+      message.values.as_slice(),
+    ) {
+      (
+        Kind::Signal,
+        Some(LOGIN_PATH),
+        Some(LOGIN_MANAGER),
+        Some(PREPARE_FOR_SLEEP),
+        [Value::Truth(Truth::No)],
+      ) => Resume::Woke,
+      _ => Resume::Other,
+    },
+  )
 }
 
 pub(super) fn pulse(output: &File) -> rustix::io::Result<()> {
@@ -117,6 +316,7 @@ pub(super) fn take_woken(sources: &mut Vec<Source>) -> Result<BTreeSet<Woke>, Ne
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_bus::messages::Signal;
   use console_events::subscription::{LocalSubscriptions, connect_at};
   use std::path::Path;
 
@@ -127,7 +327,9 @@ mod tests {
     Ok(Source {
       from,
       reading,
-      _subscription: subscription,
+      _subscription: Subscription::Desktop {
+        _handle: subscription,
+      },
     })
   }
 
@@ -173,5 +375,19 @@ mod tests {
     assert_eq!(later, BTreeSet::from([Woke::Network]));
 
     Ok(())
+  }
+
+  #[test]
+  fn only_the_resume_edge_invalidates_status_readings() {
+    let Ok(signal) = Message::signal(&Signal {
+      at: LOGIN_PATH,
+      on: LOGIN_MANAGER,
+      name: PREPARE_FOR_SLEEP,
+    });
+    let Ok(suspending) = signal.clone().carrying("b", vec![Value::Truth(Truth::Yes)]);
+    let Ok(resuming) = signal.carrying("b", vec![Value::Truth(Truth::No)]);
+
+    assert_eq!(resumed(&suspending), Ok(Resume::Other));
+    assert_eq!(resumed(&resuming), Ok(Resume::Woke));
   }
 }

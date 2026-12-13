@@ -20,9 +20,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use console_core_color::palette::{SPENT, read};
+use console_core_color::palette::read;
 use console_core_color::{Ansi, Ground};
 use console_input_keyboard::palette::{self, BACKGROUNDS, COLORS, INK};
+use console_operating_system_palette::SPENT;
 
 type Failure = Box<dyn std::error::Error>;
 

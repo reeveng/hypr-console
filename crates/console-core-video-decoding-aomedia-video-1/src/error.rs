@@ -1,61 +1,8 @@
 #![forbid(unsafe_code)]
+use console_core_aomedia_video_1_entropy_decoding::EntropyError;
 use std::ffi::c_int;
 use std::ffi::c_uint;
 use strum::FromRepr;
-
-#[cfg(all(
-  feature = "c-ffi",
-  any(
-    all(unix, not(any(target_os = "l4re", target_os = "qurt"))),
-    target_os = "wasi"
-  )
-))]
-mod native {
-  use rustix::io::Errno;
-  use std::ffi::c_int;
-
-  pub const ENOENT: c_int = Errno::NOENT.raw_os_error();
-  pub const EIO: c_int = Errno::IO.raw_os_error();
-  pub const EAGAIN: c_int = Errno::AGAIN.raw_os_error();
-  pub const ENOMEM: c_int = Errno::NOMEM.raw_os_error();
-  pub const EINVAL: c_int = Errno::INVAL.raw_os_error();
-  pub const ERANGE: c_int = Errno::RANGE.raw_os_error();
-  pub const ENOPROTOOPT: c_int = Errno::NOPROTOOPT.raw_os_error();
-  pub const ECANCELED: c_int = Errno::CANCELED.raw_os_error();
-}
-
-#[cfg(all(
-  feature = "c-ffi",
-  any(
-    windows,
-    target_os = "hermit",
-    target_os = "l4re",
-    target_os = "qurt",
-    target_os = "solid_asp3",
-    target_os = "teeos",
-    all(target_arch = "wasm32", target_os = "unknown")
-  )
-))]
-mod native {
-  use std::ffi::c_int;
-
-  pub const ENOENT: c_int = c_int::from_le_bytes([super::MISSING_ERRNO, 0, 0, 0]);
-  pub const EIO: c_int = c_int::from_le_bytes([super::IO_ERRNO, 0, 0, 0]);
-  pub const EAGAIN: c_int = c_int::from_le_bytes([super::AGAIN_ERRNO, 0, 0, 0]);
-  pub const ENOMEM: c_int = c_int::from_le_bytes([super::MEMORY_ERRNO, 0, 0, 0]);
-  pub const EINVAL: c_int = c_int::from_le_bytes([super::INVALID_ERRNO, 0, 0, 0]);
-  pub const ERANGE: c_int = c_int::from_le_bytes([super::RANGE_ERRNO, 0, 0, 0]);
-
-  #[cfg(windows)]
-  pub const ENOPROTOOPT: c_int = 123;
-  #[cfg(windows)]
-  pub const ECANCELED: c_int = 105;
-
-  #[cfg(not(windows))]
-  pub const ENOPROTOOPT: c_int = c_int::from_le_bytes([super::PROTOCOL_ERRNO, 0, 0, 0]);
-  #[cfg(not(windows))]
-  pub const ECANCELED: c_int = c_int::from_le_bytes([super::CANCELED_ERRNO, 0, 0, 0]);
-}
 
 const GENERIC_ERRNO: u8 = 1;
 const MISSING_ERRNO: u8 = 2;
@@ -117,14 +64,14 @@ impl Rav1dError {
           Self::EGeneric => match self.compatibility_errno() {
             Ok(generic) => generic,
           },
-          Self::ENOENT => native::ENOENT,
-          Self::EIO => native::EIO,
-          Self::EAGAIN => native::EAGAIN,
-          Self::ENOMEM => native::ENOMEM,
-          Self::EINVAL => native::EINVAL,
-          Self::ERANGE => native::ERANGE,
-          Self::ENOPROTOOPT => native::ENOPROTOOPT,
-          Self::ECANCELED => native::ECANCELED,
+          Self::ENOENT => console_operating_system_error_numbers::ENOENT,
+          Self::EIO => console_operating_system_error_numbers::EIO,
+          Self::EAGAIN => console_operating_system_error_numbers::EAGAIN,
+          Self::ENOMEM => console_operating_system_error_numbers::ENOMEM,
+          Self::EINVAL => console_operating_system_error_numbers::EINVAL,
+          Self::ERANGE => console_operating_system_error_numbers::ERANGE,
+          Self::ENOPROTOOPT => console_operating_system_error_numbers::ENOPROTOOPT,
+          Self::ECANCELED => console_operating_system_error_numbers::ECANCELED,
         }
       }
 
@@ -146,14 +93,14 @@ impl Rav1dError {
       {
         match errno {
           1 => Some(Self::EGeneric),
-          native::ENOENT => Some(Self::ENOENT),
-          native::EIO => Some(Self::EIO),
-          native::EAGAIN => Some(Self::EAGAIN),
-          native::ENOMEM => Some(Self::ENOMEM),
-          native::EINVAL => Some(Self::EINVAL),
-          native::ERANGE => Some(Self::ERANGE),
-          native::ENOPROTOOPT => Some(Self::ENOPROTOOPT),
-          native::ECANCELED => Some(Self::ECANCELED),
+          console_operating_system_error_numbers::ENOENT => Some(Self::ENOENT),
+          console_operating_system_error_numbers::EIO => Some(Self::EIO),
+          console_operating_system_error_numbers::EAGAIN => Some(Self::EAGAIN),
+          console_operating_system_error_numbers::ENOMEM => Some(Self::ENOMEM),
+          console_operating_system_error_numbers::EINVAL => Some(Self::EINVAL),
+          console_operating_system_error_numbers::ERANGE => Some(Self::ERANGE),
+          console_operating_system_error_numbers::ENOPROTOOPT => Some(Self::ENOPROTOOPT),
+          console_operating_system_error_numbers::ECANCELED => Some(Self::ECANCELED),
           _ => None,
         }
       }
@@ -173,25 +120,32 @@ impl Rav1dError {
   }
 }
 
-#[cfg(all(feature = "c-ffi", target_os = "linux"))]
-const _: () = {
-  let Ok(enoent) = Rav1dError::ENOENT.compatibility_errno();
-  assert!(enoent == native::ENOENT);
-  let Ok(eio) = Rav1dError::EIO.compatibility_errno();
-  assert!(eio == native::EIO);
-  let Ok(eagain) = Rav1dError::EAGAIN.compatibility_errno();
-  assert!(eagain == native::EAGAIN);
-  let Ok(enomem) = Rav1dError::ENOMEM.compatibility_errno();
-  assert!(enomem == native::ENOMEM);
-  let Ok(einval) = Rav1dError::EINVAL.compatibility_errno();
-  assert!(einval == native::EINVAL);
-  let Ok(erange) = Rav1dError::ERANGE.compatibility_errno();
-  assert!(erange == native::ERANGE);
-  let Ok(enoprotoopt) = Rav1dError::ENOPROTOOPT.compatibility_errno();
-  assert!(enoprotoopt == native::ENOPROTOOPT);
-  let Ok(ecanceled) = Rav1dError::ECANCELED.compatibility_errno();
-  assert!(ecanceled == native::ECANCELED);
-};
+#[cfg(all(test, feature = "c-ffi"))]
+#[test]
+fn native_error_numbers_round_trip() {
+  for error in [
+    Rav1dError::EGeneric,
+    Rav1dError::ENOENT,
+    Rav1dError::EIO,
+    Rav1dError::EAGAIN,
+    Rav1dError::ENOMEM,
+    Rav1dError::EINVAL,
+    Rav1dError::ERANGE,
+    Rav1dError::ENOPROTOOPT,
+    Rav1dError::ECANCELED,
+  ] {
+    let Ok(number) = error.errno();
+    assert_eq!(Rav1dError::from_errno(number), Ok(Some(error)));
+  }
+}
+
+impl From<EntropyError> for Rav1dError {
+  fn from(error: EntropyError) -> Self {
+    match error {
+      EntropyError::InvalidData => Self::EINVAL,
+    }
+  }
+}
 
 pub type Rav1dResult<T = ()> = Result<T, Rav1dError>;
 
@@ -304,14 +258,20 @@ mod errno_tests {
   #[test]
   fn errno_is_the_platform_value_under_c_ffi() {
     let Ok(errno) = Rav1dError::EAGAIN.errno();
-    assert_eq!(errno, native::EAGAIN);
+    assert_eq!(errno, console_operating_system_error_numbers::EAGAIN);
     let Ok(enoprotoopt_errno) = Rav1dError::ENOPROTOOPT.errno();
-    assert_eq!(enoprotoopt_errno, native::ENOPROTOOPT);
+    assert_eq!(
+      enoprotoopt_errno,
+      console_operating_system_error_numbers::ENOPROTOOPT
+    );
     let Ok(ecanceled_errno) = Rav1dError::ECANCELED.errno();
-    assert_eq!(ecanceled_errno, native::ECANCELED);
+    assert_eq!(
+      ecanceled_errno,
+      console_operating_system_error_numbers::ECANCELED
+    );
     assert_eq!(
       Dav1dResult::from(Err::<(), _>(Rav1dError::EAGAIN)).0,
-      (native::EAGAIN).wrapping_neg()
+      (console_operating_system_error_numbers::EAGAIN).wrapping_neg()
     );
   }
 }

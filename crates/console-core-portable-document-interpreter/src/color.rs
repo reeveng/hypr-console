@@ -2,6 +2,7 @@
 
 use crate::cache::{Cache, CacheKey, Cached};
 use crate::interpret::state::Opacity;
+use console_core_computer_concepts::Equality;
 use console_core_international_color_consortium_profiles::{Channels, ProfileColorSpace, ToSrgb};
 use console_core_never::Never;
 use console_core_portable_document_functions::{Function, PdfSample};
@@ -906,6 +907,20 @@ pub enum InputScaling {
   AlreadyScaled,
 }
 
+pub(crate) enum SampleWrite {
+  Written,
+  Unavailable,
+}
+
+impl SampleWrite {
+  fn require_written(self) -> Result<(), ColorConversionError> {
+    match self {
+      Self::Written => Ok(()),
+      Self::Unavailable => Err(ColorConversionError::TransformUnavailable),
+    }
+  }
+}
+
 pub(crate) enum SampleConversion {
   ByteOrFloat,
   FloatOnly,
@@ -920,7 +935,7 @@ pub(crate) enum InkCoverage {
 const MAX_COLOR_CHAIN: u32 = crate::context::MAX_NESTED_INTERPRETATION_DEPTH;
 
 impl ToRgb for ColorSpace {
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> Option<()> {
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> SampleWrite {
     let mut color_space = self;
     let mut samples = Cow::Borrowed(input);
     let mut scaling_2 = scaling;
@@ -933,7 +948,7 @@ impl ToRgb for ColorSpace {
         ColorSpaceType::Indexed(indexed) => {
           let expanded = match indexed.expand(&samples) {
             Ok(values) => values,
-            Err(_missing_palette_entry) => return None,
+            Err(_missing_palette_entry) => return SampleWrite::Unavailable,
           };
           samples = Cow::Owned(expanded);
           color_space = &indexed.base;
@@ -959,14 +974,14 @@ impl ToRgb for ColorSpace {
         | ColorSpaceType::CalRgb(_)
         | ColorSpaceType::Lab(_)) => {
           return match leaf_float(leaf, &samples, output, scaling_2) {
-            Ok(()) => Some(()),
-            Err(_unconvertible_color) => None,
+            Ok(()) => SampleWrite::Written,
+            Err(_unconvertible_color) => SampleWrite::Unavailable,
           };
         }
       }
     }
 
-    None
+    SampleWrite::Unavailable
   }
 
   fn sample_conversion(&self) -> Result<SampleConversion, Never> {
@@ -991,21 +1006,21 @@ impl ToRgb for ColorSpace {
     &self,
     input: &[u8],
     output: &mut [u8],
-  ) -> Result<Option<()>, console_core_never::Never> {
+  ) -> Result<SampleWrite, console_core_never::Never> {
     let Ok(base) = self.without_pattern();
 
     match base {
       ColorSpaceType::DeviceCmyk => convert_cmyk(input, output),
       ColorSpaceType::DeviceGray => {
         let Ok(()) = copy_gray(input.iter().copied(), output);
-        Ok(Some(()))
+        Ok(SampleWrite::Written)
       }
       ColorSpaceType::DeviceRgb => {
         for (input_2, output_2) in input.iter().zip(output.iter_mut()) {
           *output_2 = *input_2;
         }
 
-        Ok(Some(()))
+        Ok(SampleWrite::Written)
       }
       ColorSpaceType::ICCBased(profile) => profile.convert_u8(input, output),
       ColorSpaceType::Pattern(_)
@@ -1014,7 +1029,7 @@ impl ToRgb for ColorSpace {
       | ColorSpaceType::CalRgb(_)
       | ColorSpaceType::Lab(_)
       | ColorSpaceType::Separation(_)
-      | ColorSpaceType::DeviceN(_) => Ok(None),
+      | ColorSpaceType::DeviceN(_) => Ok(SampleWrite::Unavailable),
     }
   }
 
@@ -1057,7 +1072,7 @@ fn leaf_float(
           });
           let Ok(result) = convert_cmyk(&bytes, output);
 
-          return result.ok_or(ColorConversionError::TransformUnavailable);
+          return result.require_written();
         }
         other => other
           .iter()
@@ -1070,7 +1085,7 @@ fn leaf_float(
       };
       let Ok(result) = convert_cmyk(&converted, output);
 
-      result.ok_or(ColorConversionError::TransformUnavailable)
+      result.require_written()
     }
     ColorSpaceType::DeviceGray => {
       let values = input.iter().copied().map(|gray| {
@@ -1091,16 +1106,10 @@ fn leaf_float(
     }
     ColorSpaceType::ICCBased(profile) => profile
       .convert_f32(input, output, scaling)
-      .ok_or(ColorConversionError::TransformUnavailable),
-    ColorSpaceType::CalGray(space) => space
-      .convert_f32(input, output, scaling)
-      .ok_or(ColorConversionError::TransformUnavailable),
-    ColorSpaceType::CalRgb(space) => space
-      .convert_f32(input, output, scaling)
-      .ok_or(ColorConversionError::TransformUnavailable),
-    ColorSpaceType::Lab(space) => space
-      .convert_f32(input, output, scaling)
-      .ok_or(ColorConversionError::TransformUnavailable),
+      .require_written(),
+    ColorSpaceType::CalGray(space) => space.convert_f32(input, output, scaling).require_written(),
+    ColorSpaceType::CalRgb(space) => space.convert_f32(input, output, scaling).require_written(),
+    ColorSpaceType::Lab(space) => space.convert_f32(input, output, scaling).require_written(),
     ColorSpaceType::Pattern(_)
     | ColorSpaceType::Indexed(_)
     | ColorSpaceType::Separation(_)
@@ -1160,7 +1169,7 @@ impl CalGray {
 }
 
 impl ToRgb for CalGray {
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> Option<()> {
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> SampleWrite {
     let (pixels, _partial_pixel) = output.as_chunks_mut::<3>();
     let [_x, y, _z] = self.white_point;
 
@@ -1172,7 +1181,7 @@ impl ToRgb for CalGray {
       *pixel = [gray; 3];
     }
 
-    Some(())
+    SampleWrite::Written
   }
 }
 
@@ -1240,12 +1249,14 @@ impl CalRgb {
     PdfSample(color): PdfSample,
   ) -> core::result::Result<f32, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(color <= 0.0031308, ()) {
-        ::core::option::Option::Some(()) => (12.92 * color).clamp(0.0, 1.0),
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(color >= 0.99554525, ()) {
-            ::core::option::Option::Some(()) => 1.0,
-            ::core::option::Option::None => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(color), &(0.0031308)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+          (12.92 * color).clamp(0.0, 1.0)
+        }
+        Some(::core::cmp::Ordering::Greater) | None => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(color), &(0.99554525)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => 1.0,
+            Some(::core::cmp::Ordering::Less) | None => {
               ((1.0 + 0.055) * color.powf(1.0 / 2.4) - 0.055).clamp(0.0, 1.0)
             }
           }
@@ -1275,22 +1286,22 @@ impl CalRgb {
   }
 
   fn decode_l(PdfSample(lightness): PdfSample) -> Result<f32, Never> {
-    let negative = (lightness < 0.0).then_some(());
-    let magnitude = match negative {
-      Some(()) => -lightness,
-      None => lightness,
+    let sign = lightness.partial_cmp(&0.0);
+    let magnitude = match sign {
+      Some(core::cmp::Ordering::Less) => -lightness,
+      Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) | None => lightness,
     };
-    let linear = match (magnitude > 8.0).then_some(()) {
-      Some(()) => ((magnitude + 16.0) / 116.0).powi(3),
-      None => {
+    let linear = match ::core::cmp::PartialOrd::partial_cmp(&(magnitude), &(8.0)) {
+      Some(::core::cmp::Ordering::Greater) => ((magnitude + 16.0) / 116.0).powi(3),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(coefficient) = Self::decode_l_constant();
         magnitude * coefficient
       }
     };
 
-    Ok(match negative {
-      Some(()) => -linear,
-      None => linear,
+    Ok(match sign {
+      Some(core::cmp::Ordering::Less) => -linear,
+      Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) | None => linear,
     })
   }
 
@@ -1298,11 +1309,11 @@ impl CalRgb {
     source_bp: &[f32; 3],
     xyz_flat: &[f32; 3],
   ) -> core::result::Result<[f32; 3], console_core_never::Never> {
-    match ::core::primitive::bool::then_some(source_bp == &[0.0, 0.0, 0.0], ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(source_bp == &[0.0, 0.0, 0.0]) {
+      Equality::Equal => {
         return Ok(*xyz_flat);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let Ok(zero_decode_l) = Self::decode_l(PdfSample(0.0));
@@ -1327,19 +1338,12 @@ impl CalRgb {
     source_white_point: &[f32; 3],
     xyz: &[f32; 3],
   ) -> core::result::Result<[f32; 3], console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      ::core::primitive::f32::to_bits(match source_white_point {
-        &[element, ..] => element,
-      }) == ::core::primitive::f32::to_bits(1.0)
-        && ::core::primitive::f32::to_bits(match source_white_point {
-          &[_, _, element, ..] => element,
-        }) == ::core::primitive::f32::to_bits(1.0),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(*xyz);
-      }
-      ::core::option::Option::None => {}
+    const UNIT: u32 = 1.0_f32.to_bits();
+    let [x, _, z] = *source_white_point;
+
+    match (x.to_bits(), z.to_bits()) {
+      (UNIT, UNIT) => return Ok(*xyz),
+      _ => {}
     }
 
     let Ok(lms) = Self::matrix_product(&Self::BRADFORD_SCALE_MATRIX, xyz);
@@ -1364,7 +1368,7 @@ impl CalRgb {
 }
 
 impl ToRgb for CalRgb {
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> Option<()> {
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> SampleWrite {
     let (samples, _partial_sample) = input.as_chunks::<3>();
     let (pixels, _partial_pixel) = output.as_chunks_mut::<3>();
     let [gr, gg, gb] = self.gamma;
@@ -1375,9 +1379,9 @@ impl ToRgb for CalRgb {
       let corrected = [(*r, gr), (*g, gg), (*b, gb)].map(|(sample, gamma)| {
         let clamped = sample.clamp(0.0, 1.0);
 
-        match (clamped.to_bits() == 1.0_f32.to_bits()).then_some(()) {
-          Some(()) => 1.0,
-          None => clamped.powf(gamma),
+        match Equality::from(clamped.to_bits() == 1.0_f32.to_bits()) {
+          Equality::Equal => 1.0,
+          Equality::Unequal => clamped.powf(gamma),
         }
       });
       let Ok(xyz) = Self::matrix_product(&matrix, &corrected);
@@ -1392,7 +1396,7 @@ impl ToRgb for CalRgb {
       });
     }
 
-    Some(())
+    SampleWrite::Written
   }
 }
 
@@ -1436,7 +1440,7 @@ impl Lab {
 }
 
 impl ToRgb for Lab {
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> Option<()> {
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> SampleWrite {
     match scaling {
       InputScaling::ApplyColorSpace => {
         let (pixels, _partial_pixel) = input.as_chunks::<3>();
@@ -1700,7 +1704,7 @@ impl ICCProfile {
 }
 
 impl ToRgb for ICCProfile {
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> Option<()> {
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> SampleWrite {
     let Ok(is_lab) = self.is_lab();
     let values = match is_lab {
       crate::LabProfile::Lab => Cow::Owned(
@@ -1722,7 +1726,7 @@ impl ToRgb for ICCProfile {
 
     match self.0.transform.transform_f32(&values, &mut temp) {
       Ok(()) => {}
-      Err(_invalid_color_transform_input) => return None,
+      Err(_invalid_color_transform_input) => return SampleWrite::Unavailable,
     }
 
     for (input_2, output_2) in temp.iter().zip(output.iter_mut()) {
@@ -1733,7 +1737,7 @@ impl ToRgb for ICCProfile {
       };
     }
 
-    Some(())
+    SampleWrite::Written
   }
 
   fn sample_conversion(&self) -> Result<SampleConversion, Never> {
@@ -1744,25 +1748,29 @@ impl ToRgb for ICCProfile {
     &self,
     input: &[u8],
     output: &mut [u8],
-  ) -> core::result::Result<Option<()>, console_core_never::Never> {
+  ) -> core::result::Result<SampleWrite, console_core_never::Never> {
     let Ok(profile) = self.is_srgb();
 
     match profile {
-      crate::SrgbProfile::Srgb => match (output.len() == input.len()).then_some(()) {
-        Some(()) => {
-          for (output_2, input_2) in output.iter_mut().zip(input) {
-            *output_2 = *input_2;
+      crate::SrgbProfile::Srgb => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(output.len()), &(input.len())) {
+          Some(::core::cmp::Ordering::Equal) => {
+            for (output_2, input_2) in output.iter_mut().zip(input) {
+              *output_2 = *input_2;
+            }
+          }
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
+            return Ok(SampleWrite::Unavailable);
           }
         }
-        None => return Ok(None),
-      },
+      }
       crate::SrgbProfile::NotSrgb => match self.0.transform.transform_u8(input, output) {
         Ok(()) => {}
-        Err(_unconvertible) => return Ok(None),
+        Err(_unconvertible) => return Ok(SampleWrite::Unavailable),
       },
     }
 
-    Ok(Some(()))
+    Ok(SampleWrite::Written)
   }
 }
 
@@ -1854,10 +1862,10 @@ static CMYK_TRANSFORM: LazyLock<Option<ICCProfile>> = LazyLock::new(|| {
 fn convert_cmyk(
   input: &[u8],
   output: &mut [u8],
-) -> Result<Option<()>, console_core_never::Never> {
+) -> Result<SampleWrite, console_core_never::Never> {
   match CMYK_TRANSFORM.as_ref() {
     Some(profile) => profile.convert_u8(input, output),
-    None => Ok(None),
+    None => Ok(SampleWrite::Unavailable),
   }
 }
 
@@ -1867,7 +1875,7 @@ pub(crate) trait ToRgb {
     input: &[f32],
     output: &mut [u8],
     scaling: InputScaling,
-  ) -> core::result::Result<Option<()>, console_core_never::Never> {
+  ) -> core::result::Result<SampleWrite, Never> {
     let Ok(conversion) = self.sample_conversion();
 
     match conversion {
@@ -1884,10 +1892,8 @@ pub(crate) trait ToRgb {
         let Ok(convert_u8) = self.convert_u8(&converted, output);
 
         match convert_u8 {
-          ::core::option::Option::Some(_) => {
-            return Ok(Some(()));
-          }
-          ::core::option::Option::None => {}
+          SampleWrite::Written => return Ok(SampleWrite::Written),
+          SampleWrite::Unavailable => {}
         }
       }
       SampleConversion::FloatOnly => {}
@@ -1896,19 +1902,15 @@ pub(crate) trait ToRgb {
     Ok(self.convert_f32(input, output, scaling))
   }
 
-  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> Option<()>;
+  fn convert_f32(&self, input: &[f32], output: &mut [u8], scaling: InputScaling) -> SampleWrite;
 
   #[must_use]
   fn sample_conversion(&self) -> Result<SampleConversion, Never> {
     Ok(SampleConversion::FloatOnly)
   }
 
-  fn convert_u8(
-    &self,
-    _: &[u8],
-    _: &mut [u8],
-  ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    Ok(None)
+  fn convert_u8(&self, _: &[u8], _: &mut [u8]) -> core::result::Result<SampleWrite, Never> {
+    Ok(SampleWrite::Unavailable)
   }
 
   #[must_use]
@@ -1924,10 +1926,11 @@ pub(crate) trait ToRgb {
   ) -> core::result::Result<Option<AlphaColor>, console_core_never::Never> {
     let mut output = [0; 3];
     let Ok(convert_sample) = self.convert_sample(input, &mut output, scaling);
-    (match convert_sample {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    });
+
+    match convert_sample {
+      SampleWrite::Written => {}
+      SampleWrite::Unavailable => return Ok(None),
+    }
 
     let Ok(coverage) = self.ink_coverage();
 

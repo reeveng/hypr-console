@@ -4,7 +4,8 @@ use merman_model::json::ManagedJson as ManagedSemanticJson;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
+use console_core_time::Duration;
 
 fn chain(depth: usize) -> ManagedSemanticJson {
     let mut value = Value::String("leaf".to_owned());

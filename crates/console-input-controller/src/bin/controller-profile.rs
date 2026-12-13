@@ -59,28 +59,21 @@ fn buzzed(buzz: Buzz) -> Result<(), Never> {
   for device in devices.flatten() {
     let at: PathBuf = device.path().join("touchpad/vibration_enabled");
 
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      expect(
-        explicit040_no_torn_write,
-        reason = "this sysfs control must be written directly because the kernel owns its directory entry"
-      )
-    )]
-    let mut knob = match std::fs::OpenOptions::new()
-      .write(true)
-      .truncate(true)
-      .open(&at)
-    {
+    let opened = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_kernel_attribute(&at),
+    );
+    let mut knob = match opened {
       Ok(knob) => knob,
       Err(fault) => {
-        let disappeared = matches!(
+        let report = (!matches!(
           fault.kind(),
           std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
-        );
+        ))
+        .then_some(fault);
 
-        match disappeared.then_some(()) {
-          Some(()) => {}
-          None => eprintln!("controller-profile: {}: {fault}", at.display()),
+        match report {
+          Some(reportable) => eprintln!("controller-profile: {}: {reportable}", at.display()),
+          None => {}
         }
 
         continue;

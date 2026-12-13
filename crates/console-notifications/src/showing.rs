@@ -878,7 +878,8 @@ mod tests {
     use console_draw_surface::{KeyboardFocus, Keysym, layer_focus::Selection};
     let actions: Vec<_> = stack.touching.iter().map(|region| region.target).collect();
     let mut selected = Selection::Idle;
-    let now = std::time::Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(()) = selected.enter(&actions, now);
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
     assert_eq!(selected.pressed(Keysym::Down, &actions), Ok(None));

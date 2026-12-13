@@ -7,6 +7,7 @@ use crate::xkb::group_component::GroupComponent;
 use crate::xkb::keymap;
 use crate::xkb::keymap::Action;
 use crate::xkb::keymap::Indicator;
+use crate::xkb::keymap::IndicatorKind;
 use crate::xkb::keymap::Key;
 use crate::xkb::keymap::KeyBehavior;
 use crate::xkb::keymap::KeyGroup;
@@ -14,6 +15,7 @@ use crate::xkb::keymap::KeyLevel;
 use crate::xkb::keymap::KeyOverlay;
 use crate::xkb::keymap::KeyRepeat;
 use crate::xkb::keymap::KeyType;
+use crate::xkb::keymap::RadioSelection;
 use crate::xkb::keymap::actions::Affect;
 use crate::xkb::keymap::actions::ClearLocks;
 use crate::xkb::keymap::actions::ControlsLockAction;
@@ -28,6 +30,7 @@ use crate::xkb::keymap::actions::RedirectKeyAction;
 use crate::xkb::keymap::actions::SecondLatch;
 use crate::xkb::mod_component::ModComponentMask;
 use crate::xkb::resolved::GroupsRedirect;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use std::fmt;
@@ -184,37 +187,41 @@ impl Format for Keycodes<'_> {
 
 struct Compat<'a>(&'a Keymap);
 
+enum BlankLine {
+  Omit,
+  Write,
+}
+
+impl BlankLine {
+  fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
+    match self {
+      Self::Omit => Ok(()),
+      Self::Write => f.write_newline(),
+    }
+  }
+}
+
 impl Format for Compat<'_> {
   fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     let m = self.0;
     f.write_nesting()?;
     f.write("xkb_compat {")?;
     f.write_nested(|f_2| {
-      let mut wrote_any_indicators = false;
-
-      for i in &m.indicators {
-        let write = i.modifier_mask.0 != 0
+      let mut blank_line = BlankLine::Omit;
+      let indicators = m.indicators.iter().filter(|i| {
+        i.modifier_mask.0 != 0
           || i.group_mask.0 != 0
           || i.group_component != GroupComponent::Effective
-          || i.controls != ControlMask::NONE;
+          || i.controls != ControlMask::NONE
+      });
 
-        match ::core::primitive::bool::then_some(write, ()) {
-          ::core::option::Option::Some(()) => {
-            wrote_any_indicators = true;
-            CompatIndicator(i).format(f_2)?;
-            f_2.write_newline()?;
-          }
-          ::core::option::Option::None => {}
-        }
+      for indicator in indicators {
+        CompatIndicator(indicator).format(f_2)?;
+        f_2.write_newline()?;
+        blank_line = BlankLine::Write;
       }
 
-      match ::core::primitive::bool::then_some(wrote_any_indicators, ()) {
-        ::core::option::Option::Some(()) => {
-          f_2.write_newline()?;
-        }
-        ::core::option::Option::None => {}
-      }
-
+      blank_line.format(f_2)?;
       f_2.write_nesting()?;
       f_2.write("interpret VoidSymbol {")?;
       f_2.write_nested(|f_3| {
@@ -240,11 +247,9 @@ impl Format for KeycodeIndicator<'_> {
     let i = self.0;
     f.write_nesting()?;
 
-    match ::core::primitive::bool::then_some(i.virt, ()) {
-      ::core::option::Option::Some(()) => {
-        f.write("virtual ")?;
-      }
-      ::core::option::Option::None => {}
+    match i.kind {
+      IndicatorKind::Virtual => f.write("virtual ")?,
+      IndicatorKind::Physical => {}
     }
 
     f.write("indicator ")?;
@@ -267,54 +272,50 @@ impl Format for CompatIndicator<'_> {
     f.write_string(&i.name)?;
     f.write(" {")?;
     f.write_nested(|nested| {
-      match ::core::primitive::bool::then_some(i.modifier_mask.0 != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(i.modifier_mask.0 == 0) {
+        Equality::Unequal => {
           nested.write_nesting()?;
           let Ok(modifiers) = modifier_mask(i.modifier_mask);
           write!(nested.f, "modifiers = {};", modifiers)?;
           nested.write_newline()?;
 
-          match ::core::primitive::bool::then_some(
-            i.mod_components != ModComponentMask::EFFECTIVE,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match Equality::from(i.mod_components == ModComponentMask::EFFECTIVE) {
+            Equality::Unequal => {
               nested.write_nesting()?;
               write!(nested.f, "whichModState = {};", i.mod_components)?;
               nested.write_newline()?;
             }
-            ::core::option::Option::None => {}
+            Equality::Equal => {}
           }
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
-      match ::core::primitive::bool::then_some(i.group_mask.0 != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match i.group_mask.0 {
+        0 => {}
+        _ => {
           nested.write_nesting()?;
           write!(nested.f, "groups = 0x{:08x};", i.group_mask.0)?;
           nested.write_newline()?;
         }
-        ::core::option::Option::None => {}
       }
 
-      match ::core::primitive::bool::then_some(i.group_component != GroupComponent::Effective, ())
-      {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(i.group_component == GroupComponent::Effective) {
+        Equality::Unequal => {
           nested.write_nesting()?;
           write!(nested.f, "whichGroupState = {};", i.group_component)?;
           nested.write_newline()?;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
-      match ::core::primitive::bool::then_some(i.controls != ControlMask::NONE, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(i.controls == ControlMask::NONE) {
+        Equality::Unequal => {
           nested.write_nesting()?;
           write!(nested.f, "controls = {};", i.controls)?;
           nested.write_newline()?;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
       Ok(())
@@ -396,14 +397,14 @@ impl Format for TypesKeyType<'_> {
         write!(nested.f, "map[{}] = Level{};", mask, level_number)?;
         nested.write_newline()?;
 
-        match ::core::primitive::bool::then_some(level.preserved.0 != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match level.preserved.0 {
+          0 => {}
+          _ => {
             nested.write_nesting()?;
             let Ok(preserved) = modifier_mask(level.preserved);
             write!(nested.f, "preserve[{}] = {};", mask, preserved)?;
             nested.write_newline()?;
           }
-          ::core::option::Option::None => {}
         }
       }
 
@@ -426,13 +427,13 @@ impl Format for VirtualModifiers<'_> {
       f.write("virtual_modifiers ")?;
       f.write(&v.name)?;
 
-      match ::core::primitive::bool::then_some(v.values.0 != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match v.values.0 {
+        0 => {}
+        _ => {
           f.write(" = ")?;
           let Ok(values) = modifier_mask(v.values);
           write!(f.f, "{}", values)?;
         }
-        ::core::option::Option::None => {}
       }
 
       f.write(";")?;
@@ -570,20 +571,20 @@ impl Format for RedirectKeyAction {
     f.write(&self.key_name)?;
     f.write(">")?;
 
-    match ::core::primitive::bool::then_some(self.mods_to_clear.0 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.mods_to_clear.0 {
+      0 => {}
+      _ => {
         let Ok(mods_to_clear) = modifier_mask(self.mods_to_clear);
         write!(f.f, ", clearMods = {}", mods_to_clear)?;
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.mods_to_set.0 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.mods_to_set.0 {
+      0 => {}
+      _ => {
         let Ok(mods_to_set) = modifier_mask(self.mods_to_set);
         write!(f.f, ", mods = {}", mods_to_set)?;
       }
-      ::core::option::Option::None => {}
     }
 
     f.write(")")?;
@@ -613,41 +614,29 @@ impl Format for Symbols<'_> {
     f.write_nesting()?;
     f.write("xkb_symbols {")?;
     f.write_nested(|f_2| {
-      let mut need_newline = false;
+      let mut blank_line = BlankLine::Omit;
 
       match m.mod_maps.len() {
         0 => {}
         1.. => {
           ModMaps(m).format(f_2)?;
-          need_newline = true;
+          blank_line = BlankLine::Write;
         }
       }
 
       match m.group_names.len() {
         0 => {}
         1.. => {
-          match ::core::primitive::bool::then_some(need_newline, ()) {
-            ::core::option::Option::Some(()) => {
-              f_2.write_newline()?;
-            }
-            ::core::option::Option::None => {}
-          }
-
+          blank_line.format(f_2)?;
           GroupNames(m).format(f_2)?;
-          need_newline = true;
+          blank_line = BlankLine::Write;
         }
       }
 
       match m.keys.len() {
         0 => {}
         1.. => {
-          match ::core::primitive::bool::then_some(need_newline, ()) {
-            ::core::option::Option::Some(()) => {
-              f_2.write_newline()?;
-            }
-            ::core::option::Option::None => {}
-          }
-
+          blank_line.format(f_2)?;
           Keys(m).format(f_2)?;
         }
       }
@@ -685,24 +674,29 @@ impl Format for Keys<'_> {
   }
 }
 
+enum KeyFields {
+  Empty,
+  Written,
+}
+
 fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Result {
-  let mut needs_newline = false;
+  let mut fields = KeyFields::Empty;
 
   match key.repeat {
     KeyRepeat::Repeats => {}
     KeyRepeat::DoesNotRepeat => {
       f.write_nesting()?;
       f.write("repeat = false")?;
-      needs_newline = true;
+      fields = KeyFields::Written;
     }
   }
 
   match &key.behavior {
     Some(behavior) => {
-      handle_newline(&mut needs_newline, f)?;
+      separate_fields(&mut fields, f)?;
       f.write_nesting()?;
-      write_behavior(f, behavior, &mut needs_newline)?;
-      needs_newline = true;
+      write_behavior(f, behavior, &mut fields)?;
+      fields = KeyFields::Written;
     }
     None => {}
   }
@@ -710,17 +704,17 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
   match key.redirect {
     GroupsRedirect::Wrap => {}
     GroupsRedirect::Clamp => {
-      handle_newline(&mut needs_newline, f)?;
+      separate_fields(&mut fields, f)?;
       f.write_nesting()?;
       f.write("groupsClamp = true")?;
-      needs_newline = true;
+      fields = KeyFields::Written;
     }
     GroupsRedirect::Redirect(n) => {
-      handle_newline(&mut needs_newline, f)?;
+      separate_fields(&mut fields, f)?;
       f.write_nesting()?;
       let Ok(group) = n.raw();
       write!(f.f, "groupsRedirect = Group{}", group)?;
-      needs_newline = true;
+      fields = KeyFields::Written;
     }
   }
 
@@ -729,13 +723,13 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
       Some(group_2) => match group_2.levels.len() {
         0 => {}
         1.. => {
-          handle_newline(&mut needs_newline, f)?;
+          separate_fields(&mut fields, f)?;
           f.write_nesting()?;
           write!(f.f, "type[Group{idx}] = ")?;
           let Ok(at) = index(group_2.key_type.0);
           let ty = types.get(at).ok_or(fmt::Error)?;
           f.write_string(&ty.name)?;
-          needs_newline = true;
+          fields = KeyFields::Written;
         }
       },
       None => {}
@@ -745,16 +739,16 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
   for (group, idx) in key.groups.iter().zip(1u32..) {
     match group {
       Some(group_3) => {
-        write_levels::<Keysym>(&mut needs_newline, idx, group_3, f)?;
-        write_levels::<Action>(&mut needs_newline, idx, group_3, f)?;
+        write_levels::<Keysym>(&mut fields, idx, group_3, f)?;
+        write_levels::<Action>(&mut fields, idx, group_3, f)?;
       }
       None => {}
     }
   }
 
-  match ::core::primitive::bool::then_some(needs_newline, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match fields {
+    KeyFields::Written => {}
+    KeyFields::Empty => {
       f.write_nesting()?;
       f.write("repeat = true")?;
     }
@@ -767,7 +761,7 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
 fn write_behavior(
   f: &mut Writer<'_, '_>,
   behavior: &KeyBehavior,
-  needs_newline: &mut bool,
+  fields: &mut KeyFields,
 ) -> fmt::Result {
   match behavior {
     KeyBehavior::Lock => {
@@ -784,14 +778,14 @@ fn write_behavior(
       f.write(">")?;
     }
     KeyBehavior::RadioGroup(g) => {
-      match ::core::primitive::bool::then_some(g.allow_none, ()) {
-        ::core::option::Option::Some(()) => {
+      match g.selection {
+        RadioSelection::Optional => {
           write!(f.f, "allownone")?;
-          *needs_newline = true;
-          handle_newline(needs_newline, f)?;
+          *fields = KeyFields::Written;
+          separate_fields(fields, f)?;
           f.write_nesting()?;
         }
-        ::core::option::Option::None => {}
+        RadioSelection::Required => {}
       }
 
       let Ok(radio_group) = g.radio_group.raw();
@@ -802,16 +796,16 @@ fn write_behavior(
   Ok(())
 }
 
-fn handle_newline(needs_newline: &mut bool, f: &mut Writer<'_, '_>) -> fmt::Result {
-  match ::core::primitive::bool::then_some(*needs_newline, ()) {
-    ::core::option::Option::Some(()) => {
+fn separate_fields(fields: &mut KeyFields, f: &mut Writer<'_, '_>) -> fmt::Result {
+  match fields {
+    KeyFields::Written => {
       f.write(",")?;
       f.write_newline()?;
     }
-    ::core::option::Option::None => {}
+    KeyFields::Empty => {}
   }
 
-  *needs_newline = false;
+  *fields = KeyFields::Empty;
   Ok(())
 }
 
@@ -853,25 +847,39 @@ impl Column for Action {
   }
 }
 
+enum ColumnContents {
+  Empty,
+  Entries,
+}
+
+impl From<bool> for ColumnContents {
+  fn from(has_entries: bool) -> Self {
+    match has_entries {
+      true => Self::Entries,
+      false => Self::Empty,
+    }
+  }
+}
+
 fn write_levels<T: Column>(
-  needs_newline: &mut bool,
+  fields: &mut KeyFields,
   idx: u32,
   group: &KeyGroup,
   f: &mut Writer<'_, '_>,
 ) -> fmt::Result {
-  match ::core::primitive::bool::then_some(group.levels.iter().all(|l| T::of(l).is_empty()), ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  let has_entries = group.levels.iter().any(|level| !T::of(level).is_empty());
+
+  match ColumnContents::from(has_entries) {
+    ColumnContents::Empty => return Ok(()),
+    ColumnContents::Entries => {}
   }
 
-  handle_newline(needs_newline, f)?;
+  separate_fields(fields, f)?;
   f.write_nesting()?;
   write!(f.f, "{}[Group{idx}] = [", T::NAME)?;
   f.write_inline_list(&group.levels, |f_2, l| write_level(f_2, T::shown(T::of(l))))?;
   f.write(" ]")?;
-  *needs_newline = true;
+  *fields = KeyFields::Written;
   Ok(())
 }
 
@@ -947,11 +955,11 @@ fn group_change(gc: GroupChange) -> Result<impl Display, Never> {
       write!(f, "Group{}", group)
     }
     GroupChange::Rel(r) => {
-      match ::core::primitive::bool::then_some(r > 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(r), &(0)) {
+        Some(::core::cmp::Ordering::Greater) => {
           f.write_str("+")?;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
       Display::fmt(&r, f)
@@ -975,21 +983,21 @@ const REAL_MODIFIERS: [&str; 8] = [
 fn modifier_mask(mm: ModifierMask) -> Result<impl Display, Never> {
   Ok(std::fmt::from_fn(move |f| match mm.0 {
     0 => f.write_str("None"),
-    _ => match ::core::primitive::bool::then_some(mm.0 & !0xff != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    _ => match Equality::from(mm.0 & !0xff == 0) {
+      Equality::Unequal => {
         write!(f, "0x{:08x}", mm.0)
       }
-      ::core::option::Option::None => {
+      Equality::Equal => {
         let mut separator = "";
 
         for (name, bit) in REAL_MODIFIERS.iter().zip(0u32..) {
-          match ::core::primitive::bool::then_some(mm.0 & 1u32.wrapping_shl(bit) != 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match mm.0 & 1u32.wrapping_shl(bit) {
+            0 => {}
+            _ => {
               f.write_str(separator)?;
               f.write_str(name)?;
               separator = "+";
             }
-            ::core::option::Option::None => {}
           }
         }
 

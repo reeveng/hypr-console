@@ -723,7 +723,7 @@ impl View {
 
   pub(crate) fn scroll(
     &mut self,
-    crate::reader::ScrollPixels(by): crate::reader::ScrollPixels,
+    console_panel_user_interface::scrolling::LogicalPixels(by): console_panel_user_interface::scrolling::LogicalPixels,
   ) -> core::result::Result<(), console_core_never::Never> {
     self.menu = None;
     let Ok(steps) = toward_zero_u32((by.abs() / f64::from(ROW_HEIGHT)).ceil());

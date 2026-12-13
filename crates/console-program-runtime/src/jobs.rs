@@ -17,12 +17,12 @@ pub enum ReplyStatus {
   Stale,
 }
 
-impl From<bool> for ReplyStatus {
-  fn from(accepted: bool) -> Self {
-    match accepted {
-      true => Self::Accepted,
-      false => Self::Stale,
-    }
+impl ReplyStatus {
+  pub(crate) fn for_job(expected: Task, replied: Option<Task>) -> Result<Self, Never> {
+    Ok(match replied.filter(|job| *job == expected) {
+      Some(_matching_job) => Self::Accepted,
+      None => Self::Stale,
+    })
   }
 }
 
@@ -42,9 +42,8 @@ impl Invocation {
     invocation: Invocation,
     replied: Option<Task>,
   ) -> Result<ReplyStatus, Never> {
-    Ok(ReplyStatus::from(
-      self == invocation && replied == Some(self.job),
-    ))
+    let replied_for_invocation = replied.filter(|_| self == invocation);
+    ReplyStatus::for_job(self.job, replied_for_invocation)
   }
 }
 

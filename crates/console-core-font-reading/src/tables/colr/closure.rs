@@ -389,14 +389,9 @@ impl<'a> Colrv1ClosureContext<'a> {
   }
 
   fn add_variation_indices(&mut self, var_index_base: u32, num_vars: u8) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(
-      num_vars == 0 || var_index_base == NO_VARIATION_INDEX,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match (num_vars, var_index_base) {
+      (0, _) | (1.., NO_VARIATION_INDEX) => return Ok(()),
+      (1.., _first_index) => {}
     }
 
     let last_var_index = ::core::primitive::u32::wrapping_sub(
@@ -773,14 +768,11 @@ impl Clip {
     let end_id = GlyphId::from(end_glyph_id);
     let Ok(value_19) = c.glyph_set.intersects_range(start_id..=end_id);
 
-    match ::core::primitive::bool::then_some(
-      value_19 == console_core_integer_sets::Overlap::Intersecting,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_19 {
+      console_core_integer_sets::Overlap::Intersecting => {
         let Ok(()) = clip_box_3.v1_closure(c);
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Overlap::Disjoint => {}
     }
 
     Ok(())

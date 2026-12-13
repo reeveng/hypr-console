@@ -5,7 +5,7 @@ use read_fonts::types::{F2Dot14, Fixed};
 use read_fonts::{FontRef, TableProvider};
 
 use super::aat::AatTables;
-use super::charmap::{Charmap, cache_t as cmap_cache_t};
+use super::charmap::{Charmap, cache_t};
 use super::font_funcs::FontFuncsDispatch;
 use super::glyph_metrics::GlyphMetrics;
 use super::glyph_names::GlyphNames;
@@ -20,14 +20,21 @@ pub use super::font_funcs::{
   AdvanceWidthBatch, BuiltinFontFuncs, FontFuncs, RawAdvanceWidthBatch,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum Tracking {
+  Apply,
+  NoTrackingTable,
+  NoStyleAttributes,
+}
+
 /// Data required for shaping with a single font.
 pub struct ShaperData {
   table_ranges: TableRanges,
   ot_cache: OtCache,
   aat_cache: AatCache,
-  cmap_cache: cmap_cache_t,
+  cmap_cache: cache_t,
 
-  apply_trak: bool,
+  tracking: Tracking,
 }
 
 impl ShaperData {
@@ -36,14 +43,20 @@ impl ShaperData {
     let ot_cache = OtCache::new(font);
     let aat_cache = AatCache::new(font);
     let table_ranges = TableRanges::new(font);
-    let cmap_cache = cmap_cache_t::new();
-    let apply_trak = font.trak().is_ok() && font.stat().is_ok();
+    let cmap_cache = cache_t::new();
+    let tracking = match font.trak() {
+      Ok(_) => match font.stat() {
+        Ok(_) => Tracking::Apply,
+        Err(_) => Tracking::NoStyleAttributes,
+      },
+      Err(_) => Tracking::NoTrackingTable,
+    };
     Self {
       table_ranges,
       ot_cache,
       aat_cache,
       cmap_cache,
-      apply_trak,
+      tracking,
     }
   }
 
@@ -52,14 +65,20 @@ impl ShaperData {
     let ot_cache = OtCache::new(&tables);
     let aat_cache = AatCache::new(&tables);
     let table_ranges = TableRanges::from_tables(&tables);
-    let cmap_cache = cmap_cache_t::new();
-    let apply_trak = tables.trak_data().is_some() && tables.stat_data().is_some();
+    let cmap_cache = cache_t::new();
+    let tracking = match tables.trak_data() {
+      Some(_) => match tables.stat_data() {
+        Some(_) => Tracking::Apply,
+        None => Tracking::NoStyleAttributes,
+      },
+      None => Tracking::NoTrackingTable,
+    };
     Self {
       table_ranges,
       ot_cache,
       aat_cache,
       cmap_cache,
-      apply_trak,
+      tracking,
     }
   }
 
@@ -294,7 +313,7 @@ impl<'a> ShaperBuilder<'a> {
       cmap_cache: &self.data.cmap_cache,
       ot_tables,
       aat_tables,
-      apply_trak: self.data.apply_trak,
+      tracking: self.data.tracking,
     }
   }
 }
@@ -598,10 +617,10 @@ pub struct BasicFontMetrics {
 pub struct hb_font_t<'a> {
   pub(crate) font: FontKind<'a>,
   pub(crate) units_per_em: u16,
-  pub(crate) cmap_cache: &'a cmap_cache_t,
+  pub(crate) cmap_cache: &'a cache_t,
   pub(crate) ot_tables: OtTables<'a>,
   pub(crate) aat_tables: AatTables<'a>,
-  pub(crate) apply_trak: bool,
+  pub(crate) tracking: Tracking,
 }
 
 impl<'a> crate::Shaper<'a> {
@@ -628,7 +647,7 @@ impl<'a> crate::Shaper<'a> {
       cmap_cache: &data.cmap_cache,
       ot_tables,
       aat_tables,
-      apply_trak: data.apply_trak,
+      tracking: data.tracking,
     })
   }
 

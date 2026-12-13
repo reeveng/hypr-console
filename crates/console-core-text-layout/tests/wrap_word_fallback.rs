@@ -6,7 +6,9 @@ fn wrap_word_fallback() -> Result<(), Box<dyn std::error::Error>> {
     let Ok(adapted) = fontdb::Database::new();
     adapted
   });
-  let font = match std::fs::read("fonts/Inter-Regular.ttf") {
+  let font = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read("fonts/Inter-Regular.ttf"),
+  ) {
     Ok(value) => value,
     Err(error) => return Err(Box::new(error)),
   };

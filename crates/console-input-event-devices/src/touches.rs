@@ -1,11 +1,8 @@
 //! A finger on the screen, read the way the kernel hands it over.
 //!
-//! A screen is a node that says its axes are the display itself (`DIRECT`)
-//! and reports where one finger is on `ABS_X` and `ABS_Y`, which every
-//! multitouch driver also sends for the first finger down. A touchpad has the
-//! same axes and not the property, so the pad's own surface is never read as a
-//! finger on the screen. One finger is all a pattern is drawn with, so the
-//! slots behind it are not read.
+//! A screen is a node that says its axes are the display itself (`DIRECT`).
+//! [`Touchscreen`] reads the single-touch stream from `ABS_X` and `ABS_Y`.
+//! [`Multitouch`] reads independent contacts from the slot-based stream.
 //!
 //! Where the finger is comes out as a share of each axis rather than in the
 //! device's own units, because what those units are is the device's business
@@ -24,6 +21,9 @@ use console_core_never::Never;
 use crate::codes::{AbsoluteAxisCode, EventType, SynchronizationCode};
 use crate::event::{InputEvent, events};
 use crate::keys::KeyCode;
+
+mod slots;
+pub use slots::{ContactChange, MAX_TOUCH_SLOTS, Multitouch, TouchSlotValues};
 
 const DOWN: i32 = 1;
 
@@ -73,13 +73,21 @@ pub struct Touchscreen {
 
 impl Touchscreen {
   pub fn new(across: Span, down: Span) -> Result<Touchscreen, Never> {
-    Ok(Touchscreen {
-      x: across,
-      y: down,
-      at: Point {
+    Self::at_position(
+      across,
+      down,
+      Point {
         x: across.least,
         y: down.least,
       },
+    )
+  }
+
+  pub fn at_position(across: Span, down: Span, at: Point<i32>) -> Result<Touchscreen, Never> {
+    Ok(Touchscreen {
+      x: across,
+      y: down,
+      at,
       contact: Contact::Lifted,
       went: Went::Nowhere,
       moved: Moved::No,
@@ -91,7 +99,7 @@ impl Touchscreen {
     let mut touches = Vec::new();
 
     for event in read_2 {
-      let Ok(touch) = self.event(event);
+      let Ok(touch) = self.advance(event);
 
       touches.extend(touch);
     }
@@ -99,7 +107,7 @@ impl Touchscreen {
     Ok(touches)
   }
 
-  fn event(&mut self, event: InputEvent) -> Result<Option<ScreenTouch>, Never> {
+  pub fn advance(&mut self, event: InputEvent) -> Result<Option<ScreenTouch>, Never> {
     match (event.kind, event.code) {
       (EventType::ABSOLUTE, code) => {
         match AbsoluteAxisCode(code) {

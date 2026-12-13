@@ -82,10 +82,11 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, read};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
+use console_core_time::Duration;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const CPUS: &str = "/sys/devices/system/cpu";
 
@@ -134,12 +135,18 @@ pub struct LocalBoost {
   files: LocalFiles,
 }
 
-impl LocalBoost {
-  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
+impl Default for LocalBoost {
+  fn default() -> Self {
+    Self {
       places: LocalPlaces,
       files: LocalFiles,
-    })
+    }
+  }
+}
+
+impl LocalBoost {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self::default())
   }
 }
 
@@ -155,15 +162,10 @@ impl BoostServices for LocalBoost {
     &mut self.files
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "a processor hint is a kernel control file; the kernel accepts the requested word as a single write"
-    )
-  )]
   fn write_hint(&mut self, at: &Path, word: &str) -> io::Result<()> {
-    std::fs::write(at, word)
+    let mut attribute =
+      LocalFiles::run(console_core_atomic_writes::filesystem::open_kernel_attribute(at))?;
+    io::Write::write_all(&mut attribute, word.as_bytes())
   }
 }
 
@@ -597,7 +599,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let at = processors("press", 4)?;
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let Ok(on) = hurrying.on();
@@ -636,7 +638,7 @@ mod tests {
   {
     let at = processors("again", 2)?;
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let halfway = time_after(now, FOR / 2)?;
@@ -669,7 +671,7 @@ mod tests {
     LocalFiles::run(console_core_atomic_writes::whole(&hint, b"performance\n"))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let deadline = time_after(now, FOR)?;
     let Ok(()) = LocalBoost::run(hurrying.settle(deadline));
@@ -690,7 +692,10 @@ mod tests {
     ))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(hurrying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::Off);
@@ -708,7 +713,7 @@ mod tests {
     )?;
     let at = here.join("nowhere");
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
     let Ok(on) = hurrying.on();
 
@@ -723,7 +728,10 @@ mod tests {
   fn a_run_that_stops_mid_hurry_leaves_its_words_written_down() -> Result<(), Box<dyn Error>> {
     let at = processors("stopped", 3)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(dying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
     drop(dying);
 
     for core in 0..3 {
@@ -749,7 +757,10 @@ mod tests {
   fn the_next_daemon_puts_back_what_a_stopped_one_left() -> Result<(), Box<dyn Error>> {
     let at = processors("nextone", 3)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(dying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
     drop(dying);
 
     let Ok(mut coming_up) = HighPowerMode::new(&at, &at.join(NOTE));
@@ -776,12 +787,15 @@ mod tests {
   {
     let at = processors("forever", 2)?;
     let Ok(mut dying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = LocalBoost::run(dying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(dying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
     drop(dying);
 
     let Ok(mut after) = HighPowerMode::new(&at, &at.join(NOTE));
     let Ok(_left) = LocalBoost::run(after.put_back_what_was_left());
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
     let Ok(()) = LocalBoost::run(after.boost(now));
     let deadline = time_after(now, FOR)?;
     let Ok(()) = LocalBoost::run(after.settle(deadline));
@@ -810,7 +824,10 @@ mod tests {
     }
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(hurrying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
 
     let Ok(on) = hurrying.on();
 
@@ -827,7 +844,7 @@ mod tests {
   fn settling_takes_the_note_away() -> Result<(), Box<dyn Error>> {
     let at = processors("settled", 2)?;
     let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
     assert!(
@@ -856,7 +873,10 @@ mod tests {
     ))?;
 
     let Ok(mut hurrying) = HighPowerMode::new(&at, &blocked.join("hurried"));
-    let Ok(()) = LocalBoost::run(hurrying.boost(Instant::now()));
+    let Ok(()) = LocalBoost::run(hurrying.boost({
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }));
 
     let Ok(on) = hurrying.on();
 

@@ -10,9 +10,13 @@ name = "stream-privacy"
 path = "src/main.rs"
 
 [dependencies]
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
+console-waiting.workspace = true
 console-program-lifetime.workspace = true
 console-bus.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-bounded-reads.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -20,6 +24,7 @@ console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-default-applications.workspace = true
 console-notifications.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux.workspace = true
 console-program-contract.workspace = true
 rustix.workspace = true

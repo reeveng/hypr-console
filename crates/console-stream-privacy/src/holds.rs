@@ -1,11 +1,13 @@
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use console_bus::connection::{BUS, BUS_PATH, Bus};
-use console_bus::connection::{Effect, LocalBus};
+use console_bus::connection::{BUS, BUS_PATH, Bus, Connector, Effect};
 use console_bus::messages::{Kind, Message, Value, Whom};
+use console_core_computer_concepts::Equality;
 use console_core_state_machine::Never;
+use console_core_time::{Duration, MonotonicClock, monotonic_time};
 use console_notifications::serving;
+use console_operating_system_linux::run_shared;
 
 const SCREENSAVER: &str = "org.freedesktop.ScreenSaver";
 const TIMEOUT: Duration = Duration::from_millis(500);
@@ -27,26 +29,40 @@ pub enum Protection {
 }
 
 impl Holds {
-  pub fn notifications(&mut self) -> io::Result<()> {
-    acquire(&mut self.notifications, serving::NOTIFICATIONS, |owner| {
-      let Ok(request) = serving::hold_quiet(owner);
-      (request, "")
-    })
+  #[must_use]
+  pub fn notifications<Session: Connector>(
+    &mut self,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<(), io::Error, Session> {
+    move |session: &mut Session| {
+      acquire(
+        &mut self.notifications,
+        serving::NOTIFICATIONS,
+        session,
+        clock,
+        |owner| {
+          let Ok(request) = serving::hold_quiet(owner);
+
+          Ok((request, ""))
+        },
+      )
+    }
   }
 
-  pub fn screen(&mut self) -> io::Result<()> {
-    acquire(&mut self.screen, SCREENSAVER, |owner| {
-      let Ok(request) = Message::call(&Whom {
-        to: owner,
-        at: "/org/freedesktop/ScreenSaver",
-        on: SCREENSAVER,
-        calling: "Inhibit",
-      });
-      let Ok(app) = Value::word("Console");
-      let Ok(reason) = Value::word("OBS is streaming");
-      let Ok(request_2) = request.carrying("ss", vec![app, reason]);
-      (request_2, "u")
-    })
+  #[must_use]
+  pub fn screen<Session: Connector>(
+    &mut self,
+    clock: &impl MonotonicClock<Instant = Instant>,
+  ) -> impl Effect<(), io::Error, Session> {
+    move |session: &mut Session| {
+      acquire(&mut self.screen, SCREENSAVER, session, clock, inhibiting)
+    }
+  }
+
+  pub fn release(&mut self) -> Result<(), Never> {
+    *self = Self::default();
+
+    Ok(())
   }
 
   pub fn protection(&self) -> Result<Protection, Never> {
@@ -57,34 +73,47 @@ impl Holds {
   }
 }
 
+fn inhibiting(owner: &str) -> Result<(Message, &'static str), Never> {
+  let Ok(request) = Message::call(&Whom {
+    to: owner,
+    at: "/org/freedesktop/ScreenSaver",
+    on: SCREENSAVER,
+    calling: "Inhibit",
+  });
+  let Ok(app) = Value::word("Console");
+  let Ok(reason) = Value::word("OBS is streaming");
+  let Ok(request_2) = request.carrying("ss", vec![app, reason]);
+
+  Ok((request_2, "u"))
+}
+
 fn acquire(
   held: &mut Option<Hold>,
   service: &str,
-  request: impl FnOnce(&str) -> (Message, &'static str),
+  session: &mut impl Connector,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  request: impl FnOnce(&str) -> Result<(Message, &'static str), Never>,
 ) -> io::Result<()> {
   let (mut bus, previous) = match held.take() {
     Some(Hold { bus, owner }) => (bus, Some(owner)),
     None => {
-      let bus = Bus::session()
-        .run(&mut LocalBus)
-        .map_err(io::Error::other)?;
+      let bus = Bus::session().run(session).map_err(io::Error::other)?;
 
       (bus, None)
     }
   };
-  let owner = owner(&mut bus, service)?;
+  let owner = owner(&mut bus, service, clock)?;
 
-  match { ::core::primitive::bool::then_some(previous.as_deref() != Some(&owner), ()) } {
-    ::core::option::Option::Some(()) => {
-      let (request_2, shape) = request(&owner);
-      let reply = call(&mut bus, &request_2)?;
+  match Equality::from(previous.as_deref() == Some(&owner)) {
+    Equality::Unequal => {
+      let Ok((request_2, shape)) = request(&owner);
+      let reply = call(&mut bus, &request_2, clock)?;
 
-      match (reply.shape == shape).then_some(()) {
-        Some(()) => {}
-        None => return Err(io::Error::other("invalid reply to the hold request")),
-      }
+      (reply.shape == shape)
+        .then_some(())
+        .ok_or_else(|| io::Error::other("invalid reply to the hold request"))?;
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   *held = Some(Hold { bus, owner });
@@ -92,7 +121,11 @@ fn acquire(
   Ok(())
 }
 
-fn owner(bus: &mut Bus, service: &str) -> io::Result<String> {
+fn owner(
+  bus: &mut Bus,
+  service: &str,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> io::Result<String> {
   let Ok(request) = Message::call(&Whom {
     to: BUS,
     at: BUS_PATH,
@@ -101,19 +134,24 @@ fn owner(bus: &mut Bus, service: &str) -> io::Result<String> {
   });
   let Ok(service_2) = Value::word(service);
   let Ok(request_2) = request.carrying("s", vec![service_2]);
-  let reply = call(bus, &request_2)?;
+  let reply = call(bus, &request_2, clock)?;
 
   match reply.values.as_slice() {
-    [Value::Word(owner)] => match owner.starts_with(':').then_some(()) {
-      Some(()) => Ok(owner.clone()),
-      None => Err(io::Error::other("invalid reply to GetNameOwner")),
+    [Value::Word(owner)] => match PrefixMatch::from(owner.starts_with(':')) {
+      PrefixMatch::Found => Ok(owner.clone()),
+      PrefixMatch::Missing => Err(io::Error::other("invalid reply to GetNameOwner")),
     },
     _ => Err(io::Error::other("invalid reply to GetNameOwner")),
   }
 }
 
-fn call(bus: &mut Bus, request: &Message) -> io::Result<Message> {
-  let deadline = Instant::now()
+fn call(
+  bus: &mut Bus,
+  request: &Message,
+  clock: &impl MonotonicClock<Instant = Instant>,
+) -> io::Result<Message> {
+  let Ok(now) = run_shared(monotonic_time(), clock);
+  let deadline = now
     .checked_add(TIMEOUT)
     .ok_or_else(|| io::Error::other("D-Bus deadline exceeds the clock range"))?;
   let reply = Bus::call_before(request, deadline)
@@ -126,5 +164,19 @@ fn call(bus: &mut Bus, request: &Message) -> io::Result<Message> {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => "unexpected D-Bus reply".to_owned(),
     })),
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

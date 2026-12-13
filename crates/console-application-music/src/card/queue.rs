@@ -1,5 +1,6 @@
 //! Show the actual playback order and route queue edits through the panel actor.
 
+use console_bus::connection::{self, LocalBus};
 use console_music_service::library::AlbumQueue;
 use console_music_service::{
   queue,
@@ -22,7 +23,7 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let upcoming = match queue::tracks() {
+  let upcoming = match connection::Effect::run(queue::tracks(), &mut LocalBus) {
     Ok(tracks) => tracks,
     Err(_player_unavailable) => Vec::new(),
   };
@@ -150,7 +151,7 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
     Edit::Jump(_) | Edit::Remove(_) => {}
   }
 
-  match queue::edit(edit) {
+  match connection::Effect::run(queue::edit(edit), &mut LocalBus) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not edit the music queue: {fault}");

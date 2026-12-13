@@ -17,7 +17,7 @@ use console_core_byte_streams::{
 use console_core_checksums::Checksum;
 use console_core_checksums::ogg::Crc32;
 use console_core_never::Never;
-use console_core_number_conversion::index;
+use console_core_number_conversion::{fitted, index};
 
 mod noise;
 
@@ -882,9 +882,9 @@ fn a_slice_reader_scans_and_lends_what_it_holds() -> Result<(), Failure> {
 #[test]
 fn each_source_says_whether_it_can_seek_and_how_long_it_is() -> Result<(), Failure> {
   let bytes = noise(1000)?;
-  let file = std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))?;
-  let metadata = file.metadata()?;
-  let measured = metadata.len();
+  let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+  let file = console_operating_system_files::open_read_only(std::path::Path::new(manifest))?;
+  let Ok(measured) = fitted::<_, u64>(include_bytes!("../Cargo.toml").len());
   let Ok(sought) = seekable(bytes.clone());
   let Ok(read) = forward_only(bytes.clone());
   let cursor = Cursor::new(bytes.clone());

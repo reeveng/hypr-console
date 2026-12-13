@@ -15,6 +15,7 @@ use crate::{
   },
   types::Fixed,
 };
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -359,18 +360,18 @@ pub fn entries<'a>(
           }
         }
         Token::Operator(op) => {
-          match ::core::primitive::bool::then_some(
-            op == Operator::Blend || op == Operator::VariationStoreIndex,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          let variation_index = Equality::from(op == Operator::VariationStoreIndex);
+          let blend = Equality::from(op == Operator::Blend);
+
+          match (variation_index, blend) {
+            (Equality::Equal, _) | (Equality::Unequal, Equality::Equal) => {
               let state_3 = match blend_state_2.as_mut() {
                 Some(state_2) => state_2,
                 None => return Some(Err(Error::MissingBlendState)),
               };
 
-              match ::core::primitive::bool::then_some(op == Operator::VariationStoreIndex, ()) {
-                ::core::option::Option::Some(()) => {
+              match variation_index {
+                Equality::Equal => {
                   let operand = match stack.get_i32(0) {
                     Ok(index) => index,
                     Err(error) => return Some(Err(error)),
@@ -382,22 +383,22 @@ pub fn entries<'a>(
                     Err(error) => return Some(Err(error)),
                   }
                 }
-                ::core::option::Option::None => {}
+                Equality::Unequal => {}
               }
 
-              match ::core::primitive::bool::then_some(op == Operator::Blend, ()) {
-                ::core::option::Option::Some(()) => match stack.apply_blend(state_3) {
+              match blend {
+                Equality::Equal => match stack.apply_blend(state_3) {
                   Ok(_) => continue,
                   Err(e) => return Some(Err(e)),
                 },
-                ::core::option::Option::None => {}
+                Equality::Unequal => {}
               }
             }
-            ::core::option::Option::None => {}
+            (Equality::Unequal, Equality::Unequal) => {}
           }
 
-          match ::core::primitive::bool::then_some(op == Operator::BlueScale, ()) {
-            ::core::option::Option::Some(()) => match last_bcd_components.take() {
+          match Equality::from(op == Operator::BlueScale) {
+            Equality::Equal => match last_bcd_components.take() {
               Some(bcd_components) => {
                 (match stack.pop_fixed() {
                   Ok(value) => Some(value),
@@ -413,11 +414,11 @@ pub fn entries<'a>(
               }
               None => {}
             },
-            ::core::option::Option::None => {}
+            Equality::Unequal => {}
           }
 
-          match ::core::primitive::bool::then_some(op == Operator::FontMatrix, ()) {
-            ::core::option::Option::Some(()) => {
+          match Equality::from(op == Operator::FontMatrix) {
+            Equality::Equal => {
               stack.clear();
               *last_bcd_components = None;
 
@@ -437,7 +438,7 @@ pub fn entries<'a>(
 
               continue;
             }
-            ::core::option::Option::None => {}
+            Equality::Unequal => {}
           }
 
           *last_bcd_components = None;

@@ -50,10 +50,7 @@ fn read_folder(folder: &Path, files: &mut impl FileSystem) -> Result<Vec<Thing>,
   Ok(things)
 }
 
-fn about(
-  entry: &DirectoryEntry,
-  files: &mut impl FileSystem,
-) -> Result<Option<Thing>, Never> {
+fn about(entry: &DirectoryEntry, files: &mut impl FileSystem) -> Result<Option<Thing>, Never> {
   let native_name = entry.file_name();
   let called = match native_name.as_encoded_bytes() {
     [b'.', ..] => return Ok(None),
@@ -158,9 +155,6 @@ mod tests {
   #[test]
   fn music_follows_track_links_and_leaves_directory_links_alone()
   -> Result<(), Box<dyn std::error::Error>> {
-    use std::fs::create_dir;
-    use std::os::unix::fs::symlink;
-
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("music-library-entry-types"),
     )?;
@@ -168,10 +162,21 @@ mod tests {
       &root.join("track.flac"),
       &[],
     ))?;
-    create_dir(root.join("albums"))?;
-    symlink("track.flac", root.join("copy.flac"))?;
-    symlink("missing.flac", root.join("broken.flac"))?;
-    symlink("albums", root.join("other.flac"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(root.join("albums")),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link("track.flac", root.join("copy.flac")),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(
+        "missing.flac",
+        root.join("broken.flac"),
+      ),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link("albums", root.join("other.flac")),
+    )?;
 
     let Ok(listed) = console_core_atomic_writes::LocalFiles::run(things(&root));
     let paths: Vec<_> = listed

@@ -1,10 +1,11 @@
 //! Source used to build an optional reference helper against the installed Hyprwire library.
 
+use console_core_time::Duration;
 use std::error::Error;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::Duration;
+use std::process::Output;
+
+use console_core_atomic_writes::{LocalFiles, whole_without_overwriting};
 
 const SOURCE: &str = r####"#include <hyprwire/hyprwire.hpp>
 
@@ -137,50 +138,34 @@ const SCHEMA: &str = r####"<?xml version="1.0" encoding="UTF-8"?>
 </protocol>
 "####;
 
-#[cfg_attr(
-  dylint_lib = "explicit036_no_program_by_name",
-  expect(
-    explicit036_no_program_by_name,
-    reason = "these optional host tools are supplied by the benchmark operator and are not Console runtime dependencies"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "the private scratch directory is unique to this benchmark and the scanner is run only after both inputs are written"
-  )
-)]
 pub fn build(at: &Path) -> Result<PathBuf, Box<dyn Error>> {
   let schema = at.join("probe.xml");
   let source = at.join("hyprwire.cpp");
   let binary = at.join("hyprwire");
-  let mut schema_file = std::fs::File::create_new(&schema)?;
-  schema_file.write_all(SCHEMA.as_bytes())?;
-  let mut source_file = std::fs::File::create_new(&source)?;
-  source_file.write_all(SOURCE.as_bytes())?;
+  LocalFiles::run(whole_without_overwriting(&schema, SCHEMA.as_bytes()))?;
+  LocalFiles::run(whole_without_overwriting(&source, SOURCE.as_bytes()))?;
   let modes: [&[&str]; 2] = [&[], &["--client"]];
 
   for flags in modes {
+    let Ok(mut scanner) = console_core_external_programs::Program::HyprwireScanner.command();
     let generated = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      Command::new("hyprwire-scanner")
-        .args(flags)
-        .arg(&schema)
-        .arg(at),
+      scanner.args(flags).arg(&schema).arg(at),
     )?;
     checked(generated)?;
   }
 
+  let Ok(mut pkg_config) = console_core_external_programs::Program::PkgConfig.command();
   let pkg = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new("pkg-config").args(["--cflags", "--libs", "hyprwire", "hyprutils"]),
+    pkg_config.args(["--cflags", "--libs", "hyprwire", "hyprutils"]),
   )?;
   let stdout = checked(pkg)?;
   let flags = String::from_utf8(stdout)?;
+  let Ok(mut compiler) = console_core_external_programs::Program::Cxx.command();
   let compiled = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new("c++")
+    compiler
       .args(["-std=c++23", "-O3", "-pthread", "-I"])
       .arg(at)
       .arg(source)
@@ -207,10 +192,13 @@ pub fn sample(
   };
   let measured = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(binary)
-      .args(["sample", &count.to_string()])
-      .arg(socket)
-      .arg(mode_2),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(binary);
+      prepared_command
+    }
+    .args(["sample", &count.to_string()])
+    .arg(socket)
+    .arg(mode_2),
   )?;
   let bytes = checked(measured)?;
   let output = String::from_utf8(bytes)?;

@@ -82,6 +82,15 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-parallel-execution",
  "console-core-state-machine",
+ "console-core-time",
+]
+
+[[package]]
+name = "console-content-types"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
 ]
 
 [[package]]
@@ -94,6 +103,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-state-machine",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -104,6 +114,7 @@ dependencies = [
  "console-core-audio-decoding-interfaces",
  "console-core-audio-windows",
  "console-core-byte-streams",
+ "console-core-computer-concepts",
  "console-core-frequency-transforms",
  "console-core-iteration",
  "console-core-never",
@@ -121,15 +132,18 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-time",
 ]
 
 [[package]]
 name = "console-core-audio-metadata"
 version = "0.25.4"
 dependencies = [
+ "console-content-types",
  "console-core-audio-decoding-advanced-audio-coding",
  "console-core-audio-decoding-interfaces",
  "console-core-base-media-boxes",
+ "console-core-byte-streams",
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-deflate",
@@ -137,6 +151,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-ogg-pages",
+ "console-core-time",
 ]
 
 [[package]]
@@ -200,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-number-conversion",
+ "console-operating-system-files",
 ]
 
 [[package]]
@@ -213,6 +229,7 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
+ "console-operating-system-files",
 ]
 
 [[package]]
@@ -290,6 +307,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -300,6 +318,7 @@ dependencies = [
 name = "console-core-electronic-publication-files"
 version = "0.1.0"
 dependencies = [
+ "console-content-types",
  "console-core-markup-tokens",
  "console-core-never",
  "console-core-percent-decoding",
@@ -359,6 +378,7 @@ dependencies = [
  "console-core-extensible-markup",
  "console-core-iteration",
  "console-core-never",
+ "console-core-time",
 ]
 
 [[package]]
@@ -376,6 +396,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-operation-slots",
  "console-core-places",
+ "console-operating-system-files",
  "serde",
  "serde_json",
 ]
@@ -392,6 +413,7 @@ dependencies = [
 name = "console-core-font-hinting"
 version = "0.1.0"
 dependencies = [
+ "console-core-computer-concepts",
  "console-core-font-reading",
  "console-core-never",
  "console-core-number-conversion",
@@ -415,6 +437,7 @@ dependencies = [
  "console-core-application-programming-interface-compatibility",
  "console-core-bytes",
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-font-types",
  "console-core-integer-sets",
  "console-core-never",
@@ -616,16 +639,9 @@ dependencies = [
 name = "console-core-logging"
 version = "0.1.0"
 dependencies = [
- "console-core-atomic-writes",
- "console-core-bytes",
- "console-core-checksums",
  "console-core-never",
- "console-core-places",
- "console-core-randomness",
  "console-core-state-machine",
- "rustix",
- "serde_json",
- "url",
+ "console-operating-system-error-reporting",
 ]
 
 [[package]]
@@ -720,6 +736,7 @@ dependencies = [
  "cfg-if",
  "console-core-application-programming-interface-compatibility",
  "console-core-atomic-writes",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-fixed-capacity-vectors",
  "console-core-geometry",
@@ -737,6 +754,7 @@ version = "0.12.0"
 dependencies = [
  "bytemuck",
  "console-core-application-programming-interface-compatibility",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-finite-numbers",
  "console-core-geometry",
@@ -824,6 +842,7 @@ version = "0.7.0"
 dependencies = [
  "bitflags",
  "console-core-character-maps",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-font-encodings",
  "console-core-font-metrics",
@@ -844,6 +863,7 @@ name = "console-core-portable-document-rasterizer"
 version = "0.7.1"
 dependencies = [
  "bytemuck",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-geometry",
  "console-core-never",
@@ -882,6 +902,7 @@ name = "console-core-portable-network-graphics-files"
 version = "0.1.0"
 dependencies = [
  "console-core-checksums",
+ "console-core-computer-concepts",
  "console-core-deflate",
  "console-core-geometry",
  "console-core-iteration",
@@ -911,7 +932,7 @@ dependencies = [
 name = "console-core-randomness"
 version = "0.1.0"
 dependencies = [
- "rustix",
+ "console-operating-system-randomness",
 ]
 
 [[package]]
@@ -936,6 +957,7 @@ dependencies = [
  "console-core-bounded-reads",
  "console-core-bytes",
  "console-core-cascading-style-sheets",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-extensible-markup",
  "console-core-extensible-markup-writer",
@@ -963,6 +985,7 @@ name = "console-core-scalable-vector-graphics-rasterizer"
 version = "0.48.1"
 dependencies = [
  "bytemuck",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-logging",
  "console-core-never",
@@ -981,11 +1004,20 @@ version = "0.16.1"
 dependencies = [
  "console-core-application-programming-interface-compatibility",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-curve-geometry",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
  "siphasher",
+]
+
+[[package]]
+name = "console-core-schedules"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
 ]
 
 [[package]]
@@ -1063,9 +1095,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-time"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+]
+
+[[package]]
 name = "console-core-uniform-resource-locators"
 version = "0.3.2"
 dependencies = [
+ "console-content-types",
  "console-core-bytes",
  "console-core-never",
  "console-core-percent-decoding",
@@ -1122,6 +1163,7 @@ dependencies = [
  "console-concurrency",
  "console-core-application-programming-interface-compatibility",
  "console-core-boolean-decoding",
+ "console-core-computer-concepts",
  "console-core-geometry",
  "console-core-logging",
  "console-core-never",
@@ -1172,6 +1214,7 @@ dependencies = [
  "console-core-picture-scaling",
  "console-core-pixel-buffers",
  "console-core-prefix-codes",
+ "console-core-time",
 ]
 
 [[package]]
@@ -1199,6 +1242,38 @@ dependencies = [
  "console-core-deflate",
  "console-core-never",
  "console-core-number-conversion",
+]
+
+[[package]]
+name = "console-operating-system-error-reporting"
+version = "0.1.0"
+dependencies = [
+ "console-core-atomic-writes",
+ "console-core-bytes",
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-places",
+ "console-core-randomness",
+ "console-core-time",
+ "console-waiting",
+ "rustix",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "console-operating-system-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-randomness"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]
@@ -1243,6 +1318,18 @@ dependencies = [
  "png",
  "quick-xml",
  "read-fonts",
+]
+
+[[package]]
+name = "console-waiting"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-schedules",
+ "console-core-state-machine",
+ "console-core-time",
+ "rustix",
 ]
 
 [[package]]

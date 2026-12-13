@@ -11,7 +11,7 @@
 //! A cue is written from degree nothing and the caller hands in the root, which
 //! is what lets one cue climb with a row without becoming another.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_words::Words;

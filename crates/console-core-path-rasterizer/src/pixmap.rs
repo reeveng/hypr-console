@@ -669,9 +669,9 @@ pub(crate) fn zeroed_pixel_data(count: u64) -> Result<Option<Vec<u8>>, Never> {
     Err(_outside_address_space) => return Ok(None),
   };
 
-  match (length <= MAX_BUFFER_LENGTH).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(MAX_BUFFER_LENGTH)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => return Ok(None),
   }
 
   let mut data = Vec::new();

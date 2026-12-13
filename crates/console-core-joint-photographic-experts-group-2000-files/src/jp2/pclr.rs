@@ -17,14 +17,13 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   let checked_value_2 = reader_byte.ok_or(FormatError::InvalidBox)?;
   let Ok(num_components) = console_core_number_conversion::wrapped_index(checked_value_2);
 
-  match ::core::primitive::bool::then_some(num_entries == 0 || num_components == 0, ()) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::FormatError,
-      >>::from(FormatError::InvalidBox));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(num_entries == 0 || num_components == 0))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::FormatError>>::from(
+        FormatError::InvalidBox,
+      )
+    })?;
 
   let mut columns = Vec::with_capacity(num_components.min(data.len().saturating_sub(3)));
 
@@ -38,14 +37,11 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
       .ok_or(FormatError::InvalidBox)?;
     let is_signed = (descriptor & 0x80) != 0;
 
-    match ::core::primitive::bool::then_some(is_signed, ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(<crate::error::DecodeError as ::core::convert::From<
-          crate::error::FormatError,
-        >>::from(FormatError::InvalidBox));
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(is_signed)).then_some(()).ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::FormatError>>::from(
+        FormatError::InvalidBox,
+      )
+    })?;
 
     columns.push(PaletteColumn { bit_depth });
   }

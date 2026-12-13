@@ -58,6 +58,8 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
 use console_concurrency::Workers;
 pub use console_concurrency::{Effect, HostWorkers};
+use console_core_atomic_writes::Writer;
+use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -182,7 +184,7 @@ impl<M: Machine> Actor<M> {
     let read: Read<M::State> =
       Box::new(move |state: &M::State| match reply.send(state.clone()) {
         Ok(()) => {}
-        Err(_reader_gone) => eprintln!(
+        Err(_reader_gone) => console_core_logging::warn!(
           "{}: the reader ended before its state was returned",
           type_name::<M>()
         ),
@@ -269,12 +271,13 @@ where
   }
 }
 
+#[doc = "The actor clones the file service, restores its snapshot, and moves that service to its worker for subsequent saves."]
 #[must_use]
-pub fn boot_serializable<M, Dependency>(
+pub fn boot_serializable<M, Dependency, Files>(
   input: M::Input,
   store: KeyValueStore,
   key: &str,
-) -> impl Effect<Booted<M>, BootError, Dependency>
+) -> impl Effect<Booted<M>, BootError, (Dependency, Files)>
 where
   M: SerializableMachine<
       Input: Send + 'static,
@@ -283,16 +286,22 @@ where
       Effect: Send + 'static,
     > + 'static,
   Dependency: Workers<StartError = io::Error>,
+  Files: FileSystem + Writer + Clone + Send + 'static,
 {
-  move |workers: &mut Dependency| {
-    let last = store.get(key).map_err(BootError::Store)?;
+  move |(workers, files): &mut (Dependency, Files)| {
+    let mut snapshot_files = files.clone();
+    let last = store
+      .get(key)
+      .run(&mut snapshot_files)
+      .map_err(BootError::Store)?;
 
-    start::<M, Saves>(
+    start::<M, _>(
       input,
       Saves {
         store,
         key: key.to_string(),
         last,
+        files: snapshot_files,
       },
       0,
       workers,
@@ -379,7 +388,7 @@ fn serve<M: Machine, K: Keeper<M>>(
       Arrival::Read(read) => {
         match catch_unwind(AssertUnwindSafe(|| read(&state))) {
           Ok(()) => {}
-          Err(_defect) => eprintln!(
+          Err(_defect) => console_core_logging::warn!(
             "{}: the reader fell; the actor keeps its state",
             type_name::<M>()
           ),
@@ -437,7 +446,7 @@ fn handled<M: Machine, K: Keeper<M>>(
   match reply {
     ReplyTo::Waiting(waiting) => match waiting.send(answer) {
       Ok(()) => {}
-      Err(_sender_gone) => eprintln!(
+      Err(_sender_gone) => console_core_logging::warn!(
         "{}: the sender ended before its effects were returned",
         type_name::<M>()
       ),
@@ -522,20 +531,21 @@ impl<M: Machine> Keeper<M> for Forgets {
   }
 }
 
-struct Saves {
+struct Saves<Files> {
   store: KeyValueStore,
   key: String,
   last: Option<Bytes>,
+  files: Files,
 }
 
-impl<M: SerializableMachine> Keeper<M> for Saves {
+impl<M: SerializableMachine, Files: Writer + Send + 'static> Keeper<M> for Saves<Files> {
   fn previous(&self) -> Result<Option<M::State>, Never> {
     Ok(match &self.last {
       None => None,
       Some(bytes) => match restore::<M>(bytes) {
         Ok(state) => Some(state),
         Err(fault) => {
-          eprintln!(
+          console_core_logging::warn!(
             "{}: what was saved will not be read, so it starts fresh: {fault}",
             self.key
           );
@@ -548,13 +558,21 @@ impl<M: SerializableMachine> Keeper<M> for Saves {
 
   fn idle(&mut self, state: &M::State) -> Result<(), Never> {
     let Ok(bytes) = snapshot::<M>(state);
+    let saved = self
+      .last
+      .as_ref()
+      .map(|last| last.as_ref().cmp(bytes.as_ref()));
 
-    match ::core::primitive::bool::then_some(self.last.as_ref() == Some(&bytes), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => match self.store.set(&self.key, &bytes) {
-        Ok(()) => self.last = Some(bytes),
-        Err(fault) => eprintln!("{}: the state was not saved: {fault}", self.key),
-      },
+    match saved {
+      Some(std::cmp::Ordering::Equal) => {}
+      Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) | None => {
+        match self.store.set(&self.key, &bytes).run(&mut self.files) {
+          Ok(()) => self.last = Some(bytes),
+          Err(fault) => {
+            console_core_logging::warn!("{}: the state was not saved: {fault}", self.key)
+          }
+        }
+      }
     }
 
     Ok(())

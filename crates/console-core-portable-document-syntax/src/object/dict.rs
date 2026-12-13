@@ -1,6 +1,7 @@
 //! Dictionaries.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::object::macros::object;
 use crate::object::r#ref::{MaybeRef, ObjRef};
 use crate::object::{Name, ObjectIdentifier};
@@ -85,12 +86,9 @@ impl<'a> Dict<'a> {
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
     let Ok(offsets) = self.offsets();
 
-    Ok(
-      match ::core::primitive::bool::then_some(offsets.is_none_or(FixedMap::is_empty), ()) {
-        ::core::option::Option::Some(()) => crate::Emptiness::Empty,
-        ::core::option::Option::None => crate::Emptiness::NonEmpty,
-      },
-    )
+    Ok(crate::Emptiness::from(
+      offsets.is_none_or(FixedMap::is_empty),
+    ))
   }
 
   pub fn contains_key(
@@ -99,15 +97,9 @@ impl<'a> Dict<'a> {
   ) -> core::result::Result<crate::ContainsKeyAnswer, console_core_never::Never> {
     let Ok(own_offsets) = self.offsets();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        own_offsets.is_some_and(|offsets| offsets.contains_key(key.as_ref())),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::ContainsKeyAnswer::Yes,
-        ::core::option::Option::None => crate::ContainsKeyAnswer::No,
-      },
-    )
+    Ok(crate::ContainsKeyAnswer::from(
+      own_offsets.is_some_and(|offsets| offsets.contains_key(key.as_ref())),
+    ))
   }
 
   #[allow(
@@ -298,20 +290,20 @@ impl Skippable for Dict<'_> {
     for _byte in remaining {
       r.skip_white_spaces_and_comments();
 
-      let Ok(explicit_value) = r.forward_tag(b">>");
+      let Ok(ending) = r.advance_tag(b">>");
 
-      match explicit_value {
-        Some(()) => {
+      match ending {
+        Advance::Complete => {
           return Some(());
         }
-        None => {
-          let () = match r.skip::<Name<'_>>(mode) {
-            Some(_) => (),
-            None => {
+        Advance::Incomplete => {
+          match Advance::from(r.skip::<Name<'_>>(mode)) {
+            Advance::Complete => {}
+            Advance::Incomplete => {
               r.skip::<Object<'_>>(mode)?;
               continue;
             }
-          };
+          }
 
           r.skip_white_spaces_and_comments();
 
@@ -445,11 +437,11 @@ where
 
   match start_tag {
     Some(tag) => {
-      let Ok(opened) = r.forward_tag(tag);
+      let Ok(opened) = r.advance_tag(tag);
 
       match opened {
-        Some(()) => {}
-        None => return Ok(None),
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
       }
     }
     None => {}
@@ -460,10 +452,10 @@ where
   for _byte in dict_data {
     r.skip_white_spaces_and_comments();
 
-    let Ok(closed) = r.forward_tag(end_tag);
+    let Ok(closed) = r.advance_tag(end_tag);
 
     match closed {
-      Some(()) => {
+      Advance::Complete => {
         let Ok(end) = r.fixed_offset();
         let length = match end.checked_sub(start_offset) {
           Some(length) => length,
@@ -472,7 +464,7 @@ where
         let Ok(position) = index(length);
         return Ok(dict_data.get(..position));
       }
-      None => {}
+      Advance::Incomplete => {}
     }
 
     let name = match r.read_without_context::<Name<'_>>() {

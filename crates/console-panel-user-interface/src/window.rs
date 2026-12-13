@@ -5,10 +5,10 @@
 //! frame invalidation, waiting, and session reporting.
 
 use console_core_places::session::LocalSessions;
+use console_core_time::Duration;
 use std::fmt::Display;
 use std::os::fd::BorrowedFd;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_core_arguments::Command;
 use console_core_atomic_writes::Unwritten;
@@ -17,10 +17,13 @@ use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
-use console_draw_surface::{Closed, KeyPress, Keysym, PointerEvent, Surface, SurfaceError};
+use console_draw_surface::{
+  Closed, KeyPress, Keysym, PhysicalKeyPress, PointerEvent, Surface, SurfaceError,
+};
 
 use crate::card::refusal;
 use crate::frame_target::{Frame, Request, Scene, Target};
+use crate::keys::{Driving, Navigation, NavigationEffect, NavigationInput, NavigationKeys};
 use crate::picker::{self, Alone};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,14 @@ pub trait Responder {
     room: Size<u32>,
   ) -> Result<Update, Never> {
     self.key_pressed(press.key, room)
+  }
+
+  fn physical_key_pressed(
+    &mut self,
+    press: PhysicalKeyPress,
+    room: Size<u32>,
+  ) -> Result<Update, Never> {
+    self.key_pressed_with_modifiers(press.translated, room)
   }
 
   fn pointer_event(&mut self, event: PointerEvent, room: Size<u32>) -> Result<Update, Never>;
@@ -99,16 +110,16 @@ pub fn drive<App>(
       let Ok(room) = logical_size(drawing);
       let Ok(target) = Target::at(drawing, room);
       let Ok(turn) = Frame::handle(frame, Request::Display(target, scene));
-      let drawn = match turn.effect {
-        Some(_) => {
+      let drawn = match turn.effect.is_none().then_some(Update::None) {
+        None => {
           let context = (&mut *state, &mut *drawing, &mut show);
           let Ok(submitted) = Frame::submit(turn, context, |(content, canvas, paint), _| {
             paint(content, canvas, Update::Redraw)
           });
           submitted
         }
-        None => {
-          let Ok(()) = show(state, drawing, Update::None);
+        Some(unchanged) => {
+          let Ok(()) = show(state, drawing, unchanged);
           turn.state
         }
       };
@@ -180,12 +191,12 @@ pub fn handle_input(
   surface: &mut Surface,
   room: Size<u32>,
 ) -> Result<Update, Never> {
-  let Ok(keys) = surface.key_presses();
+  let Ok(keys) = surface.physical_key_presses();
   let Ok(pointer) = surface.pointer_events();
   let mut outcome = Update::None;
 
   for press in keys {
-    let Ok(update) = responder.key_pressed_with_modifiers(press, room);
+    let Ok(update) = responder.physical_key_pressed(press, room);
     let Ok(merged) = merge(outcome, update);
 
     outcome = merged;
@@ -199,6 +210,22 @@ pub fn handle_input(
   }
 
   Ok(outcome)
+}
+
+pub fn navigation(
+  state: &mut Navigation,
+  key: PhysicalKeyPress,
+) -> Result<Option<NavigationEffect>, Never> {
+  let Ok(turn) = NavigationKeys::handle(
+    *state,
+    NavigationInput::Press {
+      key,
+      driving: Driving::Panel,
+    },
+  );
+  *state = turn.state;
+
+  Ok(turn.effect)
 }
 
 pub fn merge(was: Update, now: Update) -> Result<Update, Never> {

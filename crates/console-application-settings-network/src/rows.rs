@@ -46,8 +46,8 @@ pub fn wifi_rows<Share: Chosen>(
   let known_2: BTreeSet<&str> = known.iter().map(String::as_str).collect();
 
   for network in networks {
-    match ::core::primitive::bool::then_some(network.here, ()) {
-      ::core::option::Option::Some(()) => {
+    match network.association {
+      wifi::Association::Connected => {
         let name = network.name.clone();
         let Ok(shares) = share(network);
         let Ok(row) = Row::text(&name, Aside(NOW));
@@ -67,16 +67,15 @@ pub fn wifi_rows<Share: Chosen>(
         rows.push(row_2);
         continue;
       }
-      ::core::option::Option::None => {}
+      wifi::Association::Available => {}
     }
 
     let Ok(aside) = strength(network.signal);
     let says = network.name.clone();
-    let already =
-      match ::core::primitive::bool::then_some(known_2.contains(network.name.as_str()), ()) {
-        ::core::option::Option::Some(()) => wifi::Known::Yes,
-        ::core::option::Option::None => wifi::Known::No,
-      };
+    let already = match Membership::from(known_2.contains(network.name.as_str())) {
+      Membership::Included => wifi::Known::Yes,
+      Membership::Excluded => wifi::Known::No,
+    };
     let Ok(plain) = wifi::joining(&network.name, already);
     let Ok(joins) = join(network, already);
     let Ok(row) = Row::new(&says, Aside(&aside), joins);
@@ -381,14 +380,14 @@ pub fn join(network: wifi::Network, known: wifi::Known) -> Result<Handler, Never
   Handler::and_stay(move |showing| {
     let name = network.name.clone();
 
-    match (known, network.locked) {
-      (wifi::Known::Yes, true | false) | (wifi::Known::No, false) => {
+    match (known, network.security) {
+      (wifi::Known::Yes, _) | (wifi::Known::No, wifi::Security::Open) => {
         let Ok(plain) = wifi::joining(&name, known);
         let Ok(joins) = joining(&name, plain);
 
         showing.run(joins);
       }
-      (wifi::Known::No, true) => {
+      (wifi::Known::No, wifi::Security::Secured) => {
         let asking = name.clone();
 
         let Ok(respond) = answer(move |showing_2, word| {
@@ -1189,5 +1188,19 @@ mod tests {
     assert!(turning_off_row.does.is_none());
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

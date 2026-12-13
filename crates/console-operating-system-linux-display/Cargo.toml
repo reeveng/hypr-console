@@ -1,0 +1,55 @@
+[package]
+name = "console-operating-system-linux-display"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux framebuffer, virtual terminal, and kernel mode setting adapters."
+
+[features]
+vulkan = ["dep:console-operating-system-linux-vulkan"]
+direct-display = [
+    "dep:console-core-atomic-writes",
+    "dep:console-core-bounded-reads",
+    "dep:console-operating-system-files",
+    "dep:rustix",
+    "rustix/termios",
+]
+kms = [
+    "dep:console-core-atomic-writes",
+    "dep:console-core-effect",
+    "dep:console-core-iteration",
+    "dep:console-core-time",
+    "dep:console-operating-system-files",
+    "dep:console-operating-system-linux-descriptor-polling",
+    "dep:console-operating-system-linux-input",
+    "dep:console-waiting",
+    "dep:drm",
+    "dep:libseat",
+    "dep:nix",
+    "dep:rustix",
+    "rustix/net",
+]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-atomic-writes = { workspace = true, optional = true }
+console-core-bounded-reads = { workspace = true, optional = true }
+console-core-effect = { workspace = true, optional = true }
+console-core-geometry.workspace = true
+console-core-iteration = { workspace = true, optional = true }
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-time = { workspace = true, optional = true }
+console-operating-system-files = { workspace = true, features = ["transactions"], optional = true }
+console-operating-system-linux-descriptor-polling = { workspace = true, optional = true }
+console-operating-system-linux-input = { workspace = true, optional = true }
+console-operating-system-linux-vulkan = { workspace = true, optional = true }
+console-waiting = { workspace = true, optional = true }
+drm = { version = "0.15", optional = true }
+libseat = { version = "0.2.4", optional = true, default-features = false }
+nix = { version = "0.29", optional = true, default-features = false }
+rustix = { workspace = true, optional = true }
+
+[lints]
+workspace = true

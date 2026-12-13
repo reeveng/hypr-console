@@ -10,12 +10,18 @@ use {
     merman_model::presentation::RenderSemanticModel,
 };
 
+#[derive(Debug)]
+enum ExpectedParse {
+    Accepted,
+    Rejected,
+}
+
 struct JisonCase {
     family: &'static str,
     diagram_type: &'static str,
     oracle: &'static str,
     source: &'static str,
-    accepted: bool,
+    expected: ExpectedParse,
 }
 
 #[cfg(feature = "editor-facts")]
@@ -64,91 +70,91 @@ fn pinned_jison_closing_brace_resumes_same_line_lexing() {
             diagram_type: "flowchart-v2",
             oracle: "flowchart/parser/flow.jison",
             source: "flowchart TD\naccDescr {desc} A-->B",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "sequence",
             diagram_type: "sequence",
             oracle: "sequence/parser/sequenceDiagram.jison",
             source: "sequenceDiagram\naccDescr {desc} participant A",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "state",
             diagram_type: "state",
             oracle: "state/parser/stateDiagram.jison",
             source: "stateDiagram-v2\naccDescr {desc} A --> B",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "er",
             diagram_type: "er",
             oracle: "er/parser/erDiagram.jison",
             source: "erDiagram\naccDescr {desc} A ||--|| B : rel",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "gantt",
             diagram_type: "gantt",
             oracle: "gantt/parser/gantt.jison",
             source: "gantt\naccDescr {desc} title Tail",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "journey",
             diagram_type: "journey",
             oracle: "user-journey/parser/journey.jison",
             source: "journey\naccDescr {desc} title Tail",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "timeline",
             diagram_type: "timeline",
             oracle: "timeline/parser/timeline.jison",
             source: "timeline\naccDescr {desc} title Tail",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "quadrant",
             diagram_type: "quadrantChart",
             oracle: "quadrant-chart/parser/quadrant.jison",
             source: "quadrantChart\naccDescr {desc}; title Tail",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "xychart",
             diagram_type: "xychart",
             oracle: "xychart/parser/xychart.jison",
             source: "xychart\naccDescr {desc} x-axis [a,b]\nline [1,2]",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "requirement",
             diagram_type: "requirement",
             oracle: "requirement/parser/requirementDiagram.jison",
             source: "requirementDiagram\naccDescr {desc} requirement R {\nid: 1\n}",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "c4",
             diagram_type: "c4",
             oracle: "c4/parser/c4Diagram.jison",
             source: "C4Context\naccDescr {desc} Person(a, \"A\")",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "class",
             diagram_type: "class",
             oracle: "class/parser/classDiagram.jison",
             source: "classDiagram\naccDescr {desc} class A",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "block",
             diagram_type: "block",
             oracle: "block/parser/block.jison",
             source: "block-beta\naccDescr {desc} A",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
     ];
 
@@ -167,8 +173,8 @@ fn pinned_jison_closing_brace_resumes_same_line_lexing() {
         #[cfg(feature = "editor-facts")]
         let facts = available_facts(&snapshot);
 
-        match parsed {
-            Ok(Some(parsed)) if case.accepted => {
+        match (parsed, case.expected) {
+            (Ok(Some(parsed)), ExpectedParse::Accepted) => {
                 let model = &parsed.model;
                 assert_eq!(
                     model["accDescr"],
@@ -184,16 +190,16 @@ fn pinned_jison_closing_brace_resumes_same_line_lexing() {
                     assert_eq!(facts.completeness, EditorSemanticCompleteness::Complete);
                 }
             }
-            Err(_) if !case.accepted => {
+            (Err(_), ExpectedParse::Rejected) => {
                 #[cfg(feature = "editor-facts")]
                 {
                     assert!(matches!(snapshot.outcome(), DiagramParseOutcome::Failed(_)));
                     assert_eq!(facts.completeness, EditorSemanticCompleteness::Recovered);
                 }
             }
-            outcome => panic!(
-                "{} diverged from {}: accepted={}, outcome={outcome:?}",
-                case.family, case.oracle, case.accepted
+            (outcome, expected) => panic!(
+                "{} diverged from {}: expected={expected:?}, outcome={outcome:?}",
+                case.family, case.oracle
             ),
         }
     }
@@ -207,91 +213,91 @@ fn pinned_jison_unterminated_accessibility_state_matches_family_outcome() {
             diagram_type: "flowchart-v2",
             oracle: "flowchart/parser/flow.jison",
             source: "flowchart TD\naccDescr {partial\nA-->B",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "sequence",
             diagram_type: "sequence",
             oracle: "sequence/parser/sequenceDiagram.jison",
             source: "sequenceDiagram\naccDescr {partial\nparticipant A",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "state",
             diagram_type: "state",
             oracle: "state/parser/stateDiagram.jison",
             source: "stateDiagram-v2\naccDescr {partial\nA --> B",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "xychart",
             diagram_type: "xychart",
             oracle: "xychart/parser/xychart.jison",
             source: "xychart\naccDescr {partial\nline [1]",
-            accepted: true,
+            expected: ExpectedParse::Accepted,
         },
         JisonCase {
             family: "er",
             diagram_type: "er",
             oracle: "er/parser/erDiagram.jison",
             source: "erDiagram\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "class",
             diagram_type: "class",
             oracle: "class/parser/classDiagram.jison",
             source: "classDiagram\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "gantt",
             diagram_type: "gantt",
             oracle: "gantt/parser/gantt.jison",
             source: "gantt\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "journey",
             diagram_type: "journey",
             oracle: "user-journey/parser/journey.jison",
             source: "journey\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "timeline",
             diagram_type: "timeline",
             oracle: "timeline/parser/timeline.jison",
             source: "timeline\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "quadrant",
             diagram_type: "quadrantChart",
             oracle: "quadrant-chart/parser/quadrant.jison",
             source: "quadrantChart\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "requirement",
             diagram_type: "requirement",
             oracle: "requirement/parser/requirementDiagram.jison",
             source: "requirementDiagram\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "c4",
             diagram_type: "c4",
             oracle: "c4/parser/c4Diagram.jison",
             source: "C4Context\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
         JisonCase {
             family: "block",
             diagram_type: "block",
             oracle: "block/parser/block.jison",
             source: "block-beta\naccDescr {partial",
-            accepted: false,
+            expected: ExpectedParse::Rejected,
         },
     ];
 
@@ -310,8 +316,8 @@ fn pinned_jison_unterminated_accessibility_state_matches_family_outcome() {
         #[cfg(feature = "editor-facts")]
         let facts = available_facts(&snapshot);
 
-        match parsed {
-            Ok(Some(parsed)) if case.accepted => {
+        match (parsed, case.expected) {
+            (Ok(Some(parsed)), ExpectedParse::Accepted) => {
                 let model = &parsed.model;
                 // State's multiline lexer emits a final empty value at EOF, overwriting
                 // any partial description. Other accepting families leave it unset.
@@ -345,16 +351,16 @@ fn pinned_jison_unterminated_accessibility_state_matches_family_outcome() {
                     assert_eq!(facts.completeness, EditorSemanticCompleteness::Complete);
                 }
             }
-            Err(_) if !case.accepted => {
+            (Err(_), ExpectedParse::Rejected) => {
                 #[cfg(feature = "editor-facts")]
                 {
                     assert!(matches!(snapshot.outcome(), DiagramParseOutcome::Failed(_)));
                     assert_eq!(facts.completeness, EditorSemanticCompleteness::Recovered);
                 }
             }
-            outcome => panic!(
-                "{} diverged from {}: accepted={}, outcome={outcome:?}",
-                case.family, case.oracle, case.accepted
+            (outcome, expected) => panic!(
+                "{} diverged from {}: expected={expected:?}, outcome={outcome:?}",
+                case.family, case.oracle
             ),
         }
     }

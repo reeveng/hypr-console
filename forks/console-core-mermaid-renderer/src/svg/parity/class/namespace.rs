@@ -33,7 +33,7 @@ pub(super) fn render_class_namespace_cluster_group(
     ctx: ClassNamespaceClusterGroupContext<'_>,
     theme_receipt: &mut crate::class::ClassThemeOutcomes,
     typography_receipt: &mut Option<crate::class::ClassTextOutcomes>,
-) -> crate::Result<std::time::Duration> {
+) -> crate::Result<console_core_time::Duration> {
     let clusters_start = ctx.timing.start();
     out.push_str(r#"<g class="clusters">"#);
     out.checkpoint()?;

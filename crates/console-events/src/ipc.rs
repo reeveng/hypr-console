@@ -6,6 +6,7 @@
 
 mod watch;
 
+use console_core_time::Duration;
 pub use console_operating_system_linux::Effect;
 use std::fmt;
 use std::io::{self, BufReader, Write};
@@ -13,7 +14,7 @@ use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_compositor::workspace_snapshot::Snapshot;
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
@@ -330,7 +331,13 @@ impl LocalEvents {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self(LocalPlaces))
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalEvents {
+  fn default() -> Self {
+    Self(LocalPlaces)
   }
 }
 
@@ -633,7 +640,6 @@ mod tests {
   use console_core_effect::{Cause, Exit, Fiber};
   use console_operating_system_linux::latch;
   use std::io::Read;
-  use std::os::unix::net::UnixListener;
 
   #[test]
   fn cancellation_closes_a_request_before_a_late_reply_can_settle_it()
@@ -681,7 +687,9 @@ mod tests {
       console_core_temporary_directories::fresh("workspace-handshake"),
     )?;
     let at = directory.join("socket");
-    let listener = UnixListener::bind(&at)?;
+    let listener = console_operating_system_linux::unix_stream::LocalSocket::run(
+      console_operating_system_linux::unix_stream::bind(&at),
+    )?;
     let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
     let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Quiet, clock))?;
@@ -689,7 +697,9 @@ mod tests {
     let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
     let ready = wait_for_ready(&mut incoming, &deadline)?;
     assert_eq!(ready, Wait::Interrupted);
-    let (_stalled, _peer) = listener.accept()?;
+    let (_stalled, _peer) = LocalSocket::run(
+      console_operating_system_linux::unix_stream::accept(&listener),
+    )?;
 
     drop(watch);
 

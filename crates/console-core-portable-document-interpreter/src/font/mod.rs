@@ -9,6 +9,7 @@ use crate::font::type1::Type1Font;
 use crate::font::type3::Type3;
 use crate::interpret::state::State;
 use crate::{CMapResolverFn, CacheKey, FontResolverFn, InterpreterSettings, Paint};
+use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{mac_expert, mac_os_roman, mac_roman, standard, win_ansi};
 use console_core_font_metrics::GlyphId;
 use console_core_never::Never;
@@ -87,21 +88,15 @@ pub(crate) fn stretch_glyph(path: BezPath, widths: GlyphWidths) -> Result<BezPat
   let actual_width = widths.actual.0;
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      !::core::matches!(
-        ::core::primitive::f32::classify(actual_width),
-        ::core::num::FpCategory::Zero
-      ) && <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(
-        &actual_width,
-        &expected_width,
-      ) != ::core::option::Option::Some(::core::cmp::Ordering::Equal),
-      (),
+    match (
+      actual_width.classify(),
+      actual_width.partial_cmp(&expected_width),
     ) {
-      ::core::option::Option::Some(()) => {
+      (core::num::FpCategory::Zero, _) | (_, Some(core::cmp::Ordering::Equal)) => path,
+      _ => {
         let stretch_factor = expected_width / actual_width;
         Affine::scale_non_uniform(f64::from(stretch_factor), 1.0) * path
       }
-      ::core::option::Option::None => path,
     },
   )
 }
@@ -808,14 +803,14 @@ impl FallbackFontQuery {
         .map(FontFlags::from_bits_truncate)
         {
           Some(flags) => {
-            data.serifs = match flags.contains(FontFlags::SERIF).then_some(()) {
-              Some(()) => crate::Serifs::Serif,
-              None => crate::Serifs::SansSerif,
+            data.serifs = match Membership::from(flags.contains(FontFlags::SERIF)) {
+              Membership::Included => crate::Serifs::Serif,
+              Membership::Excluded => crate::Serifs::SansSerif,
             };
             data.slant = crate::Slant::from(flags.contains(FontFlags::ITALIC));
-            data.capitalization = match flags.contains(FontFlags::SMALL_CAP).then_some(()) {
-              Some(()) => Capitalization::SmallCaps,
-              None => Capitalization::AsWritten,
+            data.capitalization = match Membership::from(flags.contains(FontFlags::SMALL_CAP)) {
+              Membership::Included => Capitalization::SmallCaps,
+              Membership::Excluded => Capitalization::AsWritten,
             };
           }
           None => {}
@@ -963,19 +958,33 @@ pub(crate) fn read_to_unicode(
 pub(crate) fn normalized_glyph_name(
   mut name: &str,
 ) -> core::result::Result<&str, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(name == "nbspace", ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(name == "nbspace") {
+    Equality::Equal => {
       name = "space";
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(name == "sfthyphen", ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(name == "sfthyphen") {
+    Equality::Equal => {
       name = "hyphen";
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   Ok(name)
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

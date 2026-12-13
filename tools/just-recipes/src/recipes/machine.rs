@@ -55,7 +55,7 @@ fn stage_kernel(esp: &Path, target: &Path, features: &[&str]) -> io::Result<()> 
       "--quiet",
       "--release",
       "-p",
-      "console-kernel",
+      "console-operating-system-unified-extensible-firmware-interface",
       "--target",
       FIRMWARE,
       "--target-dir",
@@ -464,7 +464,7 @@ fn compute_worker() -> io::Result<()> {
 
 const COMPUTE_EXAMPLE: &[&str] = &[
   "-p",
-  "console-kernel",
+  "console-operating-system-kernel-compute",
   "--features",
   "hosted-compute",
   "--example",

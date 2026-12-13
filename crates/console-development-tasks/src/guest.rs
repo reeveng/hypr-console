@@ -1,14 +1,14 @@
 //! The process and filesystem effects of running the archived tests in a guest.
 
+use console_core_computer_concepts::Equality;
 use std::io::{self, Write};
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_development_tasks::task::Suite;
-use console_operating_system_linux::program_lifetime::alongside;
+use console_operating_system_process_supervision_local::alongside;
 
 const GUEST: &str = "/etc/console-test-vm";
 const WORKSPACE: &str = "/var/lib/console-test/workspace";
@@ -49,16 +49,18 @@ pub(super) fn link(arguments: &[String]) -> io::Result<()> {
   let original = Path::new(reported.trim_end());
   let workspace = Path::new(WORKSPACE);
 
-  match (original == workspace).then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match Equality::from(original == workspace) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => {
       let parent = original
         .parent()
         .ok_or_else(|| io::Error::other("the build workspace has no parent"))?;
       console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::create_folders(parent),
       )?;
-      symlink(workspace, original)
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::symbolic_link(workspace, original),
+      )
     }
   }
 }
@@ -248,7 +250,8 @@ fn desktop(workspace: &Path) -> io::Result<()> {
   session.args(["--user", "is-active", "basic.target"]);
   checked(&mut session)?;
 
-  let mut command = Command::new(workspace.join("target/debug/console-check"));
+  let Ok(mut command) =
+    console_core_external_programs::command_for(workspace.join("target/debug/console-check"));
   let Ok(()) = in_workspace(workspace, &mut command);
   command.args(["--stage", "desktop", "--all"]);
   let said = console_program_lifetime::Effect::run(
@@ -263,11 +266,14 @@ fn desktop(workspace: &Path) -> io::Result<()> {
   let passed = report
     .lines()
     .filter_map(|line| line.split_once(" ok, 0 failed,"))
-    .any(|(count, _)| count.parse::<u32>().is_ok_and(|passed| passed > 0));
+    .find_map(|(count, _)| match count.parse::<std::num::NonZeroU32>() {
+      Ok(passed) => Some(passed),
+      Err(_not_a_nonzero_count) => None,
+    });
 
-  match (said.status.success() && passed).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(
+  match (said.status.code(), passed) {
+    (Some(0), Some(_)) => Ok(()),
+    (Some(_), _) | (None, _) => Err(io::Error::other(
       "desktop checks failed or no desktop scenario ran",
     )),
   }
@@ -293,11 +299,11 @@ pub(super) fn checked(command: &mut Command) -> io::Result<()> {
         format!("could not start {}: {fault}", name.display()),
       )
     })?;
-  let status = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait())?;
+  let status = console_waiting::clock::LiveClock::run(running.wait())?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other(format!(
       "{} exited with {status}",
       name.display()
     ))),

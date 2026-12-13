@@ -168,7 +168,7 @@ impl Corners {
 
   pub fn pick(&mut self, room: Size<u32>) -> Result<Option<Rectangle<i32>>, Never> {
     match self.first {
-      Some(_) => self.region(room),
+      Some(first) => self.region_from(first, room),
       None => {
         self.first = Some(self.at);
         Ok(None)
@@ -178,13 +178,19 @@ impl Corners {
 
   fn region(self, room: Size<u32>) -> Result<Option<Rectangle<i32>>, Never> {
     match self.first {
-      Some(first) => {
-        let Ok(from) = first.map(f64::from);
-        let Ok(at) = self.at.map(f64::from);
-        Drag { from, at }.region(room)
-      }
+      Some(first) => self.region_from(first, room),
       None => Ok(None),
     }
+  }
+
+  fn region_from(
+    self,
+    first: Point<i32>,
+    room: Size<u32>,
+  ) -> Result<Option<Rectangle<i32>>, Never> {
+    let Ok(from) = first.map(f64::from);
+    let Ok(at) = self.at.map(f64::from);
+    Drag { from, at }.region(room)
   }
 
   pub fn instruction(self) -> Result<&'static str, Never> {
@@ -274,15 +280,13 @@ impl Drag {
     let width = end_x.saturating_sub(x);
     let height = end_y.saturating_sub(y);
 
-    Ok(
-      match ::core::primitive::bool::then_some(width >= 4 && height >= 4, ()) {
-        ::core::option::Option::Some(()) => Some(Rectangle {
-          origin: Point { x, y },
-          size: Size { width, height },
-        }),
-        ::core::option::Option::None => None,
-      },
-    )
+    Ok(match (width, height) {
+      (4.., 4..) => Some(Rectangle {
+        origin: Point { x, y },
+        size: Size { width, height },
+      }),
+      (..=3, _) | (_, ..=3) => None,
+    })
   }
 }
 

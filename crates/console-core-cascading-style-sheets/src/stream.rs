@@ -17,6 +17,20 @@ pub(crate) enum Consumption {
   No,
 }
 
+enum IdentifierStart {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for IdentifierStart {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stream<'a> {
   rest: &'a str,
@@ -172,11 +186,11 @@ impl<'a> Stream<'a> {
     let dash = self.try_consume("-")?;
 
     match self.rest.chars().next() {
-      Some(first) => match ::core::primitive::bool::then_some(NAME_START(first), ()) {
-        ::core::option::Option::Some(()) => {
+      Some(first) => match IdentifierStart::from(NAME_START(first)) {
+        IdentifierStart::Valid => {
           self.bump()?;
         }
-        ::core::option::Option::None => return Err(Error::InvalidIdent),
+        IdentifierStart::Invalid => return Err(Error::InvalidIdent),
       },
       None => match dash {
         Consumption::Yes => {}

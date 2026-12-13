@@ -26,6 +26,9 @@ name = "downloads-format"
 path = "src/bin/downloads-format.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-processor-budget-local.workspace = true
+console-core-time.workspace = true
 console-concurrency.workspace = true
 console-core-effect = { workspace = true, features = ["host"] }
 console-core-geometry.workspace = true

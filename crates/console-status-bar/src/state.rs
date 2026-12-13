@@ -24,6 +24,7 @@
 //! machine.
 
 use console_compositor::{Workspace, WorkspaceKind};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
 
@@ -257,14 +258,16 @@ impl BarState {
         WorkspaceKind::Regular => {}
       }
 
-      let named = match ::core::primitive::bool::then_some(workspace.id > 0, ()) {
-        ::core::option::Option::Some(()) => workspace.id.to_string(),
-        ::core::option::Option::None => workspace.named.clone(),
+      let named = match ::core::cmp::PartialOrd::partial_cmp(&(workspace.id), &(0)) {
+        Some(::core::cmp::Ordering::Greater) => workspace.id.to_string(),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          workspace.named.clone()
+        }
       };
 
-      let lit = match ::core::primitive::bool::then_some(self.front == Some(workspace.id), ()) {
-        ::core::option::Option::Some(()) => Lit::Yes,
-        ::core::option::Option::None => Lit::No,
+      let lit = match Equality::from(self.front == Some(workspace.id)) {
+        Equality::Equal => Lit::Yes,
+        Equality::Unequal => Lit::No,
       };
 
       left.push(Slot {

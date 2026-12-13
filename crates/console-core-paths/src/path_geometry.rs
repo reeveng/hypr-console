@@ -4,8 +4,11 @@
 
 use crate::{Point, Transform};
 use crate::{StrictNormalized, StrictNum};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{index, nearest_f32_from_f64};
+use core::cmp::Ordering;
+use core::num::FpCategory;
 use kurbo::bezier;
 
 use crate::f32x2_t::f32x2;
@@ -392,37 +395,16 @@ pub(crate) fn eval_quad_at(src: &[Point; 3], t: NormalizedF32) -> Result<Point, 
 }
 
 pub(crate) fn eval_quad_tangent_at(src: &[Point; 3], tol: NormalizedF32) -> Result<Point, Never> {
-  match ::core::primitive::bool::then_some(
-    (tol == NormalizedF32::ZERO
-      && (*{
-        let [projected_element, ..] = src;
-        projected_element
-      }) == (*{
-        let [_, projected_element, ..] = src;
-        projected_element
-      }))
-      || (tol == NormalizedF32::ONE
-        && (*{
-          let [_, projected_element, ..] = src;
-          projected_element
-        }) == (*{
-          let [_, _, projected_element, ..] = src;
-          projected_element
-        })),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(
-        (*{
-          let [_, _, projected_element, ..] = src;
-          projected_element
-        }) - (*{
-          let [projected_element, ..] = src;
-          projected_element
-        }),
-      );
-    }
-    ::core::option::Option::None => {}
+  let [start, control, end] = *src;
+  let fallback = match CurvePosition::from(tol) {
+    CurvePosition::Start => (start == control).then(|| end - start),
+    CurvePosition::End => (control == end).then(|| end - start),
+    CurvePosition::Interior => None,
+  };
+
+  match fallback {
+    Some(tangent) => return Ok(tangent),
+    None => {}
   }
 
   let Ok(parameter) = f32x2::splat(tol.get());
@@ -616,83 +598,40 @@ pub(crate) fn eval_cubic_pos_at(src: &[Point; 4], t: NormalizedF32) -> Result<Po
 }
 
 pub(crate) fn eval_cubic_tangent_at(src: &[Point; 4], t: NormalizedF32) -> Result<Point, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      (::core::matches!(
-        ::core::primitive::f32::classify(t.get()),
-        ::core::num::FpCategory::Zero
-      ) && (*{
-        let [projected_element, ..] = src;
-        projected_element
-      }) == (*{
-        let [_, projected_element, ..] = src;
-        projected_element
-      }))
-        || (::core::primitive::f32::to_bits(t.get()) == ::core::primitive::f32::to_bits(1.0)
-          && (*{
-            let [_, _, projected_element, ..] = src;
-            projected_element
-          }) == (*{
-            let [_, _, _, projected_element, ..] = src;
-            projected_element
-          })),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let mut tangent = match ::core::primitive::f32::classify(t.get()) {
-          ::core::num::FpCategory::Zero => {
-            (*{
-              let [_, _, projected_element, ..] = src;
-              projected_element
-            }) - (*{
-              let [projected_element, ..] = src;
-              projected_element
-            })
-          }
-          ::core::num::FpCategory::Nan
-          | ::core::num::FpCategory::Infinite
-          | ::core::num::FpCategory::Subnormal
-          | ::core::num::FpCategory::Normal => {
-            (*{
-              let [_, _, _, projected_element, ..] = src;
-              projected_element
-            }) - (*{
-              let [_, projected_element, ..] = src;
-              projected_element
-            })
-          }
-        };
+  let [start, first, second, end] = *src;
+  let fallback = match CurvePosition::from(t) {
+    CurvePosition::Start => (start == first).then(|| second - start),
+    CurvePosition::End => (second == end).then(|| end - first),
+    CurvePosition::Interior => None,
+  };
+  let tangent = match fallback {
+    Some(tangent) => tangent,
+    None => return eval_cubic_derivative(src, t),
+  };
 
-        match ::core::primitive::bool::then_some(
-          ::core::matches!(
-            ::core::primitive::f32::classify(tangent.x),
-            ::core::num::FpCategory::Zero
-          ) && ::core::matches!(
-            ::core::primitive::f32::classify(tangent.y),
-            ::core::num::FpCategory::Zero
-          ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            tangent = (*{
-              let [_, _, _, projected_element, ..] = src;
-              projected_element
-            }) - (*{
-              let [projected_element, ..] = src;
-              projected_element
-            });
-          }
-          ::core::option::Option::None => {}
-        }
+  Ok(match (tangent.x.classify(), tangent.y.classify()) {
+    (FpCategory::Zero, FpCategory::Zero) => end - start,
+    _ => tangent,
+  })
+}
 
-        tangent
-      }
-      ::core::option::Option::None => {
-        let Ok(explicit_value) = eval_cubic_derivative(src, t);
-        explicit_value
-      }
-    },
-  )
+pub(crate) enum CurvePosition {
+  Start,
+  Interior,
+  End,
+}
+
+impl From<NormalizedF32> for CurvePosition {
+  #[inline]
+  fn from(parameter: NormalizedF32) -> Self {
+    const END_BITS: u32 = 1.0_f32.to_bits();
+
+    match (parameter.get().classify(), parameter.get().to_bits()) {
+      (FpCategory::Zero, _) => Self::Start,
+      (_, END_BITS) => Self::End,
+      _ => Self::Interior,
+    }
+  }
 }
 
 fn eval_cubic_derivative(src: &[Point; 4], t: NormalizedF32) -> Result<Point, Never> {
@@ -746,7 +685,7 @@ pub(crate) fn find_cubic_inflections<'a>(
 pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Exclusive>, Never> {
   let [start, first, second, end] = *src;
 
-  match ::core::primitive::bool::then_some(
+  match Equality::from(
     (*{
       let [projected_element, ..] = src;
       projected_element
@@ -754,15 +693,14 @@ pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Ex
       let [_, projected_element, ..] = src;
       projected_element
     }),
-    (),
   ) {
-    ::core::option::Option::Some(()) => {
+    Equality::Equal => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(
+  match Equality::from(
     (*{
       let [_, _, projected_element, ..] = src;
       projected_element
@@ -770,51 +708,38 @@ pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Ex
       let [_, _, _, projected_element, ..] = src;
       projected_element
     }),
-    (),
   ) {
-    ::core::option::Option::Some(()) => {
+    Equality::Equal => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    matches!(
-      {
-        let Ok(explicit_value) = on_same_side(EdgePair {
-          axis: [second, end],
-          probes: [start, first],
-        });
-        explicit_value
-      },
-      crate::OnSameSideAnswer::Yes
-    ) || matches!(
-      {
-        let Ok(explicit_value) = on_same_side(EdgePair {
-          axis: [start, first],
-          probes: [second, end],
-        });
-        explicit_value
-      },
-      crate::OnSameSideAnswer::Yes
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
+  for pair in [
+    EdgePair {
+      axis: [second, end],
+      probes: [start, first],
+    },
+    EdgePair {
+      axis: [start, first],
+      probes: [second, end],
+    },
+  ] {
+    let Ok(same_side) = on_same_side(pair);
+
+    match same_side {
+      crate::OnSameSideAnswer::Yes => return Ok(None),
+      crate::OnSameSideAnswer::No => {}
     }
-    ::core::option::Option::None => {}
   }
 
   let mut t_values = [NormalizedF32::ZERO; 3];
   let Ok(max_curvature) = find_cubic_max_curvature(src, &mut t_values);
 
   for test_t in max_curvature {
-    match ::core::primitive::bool::then_some(0.0 >= test_t.get() || test_t.get() >= 1.0, ()) {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match CurvePosition::from(*test_t) {
+      CurvePosition::Start | CurvePosition::End => continue,
+      CurvePosition::Interior => {}
     }
 
     let Ok(d_pt) = eval_cubic_derivative(src, *test_t);
@@ -985,8 +910,8 @@ impl Conic {
       }
     }
 
-    match (matches!(finite, crate::IsFiniteAnswer::No)).then_some(()) {
-      Some(()) => {
+    match finite {
+      crate::IsFiniteAnswer::No => {
         for [off_curve, end] in pairs.iter_mut().take(length) {
           *off_curve = original_control;
           *end = original_control;
@@ -1003,7 +928,7 @@ impl Conic {
           };
         }
       }
-      None => {}
+      crate::IsFiniteAnswer::Yes => {}
     }
 
     Ok(count)
@@ -1023,8 +948,8 @@ impl Conic {
     let [right_start, after, _] = &mut right.points;
     let Ok(midpoint_order) = between([start.y, left_end.y, end.y]);
 
-    match (matches!(midpoint_order, crate::BetweenAnswer::No)).then_some(()) {
-      Some(()) => {
+    match midpoint_order {
+      crate::BetweenAnswer::No => {
         let closer_y = match ::core::cmp::PartialOrd::partial_cmp(
           &::core::convert::identity((left_end.y - start.y).abs()),
           &::core::convert::identity((left_end.y - end.y).abs()),
@@ -1037,24 +962,24 @@ impl Conic {
         left_end.y = closer_y;
         right_start.y = closer_y;
       }
-      None => {}
+      crate::BetweenAnswer::Yes => {}
     }
 
     let Ok(left_order) = between([start.y, before.y, left_end.y]);
     let Ok(right_order) = between([right_start.y, after.y, end.y]);
 
-    match (matches!(left_order, crate::BetweenAnswer::No)).then_some(()) {
-      Some(()) => {
+    match left_order {
+      crate::BetweenAnswer::No => {
         before.y = start.y;
       }
-      None => {}
+      crate::BetweenAnswer::Yes => {}
     }
 
-    match (matches!(right_order, crate::BetweenAnswer::No)).then_some(()) {
-      Some(()) => {
+    match right_order {
+      crate::BetweenAnswer::No => {
         after.y = end.y;
       }
-      None => {}
+      crate::BetweenAnswer::Yes => {}
     }
 
     Ok((left, right))
@@ -1116,12 +1041,17 @@ impl Conic {
       PathDirection::CounterClockwise => -cross,
     };
 
-    match ::core::primitive::bool::then_some(
-      y.abs() <= SCALAR_NEARLY_ZERO && x > 0.0 && y >= 0.0,
-      (),
+    match (
+      x.partial_cmp(&0.0),
+      y.partial_cmp(&0.0),
+      y.abs().partial_cmp(&SCALAR_NEARLY_ZERO),
     ) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+      (
+        Some(Ordering::Greater),
+        Some(Ordering::Equal | Ordering::Greater),
+        Some(Ordering::Less | Ordering::Equal),
+      ) => return Ok(None),
+      _ => {}
     }
 
     let endpoint = Point { x, y };
@@ -1202,9 +1132,9 @@ fn arc_quadrant(Point { x, y }: Point) -> Result<u8, Never> {
 fn partial_arc([start, end]: [Point; 2]) -> Result<Option<Conic>, Never> {
   let Ok(dot) = start.dot(end);
 
-  match ::core::primitive::bool::then_some((0.0..1.0).contains(&dot), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
+  match RangeMembership::from((0.0..1.0).contains(&dot)) {
+    RangeMembership::Within => {}
+    RangeMembership::Outside => return Ok(None),
   }
 
   let mut control = start + end;
@@ -1309,5 +1239,19 @@ mod tests {
         NormalizedF32::ONE
       ]
     );
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

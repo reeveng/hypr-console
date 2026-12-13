@@ -324,6 +324,15 @@ pub enum Progress {
   Running,
 }
 
+impl From<bool> for Progress {
+  fn from(running: bool) -> Self {
+    match running {
+      true => Self::Running,
+      false => Self::Idle,
+    }
+  }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Headline {
   pub title: String,
@@ -422,25 +431,28 @@ pub struct Across {
   pub at: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "whether a cell is the one in effect and whether it carries an icon are two questions with every answer real: the hour now has a sky like every other hour"
-  )
-)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
   pub says: String,
-  pub now: bool,
+  pub now: Active,
   pub icon: Option<Icon>,
+}
+
+impl Default for Cell {
+  fn default() -> Self {
+    Self {
+      says: String::new(),
+      now: Active::No,
+      icon: None,
+    }
+  }
 }
 
 impl Cell {
   pub fn new(says: &str, now: Active) -> Result<Self, Never> {
     Ok(Cell {
       says: says.to_string(),
-      now: now == Active::Yes,
+      now,
       icon: None,
     })
   }
@@ -711,27 +723,19 @@ impl Row {
   }
 
   pub fn now(&self) -> Result<Active, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.aside == NOW, ()) {
-        ::core::option::Option::Some(()) => Active::Yes,
-        ::core::option::Option::None => Active::No,
-      },
-    )
+    Ok(match self.aside.as_str() {
+      NOW => Active::Yes,
+      _ => Active::No,
+    })
   }
 
   pub fn acts(&self) -> Result<Action, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.does.is_some()
-          || self.level.is_some()
-          || self.seek.is_some()
-          || self.choices.is_some(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Action::Yes,
-        ::core::option::Option::None => Action::None,
-      },
-    )
+    Ok(Action::from(
+      self.does.is_some()
+        || self.level.is_some()
+        || self.seek.is_some()
+        || self.choices.is_some(),
+    ))
   }
 
   pub(crate) fn interaction(&self) -> Result<Action, Never> {
@@ -740,10 +744,7 @@ impl Row {
       && !self.nothing
       && (acts == Action::Yes || self.more.is_some() || self.key.is_some() || self.typing);
 
-    Ok(match interactive.then_some(()) {
-      Some(()) => Action::Yes,
-      None => Action::None,
-    })
+    Ok(Action::from(interactive))
   }
 
   pub fn heading(&self) -> Result<Heading, Never> {
@@ -753,10 +754,7 @@ impl Row {
       || self.nothing
       || (acts == Action::None && self.aside.is_empty() && !self.typing);
 
-    Ok(match ::core::primitive::bool::then_some(over, ()) {
-      ::core::option::Option::Some(()) => Heading::Yes,
-      ::core::option::Option::None => Heading::No,
-    })
+    Ok(Heading::from(over))
   }
 
   pub fn looks_like(&self, other: &Row) -> Result<Same, Never> {
@@ -820,10 +818,7 @@ impl Row {
           .as_ref()
           .map(|choices_3| (&choices_3.said, choices_3.chosen));
 
-    Ok(match ::core::primitive::bool::then_some(alike, ()) {
-      ::core::option::Option::Some(()) => Same::Yes,
-      ::core::option::Option::None => Same::No,
-    })
+    Ok(Same::from(alike))
   }
 }
 
@@ -846,6 +841,15 @@ impl Across {
 pub enum Action {
   Yes,
   None,
+}
+
+impl From<bool> for Action {
+  fn from(interactive: bool) -> Self {
+    match interactive {
+      true => Self::Yes,
+      false => Self::None,
+    }
+  }
 }
 
 pub const NUMBERS: &str = "0-9";
@@ -918,6 +922,15 @@ pub enum Heading {
   No,
 }
 
+impl From<bool> for Heading {
+  fn from(is_heading: bool) -> Self {
+    match is_heading {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Step(pub i32);
 
@@ -987,14 +1000,13 @@ pub fn nudged(beside: Beside, wears: Wears, holds: Holds, step: i32) -> Result<N
 }
 
 pub fn bare(row: &Row) -> Result<Bare, Never> {
-  Ok(match &row.ends {
-    Some((less, more)) => {
-      match ::core::primitive::bool::then_some(less.is_empty() && more.is_empty(), ()) {
-        ::core::option::Option::Some(()) => Bare::Yes,
-        ::core::option::Option::None => Bare::No,
-      }
-    }
-    None => Bare::No,
+  let ends = row
+    .ends
+    .as_ref()
+    .map(|(less, more)| (less.as_str(), more.as_str()));
+  Ok(match ends {
+    Some(("", "")) => Bare::Yes,
+    Some(_) | None => Bare::No,
   })
 }
 
@@ -1086,6 +1098,15 @@ mod counted_motion {
 pub enum Same {
   Yes,
   No,
+}
+
+impl From<bool> for Same {
+  fn from(equal: bool) -> Self {
+    match equal {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Clone)]
@@ -1223,6 +1244,13 @@ pub enum Neighbor {
 
 type Adjacent = Retained<dyn Fn(Neighbor) -> Result<Option<Page>, Never> + Send + Sync>;
 
+pub struct TabUpdate {
+  #[doc = "Each new page and the old index whose viewport it inherits, if any."]
+  pub pages: Vec<(Page, Option<u32>)>,
+}
+
+type TabUpdates = Retained<dyn Fn() -> Result<Option<TabUpdate>, Never> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Page {
   pub title: String,
@@ -1238,6 +1266,8 @@ pub struct Page {
   pub selecting: Vec<Selecting>,
   pub(crate) positions: Option<PagePositions>,
   pub(crate) adjacent: Option<Adjacent>,
+  pub(crate) tab_updates: Option<TabUpdates>,
+  pub(crate) subscription_refresh: Option<Retained<dyn Fn() + Send + Sync>>,
   pub(crate) extent: Extent,
   pub(crate) opening: Option<&'static str>,
   pub(crate) opening_read: OpeningRead,
@@ -1273,10 +1303,9 @@ pub fn shown_or_selected(
     )]
     let show_in_files = show.clone();
     let selection = key.clone();
-    let choices: &[&str] = match selection {
-      Some(_) => &[SHOW_IN_FILES, SELECT],
-      None => &[SHOW_IN_FILES],
-    };
+    let choices: &[&str] = selection
+      .as_ref()
+      .map_or(&[SHOW_IN_FILES], |_| &[SHOW_IN_FILES, SELECT]);
 
     showing.sure(
       &label,
@@ -1319,6 +1348,8 @@ impl Page {
       selecting: Vec::new(),
       positions: None,
       adjacent: None,
+      tab_updates: None,
+      subscription_refresh: None,
       extent: Extent::Standard,
       opening: None,
       opening_read: OpeningRead::Immediate,
@@ -1423,6 +1454,17 @@ impl Page {
     Ok(self)
   }
 
+  #[doc = "On the first page, take a pending update to the tab strip without waiting."]
+  pub fn updating_tabs(
+    mut self,
+    receive: impl Fn() -> Result<Option<TabUpdate>, Never> + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
+    let Ok(receive_2) = retained(receive);
+    self.tab_updates = Some(receive_2);
+
+    Ok(self)
+  }
+
   pub fn on_arriving(
     mut self,
     act: impl Fn(&dyn Showing) + Send + Sync + 'static,
@@ -1473,6 +1515,17 @@ impl Page {
     worth: Worthwhile,
   ) -> Result<Self, Never> {
     let _ = self.listens.insert(event_group, worth);
+
+    Ok(self)
+  }
+
+  #[doc = "Invalidate cached inputs before rows are read after a subscription wakeup."]
+  pub fn on_subscription_refresh(
+    mut self,
+    refresh: impl Fn() + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
+    let Ok(invalidate) = retained(refresh);
+    self.subscription_refresh = Some(invalidate);
 
     Ok(self)
   }

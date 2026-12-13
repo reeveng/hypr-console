@@ -18,16 +18,18 @@
 //! and is looking at the bar to see whether it worked. So what is watched is
 //! all three together, and [`Standing`] is the three of them as one answer.
 
+use console_core_time::Duration;
 use console_defaults::LocalDefaults;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use console_core_never::Never;
-use console_core_time::wall_time;
 use console_default_applications::clock::{self, Clock};
 use console_operating_system_linux::Effect;
-use console_operating_system_linux::calendar::{self, LinuxClock};
+use console_operating_system_linux::calendar;
+use console_operating_system_wall_clock::wall_time;
+use console_operating_system_wall_clock_local::{SystemWallClock, from_system_time};
 
 const ZONE: &str = "/etc/localtime";
 
@@ -62,7 +64,7 @@ impl LocalClock {
 
 impl ClockServices for LocalClock {
   fn elapsed(&mut self) -> Result<Duration, Never> {
-    let Ok(sample) = wall_time().run(&mut &LinuxClock);
+    let Ok(sample) = wall_time().run(&mut &SystemWallClock);
     sample.since_epoch_or_zero()
   }
 
@@ -84,7 +86,7 @@ impl ClockServices for LocalClock {
 }
 
 fn since(when: SystemTime) -> Result<Duration, Never> {
-  let Ok(sample) = calendar::from_system_time(when);
+  let Ok(sample) = from_system_time(when);
   sample.since_epoch_or_zero()
 }
 

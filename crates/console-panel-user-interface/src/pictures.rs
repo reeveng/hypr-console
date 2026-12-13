@@ -261,9 +261,9 @@ pub fn read(bytes: &[u8]) -> Result<Option<BTreeMap<String, Where>>, Never> {
       None => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(end > stored || long_3 == 0, ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match (end.cmp(&stored), long_3) {
+      (std::cmp::Ordering::Greater, _) | (_, 0) => return Ok(None),
+      (std::cmp::Ordering::Less | std::cmp::Ordering::Equal, 1..) => {}
     }
 
     let Ok(required) = Pixels::required_bytes(
@@ -344,7 +344,11 @@ fn with_cache<T>(
     Some(directory) => directory,
     None => return Ok(None),
   };
-  let stamp = match std::fs::metadata(&path).and_then(|metadata| metadata.modified()) {
+  let stamp = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&path),
+  )
+  .and_then(|metadata| metadata.modified())
+  {
     Ok(written) => written,
     Err(_the_store_has_not_been_created) => return Ok(None),
   };
@@ -368,7 +372,10 @@ fn with_cache<T>(
     Ok(read) => read,
     Err(_the_store_was_replaced) => return Ok(None),
   };
-  let checked = std::fs::metadata(&path).and_then(|metadata| metadata.modified());
+  let checked = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&path),
+  )
+  .and_then(|metadata| metadata.modified());
 
   match checked {
     Ok(written) => match ::core::cmp::Ord::cmp(
@@ -507,10 +514,7 @@ pub fn make_at(wanted: &[String], side: Side) -> Result<(), Never> {
   for of in wanted {
     let Ok(named) = key(of, side);
 
-    match ::core::primitive::bool::then_some(asked.insert(named), ()) {
-      ::core::option::Option::Some(()) => fresh.push(of.clone()),
-      ::core::option::Option::None => {}
-    }
+    fresh.extend(asked.insert(named).then(|| of.clone()));
   }
 
   drop(requested);

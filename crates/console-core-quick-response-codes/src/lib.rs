@@ -86,9 +86,9 @@ impl Code {
       .saturating_add(QUIET.saturating_mul(2))
       .saturating_mul(scale_2);
 
-    match ::core::primitive::bool::then_some(side <= MAX_BITMAP_SIDE, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(BitmapTooLarge),
+    match ::core::cmp::PartialOrd::partial_cmp(&(side), &(MAX_BITMAP_SIDE)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Greater) | None => return Err(BitmapTooLarge),
     }
 
     let mut rgb = Vec::new();
@@ -211,9 +211,9 @@ pub fn encoded(bytes: &[u8]) -> Result<Option<Code>, Never> {
   let Ok(many) = fitted::<_, u32>(bytes.len());
 
   let chosen = SIZES.iter().zip(1_u32..).find(|(size, version)| {
-    let counted = match ::core::primitive::bool::then_some(*version < 10, ()) {
-      ::core::option::Option::Some(()) => 8,
-      ::core::option::Option::None => 16,
+    let counted = match ::core::cmp::PartialOrd::partial_cmp(&(*version), &(10)) {
+      Some(::core::cmp::Ordering::Less) => 8,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 16,
     };
     let Ok(room) = size.data();
     let needed = 4_u32
@@ -278,9 +278,9 @@ fn codewords(bytes: &[u8], size: &Size, version: u32) -> Result<Vec<u8>, Never> 
   });
   let Ok(()) = bits.push(Field {
     value: many,
-    width: match ::core::primitive::bool::then_some(version < 10, ()) {
-      ::core::option::Option::Some(()) => 8,
-      ::core::option::Option::None => 16,
+    width: match ::core::cmp::PartialOrd::partial_cmp(&(version), &(10)) {
+      Some(::core::cmp::Ordering::Less) => 8,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 16,
     },
   });
 
@@ -421,9 +421,9 @@ fn add_error_correction(data: &[u8], size: &Size) -> Result<Vec<u8>, Never> {
   let mut from = data.iter();
 
   for block in 0..block_count {
-    let longer = match ::core::primitive::bool::then_some(block < short, ()) {
-      ::core::option::Option::Some(()) => 0,
-      ::core::option::Option::None => 1,
+    let longer = match ::core::cmp::PartialOrd::partial_cmp(&(block), &(short)) {
+      Some(::core::cmp::Ordering::Less) => 0,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 1,
     };
     let Ok(taking) = index(
       short_long
@@ -511,15 +511,16 @@ impl Grid {
       for (other, down) in (0_u32..).zip(aligned) {
         let corner =
           (one == 0 && other == 0) || (one == 0 && other == last) || (one == last && other == 0);
+        let center = (!corner).then_some(Point {
+          x: *across,
+          y: *down,
+        });
 
-        match ::core::primitive::bool::then_some(corner, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
-            let Ok(()) = grid.alignment(Point {
-              x: *across,
-              y: *down,
-            });
+        match center {
+          Some(point) => {
+            let Ok(()) = grid.alignment(point);
           }
+          None => {}
         }
       }
     }
@@ -555,9 +556,9 @@ impl Grid {
           (Err(_off_the_grid), _) | (_, Err(_off_the_grid)) => continue 'columns,
         };
 
-        match (position.x < self.side && position.y < self.side).then_some(()) {
-          Some(()) => {
-            let Ok(()) = self.fix(position, module);
+        match (position.x < self.side && position.y < self.side).then_some(position) {
+          Some(inside) => {
+            let Ok(()) = self.fix(inside, module);
           }
           None => {}
         }
@@ -639,9 +640,9 @@ impl Grid {
   }
 
   fn place_version(&mut self, version: u32) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(version < 7, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(version), &(7)) {
+      Some(::core::cmp::Ordering::Less) => return Ok(()),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let mut left = version;
@@ -686,14 +687,12 @@ impl Grid {
     let columns = (8..self.side).rev().step_by(2).chain([5, 3, 1]);
 
     for right in columns {
-      let upward = right.saturating_add(1) & 2 == 0;
+      let direction = right.saturating_add(1) & 2;
 
       for vertical in 0..self.side {
-        let down = match ::core::primitive::bool::then_some(upward, ()) {
-          ::core::option::Option::Some(()) => {
-            self.side.saturating_sub(1).saturating_sub(vertical)
-          }
-          ::core::option::Option::None => vertical,
+        let down = match direction {
+          0 => self.side.saturating_sub(1).saturating_sub(vertical),
+          1.. => vertical,
         };
 
         for across in [right, right.saturating_sub(1)] {
@@ -846,9 +845,11 @@ fn masked(grid: &Grid) -> Result<Grid, Never> {
     let Ok(penalty) = penalty(&tried);
 
     best = match best {
-      Some((held, kept)) => match ::core::primitive::bool::then_some(penalty < held, ()) {
-        ::core::option::Option::Some(()) => Some((penalty, tried)),
-        ::core::option::Option::None => Some((held, kept)),
+      Some((held, kept)) => match ::core::cmp::PartialOrd::partial_cmp(&(penalty), &(held)) {
+        Some(::core::cmp::Ordering::Less) => Some((penalty, tried)),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Some((held, kept))
+        }
       },
       None => Some((penalty, tried)),
     };
@@ -918,30 +919,18 @@ fn run(held: &mut (Module, u32), module: Module, at: u32) -> Result<u32, Never> 
 }
 
 fn square_at(grid: &Grid, Point { x: across, y: down }: Point<u32>) -> Result<u32, Never> {
-  match (across.checked_add(1), down.checked_add(1)) {
-    (Some(right), Some(below)) => {
-      match ::core::primitive::bool::then_some(right < grid.side && below < grid.side, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(one) = grid.module(Point { x: across, y: down });
-          let Ok(two) = grid.module(Point { x: right, y: down });
-          let Ok(three) = grid.module(Point {
-            x: across,
-            y: below,
-          });
-          let Ok(four) = grid.module(Point { x: right, y: below });
+  let right = across.checked_add(1).filter(|column| *column < grid.side);
+  let below = down.checked_add(1).filter(|row| *row < grid.side);
 
-          Ok(
-            match ::core::primitive::bool::then_some(
-              one == two && two == three && three == four,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => 3,
-              ::core::option::Option::None => 0,
-            },
-          )
-        }
-        ::core::option::Option::None => Ok(0),
-      }
+  match (right, below) {
+    (Some(column), Some(row)) => {
+      let Ok(one) = grid.module(Point { x: across, y: down });
+      let Ok(two) = grid.module(Point { x: column, y: down });
+      let Ok(three) = grid.module(Point { x: across, y: row });
+      let Ok(four) = grid.module(Point { x: column, y: row });
+      let uniform = u32::from(one == two && two == three && three == four);
+
+      Ok(uniform.saturating_mul(3))
     }
     (None, _) | (_, None) => Ok(0),
   }

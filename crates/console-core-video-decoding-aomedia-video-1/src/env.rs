@@ -24,6 +24,7 @@ use crate::src::levels::V_ADST;
 use crate::src::levels::V_FLIPADST;
 use crate::src::refmvs::RefMvsCandidate;
 use crate::src::tables::TxfmInfo;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Rectangle;
 use std::cmp::Ordering;
 use std::ffi::c_int;
@@ -219,49 +220,20 @@ pub fn get_uv_inter_txtp(
     let Ok(tx_32x32) = TxfmSize::S32x32.ordinal();
     let Ok(tx_16x16) = TxfmSize::S16x16.ordinal();
 
-    match ::core::primitive::bool::then_some(uvt_dim.max == tx_32x32, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(
-          match ::core::primitive::bool::then_some(ytxtp == IDTX, ()) {
-            ::core::option::Option::Some(()) => IDTX,
-            ::core::option::Option::None => DCT_DCT,
-          },
-        );
+    match Equality::from(uvt_dim.max == tx_32x32) {
+      Equality::Equal => {
+        return Ok(match Equality::from(ytxtp == IDTX) {
+          Equality::Equal => IDTX,
+          Equality::Unequal => DCT_DCT,
+        });
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      uvt_dim.min == tx_16x16
-        && (i32::wrapping_shl(1, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>({
-            let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(ytxtp);
-            numeric_value
-          });
-          numeric_value
-        }) & (i32::wrapping_shl(1, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(H_FLIPADST);
-          numeric_value
-        }) | i32::wrapping_shl(1, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(V_FLIPADST);
-          numeric_value
-        }) | i32::wrapping_shl(1, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(H_ADST);
-          numeric_value
-        }) | i32::wrapping_shl(1, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(V_ADST);
-          numeric_value
-        })))
-          != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(DCT_DCT);
-      }
-      ::core::option::Option::None => {}
+    match (Equality::from(uvt_dim.min == tx_16x16), ytxtp & 31) {
+      (Equality::Equal, H_FLIPADST | V_FLIPADST | H_ADST | V_ADST) => DCT_DCT,
+      (_, _) => ytxtp,
     }
-
-    ytxtp
   })
 }
 
@@ -273,24 +245,22 @@ fn filter_for_reference(
 ) -> Rav1dResult<Rav1dFilterMode> {
   let [first_reference, second_reference] = &block.r#ref;
   let first = read_context(first_reference, position)?;
-  let has_reference = match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(first),
-    &::core::convert::identity(wanted),
-  ) {
-    ::core::cmp::Ordering::Equal => true,
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      let second = read_context(second_reference, position)?;
-      second == wanted
-    }
-  };
+  use core::cmp::Ordering::{Equal, Greater, Less};
 
-  match ::core::primitive::bool::then_some(has_reference, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(storage) = axis.select(&block.filter);
-      read_context(storage, position)
+  match first.cmp(&wanted) {
+    Equal => {}
+    Less | Greater => {
+      let second = read_context(second_reference, position)?;
+
+      match second.cmp(&wanted) {
+        Equal => {}
+        Less | Greater => return Ok(Rav1dFilterMode::N_SWITCHABLE_FILTERS),
+      }
     }
-    ::core::option::Option::None => Ok(Rav1dFilterMode::N_SWITCHABLE_FILTERS),
   }
+
+  let Ok(storage) = axis.select(&block.filter);
+  read_context(storage, position)
 }
 
 #[inline]
@@ -856,22 +826,34 @@ pub(crate) fn fix_mv_precision(
   hdr: &Rav1dFrameHeader,
   mv: &mut Mv,
 ) -> core::result::Result<(), console_core_never::Never> {
-  {
-    match ::core::primitive::bool::then_some(hdr.force_integer_mv, ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = fix_int_mv_precision(mv);
-      }
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(!(*hdr).hp, ()) {
-        ::core::option::Option::Some(()) => {
-          mv.x = i16::wrapping_sub(mv.x, i16::wrapping_shr(mv.x, 15_u32)) & !1;
-          mv.y = i16::wrapping_sub(mv.y, i16::wrapping_shr(mv.y, 15_u32)) & !1;
-        }
-        ::core::option::Option::None => {}
-      },
+  match MotionVectorPrecision::from(hdr) {
+    MotionVectorPrecision::FullPel => {
+      let Ok(()) = fix_int_mv_precision(mv);
     }
-  };
+    MotionVectorPrecision::QuarterPel => {
+      mv.x = i16::wrapping_sub(mv.x, i16::wrapping_shr(mv.x, 15_u32)) & !1;
+      mv.y = i16::wrapping_sub(mv.y, i16::wrapping_shr(mv.y, 15_u32)) & !1;
+    }
+    MotionVectorPrecision::EighthPel => {}
+  }
 
   Ok(())
+}
+
+enum MotionVectorPrecision {
+  FullPel,
+  QuarterPel,
+  EighthPel,
+}
+
+impl From<&Rav1dFrameHeader> for MotionVectorPrecision {
+  fn from(header: &Rav1dFrameHeader) -> Self {
+    match (header.force_integer_mv, header.hp) {
+      (true, _) => Self::FullPel,
+      (false, false) => Self::QuarterPel,
+      (false, true) => Self::EighthPel,
+    }
+  }
 }
 
 #[inline]
@@ -932,11 +914,11 @@ pub(crate) fn get_gmv_2d(
     }
   };
 
-  match header.force_integer_mv.then_some(()) {
-    Some(()) => {
+  match MotionVectorPrecision::from(header) {
+    MotionVectorPrecision::FullPel => {
       let Ok(()) = fix_int_mv_precision(&mut vector);
     }
-    None => {}
+    MotionVectorPrecision::QuarterPel | MotionVectorPrecision::EighthPel => {}
   }
 
   Ok(vector)
@@ -1034,21 +1016,14 @@ mod left_split_parity {
 
     for position in 0u8..32 {
       let intra_flag = rng.below(2)?;
-      let is_intra = intra_flag == 1;
-      let compound = match ::core::primitive::bool::then_some(is_intra, ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => {
-          let code = rng.below(5)?;
-          let Ok(mode) = comp_type_of(code);
-          mode
-        }
-      };
-      let primary = match ::core::primitive::bool::then_some(is_intra, ()) {
-        ::core::option::Option::Some(()) => -1,
-        ::core::option::Option::None => {
-          let code = rng.below(7)?;
-          let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(code);
-          reference
+      let (compound, primary) = match intra_flag {
+        1 => (None, -1),
+        0 | 2.. => {
+          let mode_code = rng.below(5)?;
+          let Ok(mode) = comp_type_of(mode_code);
+          let reference_code = rng.below(7)?;
+          let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(reference_code);
+          (mode, reference)
         }
       };
       let secondary = match compound {
@@ -1072,7 +1047,7 @@ mod left_split_parity {
       let Ok(horizontal) = filter_of(horizontal_code);
       let [first_reference, second_reference] = &mut block.r#ref;
       let [vertical_filter, horizontal_filter] = &mut block.filter;
-      write_context(&mut block.intra, position, u8::from(is_intra))?;
+      write_context(&mut block.intra, position, u8::from(intra_flag == 1))?;
       write_context(&mut block.comp_type, position, compound)?;
       write_context(first_reference, position, primary)?;
       write_context(second_reference, position, secondary)?;

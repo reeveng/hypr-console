@@ -3,11 +3,11 @@ use super::font_funcs::FontFuncsDispatch;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::ot_shaper_indic::{ot_category_t, ot_position_t};
 use super::ot_shaper_syllabic::*;
-use super::{GlyphInfo, hb_tag_t};
+use super::{GlyphInfo, Tag};
 use crate::hb::ot_shaper_indic::ot_category_t::OT_VPre;
 
 pub const MYANMAR_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
@@ -59,37 +59,37 @@ pub const MYANMAR_ZAWGYI_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   fallback_position: false,
 };
 
-static MYANMAR_FEATURES: &[hb_tag_t] = &[
+static MYANMAR_FEATURES: &[Tag] = &[
   ({
-    let Ok(value) = hb_tag_t::new(b"rphf");
+    let Ok(value) = Tag::new(b"rphf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"pref");
+    let Ok(value) = Tag::new(b"pref");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"blwf");
+    let Ok(value) = Tag::new(b"blwf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"pstf");
+    let Ok(value) = Tag::new(b"pstf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"pres");
+    let Ok(value) = Tag::new(b"pres");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"abvs");
+    let Ok(value) = Tag::new(b"abvs");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"blws");
+    let Ok(value) = Tag::new(b"blws");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"psts");
+    let Ok(value) = Tag::new(b"psts");
     value
   }),
 ];
@@ -108,7 +108,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"locl");
+      let Ok(value) = Tag::new(b"locl");
       value
     },
     F_PER_SYLLABLE,
@@ -117,7 +117,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ccmp");
+      let Ok(value) = Tag::new(b"ccmp");
       value
     },
     F_PER_SYLLABLE,
@@ -140,11 +140,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   }
 }
 
-fn setup_syllables(
-  _: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn setup_syllables(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   buffer.allocate_var(GlyphInfo::SYLLABLE_VAR);
 
   super::ot_shaper_myanmar_machine::find_syllables_myanmar(buffer);
@@ -161,7 +157,7 @@ fn setup_syllables(
 }
 
 fn reorder_myanmar(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   face: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -398,7 +394,7 @@ fn initial_reordering_consonant_syllable(start: usize, end: usize, buffer: &mut 
   }
 }
 
-fn setup_masks(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn setup_masks(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   buffer.allocate_var(GlyphInfo::MYANMAR_CATEGORY_VAR);
   buffer.allocate_var(GlyphInfo::MYANMAR_POSITION_VAR);
 

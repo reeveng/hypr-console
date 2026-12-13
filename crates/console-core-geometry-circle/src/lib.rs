@@ -37,10 +37,14 @@ impl Circle<f64> {
   pub fn contains(&self, point: Point<f64>) -> Result<Containment, Never> {
     let Ok(distance_squared) = point.distance_squared(self.center);
     let radius_squared = self.radius * self.radius;
-    Ok(match (distance_squared < radius_squared).then_some(()) {
-      Some(()) => Containment::Inside,
-      None => Containment::Outside,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(distance_squared), &(radius_squared)) {
+        Some(::core::cmp::Ordering::Less) => Containment::Inside,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Containment::Outside
+        }
+      },
+    )
   }
 
   pub const fn bounds(&self) -> Result<Bounds<f64>, Never> {

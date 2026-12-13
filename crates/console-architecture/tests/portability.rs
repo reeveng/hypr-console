@@ -10,13 +10,19 @@ fn portable_packages_are_checked_for_direct_and_linked_host_access() -> Result<(
     "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"host-access\",\"what\":\"clock std::time::Instant::now\"}\n",
     "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"helper\"}\n",
     "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"pixels\"}\n",
+    "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"console_operating_system_wall_clock\"}\n",
     "{\"package\":\"decoder\",\"target\":\"lib\",\"kind\":\"links\",\"what\":\"console_operating_system_linux\"}\n",
+    "{\"package\":\"console-operating-system-wall-clock\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"console_operating_system_wall_clock\"}\n",
     "{\"package\":\"console-operating-system-linux\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"console_operating_system_linux\"}\n",
     "{\"package\":\"helper\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"helper\"}\n",
     "{\"package\":\"helper\",\"target\":\"lib\",\"kind\":\"host-access\",\"what\":\"filesystem std::fs::read\"}\n",
     "{\"package\":\"pixels\",\"target\":\"lib\",\"kind\":\"builds\",\"what\":\"pixels\"}\n",
   ))?;
-  let portable = BTreeSet::from([String::from("decoder"), String::from("pixels")]);
+  let portable = BTreeSet::from([
+    String::from("console-operating-system-wall-clock"),
+    String::from("decoder"),
+    String::from("pixels"),
+  ]);
   let Ok(found) = facts::portable_violations(&collected, &portable);
 
   assert_eq!(

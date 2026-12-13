@@ -10,6 +10,7 @@ name = "console_kernel_scheduling"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-time.workspace = true
 console-core-never.workspace = true
 
 [lints]

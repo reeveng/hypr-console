@@ -10,6 +10,8 @@ name = "console_draw_painting"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-color.workspace = true
 console-core-curve-geometry = { workspace = true, features = ["std"] }
 console-core-fonts.workspace = true

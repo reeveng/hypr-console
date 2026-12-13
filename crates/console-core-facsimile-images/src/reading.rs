@@ -9,6 +9,7 @@
 use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use core::cmp::Ordering;
 
 use crate::DecodeError;
 
@@ -91,14 +92,16 @@ impl<'a> BitReader<'a> {
 
     for _end_of_line in 0..=left.div_euclid(END_OF_LINE_LENGTH) {
       let Ok(fill) = self.zeros_ahead();
-      let ending = self.peek_bits(fill.saturating_add(1));
+      let width = fill.saturating_add(1);
+      let ending = self.peek_bits(width);
 
-      match ::core::primitive::bool::then_some(fill >= END_OF_LINE_ZEROS && ending == Ok(1), ()) {
-        ::core::option::Option::Some(()) => match self.read_bits(fill.saturating_add(1)) {
+      match (fill.cmp(&END_OF_LINE_ZEROS), ending) {
+        (Ordering::Equal | Ordering::Greater, Ok(1)) => match self.read_bits(width) {
           Ok(_end_of_line) => count = count.saturating_add(1),
           Err(_unreachable_after_a_peek) => return Ok(count),
         },
-        ::core::option::Option::None => return Ok(count),
+        (Ordering::Less, _) | (Ordering::Equal | Ordering::Greater, Ok(_)) => return Ok(count),
+        (Ordering::Equal | Ordering::Greater, Err(_incomplete_end_marker)) => return Ok(count),
       }
     }
 

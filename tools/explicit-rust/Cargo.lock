@@ -194,6 +194,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-parallel-execution",
  "console-core-state-machine",
+ "console-core-time",
 ]
 
 [[package]]
@@ -205,6 +206,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-parallel-execution",
  "console-core-state-machine",
+ "console-core-time",
 ]
 
 [[package]]
@@ -213,6 +215,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-state-machine",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -265,16 +268,9 @@ dependencies = [
 name = "console-core-logging"
 version = "0.1.0"
 dependencies = [
- "console-core-atomic-writes",
- "console-core-bytes",
- "console-core-checksums",
  "console-core-never",
- "console-core-places",
- "console-core-randomness",
  "console-core-state-machine",
- "rustix",
- "serde_json",
- "url",
+ "console-operating-system-error-reporting",
 ]
 
 [[package]]
@@ -309,7 +305,15 @@ dependencies = [
 name = "console-core-randomness"
 version = "0.1.0"
 dependencies = [
- "rustix",
+ "console-operating-system-randomness",
+]
+
+[[package]]
+name = "console-core-schedules"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
 ]
 
 [[package]]
@@ -323,12 +327,102 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-time"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+]
+
+[[package]]
 name = "console-core-words"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.4",
+]
+
+[[package]]
+name = "console-operating-system-error-reporting"
+version = "0.1.0"
+dependencies = [
+ "console-core-atomic-writes",
+ "console-core-bytes",
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-places",
+ "console-core-randomness",
+ "console-core-time",
+ "console-operating-system-wall-clock",
+ "console-operating-system-wall-clock-local",
+ "console-waiting",
+ "rustix",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "console-operating-system-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-randomness"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+ "console-core-time",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-linux"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
+ "console-operating-system-wall-clock",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-local"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-wall-clock",
+ "console-operating-system-wall-clock-linux",
+ "console-operating-system-wall-clock-standard-library",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-standard-library"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-wall-clock",
+]
+
+[[package]]
+name = "console-waiting"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-schedules",
+ "console-core-state-machine",
+ "console-core-time",
 ]
 
 [[package]]
@@ -1484,6 +1578,33 @@ dependencies = [
 
 [[package]]
 name = "explicit107_no_unconfined_archive_extraction"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit108_owned_host_operations"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit109_owned_duration"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit110_named_outcome"
 version = "0.1.0"
 dependencies = [
  "clippy_utils",

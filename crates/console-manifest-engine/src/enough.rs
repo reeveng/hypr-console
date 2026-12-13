@@ -58,9 +58,9 @@ pub fn enough(charge: Charge, levels: Levels) -> Result<Enough, Never> {
 
   let Ok(wanted) = required_charge(levels);
 
-  match ::core::primitive::bool::then_some(percent >= wanted, ()) {
-    ::core::option::Option::Some(()) => return Ok(Enough::Yes),
-    ::core::option::Option::None => {}
+  match percent.cmp(&wanted) {
+    std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => return Ok(Enough::Yes),
+    std::cmp::Ordering::Less => {}
   }
 
   let protect = levels.at(Step::Protect)?;

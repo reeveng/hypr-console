@@ -13,7 +13,8 @@
 use console_core_audio_decoding_interfaces::audio::Channels;
 use console_core_audio_decoding_interfaces::codecs::CodecParameters;
 use console_core_audio_decoding_interfaces::errors::{Result, unsupported_error};
-use console_core_byte_streams::{BitReaderLtr, FlagBit, ReadBitsLtr};
+use console_core_byte_streams::{BitReaderLtr, ReadBitsLtr};
+use console_core_computer_concepts::Bit;
 
 use crate::lane::{Constraint, Lane, Sure};
 
@@ -152,17 +153,17 @@ impl Configuration {
 
     let short_frame = bs.read_flag()?;
     let frame = match short_frame {
-      FlagBit::One => FrameLength::Short,
-      FlagBit::Zero => FrameLength::Long,
+      Bit::One => FrameLength::Short,
+      Bit::Zero => FrameLength::Long,
     };
 
     let depends_on_core = bs.read_flag()?;
 
     match depends_on_core {
-      FlagBit::One => {
+      Bit::One => {
         let _delay = bs.read_bits_leq32(14)?;
       }
-      FlagBit::Zero => {}
+      Bit::Zero => {}
     }
 
     let extension_flag = bs.read_flag()?;
@@ -173,15 +174,15 @@ impl Configuration {
     }
 
     match extension_flag {
-      FlagBit::One => {
+      Bit::One => {
         let version3_extensions = bs.read_flag()?;
 
         match version3_extensions {
-          FlagBit::One => return unsupported_error("aac: version3 extensions"),
-          FlagBit::Zero => {}
+          Bit::One => return unsupported_error("aac: version3 extensions"),
+          Bit::Zero => {}
         }
       }
-      FlagBit::Zero => {}
+      Bit::Zero => {}
     }
 
     Configuration {

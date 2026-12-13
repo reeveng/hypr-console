@@ -291,8 +291,5 @@ fn surroundings(reference: &Reference<'_>, at: Point<i32>) -> Result<Option<u32>
     }
   }
 
-  Ok(match ::core::primitive::bool::then_some(agreeing, ()) {
-    ::core::option::Option::Some(()) => Some(u32::from(middle)),
-    ::core::option::Option::None => None,
-  })
+  Ok(agreeing.then_some(u32::from(middle)))
 }

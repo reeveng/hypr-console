@@ -7,7 +7,8 @@ use std::env;
 use std::fs;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
+use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {

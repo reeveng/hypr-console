@@ -18,13 +18,12 @@ use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use metadata::suggestions_page;
 use std::collections::VecDeque;
 use std::path::Path;
-use std::time::Duration;
 
 use crate::ascii;
-use crate::library::folder;
 use crate::library::{self, Kind};
 use crate::looking::{self, Song};
 use crate::management::{Job, Request, Status, Work};
@@ -52,11 +51,17 @@ const SCRUB: i64 = 5_000_000;
 
 type Panel = Actor<Music>;
 
+fn music_folder() -> Result<std::path::PathBuf, Never> {
+  console_core_atomic_writes::Effect::run(library::folder(), &mut (LocalPlaces, LocalFiles))
+}
+
 fn panel_state(held: &Panel) -> Result<Standing, Never> {
   Ok(match held.get() {
     Ok(standing) => standing,
     Err(_the_actor_has_gone) => {
-      eprintln!("music-panel: the panel's own state is missing, so it drew as it opened");
+      console_core_logging::warn!(
+        "music-panel: the panel's own state is missing, so it drew as it opened"
+      );
 
       Standing::default()
     }
@@ -67,7 +72,9 @@ fn decided(held: &Panel, heard: MusicEvent) -> Result<Vec<Effect<MusicEffect>>, 
   Ok(match held.send(Event::Custom(heard)) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
-      eprintln!("music-panel: the panel's own state is missing, so the press did nothing");
+      console_core_logging::warn!(
+        "music-panel: the panel's own state is missing, so the press did nothing"
+      );
 
       Vec::new()
     }
@@ -164,7 +171,7 @@ fn carry(
 }
 
 fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
-  let folder = folder()?;
+  let folder = music_folder()?;
   let words = player::opening_words(path, &folder)?;
   let args: Vec<_> = words.iter().map(String::as_str).collect();
   let Ok(command) = console_program_contract::Command::internal(
@@ -181,16 +188,14 @@ fn playing_rows(held: &Panel) -> Result<Vec<Row>, Never> {
   let asked = player::LocalPlayer::run(player::playing())?;
 
   match asked.as_ref() {
-    Some(playing) => {
-      match playing.sound {
-        Sound::Playing | Sound::Paused => playing_card(held, playing),
-        Sound::Stopped => {
-          let Ok(row) = Row::placeholder("Not Playing");
+    Some(playing) => match playing.sound {
+      Sound::Playing | Sound::Paused => playing_card(held, playing),
+      Sound::Stopped => {
+        let Ok(row) = Row::placeholder("Not Playing");
 
-          Ok(vec![row])
-        }
+        Ok(vec![row])
       }
-    }
+    },
     None => {
       let Ok(row) = Row::placeholder("Not Playing");
 
@@ -434,14 +439,19 @@ fn in_the_folder(held: &Panel, folder: &Path, mut listed: Vec<Song>) -> Result<V
 }
 
 fn selection() -> Result<Selection, Never> {
-  Ok(match Selection::load() {
-    Ok(selection) => selection,
-    Err(fault) => {
-      console_core_logging::warn!("could not read Music Library selections: {fault}");
+  Ok(
+    match console_core_atomic_writes::Effect::run(
+      Selection::load(),
+      &mut (LocalPlaces, LocalFiles),
+    ) {
+      Ok(selection) => selection,
+      Err(fault) => {
+        console_core_logging::warn!("could not read Music Library selections: {fault}");
 
-      Selection::default()
-    }
-  })
+        Selection::default()
+      }
+    },
+  )
 }
 
 fn visible_songs(folder: &Path) -> Result<Vec<Song>, Never> {
@@ -609,7 +619,7 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
 }
 
 fn library_rows(held: &Panel, purpose: Holds) -> Result<LoadedRows, Never> {
-  let folder = folder()?;
+  let folder = music_folder()?;
   let catalog = songs(&folder)?;
   let event = match purpose {
     Holds::Library | Holds::Playing => {

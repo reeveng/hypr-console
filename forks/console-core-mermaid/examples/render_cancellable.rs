@@ -8,7 +8,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         OperationControl, RenderError, RenderOutput, RenderRequest, Renderer, SvgEnvironment,
         SvgRequest,
     };
-    use std::{thread, time::Duration};
+    use std::{thread};
+    use console_core_time::Duration;
 
     let source = String::from("flowchart LR\n  Edit --> Preview --> Display\n");
     let control = OperationControl::new();

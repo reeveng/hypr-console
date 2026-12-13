@@ -45,6 +45,11 @@ pub struct LogicalStream {
   gapless: GaplessPlayback,
 }
 
+pub(crate) enum PacketQueue {
+  Empty,
+  Ready,
+}
+
 fn page_duration(parser: &mut Parser, page: &Page<'_>) -> Certain<u64> {
   let Ok(packets) = page.packets();
   let mut duration = 0u64;
@@ -134,6 +139,13 @@ impl LogicalStream {
 
   pub fn peek_packet(&self) -> Certain<Option<&Packet>> {
     Ok(self.packets.front())
+  }
+
+  pub(crate) fn packet_queue(&self) -> Certain<PacketQueue> {
+    Ok(match self.packets.len() {
+      0 => PacketQueue::Empty,
+      _nonempty => PacketQueue::Ready,
+    })
   }
 
   pub fn next_packet(&mut self) -> Certain<Option<Packet>> {

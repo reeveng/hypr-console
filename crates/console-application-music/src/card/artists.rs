@@ -71,7 +71,7 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let root = folder()?;
+  let root = music_folder()?;
   let songs = visible_songs(&root)?;
   let artists = groups(&songs)?;
   let state = panel_state(held)?;
@@ -144,7 +144,7 @@ fn tracks(held: &Panel, key: &str, artist: &Artist<'_>) -> Result<Vec<Row>, Neve
 }
 
 pub(super) fn play_artist(start: &ArtistStart, showing: &dyn Showing) -> Result<(), Never> {
-  let root = folder()?;
+  let root = music_folder()?;
   let songs = visible_songs(&root)?;
   let artists = groups(&songs)?;
   let artist = match artists.get(&start.artist) {

@@ -10,6 +10,11 @@ name = "console-application-habits"
 path = "src/main.rs"
 
 [dependencies]
+console-waiting.workspace = true
+console-core-processes.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
+console-core-computer-concepts.workspace = true
 console-applications.workspace = true
 console-compositor.workspace = true
 console-concurrency.workspace = true

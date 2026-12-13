@@ -15,6 +15,7 @@
 //! first -- every binary in the stage, one at a time, to look at four bytes.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_computer_concepts::Equality;
 use console_core_directory_listing::Descend;
 use console_core_external_programs::LocalPrograms;
 use console_core_geometry::Size;
@@ -24,7 +25,7 @@ use console_manifest_engine::manifest::{Manifest, Section};
 use console_manifest_engine::modes;
 use console_manifest_migrations::USER;
 use console_repository::RelativePath;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::nested::Wallpaper;
@@ -55,20 +56,8 @@ pub enum Shared {
   )
 )]
 fn clone_file(from: &Path, to: &Path) -> std::io::Result<Shared> {
-  use rustix::fs::{Mode, OFlags};
-
   let (source, metadata) = crate::open_regular(from)?;
-  let descriptor = rustix::fs::open(
-    to,
-    OFlags::WRONLY
-      | OFlags::CREATE
-      | OFlags::TRUNC
-      | OFlags::CLOEXEC
-      | OFlags::NOFOLLOW
-      | OFlags::NONBLOCK,
-    Mode::from_raw_mode(0o600),
-  )?;
-  let mut target = std::fs::File::from(descriptor);
+  let mut target = LocalFiles::run(console_core_atomic_writes::filesystem::open_staged_copy(to))?;
 
   match rustix::fs::ioctl_ficlone(&target, &source) {
     Ok(()) => Ok(Shared::Extents),
@@ -85,7 +74,10 @@ fn clone_file(from: &Path, to: &Path) -> std::io::Result<Shared> {
       let mut snapshot = std::io::Read::take(&source, length.min(MAX_COPY_BYTES));
       let copied = std::io::copy(&mut snapshot, &mut target)?;
 
-      let after = source.metadata()?;
+      let after = console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::file_metadata(),
+        &source,
+      )?;
 
       match (copied.cmp(&length), after.len().cmp(&length)) {
         (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal) => {}
@@ -97,7 +89,10 @@ fn clone_file(from: &Path, to: &Path) -> std::io::Result<Shared> {
         }
       }
 
-      target.set_permissions(metadata.permissions())?;
+      console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::set_file_permissions(metadata.permissions()),
+        &target,
+      )?;
 
       Ok(Shared::Bytes)
     }
@@ -133,16 +128,18 @@ fn copied(source: &Path, target: &Path) -> std::io::Result<()> {
 
   match (kind.is_symlink(), kind.is_dir(), kind.is_file()) {
     (true, _, _) => {
-      let at = std::fs::read_link(source)?;
+      let at = console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_link(source),
+      )?;
       let removed = console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::remove_file(target),
       )
-      .or_else(|fault| {
-        match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => Ok(()),
-          None => Err(fault),
-        }
-      });
+      .or_else(
+        |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => Ok(()),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+        },
+      );
       removed?;
 
       console_core_atomic_writes::LocalFiles::run(
@@ -308,9 +305,9 @@ fn rewrite_staged(here: &Path, prefix: Here<'_>) -> Result<(), Unnested> {
     };
     let Ok(now) = rewrite_paths(&was, prefix);
 
-    match (now == was).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Equality::from(now == was) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         let stored = LocalFiles::run(console_core_atomic_writes::whole(&path, now.as_bytes()));
         stored.map_err(|fault| Unnested::Unwritten("a staged file", fault))?;
       }
@@ -333,9 +330,11 @@ fn copy_programs(here: &Path) -> Result<(), Unnested> {
 
     match clone_file(&at, &destination) {
       Ok(_) => {}
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => continue,
-        None => return Err(Unnested::Read(at, fault)),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Unnested::Read(at, fault));
+        }
       },
     }
   }
@@ -344,6 +343,9 @@ fn copy_programs(here: &Path) -> Result<(), Unnested> {
 }
 
 fn set_staged_modes(here: &Path) -> Result<(), Unnested> {
+  use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+  use console_operating_system_linux::files::LocalFileDescriptors;
+
   let Ok(staged) = walk(here);
 
   for path in staged {
@@ -352,25 +354,35 @@ fn set_staged_modes(here: &Path) -> Result<(), Unnested> {
     )
     .map_err(|fault| Unnested::Read(path.clone(), fault))?;
 
-    match metadata.file_type().is_symlink().then_some(()) {
-      Some(()) => continue,
-      None => {}
-    }
-
-    let head = head_of(&path).map_err(|fault| Unnested::Read(path.clone(), fault))?;
+    let head = match rustix::fs::FileType::from_raw_mode(metadata.mode()) {
+      rustix::fs::FileType::Symlink => continue,
+      rustix::fs::FileType::RegularFile
+      | rustix::fs::FileType::Directory
+      | rustix::fs::FileType::Fifo
+      | rustix::fs::FileType::Socket
+      | rustix::fs::FileType::CharacterDevice
+      | rustix::fs::FileType::BlockDevice
+      | rustix::fs::FileType::Unknown => {
+        let contents = head_of(&path).map_err(|fault| Unnested::Read(path.clone(), fault))?;
+        contents
+      }
+    };
     let live = match path.strip_prefix(here) {
       Ok(under) => under.display().to_string(),
       Err(_outside_the_stage) => path.display().to_string(),
     };
     let Ok(mode) = modes::of(&format!("/{live}"), &head);
-    #[cfg_attr(
-      dylint_lib = "explicit102_no_mode_after_making",
-      expect(
-        explicit102_no_mode_after_making,
-        reason = "the isolated test copy is unpublished until staging finishes and each final mode is derived from the copied content"
-      )
-    )]
-    let changed = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+    let file = LocalFileDescriptors::run(open_nonblocking_read(
+      &path,
+      LinkResolution::RefuseFinalLink,
+    ))
+    .map_err(|fault| Unnested::Read(path.clone(), fault))?;
+    let changed = console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::set_file_permissions(
+        std::fs::Permissions::from_mode(mode),
+      ),
+      &file,
+    );
     changed.map_err(|fault| Unnested::Staging("setting the mode of a staged file", fault))?;
   }
 
@@ -438,9 +450,11 @@ pub fn stage_desktop(
     console_core_atomic_writes::filesystem::remove_file(&start),
   ) {
     Ok(()) => {}
-    Err(error) => match (error.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => {}
-      None => return Err(fault("removing the installed session-start copy")(error)),
+    Err(error) => match error.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(fault("removing the installed session-start copy")(error));
+      }
     },
   }
 
@@ -460,21 +474,18 @@ pub fn stage_desktop(
       let Ok(room) = room_here(&go);
       let Ok(cut) = go.cut_to(room);
 
-      match ::core::primitive::bool::then_some(
-        told == Verbosity::Aloud && (cut - go.scale).abs() > f64::EPSILON,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match (told, (cut - go.scale).abs().partial_cmp(&f64::EPSILON)) {
+        (Verbosity::Aloud, Some(core::cmp::Ordering::Greater)) => {
           let Ok(pixels) = go.pixels();
           let (wide, tall) = (pixels.width, pixels.height);
 
-          eprintln!(
+          console_core_logging::warn!(
             "this screen cannot hold {wide}x{tall}, so the window is at a scale of \
                          {cut:.2} rather than the device's {}",
             go.scale
           );
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       cut
@@ -637,7 +648,10 @@ mod tests {
 
     let from = here.join("built");
     let to = here.join("staged");
-    std::fs::write(&from, b"the program as it was built")?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &from,
+      b"the program as it was built",
+    ))?;
 
     let shared = clone_file(&from, &to)?;
     let staged = console_core_atomic_writes::LocalFiles::run(
@@ -650,7 +664,10 @@ mod tests {
       "the staged copy is not what it came from"
     );
 
-    std::fs::write(&to, b"and what the stage did to it")?;
+    let mut copy = LocalFiles::run(console_core_atomic_writes::filesystem::open_staged_copy(
+      &to,
+    ))?;
+    std::io::Write::write_all(&mut copy, b"and what the stage did to it")?;
 
     let built = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(&from),
@@ -686,7 +703,10 @@ mod tests {
 
     LocalFiles::run(console_core_atomic_writes::whole(&source, b"new contents"))?;
     LocalFiles::run(console_core_atomic_writes::whole(&outside, b"keep this"))?;
-    std::os::unix::fs::symlink(&outside, &destination)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::symbolic_link(
+      &outside,
+      &destination,
+    ))?;
 
     let attempted = clone_file(&source, &destination);
     let retained = console_core_atomic_writes::LocalFiles::run(

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-core-controls.workspace = true
 console-core-external-programs.workspace = true

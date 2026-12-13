@@ -22,7 +22,7 @@ mod write;
 use std::collections::VecDeque;
 use std::io::{Read, Seek};
 
-use console_core_audio_decoding_interfaces::id3v2::undo_unsynchronisation;
+use crate::id3v2_fields::undo_unsynchronisation;
 use console_core_never::Never;
 
 use crate::bytes::{Cursor, Source};

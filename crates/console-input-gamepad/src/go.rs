@@ -21,12 +21,11 @@
 //! and the compositor makes it absolute, so on the device it is left alone and
 //! read directly. It is left alone here too.
 
+use console_core_time::{Duration, SaturatingDuration};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_number_conversion::duration_from_seconds;
 use console_input_event_devices::{EventType, KeyCode};
 use console_waiting::clock::Clock;
 
@@ -132,7 +131,7 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
   pub fn press(&mut self, spoken: &str) -> Result<(), GamepadError> {
     self.button_down(spoken)?;
 
-    let Ok(gap) = duration_from_seconds(PRESS_SECONDS);
+    let SaturatingDuration(gap) = SaturatingDuration::from(PRESS_SECONDS);
     let Ok(()) = self.wait(gap);
 
     self.up(spoken)
@@ -399,7 +398,7 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
       match seconds.partial_cmp(&0.0) {
         Some(std::cmp::Ordering::Greater) => {
-          let Ok(gap) = duration_from_seconds(seconds / f64::from(steps));
+          let SaturatingDuration(gap) = SaturatingDuration::from(seconds / f64::from(steps));
           let Ok(()) = self.wait(gap);
         }
         Some(std::cmp::Ordering::Less) | Some(std::cmp::Ordering::Equal) | None => {}

@@ -3,7 +3,7 @@ use crate::hb::unicode::Codepoint;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
 use super::hb_font_t;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::{ComposeFn, DecomposeFn, MAX_COMBINING_MARKS};
 use super::unicode::{CharExt, hb_unicode_funcs_t};
 use read_fonts::types::GlyphId;
@@ -20,7 +20,7 @@ impl GlyphInfo {
 }
 
 pub struct hb_ot_shape_normalize_context_t<'a, 'x, 'u> {
-  pub plan: &'a hb_ot_shape_plan_t,
+  pub plan: &'a ShapePlan,
   pub buffer: &'x mut hb_buffer_t,
   pub font_funcs: &'x mut FontFuncsDispatch<'a, 'u>,
   pub decompose: DecomposeFn,
@@ -231,7 +231,7 @@ fn handle_variation_selector_cluster(
   end: usize,
   _: bool,
 ) {
-  while ctx.buffer.idx < end - 1 && ctx.buffer.successful {
+  while ctx.buffer.idx < end - 1 && ctx.buffer.state() == BufferState::Ready {
     match ctx.buffer.cur(1).as_codepoint().is_variation_selector() {
       true => {
         let base = ctx.buffer.cur(0).as_codepoint();
@@ -292,7 +292,7 @@ fn decompose_multi_char_cluster(
   short_circuit: bool,
 ) {
   let mut i = ctx.buffer.idx;
-  while i < end && ctx.buffer.successful {
+  while i < end && ctx.buffer.state() == BufferState::Ready {
     match ctx.buffer.info[i].as_codepoint().is_variation_selector() {
       true => {
         handle_variation_selector_cluster(ctx, end, short_circuit);
@@ -303,7 +303,7 @@ fn decompose_multi_char_cluster(
     i += 1;
   }
 
-  while ctx.buffer.idx < end && ctx.buffer.successful {
+  while ctx.buffer.idx < end && ctx.buffer.state() == BufferState::Ready {
     decompose_current_character(ctx, short_circuit);
   }
 }
@@ -315,7 +315,7 @@ fn compare_combining_class(pa: &GlyphInfo, pb: &GlyphInfo) -> bool {
 }
 
 pub fn _hb_ot_shape_normalize<'a, 'x>(
-  plan: &'a hb_ot_shape_plan_t,
+  plan: &'a ShapePlan,
   buffer: &'x mut hb_buffer_t,
   _face: &'a hb_font_t<'a>,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
@@ -392,11 +392,11 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
         false => {}
       }
 
-      while ctx.buffer.idx < end && ctx.buffer.successful {
+      while ctx.buffer.idx < end && ctx.buffer.state() == BufferState::Ready {
         decompose_current_character(&mut ctx, might_short_circuit);
       }
 
-      match ctx.buffer.idx == count || !ctx.buffer.successful {
+      match ctx.buffer.idx == count || ctx.buffer.state() != BufferState::Ready {
         true => {
           break;
         }
@@ -412,7 +412,7 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
 
       decompose_multi_char_cluster(&mut ctx, end, always_short_circuit);
 
-      match ctx.buffer.idx >= count || !ctx.buffer.successful {
+      match ctx.buffer.idx >= count || ctx.buffer.state() != BufferState::Ready {
         true => {
           break;
         }
@@ -482,7 +482,7 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
   }
 
   match !all_simple
-    && ctx.buffer.successful
+    && ctx.buffer.state() == BufferState::Ready
     && (mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS
       || mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT)
   {
@@ -491,7 +491,7 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
       let mut starter = 0;
       ctx.buffer.clear_output();
       ctx.buffer.next_glyph();
-      while ctx.buffer.idx < count && ctx.buffer.successful {
+      while ctx.buffer.idx < count && ctx.buffer.state() == BufferState::Ready {
         let cur = ctx.buffer.cur(0);
         match cur.is_unicode_mark()
           && (starter == ctx.buffer.out_len - 1
@@ -504,11 +504,11 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
               Some(composed) => match ctx.nominal_glyph(composed) {
                 Some(glyph_id) => {
                   ctx.buffer.next_glyph();
-                  match !ctx.buffer.successful {
-                    true => {
+                  match ctx.buffer.state() {
+                    BufferState::Failed(_) => {
                       return;
                     }
-                    false => {}
+                    BufferState::Ready => {}
                   }
 
                   ctx.buffer.merge_out_clusters(starter, ctx.buffer.out_len);

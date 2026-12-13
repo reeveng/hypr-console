@@ -171,9 +171,7 @@ impl Shape<'_> {
             || (outside_2.x > node.x && crossing.x < node.x);
 
 
-        let rejected = wrong_side || distance(&outside_2, &crossing) <= 1.0;
-
-        if !rejected {
+        if !(wrong_side || distance(&outside_2, &crossing) <= 1.0) {
             return crossing;
         }
 

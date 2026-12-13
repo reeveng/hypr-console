@@ -154,17 +154,21 @@ impl ModifierTree {
   }
 
   pub(crate) fn get_effective(&self, mods: &Vmodmap) -> Result<ModifierMask, Never> {
-    let Ok(eval_real) = self.eval_real(Some(mods));
-    Ok(eval_real.0)
+    let Ok(evaluated) = self.eval_real(Some(mods));
+    evaluated.mask()
   }
 
   pub(crate) fn try_get_effective(&self, mods: &Vmodmap) -> Result<ModifierMask, ModifierMask> {
-    let Ok(eval_real) = self.eval_real(Some(mods));
-    let (res, ok) = eval_real;
-    ok.then_some(res).ok_or(res)
+    let Ok(evaluated) = self.eval_real(Some(mods));
+
+    match evaluated {
+      Evaluation::Complete(mask) => Ok(mask),
+      Evaluation::Partial(mask) => Err(mask),
+      Evaluation::WalkLimit => Err(ModifierMask::NONE),
+    }
   }
 
-  pub(crate) fn eval_real(&self, mods: Option<&Vmodmap>) -> Result<(ModifierMask, bool), Never> {
+  pub(crate) fn eval_real(&self, mods: Option<&Vmodmap>) -> Result<Evaluation, Never> {
     let Ok(eval) = self.eval(&|modifier| match mods {
       Some(table) => {
         let Ok(mask) = table.effective(modifier);
@@ -175,7 +179,7 @@ impl ModifierTree {
     Ok(eval)
   }
 
-  pub(crate) fn eval_virtual(&self) -> Result<(ModifierMask, bool), Never> {
+  pub(crate) fn eval_virtual(&self) -> Result<Evaluation, Never> {
     let Ok(eval) = self.eval(&|modifier| {
       let Ok(mask) = modifier.to_mask();
       mask
@@ -183,10 +187,7 @@ impl ModifierTree {
     Ok(eval)
   }
 
-  fn eval(
-    &self,
-    f: &impl Fn(ModifierIndex) -> ModifierMask,
-  ) -> Result<(ModifierMask, bool), Never> {
+  fn eval(&self, f: &impl Fn(ModifierIndex) -> ModifierMask) -> Result<Evaluation, Never> {
     let steps = self.node_count.saturating_mul(3).saturating_add(1);
     let walked = (0..steps).try_fold((Vec::new(), Mode::Enter(self)), |(frames, mode), _| {
       let Ok(stepped) = step(frames, mode, f);
@@ -195,16 +196,29 @@ impl ModifierTree {
 
     Ok(match walked {
       ControlFlow::Break(value) => value,
-      ControlFlow::Continue(_unfinished) => (ModifierMask::NONE, false),
+      ControlFlow::Continue(_unfinished) => Evaluation::WalkLimit,
     })
   }
 }
 
-type Value = (ModifierMask, bool);
+pub(crate) enum Evaluation {
+  Complete(ModifierMask),
+  Partial(ModifierMask),
+  WalkLimit,
+}
+
+impl Evaluation {
+  pub(crate) fn mask(&self) -> Result<ModifierMask, Never> {
+    Ok(match *self {
+      Self::Complete(mask) | Self::Partial(mask) => mask,
+      Self::WalkLimit => ModifierMask::NONE,
+    })
+  }
+}
 
 enum Mode<'a> {
   Enter(&'a ModifierTree),
-  Leave(Value),
+  Leave(Evaluation),
 }
 
 #[derive(Copy, Clone)]
@@ -216,7 +230,7 @@ pub(crate) enum Combine {
 enum Frame<'a> {
   Invert,
   Then(Combine, &'a ModifierTree),
-  With(Combine, Value),
+  With(Combine, Evaluation),
 }
 
 type Walk<'a> = (Vec<Frame<'a>>, Mode<'a>);
@@ -225,15 +239,15 @@ fn step<'a>(
   mut frames: Vec<Frame<'a>>,
   mode: Mode<'a>,
   f: &impl Fn(ModifierIndex) -> ModifierMask,
-) -> Result<ControlFlow<Value, Walk<'a>>, Never> {
+) -> Result<ControlFlow<Evaluation, Walk<'a>>, Never> {
   Ok(match mode {
     Mode::Enter(tree) => {
       let next = match &tree.root {
-        ModifierNode::Num(n) => Mode::Leave((*n, true)),
-        ModifierNode::VMod(v) => {
-          let res = f(*v);
-          Mode::Leave((res, res.0 != 0))
-        }
+        ModifierNode::Num(n) => Mode::Leave(Evaluation::Complete(*n)),
+        ModifierNode::VMod(v) => match f(*v) {
+          ModifierMask::NONE => Mode::Leave(Evaluation::Partial(ModifierMask::NONE)),
+          mask => Mode::Leave(Evaluation::Complete(mask)),
+        },
         ModifierNode::Not(n) => {
           frames.push(Frame::Invert);
           Mode::Enter(&n.val)
@@ -268,29 +282,33 @@ fn step<'a>(
   })
 }
 
-fn invert(value: Value) -> Result<Value, Never> {
-  let (mut res, ok) = value;
-  let real_only = res.0 & !0xff == 0;
-  res.0 = !res.0;
+fn invert(value: Evaluation) -> Result<Evaluation, Never> {
+  let Ok(original) = value.mask();
+  let mask = match original.0 & !0xff {
+    0 => 0xff,
+    1.. => !0,
+  };
+  let inverted = ModifierMask(!original.0 & mask);
 
-  match ::core::primitive::bool::then_some(real_only, ()) {
-    ::core::option::Option::Some(()) => {
-      res.0 &= 0xff;
-    }
-    ::core::option::Option::None => {}
-  }
-
-  Ok((res, ok))
+  Ok(match value {
+    Evaluation::Complete(_) => Evaluation::Complete(inverted),
+    Evaluation::Partial(_) => Evaluation::Partial(inverted),
+    Evaluation::WalkLimit => Evaluation::WalkLimit,
+  })
 }
 
-fn combined(combine: Combine, left: Value, right: Value) -> Result<Value, Never> {
-  let (l, o1) = left;
-  let (r, o2) = right;
+fn combined(combine: Combine, left: Evaluation, right: Evaluation) -> Result<Evaluation, Never> {
+  let Ok(left_mask) = left.mask();
+  let Ok(right_mask) = right.mask();
 
-  let res = match combine {
-    Combine::Join => l | r,
-    Combine::Remove => l & !r,
+  let mask = match combine {
+    Combine::Join => left_mask | right_mask,
+    Combine::Remove => left_mask & !right_mask,
   };
 
-  Ok((res, o1 && o2))
+  Ok(match (left, right) {
+    (Evaluation::Complete(_), Evaluation::Complete(_)) => Evaluation::Complete(mask),
+    (Evaluation::WalkLimit, _) | (_, Evaluation::WalkLimit) => Evaluation::WalkLimit,
+    (Evaluation::Partial(_), _) | (_, Evaluation::Partial(_)) => Evaluation::Partial(mask),
+  })
 }

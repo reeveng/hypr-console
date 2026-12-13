@@ -102,28 +102,35 @@ pub fn featured() -> Result<Vec<Package>, core::convert::Infallible> {
 #[must_use]
 pub fn suggested(query: &str) -> core::result::Result<Vec<Package>, core::convert::Infallible> {
   let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+  let Ok(packages) = featured();
+
   Ok(
-    ({
-      let Ok(explicit_value) = featured();
-      explicit_value
-    })
-    .into_iter()
-    .filter(|item| matches(item, &terms) == Ok(Some(())))
-    .collect(),
+    packages
+      .into_iter()
+      .filter(|item| {
+        let Ok(selected) = matching(item, &terms);
+        selected.is_some()
+      })
+      .collect(),
   )
 }
 
-pub fn matches(
-  package: &Package,
+pub fn matching<'a>(
+  package: &'a Package,
   terms: &[String],
-) -> Result<Option<()>, core::convert::Infallible> {
+) -> Result<Option<&'a Package>, core::convert::Infallible> {
+  match terms {
+    [] => return Ok(Some(package)),
+    [_, ..] => {}
+  }
+
   let Ok(name) = package.source.name();
   let searchable = format!("{name} {} {}", package.title, package.description).to_lowercase();
   Ok(
     terms
       .iter()
-      .all(|word| searchable.contains(word))
-      .then_some(()),
+      .all(|word| searchable.contains(word.as_str()))
+      .then_some(package),
   )
 }
 

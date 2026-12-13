@@ -3775,12 +3775,12 @@ fn parse_fragment_paint_declaration(raw: &str, order: usize) -> Option<Declarati
 
     let value = parser.slice(value_start..parser.position()).trim();
     svgtypes::FuncIRI::from_str(value).ok()?;
-    let important = parser.try_parse(parse_important).is_ok();
+    let priority_marker = parser.try_parse(parse_important).ok();
     parser.expect_exhausted().ok()?;
     Some(Declaration {
         property,
         value: value.into(),
-        important,
+        important: priority_marker.is_some(),
         order,
     })
 }

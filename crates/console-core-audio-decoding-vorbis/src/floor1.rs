@@ -10,7 +10,8 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
-use console_core_byte_streams::{BitReaderRtl, FlagBit, ReadBitsRtl};
+use console_core_byte_streams::{BitReaderRtl, ReadBitsRtl};
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -124,6 +125,20 @@ fn read_partitions(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Clas
     .collect()
 }
 
+enum FrequencyPoint {
+  First,
+  Duplicate,
+}
+
+impl From<bool> for FrequencyPoint {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::First,
+      false => Self::Duplicate,
+    }
+  }
+}
+
 fn read_x_list(bs: &mut BitReaderRtl<'_>, partitions: &[Class]) -> Result<Vec<u32>, Error> {
   let range_bits = bs.read_bits_leq32(4)?;
   let mut x_list = vec![0, 1u32.wrapping_shl(range_bits)];
@@ -143,9 +158,9 @@ fn read_x_list(bs: &mut BitReaderRtl<'_>, partitions: &[Class]) -> Result<Vec<u3
     for _ in 0..class.dimensions {
       let x = bs.read_bits_leq32(range_bits)?;
 
-      match unique.replace(x) {
-        None => x_list.push(x),
-        Some(_) => return decode_error("vorbis: floor1, x_list is not unique"),
+      match FrequencyPoint::from(unique.insert(x)) {
+        FrequencyPoint::First => x_list.push(x),
+        FrequencyPoint::Duplicate => return decode_error("vorbis: floor1, x_list is not unique"),
       }
     }
   }
@@ -375,8 +390,8 @@ impl Floor1 {
     let used = bs.read_flag()?;
 
     match used {
-      FlagBit::Zero => return Ok(()),
-      FlagBit::One => {}
+      Bit::Zero => return Ok(()),
+      Bit::One => {}
     }
 
     let Ok(range_bits) = ilog(self.range.saturating_sub(1));

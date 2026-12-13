@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+use core::cmp::Ordering;
+
 use console_core_never::Never;
 
 use crate::events::KeyEdge;
@@ -34,12 +36,9 @@ impl Endpoint {
       _ => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(
-      usize::from(total) == bytes.len() && configuration != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+    match (usize::from(total).cmp(&bytes.len()), configuration) {
+      (Ordering::Equal, 1..) => {}
+      (Ordering::Equal, 0) | (Ordering::Less | Ordering::Greater, _) => return Ok(None),
     }
 
     let mut remaining = match bytes.get(9..) {
@@ -101,6 +100,15 @@ enum Presence {
   Clear,
 }
 
+impl From<bool> for Presence {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Clear,
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 pub struct BootReport {
   modifiers: u8,
@@ -127,12 +135,9 @@ impl BootReport {
   ) -> Result<Option<Self>, Never> {
     let keys = [one, two, three, four, five, six];
 
-    Ok(
-      match ::core::primitive::bool::then_some(keys.iter().any(|key| (1..=3).contains(key)), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(Self { modifiers, keys }),
-      },
-    )
+    let rollover = keys.iter().any(|key| (1..=3).contains(key));
+
+    Ok((!rollover).then_some(Self { modifiers, keys }))
   }
 
   pub fn shifted(self) -> Result<Shift, Never> {
@@ -151,10 +156,7 @@ impl BootReport {
       _ => self.keys.contains(&usage),
     };
 
-    Ok(match ::core::primitive::bool::then_some(held, ()) {
-      ::core::option::Option::Some(()) => Presence::Present,
-      ::core::option::Option::None => Presence::Clear,
-    })
+    Ok(Presence::from(held))
   }
 
   #[cfg_attr(
@@ -175,9 +177,9 @@ impl BootReport {
         .filter_map(move |usage| {
           let seen = earlier.get_mut(usize::from(usage))?;
 
-          match ::core::primitive::bool::then_some(core::mem::replace(seen, true), ()) {
-            ::core::option::Option::Some(()) => return None,
-            ::core::option::Option::None => {}
+          match Presence::from(core::mem::replace(seen, true)) {
+            Presence::Present => return None,
+            Presence::Clear => {}
           }
 
           let Ok(before) = self.presence(usage);

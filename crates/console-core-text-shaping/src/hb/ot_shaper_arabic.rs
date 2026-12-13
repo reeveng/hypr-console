@@ -4,10 +4,10 @@ use super::font_funcs::FontFuncsDispatch;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::HB_OT_SHAPE_NORMALIZATION_MODE_AUTO;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::unicode::*;
-use super::{GlyphInfo, Script, hb_mask_t, hb_tag_t, script};
+use super::{GlyphInfo, Script, Tag, hb_mask_t, script};
 use crate::Direction;
 use alloc::boxed::Box;
 
@@ -74,7 +74,7 @@ fn get_joining_type(u: Codepoint, gc: GeneralCategory) -> hb_arabic_joining_type
   }
 }
 
-fn feature_is_syriac(tag: hb_tag_t) -> bool {
+fn feature_is_syriac(tag: Tag) -> bool {
   matches!(
     ({
       let Ok(value) = tag.to_be_bytes();
@@ -84,33 +84,33 @@ fn feature_is_syriac(tag: hb_tag_t) -> bool {
   )
 }
 
-const ARABIC_FEATURES: &[hb_tag_t] = &[
+const ARABIC_FEATURES: &[Tag] = &[
   ({
-    let Ok(value) = hb_tag_t::new(b"isol");
+    let Ok(value) = Tag::new(b"isol");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"fina");
+    let Ok(value) = Tag::new(b"fina");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"fin2");
+    let Ok(value) = Tag::new(b"fin2");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"fin3");
+    let Ok(value) = Tag::new(b"fin3");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"medi");
+    let Ok(value) = Tag::new(b"medi");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"med2");
+    let Ok(value) = Tag::new(b"med2");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"init");
+    let Ok(value) = Tag::new(b"init");
     value
   }),
 ];
@@ -204,7 +204,7 @@ impl GlyphInfo {
 }
 
 fn deallocate_buffer_var(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -216,7 +216,7 @@ fn deallocate_buffer_var(
 fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"stch");
+      let Ok(value) = Tag::new(b"stch");
       value
     },
     F_NONE,
@@ -226,7 +226,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ccmp");
+      let Ok(value) = Tag::new(b"ccmp");
       value
     },
     F_MANUAL_ZWJ,
@@ -234,7 +234,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"locl");
+      let Ok(value) = Tag::new(b"locl");
       value
     },
     F_MANUAL_ZWJ,
@@ -258,7 +258,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"rlig");
+      let Ok(value) = Tag::new(b"rlig");
       value
     },
     F_MANUAL_ZWJ | F_HAS_FALLBACK,
@@ -274,7 +274,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"calt");
+      let Ok(value) = Tag::new(b"calt");
       value
     },
     F_MANUAL_ZWJ,
@@ -282,7 +282,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
 
   if !planner.ot_map.has_feature({
-    let Ok(value) = hb_tag_t::new(b"rclt");
+    let Ok(value) = Tag::new(b"rclt");
     value
   }) {
     planner.ot_map.add_gsub_pause(None);
@@ -290,7 +290,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"liga");
+      let Ok(value) = Tag::new(b"liga");
       value
     },
     F_MANUAL_ZWJ,
@@ -298,7 +298,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"clig");
+      let Ok(value) = Tag::new(b"clig");
       value
     },
     F_MANUAL_ZWJ,
@@ -307,7 +307,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"mset");
+      let Ok(value) = Tag::new(b"mset");
       value
     },
     F_MANUAL_ZWJ,
@@ -320,9 +320,9 @@ pub struct arabic_shape_plan_t {
   has_stch: bool,
 }
 
-pub fn data_create_arabic(plan: &hb_ot_shape_plan_t) -> arabic_shape_plan_t {
+pub fn data_create_arabic(plan: &ShapePlan) -> arabic_shape_plan_t {
   let has_stch = plan.ot_map.get_1_mask({
-    let Ok(value) = hb_tag_t::new(b"stch");
+    let Ok(value) = Tag::new(b"stch");
     value
   }) != 0;
 
@@ -465,7 +465,7 @@ fn mongolian_variation_selectors(buffer: &mut hb_buffer_t) {
 }
 
 fn setup_masks_arabic_plan(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) {
@@ -497,19 +497,11 @@ pub fn setup_masks_inner(
   }
 }
 
-fn arabic_fallback_shape(
-  _: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  _: &mut hb_buffer_t,
-) -> bool {
+fn arabic_fallback_shape(_: &ShapePlan, _: &mut FontFuncsDispatch, _: &mut hb_buffer_t) -> bool {
   false
 }
 
-fn record_stch(
-  plan: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn record_stch(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   let arabic_plan = plan.data::<arabic_shape_plan_t>();
   match !arabic_plan.has_stch {
     true => {
@@ -718,11 +710,11 @@ fn apply_stch(face: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
     }
 
     match step == MEASURE {
-      true => match !buffer.ensure(buffer.len + extra_glyphs_needed) {
-        true => {
+      true => match buffer.ensure(buffer.len + extra_glyphs_needed) {
+        Err(_limit_recorded_in_buffer) => {
           break;
         }
-        false => {}
+        Ok(()) => {}
       },
       false => {
         debug_assert_eq!(j, 0);
@@ -740,7 +732,7 @@ fn apply_stch(face: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
 }
 
 fn postprocess_glyphs_arabic(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   face: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) {
@@ -752,12 +744,7 @@ static MODIFIER_COMBINING_MARKS: &[u32] = &[
   0x08D3, 0x08F3,
 ];
 
-fn reorder_marks_arabic(
-  _: &hb_ot_shape_plan_t,
-  buffer: &mut hb_buffer_t,
-  mut start: usize,
-  end: usize,
-) {
+fn reorder_marks_arabic(_: &ShapePlan, buffer: &mut hb_buffer_t, mut start: usize, end: usize) {
   let mut i = start;
   for cc in [220u8, 230] {
     while i < end && buffer.info[i].modified_combining_class() < cc {

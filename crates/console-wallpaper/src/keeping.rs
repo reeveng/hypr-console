@@ -26,10 +26,10 @@
 //! costs a handheld -- so how long to sleep for is a decision like any other,
 //! and one a test can hold against the clock rather than against a stopwatch.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::units::UnixSeconds;
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
@@ -46,6 +46,10 @@ use console_weather_client::conditions::{self, Weather};
 use crate::choose::{self, Outside, Picture, Selection, Turn, Wanted};
 use crate::covered::{self, Covered, Worth};
 use crate::rules::{self, Rules};
+
+mod scenes;
+use scenes::Scenes;
+pub use scenes::{SceneAction, SceneOutcome};
 
 pub const NOW: Flag = Flag {
   spelling: "--now",
@@ -127,6 +131,7 @@ pub struct Sky<'a> {
   weather_delay: Duration,
   weather_attempt: u64,
   weather_job: WeatherTask,
+  scenes: Scenes,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -159,6 +164,7 @@ pub struct Observation {
   pub pinned_file: PinnedFile,
   pub rules: Rules,
   pub covered: Covered,
+  pub scene: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -175,6 +181,10 @@ pub enum WallpaperEvent {
   Rendered {
     at: PathBuf,
     went: Rendered,
+  },
+  SceneChanged {
+    id: JobId,
+    outcome: SceneOutcome,
   },
 }
 
@@ -196,6 +206,10 @@ pub enum WallpaperEffect {
   ReadWeather(Answer),
   Paint(PathBuf),
   Freeze(PathBuf),
+  ChangeScene {
+    id: JobId,
+    action: SceneAction,
+  },
 }
 
 impl EffectDependencies for WallpaperEffect {
@@ -211,6 +225,7 @@ impl EffectDependencies for WallpaperEffect {
       Self::WeatherLocation => &[Service::Clock, Service::Configuration],
       Self::ReadWeather(_) => &[],
       Self::Paint(_) | Self::Freeze(_) => &[Service::FileSystem, Service::Display],
+      Self::ChangeScene { .. } => &[Service::Process],
     })
   }
 }
@@ -240,6 +255,7 @@ impl<'a> Machine for Sun<'a> {
       weather_delay: ASK_SOONER,
       weather_attempt: 0,
       weather_job: WeatherTask::Idle,
+      scenes: Scenes::default(),
     })
   }
 
@@ -317,6 +333,9 @@ impl<'a> Machine for Sun<'a> {
       }
       Event::Custom(WallpaperEvent::Rendered { at, went }) => {
         let Ok(()) = rendered(&mut state, at, went, effects);
+      }
+      Event::Custom(WallpaperEvent::SceneChanged { id, outcome }) => {
+        let Ok(()) = state.scenes.finished(id, outcome, effects);
       }
       Event::Custom(WallpaperEvent::Looked {
         elapsed,
@@ -423,6 +442,13 @@ fn observe(
   reading: Observation,
   effects: &mut Effects,
 ) -> Result<(), Never> {
+  match state.going {
+    Going::KeepGoing => {
+      let Ok(()) = state.scenes.observe(reading.scene, effects);
+    }
+    Going::Once => {}
+  }
+
   let pinned = match (reading.pinned_file, &reading.wanted.selection) {
     (PinnedFile::Available, Selection::Still | Selection::Live(_)) => {
       Some(reading.wanted.picture.as_str())
@@ -538,6 +564,7 @@ fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
   let Ok(()) = change_timer(&mut state.weather_timer, None, Subscription::Once, effects);
 
   state.weather_job = WeatherTask::Idle;
+  let Ok(()) = state.scenes.discard();
 
   Ok(())
 }

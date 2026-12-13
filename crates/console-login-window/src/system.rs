@@ -8,6 +8,7 @@
 //! person's groups, then the group, then the user -- the user last, because
 //! after it nothing else may be changed.
 
+use console_core_computer_concepts::Equality;
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong};
 use std::fs::File;
 use std::io;
@@ -17,6 +18,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use console_operating_system_files::transactions;
 use console_operating_system_linux::Effect;
 
 use crate::foreign;
@@ -210,9 +212,9 @@ fn read_account(name: &str) -> io::Result<Option<Person>> {
 }
 
 fn account_path(buffer: &[u8], text: *const c_char) -> io::Result<PathBuf> {
-  match ::core::primitive::bool::then_some(text.is_null(), ()) {
-    ::core::option::Option::Some(()) => Ok(PathBuf::new()),
-    ::core::option::Option::None => {
+  match PointerState::from(text.is_null()) {
+    PointerState::Null => Ok(PathBuf::new()),
+    PointerState::NonNull => {
       let text_bytes = foreign::text_at(buffer, text)?;
 
       Ok(PathBuf::from(OsStr::from_bytes(text_bytes.to_bytes())))
@@ -376,33 +378,17 @@ fn open_device(
   at: &Path,
   access: rustix::fs::OFlags,
 ) -> io::Result<(std::os::fd::OwnedFd, rustix::fs::Stat)> {
-  use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat2};
+  use rustix::fs::FileType;
 
-  let relative = at.strip_prefix("/dev").map_err(io::Error::other)?;
-  let no_links = ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
-  let devices = openat2(
-    CWD,
-    "/dev",
-    OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-    Mode::empty(),
-    no_links,
-  )?;
-  let terminal = openat2(
-    &devices,
-    relative,
-    access | OFlags::CLOEXEC,
-    Mode::empty(),
-    no_links | ResolveFlags::BENEATH,
-  )?;
-  let checked_value = fstat(&terminal)?;
+  let devices = Path::new("/dev");
+  let relative = at.strip_prefix(devices).map_err(io::Error::other)?;
+  let terminal = transactions::open_beneath_without_links(devices, relative, access)?;
+  let checked_value = transactions::descriptor_metadata(&terminal)?;
   let mode = checked_value.st_mode;
 
-  match ::core::primitive::bool::then_some(
-    FileType::from_raw_mode(mode) == FileType::CharacterDevice,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => Ok((terminal, checked_value)),
-    ::core::option::Option::None => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+  match Equality::from(FileType::from_raw_mode(mode) == FileType::CharacterDevice) {
+    Equality::Equal => Ok((terminal, checked_value)),
+    Equality::Unequal => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }
 }
 
@@ -462,5 +448,19 @@ mod tests {
     assert_eq!(path.as_os_str().as_bytes(), b"/home/name\xff");
 
     Ok(())
+  }
+}
+
+enum PointerState {
+  Null,
+  NonNull,
+}
+
+impl ::core::convert::From<bool> for PointerState {
+  fn from(null: bool) -> Self {
+    match null {
+      true => Self::Null,
+      false => Self::NonNull,
+    }
   }
 }

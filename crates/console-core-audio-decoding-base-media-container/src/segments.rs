@@ -2,6 +2,7 @@
 //! runs. A segment answers the same three questions for either -- when a sample plays, which
 //! sample plays at a time, and where its bytes are -- so the reader asks them of a list.
 
+use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -63,12 +64,7 @@ pub enum Segment {
 }
 
 fn applied(base: u64, offset: i32) -> Result<u64> {
-  let magnitude = u64::from(offset.unsigned_abs());
-
-  match ::core::primitive::bool::then_some(offset.is_negative(), ()) {
-    ::core::option::Option::Some(()) => base.checked_sub(magnitude).ok_or(OVERFLOW),
-    ::core::option::Option::None => base.checked_add(magnitude).ok_or(OVERFLOW),
-  }
+  base.checked_add_signed(i64::from(offset)).ok_or(OVERFLOW)
 }
 
 impl MoovSegment {
@@ -174,8 +170,8 @@ impl MoofSegment {
       };
 
       for (traf_position, traf) in moof.trafs.iter().enumerate() {
-        match ::core::primitive::bool::then_some(trex.track_id == traf.tfhd.track_id, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(trex.track_id == traf.tfhd.track_id) {
+          Equality::Equal => {
             let Ok(traf_idx) = fitted::<_, u32>(traf_position);
             info.default_duration = match traf.tfhd.default_sample_duration {
               Some(duration) => duration,
@@ -199,7 +195,7 @@ impl MoofSegment {
             info.total_sample_count = traf.total_sample_count;
             info.traf_idx = Some(traf_idx);
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
       }
 

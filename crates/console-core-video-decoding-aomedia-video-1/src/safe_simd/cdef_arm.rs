@@ -54,7 +54,7 @@
 use core::arch::aarch64::*;
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 #[cfg(target_arch = "aarch64")]
 use archmage::{Arm64, arcane, rite};
 
@@ -82,7 +82,7 @@ fn cdef_tap(tmp: &[u16; 144], coordinate: i32) -> Rav1dResult<uint16x8_t> {
     .get(position..)
     .and_then(<[_]>::first_chunk)
     .ok_or(EINVAL)?;
-  Ok(safe_simd::vld1q_u16(samples))
+  Ok(aarch64::vld1q_u16(samples))
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -325,11 +325,11 @@ fn cdef_filter_block_8bpc_neon<const W: u8, const H: u8, const PRI: bool, const 
     match W {
       8 => {
         let destination = output.first_chunk_mut::<8>().ok_or(EINVAL)?;
-        safe_simd::vst1_u8(destination, packed);
+        aarch64::vst1_u8(destination, packed);
       }
       4 => {
         let mut lanes = [0_u8; 8];
-        safe_simd::vst1_u8(&mut lanes, packed);
+        aarch64::vst1_u8(&mut lanes, packed);
         let [first, second, third, fourth, ..] = lanes;
         let destination = output.first_chunk_mut::<4>().ok_or(EINVAL)?;
         *destination = [first, second, third, fourth];
@@ -363,11 +363,11 @@ fn cdef_filter_block_16bpc_neon<const W: u8, const H: u8, const PRI: bool, const
     match W {
       8 => {
         let destination = output.first_chunk_mut::<8>().ok_or(EINVAL)?;
-        safe_simd::vst1q_u16(destination, packed);
+        aarch64::vst1q_u16(destination, packed);
       }
       4 => {
         let destination = output.first_chunk_mut::<4>().ok_or(EINVAL)?;
-        safe_simd::vst1_u16(destination, vget_low_u16(packed));
+        aarch64::vst1_u16(destination, vget_low_u16(packed));
       }
       _invalid_width => return Err(EINVAL),
     }
@@ -441,7 +441,7 @@ fn cdef_find_dir_8bpc_neon(
     &mut context,
     |_row, pixels, (outputs, result, center)| match (outputs.next(), pixels.first_chunk::<8>()) {
       (Some(output), Some(chunk)) => {
-        let values = safe_simd::vld1_u8(chunk);
+        let values = aarch64::vld1_u8(chunk);
         *output = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(values)), *center);
       }
       (None, None | Some(_)) | (Some(_), None) => *result = Err(EINVAL),
@@ -476,7 +476,7 @@ fn cdef_find_dir_16bpc_neon(
       pixels.first_chunk::<8>(),
     ) {
       (Some(output), Some(chunk)) => {
-        let values = safe_simd::vld1q_u16(chunk);
+        let values = aarch64::vld1q_u16(chunk);
         *output = vsubq_s16(
           vreinterpretq_s16_u16(vshlq_u16(values, *lanes_shift)),
           *center,
@@ -624,14 +624,14 @@ mod tests {
     samples: &[u16; 8],
     strength: CdefFilterStrength,
   ) -> Rav1dResult<[i16; 8]> {
-    let pixels = safe_simd::vld1q_u16(samples);
+    let pixels = aarch64::vld1q_u16(samples);
     let output = match strength {
       CdefFilterStrength::Both => cdef_filter_row::<true, true>(context, base, pixels),
       CdefFilterStrength::Primary => cdef_filter_row::<true, false>(context, base, pixels),
       CdefFilterStrength::Secondary => cdef_filter_row::<false, true>(context, base, pixels),
     }?;
     let mut result = [0i16; 8];
-    safe_simd::vst1q_s16(&mut result, output);
+    aarch64::vst1q_s16(&mut result, output);
     Ok(result)
   }
 
@@ -1316,11 +1316,11 @@ mod tests {
     let mut v = [vdupq_n_s16(0); 8];
 
     for (rows_element, v_element) in <[_]>::iter(rows).zip(<[_]>::iter_mut(&mut v)) {
-      let px = safe_simd::vld1q_u16(&*rows_element);
+      let px = aarch64::vld1q_u16(&*rows_element);
       *v_element = vsubq_s16(vreinterpretq_s16_u16(vshlq_u16(px, neg_shift)), c128);
     }
 
-    cdef_dir_core(&v, variance)
+    find_cdef_direction(&v, variance).map_err(|_bounds| EINVAL)
   }
 
   fn oracle_add_projection(lines: &mut [i32], bin: u8, pixel: i32) -> Rav1dResult {

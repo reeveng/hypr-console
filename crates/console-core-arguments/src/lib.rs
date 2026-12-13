@@ -270,12 +270,10 @@ impl<S: Subcommand> Reading<'_, S> {
           ..read
         }),
         "--help" | "-h" => Err(Reason::HelpRequest),
-        _flag_or_operand => {
-          match ::core::primitive::bool::then_some(word.starts_with(LONG), ()) {
-            ::core::option::Option::Some(()) => self.flag(read, word),
-            ::core::option::Option::None => self.subcommand_or_operand(read, word),
-          }
-        }
+        _flag_or_operand => match PrefixMatch::from(word.starts_with(LONG)) {
+          PrefixMatch::Found => self.flag(read, word),
+          PrefixMatch::Missing => self.subcommand_or_operand(read, word),
+        },
       },
     }
   }
@@ -332,9 +330,11 @@ impl<S: Subcommand> Reading<'_, S> {
         1.. => Err(Reason::ExtraArgument(word.to_string())),
       },
       Operands::Named(names) => {
-        match ::core::primitive::bool::then_some(read.line.operands.len() < names.len(), ()) {
-          ::core::option::Option::Some(()) => self.keep(read, word),
-          ::core::option::Option::None => Err(Reason::ExtraArgument(word.to_string())),
+        match ::core::cmp::PartialOrd::partial_cmp(&(read.line.operands.len()), &(names.len())) {
+          Some(::core::cmp::Ordering::Less) => self.keep(read, word),
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            Err(Reason::ExtraArgument(word.to_string()))
+          }
         }
       }
       Operands::Any(_name) | Operands::Verbatim(_name) => self.keep(read, word),
@@ -409,9 +409,9 @@ impl<S: Copy> CommandLine<S> {
 
   pub fn presence(&self, flag: Flag) -> Result<Presence, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.values.contains_key(flag.spelling), ()) {
-        ::core::option::Option::Some(()) => Presence::Present,
-        ::core::option::Option::None => Presence::Absent,
+      match Membership::from(self.values.contains_key(flag.spelling)) {
+        Membership::Included => Presence::Present,
+        Membership::Excluded => Presence::Absent,
       },
     )
   }
@@ -704,3 +704,31 @@ fn section(heading: &str, rows: &[(String, &'static str)], widest: u32) -> Resul
 
 #[cfg(test)]
 mod tests;
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}

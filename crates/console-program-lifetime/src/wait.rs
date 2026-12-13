@@ -1,8 +1,8 @@
 //! Polling a child through a supplied clock.
 
+use console_core_time::Duration;
 use std::io;
 use std::process::ExitStatus;
-use std::time::Duration;
 
 use console_waiting::{Schedule, clock::Clock, until_some_handed_result};
 

@@ -1,9 +1,10 @@
 //! Repeat the latest held key or control from the time its first repeat is due.
 //! A wait that falls behind the cadence emits at most one repeat.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
+use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cadence {
@@ -12,7 +13,8 @@ pub struct Cadence {
 }
 
 #[cfg(feature = "surface")]
-pub(crate) struct RepeatInfo {
+#[derive(Clone, Copy)]
+pub struct RepeatInfo {
   pub rate: i32,
   pub delay: i32,
 }
@@ -40,6 +42,15 @@ impl Cadence {
 pub enum Press {
   New,
   AlreadyDown,
+}
+
+impl From<bool> for Press {
+  fn from(already_down: bool) -> Self {
+    match already_down {
+      true => Self::AlreadyDown,
+      false => Self::New,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,9 +84,9 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
       .pressed
       .is_some_and(|pressed| pressed.source == source && pressed.key == key);
 
-    Ok(match ::core::primitive::bool::then_some(again, ()) {
-      ::core::option::Option::Some(()) => Press::AlreadyDown,
-      ::core::option::Option::None => {
+    Ok(match Press::from(again) {
+      Press::AlreadyDown => Press::AlreadyDown,
+      Press::New => {
         self.pressed = now.checked_add(cadence.delay).map(|due| Pressed {
           source,
           key,
@@ -89,12 +100,7 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
   }
 
   pub fn released(&mut self, source: S) -> Result<(), Never> {
-    let started_it = self.pressed.is_some_and(|pressed| pressed.source == source);
-
-    match ::core::primitive::bool::then_some(started_it, ()) {
-      ::core::option::Option::Some(()) => self.pressed = None,
-      ::core::option::Option::None => {}
-    }
+    self.pressed = self.pressed.filter(|pressed| !(pressed.source == source));
 
     Ok(())
   }
@@ -119,9 +125,9 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
       None => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(now < pressed.due, ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(now), &(pressed.due)) {
+      Some(::core::cmp::Ordering::Less) => return Ok(None),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let key = pressed.key;
@@ -129,9 +135,9 @@ impl<S: Copy + PartialEq, T: Copy + PartialEq> KeyRepeat<S, T> {
     let from_now = now.checked_add(pressed.cadence.interval);
 
     let next = match counted {
-      Some(on_time) => match ::core::primitive::bool::then_some(on_time > now, ()) {
-        ::core::option::Option::Some(()) => Some(on_time),
-        ::core::option::Option::None => from_now,
+      Some(on_time) => match ::core::cmp::PartialOrd::partial_cmp(&(on_time), &(now)) {
+        Some(::core::cmp::Ordering::Greater) => Some(on_time),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => from_now,
       },
       None => from_now,
     };

@@ -74,7 +74,8 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_state_machine::{EffectDependencies, Machine};
-use console_core_time::{MonotonicClock, UnixTime, WallClock, monotonic_time, wall_time};
+use console_core_time::{MonotonicClock, monotonic_time};
+use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use console_program_contract::{
   Answer, Choice, Command, Effect, Elapsed, Event, Exit, ExitStatus, FileWrite, Notification,
   Prompt, Subscription, Task, Timer, WriteAnswer, WriteFailure, WriteStage,
@@ -465,7 +466,7 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
 
         match console_program_runtime::Effect::run(spawn, &mut self.commands) {
           Ok(()) => {}
-          Err(fault) => eprintln!("{}: nothing started: {fault}", self.called),
+          Err(fault) => console_core_logging::warn!("{}: nothing started: {fault}", self.called),
         }
 
         Vec::new()
@@ -526,7 +527,7 @@ fn ended(called: &str, how: Exit) -> Result<ExitCode, Never> {
   Ok(match how {
     Exit::Success => ExitCode::SUCCESS,
     Exit::Failure(fault) => {
-      eprintln!("{called}: {fault}");
+      console_core_logging::warn!("{called}: {fault}");
 
       ExitCode::FAILURE
     }
@@ -546,7 +547,7 @@ fn run_command(
     Err(fault) => {
       let Ok(name) = command.program.name();
 
-      eprintln!("{called}: {name} did not run: {fault}");
+      console_core_logging::warn!("{called}: {name} did not run: {fault}");
 
       Answer {
         job: None,
@@ -604,7 +605,7 @@ fn parse_choice(said: &str, default: Choice) -> Result<Choice, Never> {
 }
 
 fn wrote(called: &str, write: &FileWrite) -> Result<WriteAnswer, Never> {
-  let path: &std::path::Path = write.path.as_ref();
+  let Ok(path) = console_operating_system_unix::file_paths::decode(&write.path);
   let result = LocalFiles::run(console_core_atomic_writes::whole(
     path,
     write.contents.as_ref(),
@@ -619,7 +620,7 @@ fn wrote(called: &str, write: &FileWrite) -> Result<WriteAnswer, Never> {
       Unwritten::Naming(_, _) => WriteStage::SyncDirectory,
       Unwritten::Cleaning(_, _, _) => WriteStage::Cleanup,
     };
-    eprintln!("{called}: {}: {fault}", path.display());
+    console_core_logging::warn!("{called}: {}: {fault}", path.display());
 
     WriteFailure {
       stage,
@@ -659,7 +660,7 @@ fn notify(
 mod write_tests {
   use super::*;
   use console_core_bytes::Bytes;
-  use console_program_contract::FilePath;
+  use console_operating_system_unix::file_paths;
   use std::ffi::OsStr;
   use std::os::unix::ffi::OsStrExt;
 
@@ -677,19 +678,20 @@ mod write_tests {
       )
     )]
     let path = folder.join(OsStr::from_bytes(b"report-\xff"));
+    let Ok(requested) = file_paths::encode(&path);
     let binary = [0x00, 0x80, 0xff];
     let Ok(payload) = Bytes::copy_from_slice(&binary);
     let answer = wrote(
       "test",
       &FileWrite {
-        path: FilePath::from(path.clone()),
+        path: requested.clone(),
         contents: payload,
       },
     )?;
     assert_eq!(
       answer,
       WriteAnswer {
-        path: FilePath::from(path.clone()),
+        path: requested,
         result: Ok(())
       }
     );
@@ -699,18 +701,16 @@ mod write_tests {
 
     assert_eq!(contents, binary);
 
-    let missing = path.join("no-file-can-go-here");
+    let missing_path = path.join("no-file-can-go-here");
+    let Ok(missing) = file_paths::encode(&missing_path);
     let failed = wrote(
       "test",
       &FileWrite {
-        path: FilePath::from(missing.clone()),
+        path: missing.clone(),
         contents: Bytes::from("unsaved".to_string()),
       },
     )?;
-    assert_eq!(
-      failed.path,
-      console_program_contract::FilePath::from(missing)
-    );
+    assert_eq!(failed.path, missing);
     assert!(matches!(
       failed.result,
       Err(WriteFailure {

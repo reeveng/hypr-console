@@ -11,6 +11,7 @@
 //! window whose top is above the other's bottom.
 
 use console_compositor::Window;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
@@ -82,10 +83,7 @@ fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
     |seen| {
       let Ok(up) = seen.layer(console_onscreen::OVERVIEW);
 
-      Ok(match up {
-        Some(_) => Ready::Yes,
-        None => Ready::NotYet,
-      })
+      Ok(up.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
     },
     PATIENCE,
   );
@@ -135,9 +133,9 @@ fn under_there(stage: &mut Device) -> CheckResult {
 
       Ok(match (top, bottom) {
         (Some(top_2), Some(bottom_2)) => {
-          match ::core::primitive::bool::then_some(top_2.workspace == bottom_2.workspace, ()) {
-            ::core::option::Option::Some(()) => Ready::Yes,
-            ::core::option::Option::None => Ready::NotYet,
+          match Equality::from(top_2.workspace == bottom_2.workspace) {
+            Equality::Equal => Ready::Yes,
+            Equality::Unequal => Ready::NotYet,
           }
         }
         (None, _) | (_, None) => Ready::NotYet,
@@ -163,11 +161,12 @@ fn under_there(stage: &mut Device) -> CheckResult {
     }
   };
 
-  let under = bottom_4.at.1.saturating_add(TOUCHING) >= top_4.at.1.saturating_add(top_4.size.1);
+  let below = bottom_4.at.1.saturating_add(TOUCHING);
+  let edge = top_4.at.1.saturating_add(top_4.size.1);
 
-  match ::core::primitive::bool::then_some(under, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Why::Failed(format!(
+  match below.cmp(&edge) {
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
+    core::cmp::Ordering::Less => Err(Why::Failed(format!(
       "dropped on the lower edge of {UPPER}, {LOWER} stands at {:?} sized {:?} beside it at {:?} sized {:?}",
       bottom_4.at, bottom_4.size, top_4.at, top_4.size
     ))),

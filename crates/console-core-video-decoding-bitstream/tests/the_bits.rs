@@ -1,6 +1,7 @@
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_video_decoding_bitstream::{
-  BitError, BitReader, BitWriter, Field, FlagBit, Remaining, annexb_nals, length_prefixed_nals,
+  BitError, BitReader, BitWriter, Field, Remaining, annexb_nals, length_prefixed_nals,
   unescape_rbsp,
 };
 
@@ -250,10 +251,10 @@ fn what_is_left_before_the_stop_bit_is_payload_and_the_rest_is_not() -> Result<(
   let Ok(mut reader) = BitReader::new(&bytes);
 
   assert_eq!(reader.more_rbsp_data(), Ok(Remaining::Payload));
-  assert_eq!(reader.read_flag(), Ok(FlagBit::One));
+  assert_eq!(reader.read_flag(), Ok(Bit::One));
   assert_eq!(reader.more_rbsp_data(), Ok(Remaining::TrailingBits));
-  assert_eq!(reader.read_flag(), Ok(FlagBit::One));
-  assert_eq!(reader.read_flag(), Ok(FlagBit::Zero));
+  assert_eq!(reader.read_flag(), Ok(Bit::One));
+  assert_eq!(reader.read_flag(), Ok(Bit::Zero));
 
   let Ok(empty) = BitReader::new(&[0, 0]);
 

@@ -366,30 +366,28 @@ impl EncodedShadingType {
     color_space: &ColorSpace,
   ) -> core::result::Result<Option<AlphaColor>, console_core_never::Never> {
     Ok(match self {
-      Self::FunctionBased { domain, function } => {
-        match ::core::primitive::bool::then_some(!domain.contains(pos), ()) {
-          ::core::option::Option::Some(()) => Some(bg_color),
-          ::core::option::Option::None => {
-            let Ok(eval) = function.eval(&vec![
-              match ::console_core_number_conversion::nearest_f32_from_f64(pos.x) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              match ::console_core_number_conversion::nearest_f32_from_f64(pos.y) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-            ]);
-            let out = match eval {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
-            };
+      Self::FunctionBased { domain, function } => match Membership::from(domain.contains(pos)) {
+        Membership::Excluded => Some(bg_color),
+        Membership::Included => {
+          let Ok(eval) = function.eval(&vec![
+            match ::console_core_number_conversion::nearest_f32_from_f64(pos.x) {
+              ::core::result::Result::Ok(_converted_number) => _converted_number,
+            },
+            match ::console_core_number_conversion::nearest_f32_from_f64(pos.y) {
+              ::core::result::Result::Ok(_converted_number) => _converted_number,
+            },
+          ]);
+          let out = match eval {
+            Some(explicit_value) => explicit_value,
+            None => return Ok(None),
+          };
 
-            let Ok(rgba) =
-              color_space.to_rgba(&out, 1.0, crate::color::InputScaling::ApplyColorSpace);
+          let Ok(rgba) =
+            color_space.to_rgba(&out, 1.0, crate::color::InputScaling::ApplyColorSpace);
 
-            Some(rgba)
-          }
+          Some(rgba)
         }
-      }
+      },
       Self::RadialAxial {
         function,
         params,
@@ -501,47 +499,47 @@ fn radial_pos(
 
   let discriminant = b * b - 4.0 * a * c;
 
-  match ::core::primitive::bool::then_some(discriminant < 0.0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(discriminant), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(a.abs() < 1e-6, ()) {
-    ::core::option::Option::Some(()) => {
-      match ::core::primitive::bool::then_some(b.abs() < 1e-6, ()) {
-        ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(a.abs()), &(1e-6)) {
+    Some(::core::cmp::Ordering::Less) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(b.abs()), &(1e-6)) {
+        Some(::core::cmp::Ordering::Less) => {
           return Ok(None);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       let t = -c / b;
 
-      match ::core::primitive::bool::then_some(
-        (matches!(min_extend, GradientExtension::Stop) && t < 0.0)
-          || (matches!(max_extend, GradientExtension::Stop) && t > 1.0),
-        (),
+      match (
+        (min_extend, t.partial_cmp(&0.0)),
+        (max_extend, t.partial_cmp(&1.0)),
       ) {
-        ::core::option::Option::Some(()) => {
+        ((GradientExtension::Stop, Some(core::cmp::Ordering::Less)), _)
+        | (_, (GradientExtension::Stop, Some(core::cmp::Ordering::Greater))) => {
           return Ok(None);
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       let r_t = r0 + dr * t;
 
-      match ::core::primitive::bool::then_some(r_t < 0.0, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(r_t), &(0.0)) {
+        Some(::core::cmp::Ordering::Less) => {
           return Ok(None);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       return Ok(Some(t));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let sqrt_d = discriminant.sqrt();
@@ -549,36 +547,27 @@ fn radial_pos(
   let t2 = (-b + sqrt_d) / (2.0 * a);
 
   let max = t1.max(t2);
-  let mut take_max = Some(max);
   let min = t1.min(t2);
-  let mut take_min = Some(min);
-
-  match ::core::primitive::bool::then_some(
-    (matches!(min_extend, GradientExtension::Stop) && min < 0.0) || r0 + dr * min < 0.0,
-    (),
+  let take_min = match (
+    min_extend,
+    min.partial_cmp(&0.0),
+    (r0 + dr * min).partial_cmp(&0.0),
   ) {
-    ::core::option::Option::Some(()) => {
-      take_min = None;
-    }
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(
-    (matches!(max_extend, GradientExtension::Stop) && max > 1.0) || r0 + dr * max < 0.0,
-    (),
+    (GradientExtension::Stop, Some(core::cmp::Ordering::Less), _)
+    | (_, _, Some(core::cmp::Ordering::Less)) => None,
+    _ => Some(min),
+  };
+  let take_max = match (
+    max_extend,
+    max.partial_cmp(&1.0),
+    (r0 + dr * max).partial_cmp(&0.0),
   ) {
-    ::core::option::Option::Some(()) => {
-      take_max = None;
-    }
-    ::core::option::Option::None => {}
-  }
+    (GradientExtension::Stop, Some(core::cmp::Ordering::Greater), _)
+    | (_, _, Some(core::cmp::Ordering::Less)) => None,
+    _ => Some(max),
+  };
 
-  Ok(match (take_min, take_max) {
-    (Some(_), Some(max_2)) => Some(max_2),
-    (Some(min_2), None) => Some(min_2),
-    (None, Some(max_3)) => Some(max_3),
-    (None, None) => None,
-  })
+  Ok(take_max.or(take_min))
 }
 
 #[cfg(test)]
@@ -597,5 +586,19 @@ mod tests {
       Ok(Some(0.75))
     );
     assert_eq!(radial_pos(Point::new(4.0, 9.0), &circles, stop), Ok(None));
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

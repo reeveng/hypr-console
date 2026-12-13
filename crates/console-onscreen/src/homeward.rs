@@ -55,10 +55,10 @@
 //! asking both have to mean the same thing by it, and neither should carry the
 //! other to find out.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
+use console_core_atomic_writes::{LocalFiles, Writer, filesystem::FileSystem};
+use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_linux::{
-  run_shared,
+  Effect, run_shared,
   unix_datagram::{self, LocalDatagrams},
 };
 use std::path::PathBuf;
@@ -116,9 +116,16 @@ pub const EVERY: [PadInput; 10] = [
 ];
 
 pub fn homeward() -> Result<PathBuf, Error> {
-  let runtime = LocalPlaces::run(crate::application_runtime())?;
+  socket().run(&mut LocalPlaces)
+}
 
-  Ok(runtime.join("home.sock"))
+#[must_use]
+pub fn socket<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
+  |places: &mut Places| {
+    let runtime = crate::application_runtime().run(places)?;
+
+    Ok(runtime.join("home.sock"))
+  }
 }
 
 pub fn send_to_home(said: PadInput) -> Result<(), Error> {
@@ -159,7 +166,7 @@ enum Presence {
 }
 
 fn marked(marker: Marker) -> Result<Presence, Never> {
-  let path = match note(marker) {
+  let path = match note(marker, &mut LocalPlaces) {
     Ok(path) => path,
     Err(_no_runtime_directory) => return Ok(Presence::Absent),
   };
@@ -174,8 +181,8 @@ fn marked(marker: Marker) -> Result<Presence, Never> {
   )
 }
 
-fn note(marker: Marker) -> Result<PathBuf, Error> {
-  let application = LocalPlaces::run(crate::application_runtime())?;
+fn note(marker: Marker, places: &mut impl Locations) -> Result<PathBuf, Error> {
+  let application = crate::application_runtime().run(places)?;
 
   Ok(match marker {
     Marker::Wake => application.join("home-awake"),
@@ -188,25 +195,26 @@ enum Note<'a> {
   Closed,
 }
 
-fn write_note(marker: Marker, said: Note) -> Result<(), Error> {
-  let note = note(marker)?;
+fn write_note(
+  marker: Marker,
+  said: Note,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Writer),
+) -> Result<(), Error> {
+  let note = note(marker, places)?;
 
   match note.parent() {
-    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      above,
-    ))
-    .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
+    Some(above) => console_core_atomic_writes::filesystem::create_folders(above)
+      .run(files)
+      .map_err(|fault| Error::Making(above.to_path_buf(), fault))?,
     None => {}
   }
 
   match said {
-    Note::Message(word) => {
-      LocalFiles::run(console_core_atomic_writes::whole(&note, word.as_bytes()))
-        .map_err(Error::Writing)
-    }
-    Note::Closed => match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&note),
-    ) {
+    Note::Message(word) => console_core_atomic_writes::whole(&note, word.as_bytes())
+      .run(files)
+      .map_err(Error::Writing),
+    Note::Closed => match console_core_atomic_writes::filesystem::remove_file(&note).run(files) {
       Ok(()) => Ok(()),
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => Ok(()),
@@ -219,13 +227,21 @@ fn write_note(marker: Marker, said: Note) -> Result<(), Error> {
 }
 
 pub fn set_awake(awake: WakeState) -> Result<(), Error> {
-  write_note(
-    Marker::Wake,
-    match awake {
+  publish_wake(awake).run(&mut (LocalPlaces, LocalFiles))
+}
+
+#[must_use]
+pub fn publish_wake<Places: Locations, Files: FileSystem + Writer>(
+  awake: WakeState,
+) -> impl Effect<(), Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let said = match awake {
       WakeState::Yes => Note::Message("awake\n"),
       WakeState::No => Note::Closed,
-    },
-  )
+    };
+
+    write_note(Marker::Wake, said, places, files)
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,13 +262,21 @@ impl Hand {
 }
 
 pub fn set_hand(hand: Hand) -> Result<(), Error> {
-  write_note(
-    Marker::Carrying,
-    match hand {
+  publish_hand(hand).run(&mut (LocalPlaces, LocalFiles))
+}
+
+#[must_use]
+pub fn publish_hand<Places: Locations, Files: FileSystem + Writer>(
+  hand: Hand,
+) -> impl Effect<(), Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let said = match hand {
       Hand::Carries => Note::Message("carrying\n"),
       Hand::Empty => Note::Closed,
-    },
-  )
+    };
+
+    write_note(Marker::Carrying, said, places, files)
+  }
 }
 
 #[cfg(test)]

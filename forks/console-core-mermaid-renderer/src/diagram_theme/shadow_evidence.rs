@@ -6,10 +6,16 @@ use crate::__private::{
 
 use crate::diagram_theme::{SvgFilterRegion, SvgShadowEffect};
 
-#[derive(Debug, Default)]
-struct SvgShadowEvidenceState {
-    applications: Vec<NativeSvgFilterApplication>,
-    invalid: bool,
+#[derive(Debug)]
+enum SvgShadowEvidenceState {
+    Recording(Vec<NativeSvgFilterApplication>),
+    Invalid,
+}
+
+impl Default for SvgShadowEvidenceState {
+    fn default() -> Self {
+        Self::Recording(Vec::new())
+    }
 }
 
 /// Records drop-shadow applications only after a family writer appended both the definition and
@@ -57,28 +63,29 @@ impl SvgShadowEvidenceRecorder {
             .and_then(|application| application.with_composition(effect.composition()))
         });
 
-        let Some(application_2) = application else {
-            self.state.borrow_mut().invalid = true;
-            return;
-        };
-
-        self.state.borrow_mut().applications.push(application_2);
+        let mut state = self.state.borrow_mut();
+        match (&mut *state, application) {
+            (SvgShadowEvidenceState::Recording(applications), Some(application)) => {
+                applications.push(application);
+            }
+            (SvgShadowEvidenceState::Recording(_), None) => *state = SvgShadowEvidenceState::Invalid,
+            (SvgShadowEvidenceState::Invalid, _) => {}
+        }
     }
 
     #[must_use]
     pub(crate) fn finish(&self) -> Option<NativeSvgFilterReceipt> {
         let mut state = self.state.borrow_mut();
-        let applications = std::mem::take(&mut state.applications);
-
-        if state.invalid {
-            return None;
-        }
+        let applications = match &mut *state {
+            SvgShadowEvidenceState::Recording(applications) => std::mem::take(applications),
+            SvgShadowEvidenceState::Invalid => return None,
+        };
 
         let had_applications = !applications.is_empty();
         let receipt = NativeSvgFilterReceipt::from_applications(applications);
 
         if had_applications && receipt.is_none() {
-            state.invalid = true;
+            *state = SvgShadowEvidenceState::Invalid;
         }
 
         receipt

@@ -286,13 +286,13 @@ fn append(store: Option<Store>, at: &Path, said: &str) -> Result<Option<Store>, 
 
   store_3.long = store_3.long.saturating_add(long);
 
-  match ::core::primitive::bool::then_some(store_3.long >= CAP, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(store_3.long), &(CAP)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       let Ok(()) = set_aside(at);
 
       Ok(None)
     }
-    ::core::option::Option::None => Ok(Some(store_3)),
+    Some(::core::cmp::Ordering::Less) | None => Ok(Some(store_3)),
   }
 }
 
@@ -329,7 +329,10 @@ fn opened(at: &Path) -> Result<Option<Store>, Never> {
       return Ok(None);
     }
   };
-  let long = match file.metadata() {
+  let long = match console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  ) {
     Ok(about) => about.len(),
     Err(fault) => {
       console_core_logging::warn!(
@@ -396,9 +399,9 @@ fn current_setting() -> Result<Measuring, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_time::Duration;
   use std::error::Error;
   use std::io::{self, ErrorKind};
-  use std::time::Duration;
 
   const WAIT_FOR_WRITER: Duration = Duration::from_secs(5);
   const FIXTURE_BYTES: u32 = 128;
@@ -442,7 +445,9 @@ mod tests {
     );
     assert_eq!(written, b"one\ntwo\n");
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -457,7 +462,9 @@ mod tests {
     assert!(store.is_some());
     assert!(written.ends_with(b"\n"));
 
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -487,7 +494,9 @@ mod tests {
     drop(say);
 
     joined(worker)?;
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     Ok(())
   }
@@ -510,7 +519,9 @@ mod tests {
       .recv_timeout(WAIT_FOR_WRITER)
       .map_err(|_| "the thread never said it had caught up")?;
 
-    let absent = match std::fs::metadata(&at) {
+    let absent = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&at),
+    ) {
       Ok(_unexpected_journal) => false,
       Err(fault) => fault.kind() == ErrorKind::NotFound,
     };

@@ -11,8 +11,8 @@
 //! its own because the protection steps can stop the machine and a bar module is
 //! not a thing that should be holding still for that.
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use console_core_time::Duration;
+use std::process::Stdio;
 
 use console_battery::{Action, Cable, Charge, Levels, alert};
 use console_core_never::Never;
@@ -132,7 +132,7 @@ impl Watching {
 
 fn run(action: Action) -> Result<Option<Detached>, Never> {
   let word = action.word()?;
-  let mut starting = Command::new(DOES);
+  let Ok(mut starting) = console_core_external_programs::command_for(DOES);
 
   starting
     .arg(word)

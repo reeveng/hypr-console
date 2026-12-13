@@ -143,10 +143,7 @@ pub fn current_value<Item, SettingsStore: Store>(
     };
     let Ok(known) = (choice.known)(&said);
 
-    Ok(match known {
-      Some(_) => said,
-      None => choice.unless_told.to_string(),
-    })
+    Ok(known.map_or_else(|| choice.unless_told.to_string(), |_recognised| said))
   }
 }
 
@@ -167,7 +164,7 @@ fn read_setting<S: Store>(store: &mut S, key: &str) -> Result<Option<String>, Ne
   let said = match store.read(path) {
     Ok(said) => said,
     Err(fault) => {
-      eprintln!("console-defaults: {fault}; answering {key} as never chosen");
+      console_core_logging::warn!("console-defaults: {fault}; answering {key} as never chosen");
 
       return Ok(None);
     }
@@ -191,7 +188,7 @@ pub fn set<SettingsStore: Store>(setting: Setting<'_>) -> impl Effect<(), Never,
     match keeping {
       Some(at) => store.set(&at, setting),
       None => {
-        eprintln!(
+        console_core_logging::warn!(
           "console-defaults: no home to keep {} in; leaving it as it is",
           setting.key
         );
@@ -214,7 +211,7 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
   let parent = match at.parent() {
     Some(parent) => parent,
     None => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-defaults: {} is in no directory; leaving it as it is",
         at.display()
       );
@@ -228,7 +225,7 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
   ) {
     Ok(()) => {}
     Err(fault) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-defaults: {}: creating the settings directory: {fault}; leaving it as it is",
         parent.display()
       );
@@ -247,7 +244,7 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
   }) {
     Ok(alone) => alone,
     Err(fault) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-defaults: {}: waiting to be the only writer: {fault}; leaving it as it is",
         parent.display()
       );
@@ -259,7 +256,7 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
   let said = match read_file(at) {
     Ok(said) => said,
     Err(fault) => {
-      eprintln!("console-defaults: {fault}; leaving it as it is");
+      console_core_logging::warn!("console-defaults: {fault}; leaving it as it is");
 
       return Ok(());
     }
@@ -269,7 +266,7 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
 
   match LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes())) {
     Ok(()) => {}
-    Err(fault) => eprintln!("console-defaults: {}: {fault}", at.display()),
+    Err(fault) => console_core_logging::warn!("console-defaults: {}: {fault}", at.display()),
   }
 
   drop(alone);

@@ -58,6 +58,20 @@ struct Blocks {
   parser: Option<PacketParser>,
 }
 
+enum SeekTable {
+  First,
+  Duplicate,
+}
+
+impl From<bool> for SeekTable {
+  fn from(indexed: bool) -> Self {
+    match indexed {
+      true => Self::Duplicate,
+      false => Self::First,
+    }
+  }
+}
+
 fn read_body(blocks: &mut Blocks, header: &MetadataBlockHeader) -> Result<()> {
   let Ok(mut block_stream) = ScopedStream::new(&mut blocks.reader, u64::from(header.block_len));
 
@@ -65,15 +79,15 @@ fn read_body(blocks: &mut Blocks, header: &MetadataBlockHeader) -> Result<()> {
     MetadataBlockType::Application => {
       let _unstored = read_application_block(&mut block_stream, header.block_len)?;
     }
-    MetadataBlockType::SeekTable => match blocks.index {
-      None => {
+    MetadataBlockType::SeekTable => match SeekTable::from(blocks.index.is_some()) {
+      SeekTable::First => {
         let Ok(mut new_index) = SeekIndex::new();
 
         read_seek_table_block(&mut block_stream, header.block_len, &mut new_index)?;
 
         blocks.index = Some(new_index);
       }
-      Some(_) => return decode_error("flac: found more than one seek table block"),
+      SeekTable::Duplicate => return decode_error("flac: found more than one seek table block"),
     },
     MetadataBlockType::VorbisComment => {
       read_comment_block(&mut block_stream, &mut blocks.metadata_builder)?;

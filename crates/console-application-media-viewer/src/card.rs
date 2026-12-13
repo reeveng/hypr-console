@@ -68,12 +68,13 @@
 //! a speed, a subtitle track -- and the clock under the picture comes back out
 //! of the player on the same read.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::editing::{self, Edit, EditError, LocalEdits, Planned};
 use crate::film::{self, Facts, Film, LocalVideoPlayback, PlaybackRequest};
@@ -1924,7 +1925,7 @@ mod tests {
 
     assert!(looking.film.is_some(), "play started nothing");
 
-    let Ok(patience) = console_waiting::Schedule::of(std::time::Duration::from_secs(20));
+    let Ok(patience) = console_waiting::Schedule::of(console_core_time::Duration::from_secs(20));
     let Ok(moved) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
       patience,
       &mut looking,

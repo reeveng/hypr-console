@@ -131,10 +131,7 @@ fn build_step<'a>(
     Some(Work::Read(object)) => {
       let Ok(read) = read(&object, waiting, built);
 
-      match read {
-        Some(()) => Built::Went,
-        None => Built::Failed,
-      }
+      read.as_ref().map_or(Built::Failed, |_| Built::Went)
     }
     Some(Work::Stitch(mut stitching, count)) => {
       let Ok(held) = console_core_number_conversion::fitted::<_, u32>(built.len());

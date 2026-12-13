@@ -206,18 +206,11 @@ impl PacketBuilder {
     let Ok(max_average) = self.max_average_frame_size();
     let Ok(held) = fitted::<_, u32>(self.frags.len());
 
-    let oldest_when_full = self.frags.front().filter(|first| {
+    drop(self.frags.pop_front_if(|first| {
       first.running.total_len > max
         || first.running.total_len > max_average
         || held >= FRAGMENTS_KEPT
-    });
-
-    match oldest_when_full {
-      Some(_) => {
-        let _dropped = self.frags.pop_front();
-      }
-      None => (),
-    }
+    }));
 
     self.frags.push_back(frag);
 

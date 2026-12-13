@@ -36,6 +36,8 @@
 //! The framebuffer constructor borrows an aligned, writable region the caller
 //! keeps mapped and exclusively owned for the screen's lifetime.
 
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use core::fmt;
 use core::num::NonZeroUsize;
 use core::ops::Range;
@@ -145,10 +147,9 @@ impl Screen<'static> {
       pixels: Pixels(count),
     } = region;
 
-    match ::core::primitive::bool::then_some(base == 0 || !base.is_multiple_of(PIXEL_BYTES), ()) {
-      ::core::option::Option::Some(()) => return Err(ScreenError::InvalidFramebuffer),
-      ::core::option::Option::None => {}
-    }
+    (!(base == 0 || !base.is_multiple_of(PIXEL_BYTES)))
+      .then_some(())
+      .ok_or_else(|| ScreenError::InvalidFramebuffer)?;
 
     let covered = count
       .checked_mul(PIXEL_BYTES)
@@ -164,9 +165,11 @@ impl Panel {
   #[must_use]
   pub fn orientation(&self) -> Result<Orientation, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.height.0 > self.width.0, ()) {
-        ::core::option::Option::Some(()) => Orientation::LeftSideUp,
-        ::core::option::Option::None => Orientation::Upright,
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.height.0), &(self.width.0)) {
+        Some(::core::cmp::Ordering::Greater) => Orientation::LeftSideUp,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          Orientation::Upright
+        }
       },
     )
   }
@@ -281,9 +284,9 @@ impl<'a> Screen<'a> {
   ) -> Result<Presentation, Never> {
     let length = u64::from(size.width).saturating_mul(u64::from(size.height));
 
-    match ::core::primitive::bool::then_some(u64::try_from(pixels.len()) == Ok(length), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Presentation::Skipped),
+    match Equality::from(u64::try_from(pixels.len()) == Ok(length)) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Presentation::Skipped),
     }
 
     let raw_width = match usize::try_from(size.width) {
@@ -374,14 +377,14 @@ impl<'a> Screen<'a> {
     };
     let Size { width, height } = size;
 
-    match ::core::primitive::bool::then_some(
-      width == 0 || height == 0 || width > wide || height > tall,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (width, height, width.cmp(&wide), height.cmp(&tall)) {
+      (0, _, _, _)
+      | (_, 0, _, _)
+      | (_, _, Ordering::Greater, _)
+      | (_, _, _, Ordering::Greater) => {
         return Ok(Presentation::Skipped);
       }
-      ::core::option::Option::None => {}
+      _fits => {}
     }
 
     let fit = wide.div_euclid(width).min(tall.div_euclid(height));
@@ -449,9 +452,9 @@ impl<'a> Screen<'a> {
   }
 
   fn write_pixel(&mut self, index: u64, colour: u32) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(index >= self.pixel_count, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(index), &(self.pixel_count)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => return Ok(()),
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     match &mut self.pixels {
@@ -468,17 +471,18 @@ impl<'a> Screen<'a> {
   }
 
   fn draw(&mut self, character: char) -> Result<(), Never> {
-    let Ok(()) = match ::core::primitive::bool::then_some(self.next.column >= self.columns, ()) {
-      ::core::option::Option::Some(()) => self.new_line(),
-      ::core::option::Option::None => Ok(()),
+    let Ok(()) = match ::core::cmp::PartialOrd::partial_cmp(&(self.next.column), &(self.columns))
+    {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => self.new_line(),
+      Some(::core::cmp::Ordering::Less) | None => Ok(()),
     };
 
-    match ::core::primitive::bool::then_some(self.next.row >= self.rows, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.next.row), &(self.rows)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(()) = self.clear();
         self.next = Cell { column: 0, row: 0 };
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(glyph) = glyph(character);
@@ -694,9 +698,9 @@ mod tests {
           line
             .iter()
             .map(
-              |pixel| match ::core::primitive::bool::then_some(*pixel == DARK, ()) {
-                ::core::option::Option::Some(()) => '.',
-                ::core::option::Option::None => '#',
+              |pixel| match console_core_computer_concepts::Equality::from(*pixel == DARK) {
+                console_core_computer_concepts::Equality::Equal => '.',
+                console_core_computer_concepts::Equality::Unequal => '#',
               },
             )
             .collect()

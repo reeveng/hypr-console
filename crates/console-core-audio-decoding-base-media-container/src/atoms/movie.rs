@@ -7,7 +7,7 @@ use console_core_byte_streams::ReadBytes;
 
 use crate::atoms::metadata::UdtaAtom;
 use crate::atoms::track::TrakAtom;
-use crate::atoms::{Atom, AtomHeader, AtomIterator, Kind};
+use crate::atoms::{Atom, AtomHeader, AtomIterator, Kind, Required};
 
 const MISSING_MVHD: Error = Error::DecodeError("isomp4: missing mvhd atom");
 
@@ -77,7 +77,7 @@ pub struct MoovAtom {
 impl Atom for MoovAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
-    let mut has_mvhd = false;
+    let mut movie_header = Required::Missing;
     let mut traks = Vec::new();
     let mut mvex = None;
     let mut metadata = None;
@@ -90,7 +90,7 @@ impl Atom for MoovAtom {
         Some(AtomHeader {
           kind: Kind::MOVIE_HEADER,
           ..
-        }) => has_mvhd = true,
+        }) => movie_header = Required::Seen,
         Some(AtomHeader {
           kind: Kind::TRACK, ..
         }) => {
@@ -116,13 +116,12 @@ impl Atom for MoovAtom {
       }
     }
 
-    match ::core::primitive::bool::then_some(has_mvhd, ()) {
-      ::core::option::Option::Some(()) => Ok(MoovAtom {
-        traks,
-        mvex,
-        metadata,
-      }),
-      ::core::option::Option::None => Err(MISSING_MVHD),
-    }
+    movie_header.checked(MISSING_MVHD)?;
+
+    Ok(MoovAtom {
+      traks,
+      mvex,
+      metadata,
+    })
   }
 }

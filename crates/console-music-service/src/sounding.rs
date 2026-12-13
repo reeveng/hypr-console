@@ -94,13 +94,13 @@ use console_awake::{Effect, InhibitReason, InhibitResult, Inhibitor, LocalInhibi
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
+use console_core_time::Duration;
 use console_response_times::{LocalTiming, Wait, Waiting};
 use std::cmp::Ordering;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
 
 use console_concurrency::{HostWorkers, Worker, Workers};
 
@@ -260,7 +260,7 @@ impl Inhibitor for LocalPlayback {
   fn start(
     &mut self,
     command: &mut std::process::Command,
-  ) -> io::Result<console_operating_system_linux::program_lifetime::BoundToParent> {
+  ) -> io::Result<console_operating_system_process_supervision_local::BoundToParent> {
     LocalInhibitor.start(command)
   }
 }
@@ -777,12 +777,10 @@ fn ready(state: &State) -> Result<Ready, Never> {
   Ok(match state.job.song {
     None => Ready::No,
     Some(ref _song) => match state.wanted {
-      Wanted::Playing => {
-        match state.ended.cmp(&Some(state.job.turn)) {
-          Ordering::Equal => Ready::No,
-          Ordering::Less | Ordering::Greater => Ready::Yes,
-        }
-      }
+      Wanted::Playing => match state.ended.cmp(&Some(state.job.turn)) {
+        Ordering::Equal => Ready::No,
+        Ordering::Less | Ordering::Greater => Ready::Yes,
+      },
       Wanted::Paused | Wanted::Stopped => Ready::No,
     },
   })

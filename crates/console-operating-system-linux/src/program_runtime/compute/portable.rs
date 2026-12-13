@@ -11,232 +11,19 @@
 //! CPU passes give each item exclusive access to its output word and supply the
 //! real grid and output start. Sufficiently large partitions use multiple cores.
 
-use std::cell::Cell;
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
 use console_concurrency::Cores;
-use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_operating_system_compute::{Invocation, Kernel};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
 use super::{
   Batch, MAX_WORDS, Partition, Vulkan,
   partition::{Layout, Parallelism},
-  shader,
 };
-
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "uses the same kernel body for the Rust invocation and the GLSL source so the CPU and GPU implementations cannot drift apart"
-  )
-)]
-#[macro_export]
-macro_rules! compute_kernel {
-  ($visibility:vis static $name:ident = [$x:literal, $y:literal, $z:literal] |$item:ident| $body:block) => {
-    $visibility static $name: $crate::program_runtime::compute::Kernel = {
-      let Ok(kernel) = $crate::program_runtime::compute::Kernel::from_rust(
-        [$x, $y, $z],
-        |$item| $body,
-        $crate::program_runtime::compute::KernelSource {
-          binding: stringify!($item),
-          body: stringify!($body),
-        },
-      );
-      kernel
-    };
-  };
-}
-
-#[doc(hidden)]
-pub struct KernelSource {
-  pub binding: &'static str,
-  pub body: &'static str,
-}
-
-pub struct Kernel {
-  workgroup: [u32; 3],
-  invoke: fn(&mut Invocation<'_>),
-  source: KernelSource,
-}
-
-impl Kernel {
-  #[doc(hidden)]
-  #[must_use]
-  pub const fn from_rust(
-    workgroup: [u32; 3],
-    invoke: fn(&mut Invocation<'_>),
-    source: KernelSource,
-  ) -> Result<Self, Never> {
-    Ok(Self {
-      workgroup,
-      invoke,
-      source,
-    })
-  }
-
-  pub fn glsl(&self) -> io::Result<String> {
-    shader::glsl(
-      self.workgroup,
-      shader::Source {
-        binding: self.source.binding,
-        body: self.source.body,
-      },
-      shader::Dialect::Batch,
-    )
-  }
-
-  pub(super) fn map_glsl(&self) -> io::Result<String> {
-    shader::glsl(
-      self.workgroup,
-      shader::Source {
-        binding: self.source.binding,
-        body: self.source.body,
-      },
-      shader::Dialect::Map,
-    )
-  }
-
-  #[must_use]
-  pub const fn workgroup(&self) -> Result<[u32; 3], Never> {
-    Ok(self.workgroup)
-  }
-}
-
-pub struct Invocation<'a> {
-  grid: [u32; 3],
-  params: &'a [u32; 8],
-  storage: Storage<'a>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WordAt(pub u32);
-
-enum Storage<'a> {
-  Whole(&'a mut [u32]),
-  Partitioned {
-    words: PartitionWords<'a>,
-    access: Cell<PartitionAccess>,
-  },
-}
-
-pub(super) struct PartitionWords<'a> {
-  pub(super) before: &'a [u32],
-  pub(super) after: &'a [u32],
-  pub(super) position: u32,
-  pub(super) end: u32,
-  pub(super) slot: &'a mut u32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PartitionAccess {
-  Allowed,
-  Violated,
-}
-
-impl<'a> Invocation<'a> {
-  #[must_use]
-  pub(super) fn partitioned(
-    grid: [u32; 3],
-    params: &'a [u32; 8],
-    words: PartitionWords<'a>,
-  ) -> Result<Self, Never> {
-    Ok(Self {
-      grid,
-      params,
-      storage: Storage::Partitioned {
-        words,
-        access: Cell::new(PartitionAccess::Allowed),
-      },
-    })
-  }
-
-  #[must_use]
-  pub(super) fn partition_access(&self) -> Result<PartitionAccess, Never> {
-    Ok(match &self.storage {
-      Storage::Whole(_) => PartitionAccess::Allowed,
-      Storage::Partitioned { access, .. } => access.get(),
-    })
-  }
-
-  #[must_use]
-  pub fn id(&self, axis: u32) -> Result<u32, Never> {
-    let Ok(native) = index(axis);
-    Ok(match self.grid.get(native) {
-      Some(coordinate) => *coordinate,
-      None => 0,
-    })
-  }
-
-  #[must_use]
-  pub fn param(&self, at: u32) -> Result<u32, Never> {
-    let Ok(native) = index(at);
-    Ok(match self.params.get(native) {
-      Some(parameter) => *parameter,
-      None => 0,
-    })
-  }
-
-  #[must_use]
-  pub fn word(&self, at: u32) -> Result<u32, Never> {
-    let Ok(native) = index(at);
-
-    Ok(match &self.storage {
-      Storage::Whole(words) => match words.get(native) {
-        Some(word) => *word,
-        None => 0,
-      },
-      Storage::Partitioned { words, access } => {
-        match words.before.get(native) {
-          Some(word) => return Ok(*word),
-          None => {}
-        }
-
-        match at.checked_sub(words.end) {
-          Some(relative) => {
-            let Ok(after) = index(relative);
-            return Ok(match words.after.get(after) {
-              Some(word) => *word,
-              None => 0,
-            });
-          }
-          None => {}
-        }
-
-        match at.cmp(&words.position) {
-          Ordering::Equal => *words.slot,
-          Ordering::Less | Ordering::Greater => {
-            access.set(PartitionAccess::Violated);
-            0
-          }
-        }
-      }
-    })
-  }
-
-  pub fn set_word(&mut self, WordAt(at): WordAt, value: u32) -> Result<(), Never> {
-    match &mut self.storage {
-      Storage::Whole(words) => {
-        let Ok(native) = index(at);
-
-        match words.get_mut(native) {
-          Some(slot) => {
-            *slot = value;
-          }
-          None => {}
-        }
-      }
-      Storage::Partitioned { words, access } => match at.cmp(&words.position) {
-        Ordering::Equal => *words.slot = value,
-        Ordering::Less | Ordering::Greater => access.set(PartitionAccess::Violated),
-      },
-    }
-
-    Ok(())
-  }
-}
 
 #[derive(Clone, Copy)]
 pub struct Program<'a> {
@@ -276,7 +63,7 @@ fn dispatch_with(
     .map(|pass| {
       let kernel = kernel_for(batch.shaders, pass.shader)?;
       let [groups_x, groups_y, groups_z] = pass.groups;
-      let [local_x, local_y, local_z] = kernel.workgroup;
+      let Ok([local_x, local_y, local_z]) = kernel.workgroup();
       let [wide, tall, deep] = [
         groups_x.checked_mul(local_x),
         groups_y.checked_mul(local_y),
@@ -307,7 +94,8 @@ fn dispatch_with(
         .zip(batch.passes)
         .map(|(&partition, pass)| {
           let kernel = kernel_for(batch.shaders, pass.shader)?;
-          partition.layout(batch.arena_words, pass.groups, kernel.workgroup)
+          let Ok(workgroup) = kernel.workgroup();
+          partition.layout(batch.arena_words, pass.groups, workgroup)
         })
         .collect::<io::Result<Vec<_>>>()?;
       layouts
@@ -370,7 +158,7 @@ fn on_cpu(
     .iter()
     .any(|layout| layout.parallelism() == Ok(Parallelism::Tiled));
   let Ok(cores) = match Parallelism::from(tiled) {
-    Parallelism::Tiled => crate::Effect::run(crate::cpu::cores(), &mut crate::cpu::LocalTopology),
+    Parallelism::Tiled => SystemProcessorBudget::run(cores()),
     Parallelism::Serial => Cores::one(),
   };
 
@@ -379,7 +167,7 @@ fn on_cpu(
 
     match layouts.get(step) {
       Some(layout) => {
-        layout.execute(&mut words, &pass.push, kernel.invoke, cores)?;
+        layout.execute(&mut words, &pass.push, kernel, cores)?;
         continue;
       }
       ::core::option::Option::None => {}
@@ -388,11 +176,8 @@ fn on_cpu(
     for z in 0..depth {
       for y in 0..height {
         for x in 0..width {
-          (kernel.invoke)(&mut Invocation {
-            grid: [x, y, z],
-            params: &pass.push,
-            storage: Storage::Whole(&mut words),
-          });
+          let Ok(mut item) = Invocation::whole([x, y, z], &pass.push, &mut words);
+          let Ok(()) = kernel.run(&mut item);
         }
       }
     }
@@ -407,6 +192,9 @@ fn on_cpu(
 
 #[cfg(test)]
 mod tests {
+  use console_core_never::Never;
+  use console_operating_system_compute::{WordAt, compute_kernel};
+
   use super::*;
 
   compute_kernel! {

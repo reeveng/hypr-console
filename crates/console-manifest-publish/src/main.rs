@@ -159,6 +159,20 @@ fn run(publication: Publication) -> Result<ExitCode, Unpublished> {
 
 const KEPT: [&str; 2] = [".git", "target"];
 
+enum EntryDisposition {
+  Kept,
+  Exported,
+}
+
+impl From<bool> for EntryDisposition {
+  fn from(kept: bool) -> Self {
+    match kept {
+      true => Self::Kept,
+      false => Self::Exported,
+    }
+  }
+}
+
 fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
   let held = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(where_),
@@ -172,9 +186,9 @@ fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
     let name = entry_2.file_name();
     let kept = KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name);
 
-    match ::core::primitive::bool::then_some(kept, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match EntryDisposition::from(kept) {
+      EntryDisposition::Kept => continue,
+      EntryDisposition::Exported => {}
     }
 
     let path = entry_2.path();
@@ -182,11 +196,11 @@ fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
       .file_type()
       .map_err(|fault| Unpublished::Read(path.clone(), fault))?;
 
-    match ::core::primitive::bool::then_some(what.is_dir(), ()) {
-      ::core::option::Option::Some(()) => LocalFiles::run(
+    match DirectoryKind::from(what.is_dir()) {
+      DirectoryKind::Directory => LocalFiles::run(
         console_core_atomic_writes::filesystem::remove_folder_tree(&path),
       ),
-      ::core::option::Option::None => console_core_atomic_writes::LocalFiles::run(
+      DirectoryKind::Other => console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::remove_file(&path),
       ),
     }
@@ -351,9 +365,9 @@ fn ran(
         .envs(told.iter().map(|(name, value)| (*name, value)))
         .current_dir(where_),
     ) {
-      Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
-        ::core::option::Option::Some(()) => Passed::Yes,
-        ::core::option::Option::None => Passed::No,
+      Ok(status) => match status.code() {
+        Some(0) => Passed::Yes,
+        Some(_) | None => Passed::No,
       },
       Err(fault) => {
         let Ok(name) = program.name();
@@ -376,9 +390,9 @@ fn files_naming(
           .file_name()
           .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
 
-      match ::core::primitive::bool::then_some(kept, ()) {
-        ::core::option::Option::Some(()) => Descend::Past,
-        ::core::option::Option::None => Descend::Into,
+      match EntryDisposition::from(kept) {
+        EntryDisposition::Kept => Descend::Past,
+        EntryDisposition::Exported => Descend::Into,
       }
     }),
   );
@@ -511,5 +525,19 @@ mod tests {
     ))?;
 
     Ok(())
+  }
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
   }
 }

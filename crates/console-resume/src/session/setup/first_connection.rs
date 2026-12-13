@@ -4,12 +4,12 @@ use console_core_number_conversion::{Float, whole_u32};
 use console_core_state_machine::SingleEffectMachine;
 use console_notifications::delivery::Options;
 use console_program_lifetime::Detached;
-use console_waiting::Schedule;
+use console_waiting::{Effect, Schedule};
 use serde::{Deserialize, Serialize};
 
 use super::{
-  Agreement, DISPLAY_POLL, DISPLAY_WAIT, Display, Live, OutputScale, Profile, Screen, Topology,
-  apply,
+  Agreement, DISPLAY_POLL, DISPLAY_WAIT, Display, DisplayServices, Live, OutputScale, Profile,
+  Screen, Topology, apply,
 };
 use crate::Unresumed;
 use crate::session::Really;
@@ -120,10 +120,7 @@ fn built_in(connector: &str) -> Result<Panel, Never> {
   let internal = ["eDP-", "LVDS-", "DSI-"]
     .into_iter()
     .any(|prefix| connector.starts_with(prefix));
-  Ok(match bool::then_some(internal, ()) {
-    Some(()) => Panel::BuiltIn,
-    None => Panel::External,
-  })
+  Ok(Panel::from(internal))
 }
 
 fn preference<'a>(
@@ -215,34 +212,36 @@ fn settled(
   rule: OutputRule<'_>,
   topology: &Topology,
   id: i64,
+  services: &mut impl DisplayServices,
 ) -> Result<Option<Live>, Unresumed> {
   let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
-  let Ok(current) =
-    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
-      let live = match Live::read() {
-        Ok(live) => {
-          let Ok(observed) = live.topology();
+  let Ok(mut clock) = services.waiting_clock();
+  let Ok(current) = console_waiting::until_some_handed(patience, services, |host| {
+    let live = match Live::read(host) {
+      Ok(live) => {
+        let Ok(observed) = live.topology();
 
-          match bool::then_some(&observed == topology, ()) {
-            Some(()) => live,
-            None => return Ok(Some(Err(Unresumed::DisplaysChanged))),
-          }
+        match Agreement::from(&observed == topology) {
+          Agreement::Same => live,
+          Agreement::Different => return Ok(Some(Err(Unresumed::DisplaysChanged))),
         }
-        Err(fault) => return Ok(Some(Err(fault))),
-      };
-      let expected = Mode {
-        size: rule.mode,
-        refresh: rule.refresh,
-      };
-      let changed = live.outputs.iter().any(|(_, output)| {
-        let Ok(mode) = output.current_mode();
-        let Ok(agreement) = mode.matches(expected);
-        output.id == id
-          && agreement == ModeMatch::Same
-          && (output.scale.0 - rule.scale.0).abs() < 0.0001
-      });
-      Ok(changed.then_some(Ok(live)))
-    }));
+      }
+      Err(fault) => return Ok(Some(Err(fault))),
+    };
+    let expected = Mode {
+      size: rule.mode,
+      refresh: rule.refresh,
+    };
+    let changed = live.outputs.iter().any(|(_, output)| {
+      let Ok(mode) = output.current_mode();
+      let Ok(agreement) = mode.matches(expected);
+      output.id == id
+        && agreement == ModeMatch::Same
+        && (output.scale.0 - rule.scale.0).abs() < 0.0001
+    });
+    Ok(changed.then_some(Ok(live)))
+  })
+  .run(&mut clock);
 
   current.transpose()
 }
@@ -252,28 +251,26 @@ fn apply_preference(
   wanted: OutputRule<'_>,
   topology: &Topology,
   id: i64,
+  services: &mut impl DisplayServices,
 ) -> Result<Option<Live>, Unresumed> {
-  match {
-    ::core::primitive::bool::then_some(
-      previous.mode == wanted.mode
-        && (previous.refresh.0 - wanted.refresh.0).abs() < 0.0051
-        && (previous.scale.0 - wanted.scale.0).abs() < 0.0001,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match Agreement::from(
+    previous.mode == wanted.mode
+      && (previous.refresh.0 - wanted.refresh.0).abs() < 0.0051
+      && (previous.scale.0 - wanted.scale.0).abs() < 0.0001,
+  ) {
+    Agreement::Same => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Agreement::Different => {}
   }
 
   use change::{Effect, ModeChange, Reply, State};
 
   let Ok(first) = ModeChange::initialize(&(), None);
 
-  let outcome = ModeChange::run_effects(first, 4, &mut (), |(), effect| match effect {
-    Effect::ApplyPreferred => Reply::Applied(apply_mode(wanted)),
-    Effect::VerifyPreferred => Reply::Settled(settled(wanted, topology, id)),
+  let outcome = ModeChange::run_effects(first, 4, services, |host, effect| match effect {
+    Effect::ApplyPreferred => Reply::Applied(apply_mode(wanted, host)),
+    Effect::VerifyPreferred => Reply::Settled(settled(wanted, topology, id, host)),
     Effect::Restore(failure) => {
       match failure {
         Some(fault) => {
@@ -282,9 +279,9 @@ fn apply_preference(
         ::core::option::Option::None => {}
       }
 
-      Reply::Applied(apply_mode(previous))
+      Reply::Applied(apply_mode(previous, host))
     }
-    Effect::VerifyRestore => Reply::Settled(settled(previous, topology, id)),
+    Effect::VerifyRestore => Reply::Settled(settled(previous, topology, id, host)),
   });
 
   match outcome {
@@ -296,19 +293,28 @@ fn apply_preference(
   }
 }
 
-fn apply_mode(rule: OutputRule<'_>) -> Result<(), Unresumed> {
+fn apply_mode(
+  rule: OutputRule<'_>,
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
   let Ok(script) = configure_outputs(&[rule]);
-  apply(&script, Really::Truly)
+  apply(&script, Really::Truly, services)
 }
 
 pub(super) struct Notice {
   name: String,
-  copied: bool,
+  settings: DisplaySettings,
+}
+
+enum DisplaySettings {
+  Copied,
+  Default,
 }
 
 pub(super) fn prepare(
   profiles: &[Profile],
   mut live: Live,
+  services: &mut impl DisplayServices,
 ) -> Result<(Live, Vec<Notice>), Unresumed> {
   let Ok(topology) = live.topology();
   let outputs: Vec<_> = live
@@ -329,35 +335,34 @@ pub(super) fn prepare(
 
     let Ok(saved) = preference(profiles, display, output);
     let Ok(previous) = output.rule(&outputs);
-    let copied = match saved {
+    let settings = match saved {
       Some(saved_2) => {
         let Ok(wanted) = preferred_rule(previous, output, saved_2);
-        let changed = apply_preference(previous, wanted, &topology, output.id)?;
-        let copied = changed.is_some();
-        settled = changed.or(settled);
-        copied
+        let changed = apply_preference(previous, wanted, &topology, output.id, services)?;
+
+        match changed {
+          Some(current) => {
+            settled = Some(current);
+            DisplaySettings::Copied
+          }
+          None => DisplaySettings::Default,
+        }
       }
-      ::core::option::Option::None => false,
+      None => DisplaySettings::Default,
     };
 
-    match {
-      ::core::primitive::bool::then_some(
-        saved.is_none_or(|screen| screen.display != *display),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        let model = output.model.trim();
-        let name = match { ::core::primitive::bool::then_some(model.is_empty(), ()) } {
-          ::core::option::Option::Some(()) => &output.connector,
-          ::core::option::Option::None => model,
+    match saved.map(|screen| screen.display.cmp(display)) {
+      None | Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
+        let name = match output.model.trim() {
+          "" => &output.connector,
+          model => model,
         };
         notices.push(Notice {
           name: name.to_owned(),
-          copied,
+          settings,
         });
       }
-      ::core::option::Option::None => {}
+      Some(std::cmp::Ordering::Equal) => {}
     }
   }
 
@@ -371,15 +376,18 @@ pub(super) fn prepare(
   Ok((live, notices))
 }
 
-pub(super) fn notify(notice: Notice) -> Result<Option<Detached>, Never> {
+pub(super) fn notify(
+  notice: Notice,
+  services: &mut impl DisplayServices,
+) -> Result<Option<Detached>, Never> {
   let summary = format!("Set up {}?", notice.name);
   let question =
     "Open Settings → Display to choose your preferred resolution, refresh rate, and zoom.";
-  let body = match { ::core::primitive::bool::then_some(notice.copied, ()) } {
-    ::core::option::Option::Some(()) => {
+  let body = match notice.settings {
+    DisplaySettings::Copied => {
       format!("Started with compatible settings from a similar display. {question}")
     }
-    ::core::option::Option::None => question.to_owned(),
+    DisplaySettings::Default => question.to_owned(),
   };
   let options = Options {
     app_name: Some("Console"),
@@ -387,16 +395,13 @@ pub(super) fn notify(notice: Notice) -> Result<Option<Detached>, Never> {
   };
   let Ok(mut command) = options.command(&summary, Some(&body));
 
-  Ok(
-    match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut command)
-    {
-      Ok(child) => Some(child),
-      Err(fault) => {
-        console_core_logging::warn!("console-resume: showing the display setup prompt: {fault}");
-        None
-      }
-    },
-  )
+  Ok(match services.show_notice(&mut command) {
+    Ok(child) => Some(child),
+    Err(fault) => {
+      console_core_logging::warn!("console-resume: showing the display setup prompt: {fault}");
+      None
+    }
+  })
 }
 
 #[cfg(test)]

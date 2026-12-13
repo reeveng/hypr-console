@@ -13,7 +13,8 @@ use console_input_gamepad::allowing::{
   DEVICE, InstallError, InstallUinputConfiguration, LocalUinputInstaller,
 };
 use console_operating_system_linux::Effect;
-use rustix::fs::{Access, access};
+use console_operating_system_linux::files::require_real_access;
+use rustix::fs::Access;
 
 const INSTALL: Flag = Flag {
   spelling: "--install",
@@ -95,8 +96,8 @@ fn run(request: Request) -> Result<(), Error> {
         .then_some(())
         .ok_or(Error::SudoExited(status))?;
 
-      access(DEVICE, Access::READ_OK | Access::WRITE_OK)
-        .map_err(|fault| Error::Access(io::Error::from(fault)))?;
+      require_real_access(Path::new(DEVICE), Access::READ_OK | Access::WRITE_OK)
+        .map_err(Error::Access)?;
 
       println!("The current account can read and write {DEVICE}.");
 

@@ -4,6 +4,7 @@ pub use super::layout::{Condition, CoverageTable};
 use super::variations::PackedDeltas;
 pub use crate::ps::cff::index::Index2;
 use crate::types::{F2Dot14, Matrix};
+use console_core_computer_concepts::Equality;
 
 include!("../../../../generated/console-core-font-reading/generated_varc.rs");
 
@@ -117,19 +118,21 @@ impl SparseVariationRegion<'_> {
       let Ok(start) = axis.start();
       let Ok(end) = axis.end();
 
-      match ::core::primitive::bool::then_some(
-        start > peak || peak > end || (start < F2Dot14::ZERO && end > F2Dot14::ZERO),
-        (),
+      use core::cmp::Ordering::{Greater, Less};
+
+      match (
+        start.cmp(&peak),
+        peak.cmp(&end),
+        start.cmp(&F2Dot14::ZERO),
+        end.cmp(&F2Dot14::ZERO),
       ) {
-        ::core::option::Option::Some(()) => {
-          continue;
-        }
-        ::core::option::Option::None => {}
+        (Greater, _, _, _) | (_, Greater, _, _) | (_, _, Less, Greater) => continue,
+        _ => {}
       }
 
-      match (start..=end).contains(&coord).then_some(()) {
-        Some(()) => {}
-        None => return 0.0,
+      match RangeMembership::from((start..=end).contains(&coord)) {
+        RangeMembership::Within => {}
+        RangeMembership::Outside => return 0.0,
       }
 
       let Ok(coordinate) = coord.to_bits();
@@ -775,13 +778,13 @@ impl DecomposedTransform {
       }
     }
 
-    match ::core::primitive::bool::then_some((scale_x, scale_y) != (1.0, 1.0), ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from((scale_x, scale_y) == (1.0, 1.0)) {
+      Equality::Unequal => {
         let Ok(value_22) = Matrix::from_elements([scale_x, 0.0, 0.0, scale_y, 0.0, 0.0]);
 
         transform *= value_22;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     match (skew_x.classify(), skew_y.classify()) {
@@ -800,13 +803,13 @@ impl DecomposedTransform {
       }
     }
 
-    match ::core::primitive::bool::then_some((center_x, center_y) != (0.0, 0.0), ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from((center_x, center_y) == (0.0, 0.0)) {
+      Equality::Unequal => {
         let Ok(value_24) = Matrix::from_elements([1.0, 0.0, 0.0, 1.0, -center_x, -center_y]);
 
         transform *= value_24;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     transform
@@ -2473,5 +2476,19 @@ mod tests {
       .collect::<Vec<_>>()
     );
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

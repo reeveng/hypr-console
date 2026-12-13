@@ -27,6 +27,15 @@ pub enum WorkerState {
   Pending,
 }
 
+impl From<bool> for WorkerState {
+  fn from(finished: bool) -> Self {
+    match finished {
+      true => Self::Finished,
+      false => Self::Pending,
+    }
+  }
+}
+
 trait Completion: Send + Sync {
   fn state(&self) -> Result<WorkerState, Never>;
 

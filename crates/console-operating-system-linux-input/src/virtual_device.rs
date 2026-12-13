@@ -11,14 +11,15 @@
 
 use std::ffi::{OsStr, c_char};
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use console_core_number_conversion::index;
-use rustix::fs::{Mode, OFlags};
+use console_operating_system_files::read_directory;
+use console_operating_system_files::transactions::open_nonblocking_read_write;
 
 use crate::device::{INPUT, NODE};
 use crate::kernel::{self, AbsInfo, AbsoluteSetup, InputId, UinputCode};
@@ -128,13 +129,8 @@ impl VirtualDevice {
       (EventType::MISC, setup.miscellaneous.is_empty()),
     ];
 
-    for (kind, none) in sent {
-      match ::core::primitive::bool::then_some(none, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
-          self.set_code(Step::Kinds, UinputCode::EventType, kind.0)?
-        }
-      }
+    for (kind, _) in sent.into_iter().filter(|(_, empty)| !empty) {
+      self.set_code(Step::Kinds, UinputCode::EventType, kind.0)?;
     }
 
     Ok(())
@@ -211,9 +207,11 @@ impl VirtualDevice {
     let written = setup.name.as_bytes();
     let Ok(room) = index(kernel::NAME);
 
-    match ::core::primitive::bool::then_some(written.len() < room, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(Unmade::NameTooLong),
+    match ::core::cmp::PartialOrd::partial_cmp(&(written.len()), &(room)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Err(Unmade::NameTooLong);
+      }
     }
 
     for (into, byte) in name.iter_mut().zip(written) {
@@ -271,18 +269,18 @@ impl VirtualDevice {
       }
     };
     let directory = Path::new(VIRTUAL).join(named);
-    let entries = fs::read_dir(directory)?;
+    let entries = read_directory(&directory)?;
     let mut nodes = Vec::new();
 
     for entry in entries.flatten() {
       let name = entry.file_name();
 
-      match name.as_encoded_bytes().starts_with(NODE).then_some(()) {
-        ::core::option::Option::Some(()) => {
+      match PrefixMatch::from(name.as_encoded_bytes().starts_with(NODE)) {
+        PrefixMatch::Found => {
           let child = ChildName::new(&name)?;
           nodes.push(Path::new(INPUT).join(child));
         }
-        ::core::option::Option::None => {}
+        PrefixMatch::Missing => {}
       }
     }
 
@@ -323,14 +321,8 @@ impl AsRef<Path> for ChildName<'_> {
   )
 )]
 fn uinput() -> Result<File, Unmade> {
-  match rustix::fs::open(
-    UINPUT,
-    OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
-    Mode::empty(),
-  ) {
-    Ok(file) => Ok(File::from(file)),
-    Err(why) => Err(Unmade::NoUinput(io::Error::from(why))),
-  }
+  open_nonblocking_read_write(Path::new(UINPUT))
+    .map_err(|why| Unmade::NoUinput(io::Error::from(why)))
 }
 
 fn check_step(step: Step, told: io::Result<()>) -> Result<(), Unmade> {
@@ -363,5 +355,19 @@ mod tests {
     assert_eq!(valid.as_ref().as_os_str(), name);
 
     Ok(())
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

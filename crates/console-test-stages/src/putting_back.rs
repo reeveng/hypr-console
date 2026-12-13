@@ -47,6 +47,7 @@
 //! which is why the screenshot check takes away the picture it made rather
 //! than this sweeping a folder it does not own.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 
 use crate::device::{Device, Level, Outcome, PATIENCE, Ready};
@@ -102,9 +103,9 @@ fn back_to(found: Level, now: Level) -> Result<Option<i64>, Never> {
     (Level::Unsaid, _) | (_, Level::Unsaid) => return Ok(None),
   };
 
-  Ok(match ::core::primitive::bool::then_some(was == is, ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => Some(was),
+  Ok(match Equality::from(was == is) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(was),
   })
 }
 
@@ -116,12 +117,14 @@ struct Then<'a> {
 
 fn back_on(then: Then<'_>) -> Result<Option<String>, Never> {
   let Then { found, now } = then;
-  let unsaid = found.trim().is_empty() || now.trim().is_empty();
-
   Ok(
-    match ::core::primitive::bool::then_some(unsaid || found == now, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(found.to_string()),
+    match (
+      found.trim().len(),
+      now.trim().len(),
+      Equality::from(found == now),
+    ) {
+      (1.., 1.., Equality::Unequal) => Some(found.to_string()),
+      _ => None,
     },
   )
 }
@@ -258,12 +261,10 @@ fn set_level<'watch>(
     |seen| {
       let Ok(now) = reading(seen);
 
-      Ok(
-        match ::core::primitive::bool::then_some(now == Level::At(to), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(match Equality::from(now == Level::At(to)) {
+        Equality::Equal => Ready::Yes,
+        Equality::Unequal => Ready::NotYet,
+      })
     },
     PATIENCE,
   )
@@ -292,12 +293,10 @@ fn restore(stage: &mut Device, putting: &Restore) -> Result<Outcome, Never> {
         |seen| {
           let Ok(now) = seen.profile();
 
-          Ok(
-            match ::core::primitive::bool::then_some(now == wanted, ()) {
-              ::core::option::Option::Some(()) => Ready::Yes,
-              ::core::option::Option::None => Ready::NotYet,
-            },
-          )
+          Ok(match Equality::from(now == wanted) {
+            Equality::Equal => Ready::Yes,
+            Equality::Unequal => Ready::NotYet,
+          })
         },
         PATIENCE,
       )

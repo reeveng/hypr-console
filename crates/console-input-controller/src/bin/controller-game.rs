@@ -10,8 +10,8 @@
 //! finding one is not: a profile switch destroys the pad and builds another, so
 //! an empty moment is the ordinary state of things rather than a fault.
 
+use console_core_time::Duration;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_input_controller::finding::{self, DeviceInfo};
@@ -71,16 +71,11 @@ impl Pad {
   fn find(&mut self, since: Elapsed) -> Result<(), Never> {
     let Ok(again) = again();
 
-    let looking = match &self.held {
-      Some(_) => return Ok(()),
-      None => self
-        .hunted
-        .is_none_or(|was| since.saturating_sub(was) >= again),
-    };
+    let since_hunt = self.hunted.map(|was| since.saturating_sub(was).cmp(&again));
 
-    match ::core::primitive::bool::then_some(looking, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(()),
+    match (&self.held, since_hunt) {
+      (Some(_), _) | (None, Some(core::cmp::Ordering::Less)) => return Ok(()),
+      (None, Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) | None) => {}
     }
 
     self.hunted = Some(since);

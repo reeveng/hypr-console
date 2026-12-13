@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
@@ -7,10 +8,14 @@ use std::path::Path;
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
 use console_core_state_machine::Never;
-use rustix::fs::{Mode, OFlags};
+use console_operating_system_linux::files::LocalFileDescriptors;
 
-use console_stream_privacy::{Obs, Output};
+use console_operating_system_linux::program_runtime::Tell;
+use console_stream_privacy::{Obs, Observation, Output};
+
+use crate::log_changes::LogChanges;
 
 const READ_LIMIT: u64 = 1024 * 1024;
 const PROCESS_RECORD_BYTES: u32 = 4096;
@@ -18,6 +23,7 @@ const PROCESS_RECORD_BYTES: u32 = 4096;
 #[derive(Default)]
 pub struct Logs {
   progress: BTreeMap<(u64, u64), Progress>,
+  changes: Option<LogChanges>,
 }
 
 pub trait LogFiles {
@@ -30,9 +36,9 @@ pub trait LogFiles {
 
 pub struct LocalLogFiles(LocalFiles);
 
-impl LocalLogFiles {
-  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(LocalFiles))
+impl Default for LocalLogFiles {
+  fn default() -> Self {
+    Self(LocalFiles)
   }
 }
 
@@ -44,16 +50,24 @@ impl LogFiles for LocalLogFiles {
   }
 
   fn open_descriptor(&mut self, at: &Path) -> io::Result<File> {
-    let descriptor = rustix::fs::open(
-      at,
-      OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-      Mode::empty(),
-    )?;
-    Ok(File::from(descriptor))
+    LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))
   }
 }
 
 impl Logs {
+  pub fn watch(&mut self, tell: Tell<Observation>) -> io::Result<()> {
+    let changes = LogChanges::start(tell)?;
+    self.changes = Some(changes);
+
+    Ok(())
+  }
+
+  pub fn stop_watching(&mut self) -> Result<(), Never> {
+    drop(self.changes.take());
+
+    Ok(())
+  }
+
   #[must_use]
   pub fn read<'logs, Dependency: LogFiles>(
     &'logs mut self,
@@ -69,6 +83,13 @@ impl Logs {
     user: u32,
     files: &mut impl LogFiles,
   ) -> io::Result<Obs> {
+    match &self.changes {
+      Some(changes) => {
+        let Ok(()) = changes.observing();
+      }
+      None => {}
+    }
+
     let processes_2 = filesystem::read_directory(processes).run(files.files())?;
     let mut reading = Obs::CLOSED;
     let mut previous = std::mem::take(&mut self.progress);
@@ -83,6 +104,13 @@ impl Logs {
       };
       let Ok(combined) = combine(reading, observed);
       reading = combined;
+    }
+
+    match &mut self.changes {
+      Some(changes) => {
+        let Ok(()) = changes.retain(&self.progress);
+      }
+      None => {}
     }
 
     Ok(reading)
@@ -109,6 +137,14 @@ impl Logs {
       };
 
       let key = (metadata.dev(), metadata.ino());
+
+      match &mut self.changes {
+        Some(changes) => {
+          let Ok(()) = changes.observe(key, &file);
+        }
+        None => {}
+      }
+
       let progress = match self.progress.entry(key) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => {
@@ -164,6 +200,15 @@ enum Process {
   Other,
 }
 
+impl From<bool> for Process {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Obs,
+      false => Self::Other,
+    }
+  }
+}
+
 fn process_kind(
   process: &Path,
   user: u32,
@@ -182,10 +227,7 @@ fn process_kind(
       )
     });
 
-  Ok(match is_obs.then_some(()) {
-    Some(()) => Process::Obs,
-    None => Process::Other,
-  })
+  Ok(Process::from(is_obs))
 }
 
 fn process_record(at: &Path, files: &mut impl FileSystem) -> io::Result<Vec<u8>> {
@@ -206,20 +248,12 @@ fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Me
     None => name,
   };
   let path = Path::new(OsStr::from_bytes(log_name));
+  let directory = path.parent().filter(|dir| dir.ends_with("obs-studio/logs"));
+  let extension = path.extension().and_then(OsStr::to_str);
 
-  match {
-    ::core::primitive::bool::then_some(
-      path.extension() != Some(OsStr::new("txt"))
-        || !path
-          .parent()
-          .is_some_and(|dir| dir.ends_with("obs-studio/logs")),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match (directory, extension) {
+    (Some(_), Some("txt")) => {}
+    (None, _) | (Some(_), _) => return Ok(None),
   }
 
   let link = filesystem::link_metadata(fd).run(files.files())?;
@@ -230,7 +264,10 @@ fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Me
   }
 
   let file = files.open_descriptor(fd)?;
-  let metadata = file.metadata()?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  )?;
 
   Ok(metadata.is_file().then_some((file, metadata)))
 }
@@ -240,7 +277,14 @@ struct Progress {
   offset: u64,
   streaming: Activity,
   recording: Activity,
-  skipping_line: bool,
+  line: Line,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Line {
+  #[default]
+  Starting,
+  SkippingOversized,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -284,16 +328,14 @@ impl Progress {
     let mut complete_bytes = 0_u64;
 
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-      match { ::core::primitive::bool::then_some(!line.ends_with(b"\n"), ()) } {
-        ::core::option::Option::Some(()) => {
-          break;
-        }
-        ::core::option::Option::None => {}
-      }
+      let text = match line.strip_suffix(b"\n") {
+        Some(text) => text,
+        None => break,
+      };
 
-      match { ::core::primitive::bool::then_some(!self.skipping_line, ()) } {
-        ::core::option::Option::Some(()) => {
-          let Ok(mark) = marker(line);
+      match self.line {
+        Line::Starting => {
+          let Ok(mark) = marker(text);
 
           match mark {
             Some(Mark::Streaming(state)) => self.streaming = state,
@@ -301,30 +343,29 @@ impl Progress {
             None => {}
           }
         }
-        ::core::option::Option::None => {}
+        Line::SkippingOversized => self.line = Line::Starting,
       }
 
-      self.skipping_line = false;
       let line_length = u64::try_from(line.len()).map_err(io::Error::other)?;
-      complete_bytes = complete_bytes.wrapping_add(line_length);
+      complete_bytes = complete_bytes.saturating_add(line_length);
     }
 
-    match (read, complete_bytes) {
+    let advance = match (read, complete_bytes) {
       (READ_LIMIT, 0) => {
-        self.offset = self.offset.wrapping_add(read);
-        self.skipping_line = true;
+        self.line = Line::SkippingOversized;
+
+        read
       }
-      (_, _) => {
-        self.offset = self.offset.wrapping_add(complete_bytes);
-      }
-    }
+      (_, _) => complete_bytes,
+    };
+    self.offset = self.offset.saturating_add(advance);
 
     let Ok(streaming) = self.streaming.output();
     let Ok(recording) = self.recording.output();
 
-    Ok(match (read == READ_LIMIT).then_some(()) {
-      Some(()) => Obs::UNREADABLE,
-      None => Obs {
+    Ok(match Equality::from(read == READ_LIMIT) {
+      Equality::Equal => Obs::UNREADABLE,
+      Equality::Unequal => Obs {
         streaming,
         recording,
       },
@@ -368,7 +409,7 @@ mod tests {
   use Output::{Active, Idle};
   use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
-  use std::fs;
+
   use std::io::Cursor;
 
   #[test]
@@ -419,6 +460,29 @@ mod tests {
   }
 
   #[test]
+  fn an_oversized_line_cannot_start_streaming_from_its_tail() -> io::Result<()> {
+    let mut log = Progress::default();
+    let mut bytes = vec![b' '; 1_048_576];
+    bytes.extend_from_slice(b"00:00:01.000: ==== Streaming Start ======\n");
+    bytes.extend_from_slice(b"00:00:02.000: ==== Recording Start ======\n");
+    let length = u64::try_from(bytes.len()).map_err(io::Error::other)?;
+
+    let first = log.read(Cursor::new(&bytes), length)?;
+    assert_eq!(first, Obs::UNREADABLE);
+
+    let second = log.read(Cursor::new(&bytes), length)?;
+    assert_eq!(
+      second,
+      Obs {
+        streaming: Idle,
+        recording: Active,
+      },
+    );
+
+    Ok(())
+  }
+
+  #[test]
   fn a_stale_log_has_no_effect_without_a_running_obs_holding_it()
   -> Result<(), Box<dyn std::error::Error>> {
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
@@ -428,17 +492,29 @@ mod tests {
     let running = proc.join("1234");
     let log_dir = root.join("obs-studio/logs");
     let log = log_dir.join("current.txt");
-    fs::create_dir_all(running.join("fd"))?;
-    fs::create_dir_all(&log_dir)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(running.join("fd")),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&log_dir),
+    )?;
     LocalFiles::run(whole(&running.join("comm"), b"obs\n"))?;
     LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) S 1 2\n"))?;
     LocalFiles::run(whole(&log, b"00:00:01.000: ==== Streaming Start ======\n"))?;
-    std::os::unix::fs::symlink(log, running.join("fd/11"))?;
-    std::os::unix::fs::symlink(log_dir.join("rotated.txt"), running.join("fd/12"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(log, running.join("fd/11")),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(
+        log_dir.join("rotated.txt"),
+        running.join("fd/12"),
+      ),
+    )?;
     let mut logs = Logs::default();
     let uid = rustix::process::getuid().as_raw();
 
-    let read = LocalLogFiles::run(logs.read(&proc, uid))?;
+    let mut files = LocalLogFiles::default();
+    let read = logs.read(&proc, uid).run(&mut files)?;
     assert_eq!(
       read,
       Obs {
@@ -447,7 +523,7 @@ mod tests {
       }
     );
     LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) Z 1 2\n"))?;
-    let logs_read = LocalLogFiles::run(logs.read(&proc, uid))?;
+    let logs_read = logs.read(&proc, uid).run(&mut files)?;
     assert_eq!(logs_read, Obs::CLOSED);
 
     Ok(())

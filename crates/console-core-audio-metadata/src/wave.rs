@@ -1,7 +1,7 @@
 //! RIFF chunks carry WAVE audio properties, INFO strings and optional ID3v2 tags.
 
+use console_core_time::Duration;
 use std::io::{Read, Seek};
-use std::time::Duration;
 
 use crate::Contents;
 use crate::bytes::{Cursor, Source};

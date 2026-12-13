@@ -43,6 +43,7 @@
 //! The program contract sends UTF-8 command arguments, so a comparison checks
 //! its directory once and preserves the spelling in each derived argument.
 
+use console_core_computer_concepts::Equality;
 use std::path::{Path, PathBuf};
 
 use console_core_bytes::Bytes;
@@ -58,7 +59,7 @@ use console_core_arguments::{
 };
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_program_contract::{
-  Choice, Command, Effect, Event, Exit, ExitStatus, FileWrite, Prompt,
+  Choice, Command, Effect, Event, Exit, ExitStatus, FilePath, FileWrite, Prompt,
 };
 
 pub const THREADS: &str = crate::THREADS;
@@ -408,7 +409,7 @@ pub enum Step {
   Looking,
   DetectingBackend,
   Working(Vec<Work>),
-  WritingReport,
+  WritingReport { at: FilePath },
   Finished,
 }
 
@@ -669,20 +670,16 @@ fn decide(
 
     (Step::Working(left), word) => working(state, left, word),
 
-    (Step::WritingReport, Event::Written(answer)) => {
-      let Ok(at) = state.at.report();
-
-      match (
-        answer.path == console_program_contract::FilePath::from(at.as_ref()),
-        &answer.result,
-      ) {
+    (Step::WritingReport { at }, Event::Written(answer)) => {
+      match (&answer.path == at, &answer.result) {
         (false, _) => Transition::without_effects(state.clone()),
         (true, Err(fault)) => badly(
           state,
           &format!("could not write the report: {}", fault.detail),
         ),
         (true, Ok(())) => {
-          let Ok(shown) = shown(&at);
+          let Ok(report) = state.at.report();
+          let Ok(shown) = shown(&report);
           let Ok(stepped) = with_step(state, Step::Finished);
 
           Transition::new(
@@ -1072,8 +1069,11 @@ fn working(
         }
         0 => {
           let Ok(written) = write_report(&state_2);
+          let step = Step::WritingReport {
+            at: written.path.clone(),
+          };
 
-          (Step::WritingReport, vec![written])
+          (step, vec![Effect::Write(written)])
         }
       };
 
@@ -1106,13 +1106,13 @@ fn next_effects(state: &Comparing, left: &[Work]) -> Result<Vec<Effect<CompareEf
   })
 }
 
-fn write_report(state: &Comparing) -> Result<Effect<CompareEffect>, Never> {
+fn write_report(state: &Comparing) -> Result<FileWrite, Never> {
   let Ok(at) = state.at.report();
 
-  Ok(Effect::Write(FileWrite {
-    path: console_program_contract::FilePath::from(at.as_ref()),
+  Ok(FileWrite {
+    path: FilePath::from(at.0),
     contents: Bytes::from(format!("{}\n", state.report.join("\n"))),
-  }))
+  })
 }
 
 pub const PREAMBLE: [&str; 4] = [
@@ -1286,9 +1286,9 @@ fn header(clip: u32, said: &str) -> Result<String, Never> {
   };
 
   let Ok(spoken) = language(clip);
-  let wrong = match ::core::primitive::bool::then_some(guessed == spoken, ()) {
-    ::core::option::Option::Some(()) => "",
-    ::core::option::Option::None => "   <-- wrong",
+  let wrong = match Equality::from(guessed == spoken) {
+    Equality::Equal => "",
+    Equality::Unequal => "   <-- wrong",
   };
 
   let Ok(named) = name(clip);
@@ -1591,12 +1591,27 @@ mod tests {
     use console_program_contract::{WriteAnswer, WriteFailure, WriteStage};
 
     let comparing = holding(Vec::new())?;
-    let at = comparing.at.report()?;
-    let writing = with_step(&comparing, Step::WritingReport)?;
+    let write = write_report(&comparing)?;
+    let writing = with_step(
+      &comparing,
+      Step::WritingReport {
+        at: write.path.clone(),
+      },
+    )?;
+    let unrelated = decide(
+      &writing,
+      &Event::Written(WriteAnswer {
+        path: FilePath::from("some-other-report"),
+        result: Ok(()),
+      }),
+    )?;
+    assert_eq!(unrelated.state, writing);
+    assert!(unrelated.effects.is_empty());
+
     let failed = decide(
       &writing,
       &Event::Written(WriteAnswer {
-        path: console_program_contract::FilePath::from(at.as_ref()),
+        path: write.path.clone(),
         result: Err(WriteFailure {
           stage: WriteStage::Fill,
           detail: "disk full".to_string(),
@@ -1613,7 +1628,7 @@ mod tests {
     let made = decide(
       &writing,
       &Event::Written(WriteAnswer {
-        path: console_program_contract::FilePath::from(at.as_ref()),
+        path: write.path,
         result: Ok(()),
       }),
     )?;

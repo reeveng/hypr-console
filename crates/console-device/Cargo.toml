@@ -26,6 +26,12 @@ name = "console-update"
 path = "src/bin/console-update.rs"
 
 [dependencies]
+console-core-processes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-processor-budget-local.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
+console-core-computer-concepts.workspace = true
 console-notifications.workspace = true
 console-core-arguments.workspace = true
 console-concurrency.workspace = true

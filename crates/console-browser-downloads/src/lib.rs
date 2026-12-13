@@ -3,20 +3,21 @@
 //! Trash keeps the file and its metadata together for restore. If a download
 //! directory contains extra user files, trash moves only the selected file.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{DirBuilder, File, Metadata};
+use std::fs::{File, Metadata};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::{LocalFiles, Writer, filesystem};
+use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
 use console_core_never::Never;
 use console_core_places::{Folder, LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, TemporaryDirectories};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
+use console_operating_system_unix::LocalFileDescriptors;
 use serde_json::value::RawValue;
 
 const PENDING: &str = ".partial";
@@ -81,20 +82,15 @@ impl DownloadServices for LocalDownloads {
   }
 
   fn create_private_directory(&mut self, at: &Path) -> io::Result<()> {
-    DirBuilder::new().mode(0o700).create(at)
+    console_core_temporary_directories::create_private(at).run(self.temporary_directories())
   }
 
   fn open_without_following_links(&mut self, at: &Path) -> io::Result<File> {
-    let descriptor = open(
-      at,
-      OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-      Mode::empty(),
-    )?;
-    Ok(File::from(descriptor))
+    LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::RefuseFinalLink))
   }
 
   fn rename_without_replacing(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+    console_core_atomic_writes::rename_without_overwriting(from, to).run(self.files())
   }
 }
 
@@ -138,16 +134,13 @@ impl Staging {
 
     match services.create_private_directory(&pending) {
       Ok(()) => {}
-      Err(fault) => match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
-        Some(()) => {
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
+        ::core::cmp::Ordering::Equal => {
           let metadata = filesystem::link_metadata(&pending).run(services.files())?;
 
-          match metadata.is_dir().then_some(()) {
-            Some(()) => {}
-            None => return Err(fault),
-          }
+          (metadata.is_dir()).then_some(()).ok_or_else(|| fault)?;
         }
-        None => return Err(fault),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
       },
     }
 
@@ -180,12 +173,14 @@ impl Drop for Staging {
   fn drop(&mut self) {
     match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
       Ok(()) => {}
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => {}
-        None => console_core_logging::warn!(
-          "could not clean browser downloads at {}: {fault}",
-          self.0.display()
-        ),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!(
+            "could not clean browser downloads at {}: {fault}",
+            self.0.display()
+          )
+        }
       },
     }
   }
@@ -240,15 +235,14 @@ impl Name {
       .trim_start_matches('.')
       .chars()
       .map(|letter| match letter {
-        '\u{061c}'
+        '\u{0000}'..='\u{001f}'
+        | '\u{007f}'..='\u{009f}'
+        | '\u{061c}'
         | '\u{200e}'
         | '\u{200f}'
         | '\u{202a}'..='\u{202e}'
         | '\u{2066}'..='\u{2069}' => '_',
-        other => match other.is_control().then_some(()) {
-          Some(()) => '_',
-          None => other,
-        },
+        other => other,
       })
       .collect();
     cleaned.truncate(cleaned.floor_char_boundary(240));
@@ -313,21 +307,19 @@ impl Details {
   fn read(directory: &Path, services: &mut impl DownloadServices) -> io::Result<Self> {
     let file = match services.open_without_following_links(&directory.join(DETAILS)) {
       Ok(file) => file,
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(Self::default()),
-        None => return Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(Self::default()),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
       },
     };
 
-    match {
-      let metadata = file.metadata()?;
+    let metadata = console_core_atomic_writes::run_shared(filesystem::file_metadata(), &file)?;
 
-      ::core::primitive::bool::then_some(!metadata.is_file(), ())
-    } {
-      ::core::option::Option::Some(()) => {
+    match RegularFile::from(metadata.is_file()) {
+      RegularFile::Regular => {}
+      RegularFile::Other => {
         return Err(io::Error::other("download metadata is not a regular file"));
       }
-      ::core::option::Option::None => {}
     }
 
     let bytes =
@@ -393,9 +385,9 @@ fn read_stored(
   let directory = root.join(id);
   let directory_metadata = filesystem::link_metadata(&directory).run(services.files())?;
 
-  match directory_metadata.is_dir().then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match DirectoryKind::from(directory_metadata.is_dir()) {
+    DirectoryKind::Directory => {}
+    DirectoryKind::Other => return Ok(None),
   }
 
   let details = match Details::read(&directory, services) {
@@ -452,6 +444,11 @@ impl AsRef<Path> for MetadataName<'_> {
   }
 }
 
+enum LocatedFile {
+  Missing,
+  One(filesystem::DirectoryEntry),
+}
+
 fn stored_file(
   directory: &Path,
   known_name: Option<&str>,
@@ -466,27 +463,26 @@ fn stored_file(
       let path = directory.join(&name);
 
       match filesystem::link_metadata(&path).run(files) {
-        Ok(metadata) => match metadata.is_file().then_some(()) {
-          Some(()) => {
+        Ok(metadata) => match RegularFile::from(metadata.is_file()) {
+          RegularFile::Regular => {
             return Ok(Some(DownloadFile {
               filename: OsString::from(name.0),
               metadata,
               path,
             }));
           }
-          None => {}
+          RegularFile::Other => {}
         },
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => {}
-          None => return Err(fault),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         },
       }
     }
     None => {}
   }
 
-  let mut only = None;
-
+  let mut only = LocatedFile::Missing;
   let dir = filesystem::read_directory(directory).run(files)?;
 
   for result in dir {
@@ -499,23 +495,19 @@ fn stored_file(
 
     let file_type = entry.file_type()?;
 
-    match file_type.is_file().then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match RegularFile::from(file_type.is_file()) {
+      RegularFile::Regular => {}
+      RegularFile::Other => continue,
     }
 
-    match only {
-      ::core::option::Option::Some(_) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
-    }
-
-    only = Some(entry);
+    only = match only {
+      LocatedFile::Missing => LocatedFile::One(entry),
+      LocatedFile::One(_already_found) => return Ok(None),
+    };
   }
 
   match only {
-    Some(entry) => {
+    LocatedFile::One(entry) => {
       let metadata = entry.metadata()?;
 
       Ok(Some(DownloadFile {
@@ -524,7 +516,7 @@ fn stored_file(
         path: entry.path(),
       }))
     }
-    None => Ok(None),
+    LocatedFile::Missing => Ok(None),
   }
 }
 
@@ -553,6 +545,11 @@ pub fn trash_target<'location, Dependency: DownloadServices>(
   move |services: &mut Dependency| choose_trash_target(root, id, services)
 }
 
+enum SelectedFile {
+  Missing,
+  Found,
+}
+
 fn choose_trash_target(
   root: &Path,
   id: &Id,
@@ -561,49 +558,40 @@ fn choose_trash_target(
   let file = locate(root, id).run(services)?;
   let directory = root.join(id);
 
-  let mut found = false;
-
+  let mut found = SelectedFile::Missing;
   let dir = filesystem::read_directory(&directory).run(services.files())?;
 
   for entry in dir {
     let entry_2 = entry?;
     let name = entry_2.file_name();
 
-    match { ::core::primitive::bool::then_some(Some(name.as_os_str()) == file.file_name(), ()) } {
-      ::core::option::Option::Some(()) => {
-        match {
-          let file_type = entry_2.file_type()?;
-
-          ::core::primitive::bool::then_some(!file_type.is_file(), ())
-        } {
-          ::core::option::Option::Some(()) => {
-            break;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        found = true;
-        continue;
-      }
-      ::core::option::Option::None => {}
-    }
-
-    match (name == DETAILS).then_some(()) {
-      Some(()) => {
+    match (
+      Equality::from(Some(name.as_os_str()) == file.file_name()),
+      Equality::from(name == DETAILS),
+    ) {
+      (Equality::Equal, _) => {
         let file_type = entry_2.file_type()?;
 
-        match file_type.is_file().then_some(()) {
-          Some(()) => {}
-          None => return Ok(file),
+        match RegularFile::from(file_type.is_file()) {
+          RegularFile::Regular => found = SelectedFile::Found,
+          RegularFile::Other => break,
         }
       }
-      None => return Ok(file),
+      (Equality::Unequal, Equality::Equal) => {
+        let file_type = entry_2.file_type()?;
+
+        match RegularFile::from(file_type.is_file()) {
+          RegularFile::Regular => {}
+          RegularFile::Other => return Ok(file),
+        }
+      }
+      (Equality::Unequal, Equality::Unequal) => return Ok(file),
     }
   }
 
-  match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Ok(directory),
-    ::core::option::Option::None => Err(io::Error::new(
+  match found {
+    SelectedFile::Found => Ok(directory),
+    SelectedFile::Missing => Err(io::Error::new(
       io::ErrorKind::NotFound,
       "Download has moved or been removed",
     )),
@@ -678,11 +666,14 @@ fn publish_download(
   let source = staging.join(id);
   let file = services.open_without_following_links(&source)?;
 
-  let metadata = file.metadata()?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  )?;
 
-  match ::core::primitive::bool::then_some(metadata.is_file(), ()) {
-    ::core::option::Option::Some(()) => file.sync_all()?,
-    ::core::option::Option::None => {
+  match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => filesystem::sync_file().run(&mut &file)?,
+    RegularFile::Other => {
       return Err(io::Error::other("Chromium download data is not a file"));
     }
   }
@@ -698,20 +689,19 @@ fn publish_download(
 
       let directory = filesystem::open_read_only(&completed.0).run(services.files())?;
 
-      directory.sync_all()?;
+      filesystem::sync_file().run(&mut &directory)?;
     }
   }
 
   services.rename_without_replacing(&completed.0, &root.join(id))?;
   let directory = filesystem::open_read_only(root).run(services.files())?;
 
-  directory.sync_all()
+  filesystem::sync_file().run(&mut &directory)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::fs;
 
   fn fixture(path: &Path, bytes: &[u8]) -> io::Result<()> {
     LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
@@ -726,7 +716,9 @@ mod tests {
     let root = LocalTemporaryDirectories::run(Staging::temporary("download-trash-target"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.0.join(&id);
-    fs::create_dir(&directory)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&directory),
+    )?;
     let Ok(name) = Name::suggested("report.txt");
     let file = directory.join(&name);
     fixture(&file, b"report")?;
@@ -789,7 +781,9 @@ mod tests {
     let root = LocalTemporaryDirectories::run(Staging::temporary("download-metadata-file"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.as_ref().join(&id);
-    fs::create_dir(&directory)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&directory),
+    )?;
     fixture(&root.as_ref().join("outside.txt"), b"outside")?;
     let file = directory.join("report.txt");
     fixture(&file, b"report")?;
@@ -833,7 +827,7 @@ mod tests {
     ));
     let published = root.0.join(&id);
     assert!(matches!(
-      published.symlink_metadata(),
+      LocalFiles::run(filesystem::link_metadata(&published)),
       Err(fault) if fault.kind() == io::ErrorKind::NotFound
     ));
 
@@ -858,5 +852,33 @@ mod tests {
     assert_eq!(metadata.name.as_deref(), Some("report.txt"));
     assert_eq!(metadata.saved_at, Some(0));
     Ok(())
+  }
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

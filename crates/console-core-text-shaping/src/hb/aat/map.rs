@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::layout::*;
-use crate::hb::{hb_font_t, hb_mask_t, hb_tag_t};
+use crate::hb::{Tag, hb_font_t, hb_mask_t};
 
 /// HB: hb_aat_map_t
 ///
@@ -62,7 +62,7 @@ impl AatMapBuilder {
 
     if feature.tag
       == ({
-        let Ok(value) = hb_tag_t::new(b"aalt");
+        let Ok(value) = Tag::new(b"aalt");
         value
       })
     {

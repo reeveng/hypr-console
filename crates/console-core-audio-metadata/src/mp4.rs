@@ -1,8 +1,8 @@
 //! Movie headers provide the sample clock; the iTunes item list provides tags and covers.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
-use std::time::Duration;
 
 use console_content_types::MimeType;
 use console_core_base_media_boxes::{BoxHeader, Children};

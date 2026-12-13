@@ -127,21 +127,15 @@ impl Point {
   }
 
   pub fn is_zero(&self) -> core::result::Result<crate::IsZeroAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        ::core::matches!(
-          ::core::primitive::f32::classify(self.x),
-          ::core::num::FpCategory::Zero
-        ) && ::core::matches!(
-          ::core::primitive::f32::classify(self.y),
-          ::core::num::FpCategory::Zero
-        ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsZeroAnswer::Yes,
-        ::core::option::Option::None => crate::IsZeroAnswer::No,
-      },
-    )
+    Ok(crate::IsZeroAnswer::from(
+      ::core::matches!(
+        ::core::primitive::f32::classify(self.x),
+        ::core::num::FpCategory::Zero
+      ) && ::core::matches!(
+        ::core::primitive::f32::classify(self.y),
+        ::core::num::FpCategory::Zero
+      ),
+    ))
   }
 
   pub fn is_finite(
@@ -163,15 +157,10 @@ impl Point {
   ) -> core::result::Result<crate::AlmostEqualAnswer, console_core_never::Never> {
     let Ok(can_normalize) = (*self - other).can_normalize();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        !matches!(can_normalize, crate::CanNormalizeAnswer::Yes),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::AlmostEqualAnswer::Yes,
-        ::core::option::Option::None => crate::AlmostEqualAnswer::No,
-      },
-    )
+    Ok(match can_normalize {
+      crate::CanNormalizeAnswer::No => crate::AlmostEqualAnswer::Yes,
+      crate::CanNormalizeAnswer::Yes => crate::AlmostEqualAnswer::No,
+    })
   }
 
   pub(crate) fn equals_within_tolerance(
@@ -179,18 +168,12 @@ impl Point {
     other: Point,
     CoordinateTolerance(tolerance): CoordinateTolerance,
   ) -> core::result::Result<crate::EqualsWithinToleranceAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        (self.x - other.x).is_nearly_zero_within_tolerance(tolerance)
-          == crate::ScalarProximity::WithinTolerance
-          && (self.y - other.y).is_nearly_zero_within_tolerance(tolerance)
-            == crate::ScalarProximity::WithinTolerance,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::EqualsWithinToleranceAnswer::Yes,
-        ::core::option::Option::None => crate::EqualsWithinToleranceAnswer::No,
-      },
-    )
+    Ok(crate::EqualsWithinToleranceAnswer::from(
+      (self.x - other.x).is_nearly_zero_within_tolerance(tolerance)
+        == crate::ScalarProximity::WithinTolerance
+        && (self.y - other.y).is_nearly_zero_within_tolerance(tolerance)
+          == crate::ScalarProximity::WithinTolerance,
+    ))
   }
 
   pub fn normalize(
@@ -234,23 +217,17 @@ impl Point {
   pub(crate) fn can_normalize(
     &self,
   ) -> core::result::Result<crate::CanNormalizeAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.x.is_finite()
-          && self.y.is_finite()
-          && (!::core::matches!(
-            ::core::primitive::f32::classify(self.x),
-            ::core::num::FpCategory::Zero
-          ) || !::core::matches!(
-            ::core::primitive::f32::classify(self.y),
-            ::core::num::FpCategory::Zero
-          )),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::CanNormalizeAnswer::Yes,
-        ::core::option::Option::None => crate::CanNormalizeAnswer::No,
-      },
-    )
+    Ok(crate::CanNormalizeAnswer::from(
+      self.x.is_finite()
+        && self.y.is_finite()
+        && (!::core::matches!(
+          ::core::primitive::f32::classify(self.x),
+          ::core::num::FpCategory::Zero
+        ) || !::core::matches!(
+          ::core::primitive::f32::classify(self.y),
+          ::core::num::FpCategory::Zero
+        )),
+    ))
   }
 
   pub fn length(&self) -> core::result::Result<f32, console_core_never::Never> {

@@ -1,6 +1,7 @@
 use console_core_paths::StrictNum;
 use std::sync::Arc;
 
+use console_core_computer_concepts::Equality;
 use console_core_finite_numbers::NonZeroPositiveF32;
 use console_core_never::Never;
 use console_core_paths::Point;
@@ -26,36 +27,24 @@ pub(crate) fn is_valid(
 ) -> core::result::Result<crate::IsValidAnswer, console_core_never::Never> {
   let Ok(mut ancestors) = node.ancestors();
 
-  match ::core::primitive::bool::then_some(
-    ancestors.any(|n| {
-      let Ok(tag_name) = n.tag_name();
+  let in_clip_path = ancestors.any(|n| {
+    let Ok(tag_name) = n.tag_name();
 
-      tag_name == Some(EId::ClipPath)
-    }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::IsValidAnswer::Yes,
-        ::core::option::Option::None => crate::IsValidAnswer::No,
-      });
-    }
-    ::core::option::Option::None => {}
+    tag_name == Some(EId::ClipPath)
+  });
+
+  match crate::IsValidAnswer::from(!in_clip_path) {
+    crate::IsValidAnswer::No => return Ok(crate::IsValidAnswer::No),
+    crate::IsValidAnswer::Yes => {}
   }
 
   let Ok(start) = node.find_attribute::<SvgNode>(AId::MarkerStart);
   let Ok(mid) = node.find_attribute::<SvgNode>(AId::MarkerMid);
   let Ok(end) = node.find_attribute::<SvgNode>(AId::MarkerEnd);
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      start.is_some() || mid.is_some() || end.is_some(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::IsValidAnswer::Yes,
-      ::core::option::Option::None => crate::IsValidAnswer::No,
-    },
-  )
+  Ok(crate::IsValidAnswer::from(
+    start.is_some() || mid.is_some() || end.is_some(),
+  ))
 }
 
 #[cfg_attr(
@@ -91,12 +80,12 @@ pub(crate) fn convert(
       Some(_) | None => continue,
     }
 
-    match state.parent_markers.contains(&target).then_some(()) {
-      Some(()) => {
+    match Membership::from(state.parent_markers.contains(&target)) {
+      Membership::Included => {
         let Ok(id) = target.element_id();
         console_core_logging::warn!("Recursive SVG marker: {id}");
       }
-      None => {
+      Membership::Excluded => {
         let Ok(_) = resolve(node, path, target, kind, state, cache, parent);
       }
     }
@@ -172,14 +161,10 @@ fn resolve(
     }
   });
 
-  let has_overflow = {
-    let Ok(overflow) = marker_node.attribute(AId::Overflow);
+  let Ok(overflow) = marker_node.attribute(AId::Overflow);
 
-    overflow.is_none() || overflow == Some("hidden") || overflow == Some("scroll")
-  };
-
-  let clip_path = match ::core::primitive::bool::then_some(has_overflow, ()) {
-    ::core::option::Option::Some(()) => {
+  let clip_path = match overflow {
+    None | Some("hidden" | "scroll") => {
       let clip_rect = match view_box {
         Some(vbox) => vbox.rect,
         None => {
@@ -211,7 +196,7 @@ fn resolve(
 
       Some(Arc::new(clip_path))
     }
-    ::core::option::Option::None => None,
+    Some(_) => None,
   };
 
   let mut segments = Vec::new();
@@ -594,15 +579,14 @@ fn middle_vertex(
 }
 
 fn choose_direction(vertex: Point, control: Point, fallback: Point) -> Result<Point, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      vertex.x.approx_eq_ulps(&control.x, 4) && vertex.y.approx_eq_ulps(&control.y, 4),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => fallback,
-      ::core::option::Option::None => control,
-    },
-  )
+  let proximity = Equality::from(
+    vertex.x.approx_eq_ulps(&control.x, 4) && vertex.y.approx_eq_ulps(&control.y, 4),
+  );
+
+  Ok(match proximity {
+    Equality::Equal => fallback,
+    Equality::Unequal => control,
+  })
 }
 
 struct CurveJoin {
@@ -621,12 +605,12 @@ fn curve_join_angle(join: CurveJoin) -> Result<MarkerAngle, Never> {
     outgoing,
     next,
   } = join;
-  let (start, end) = match ::core::primitive::bool::then_some(
+  let proximity = Equality::from(
     incoming.x.approx_eq_ulps(&point.x, 4) && incoming.y.approx_eq_ulps(&point.y, 4),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => (previous, outgoing),
-    ::core::option::Option::None => {
+  );
+  let (start, end) = match proximity {
+    Equality::Equal => (previous, outgoing),
+    Equality::Unequal => {
       let Ok(end) = choose_direction(point, outgoing, next);
 
       (incoming, end)
@@ -818,4 +802,18 @@ fn quad_to_curve(
     },
     end,
   ))
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

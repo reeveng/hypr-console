@@ -417,13 +417,9 @@ fn splat_dc<BD: BitDepth>(
   dc: i32,
   bd: BD,
 ) -> Rav1dResult {
-  match (0..=bd.bitdepth_max().as_::<i32>())
-    .contains(&dc)
+  ((0..=bd.bitdepth_max().as_::<i32>()).contains(&dc))
     .then_some(())
-  {
-    Some(()) => {}
-    None => return Err(Rav1dError::EINVAL),
-  }
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   let sample = dc.as_::<BD::Pixel>();
   write_prediction_rows::<BD>(dst, size, |_, row| {
@@ -535,11 +531,16 @@ fn dc_gen<BD: BitDepth>(
   match width.cmp(&height) {
     cmp::Ordering::Equal => Ok(dc),
     cmp::Ordering::Less | cmp::Ordering::Greater => {
-      let scale =
-        match (width > height.wrapping_mul(2) || height > width.wrapping_mul(2)).then_some(()) {
-          Some(()) => multiplier_1x4,
-          None => multiplier_1x2,
-        };
+      let scale = match (
+        width.cmp(&height.wrapping_mul(2)),
+        height.cmp(&width.wrapping_mul(2)),
+      ) {
+        (cmp::Ordering::Greater, _) | (_, cmp::Ordering::Greater) => multiplier_1x4,
+        (
+          cmp::Ordering::Less | cmp::Ordering::Equal,
+          cmp::Ordering::Less | cmp::Ordering::Equal,
+        ) => multiplier_1x2,
+      };
       Ok(dc.wrapping_mul(scale).wrapping_shr(base_shift))
     }
   }
@@ -786,6 +787,20 @@ pub(crate) struct EdgeFilterSelection {
   pub smoothing: bool,
 }
 
+enum EdgeNeighbors {
+  Smooth,
+  Other,
+}
+
+impl From<bool> for EdgeNeighbors {
+  fn from(smooth: bool) -> Self {
+    match smooth {
+      true => Self::Smooth,
+      false => Self::Other,
+    }
+  }
+}
+
 pub(crate) fn get_filter_strength(
   EdgeFilterSelection {
     length: wh,
@@ -794,8 +809,8 @@ pub(crate) fn get_filter_strength(
   }: EdgeFilterSelection,
 ) -> Result<i32, console_core_never::Never> {
   Ok({
-    match ::core::primitive::bool::then_some(is_sm, ()) {
-      ::core::option::Option::Some(()) => match (wh, angle) {
+    match EdgeNeighbors::from(is_sm) {
+      EdgeNeighbors::Smooth => match (wh, angle) {
         (..=8, 64..) => 2,
         (..=8, 40..) => 1,
         (..=8, ..) => 0,
@@ -806,7 +821,7 @@ pub(crate) fn get_filter_strength(
         (..=24, ..) => 0,
         (..) => 3,
       },
-      ::core::option::Option::None => match (wh, angle) {
+      EdgeNeighbors::Other => match (wh, angle) {
         (..=8, 56..) => 1,
         (..=8, ..) => 0,
         (..=16, 40..) => 1,
@@ -931,6 +946,15 @@ enum EdgeInterpolation {
   Upsample,
 }
 
+impl From<bool> for EdgeInterpolation {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Upsample,
+      false => Self::Direct,
+    }
+  }
+}
+
 #[inline]
 fn get_upsample(
   EdgeFilterSelection {
@@ -940,12 +964,9 @@ fn get_upsample(
   }: EdgeFilterSelection,
 ) -> Result<EdgeInterpolation, console_core_never::Never> {
   let threshold = 16i32.wrapping_shr(u32::from(u8::from(smoothing)));
-  Ok(
-    match (angle_delta < 40 && length <= threshold).then_some(()) {
-      Some(()) => EdgeInterpolation::Upsample,
-      None => EdgeInterpolation::Direct,
-    },
-  )
+  Ok(EdgeInterpolation::from(
+    angle_delta < 40 && length <= threshold,
+  ))
 }
 
 struct PredictionRows {
@@ -1782,10 +1803,9 @@ fn pal_pred_rust<BD: BitDepth>(
     .get(..packed_length)
     .ok_or(Rav1dError::EINVAL)?;
 
-  match input.iter().any(|byte| byte & 0x88 != 0).then_some(()) {
-    Some(()) => return Err(Rav1dError::EINVAL),
-    None => {}
-  }
+  (!(input.iter().any(|byte| byte & 0x88 != 0)))
+    .then_some(())
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   write_prediction_rows::<BD>(dst, size, |row, destination| {
     let position = row.wrapping_mul(row_bytes);

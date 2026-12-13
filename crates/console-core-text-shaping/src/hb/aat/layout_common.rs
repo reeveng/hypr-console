@@ -6,7 +6,7 @@ use crate::hb::face::Scale;
 use crate::hb::face::hb_font_t;
 use crate::hb::hb_mask_t;
 use crate::hb::ot_layout_gsubgpos::MappingCache;
-use crate::hb::ot_shape_plan::hb_ot_shape_plan_t;
+use crate::hb::ot_shape_plan::ShapePlan;
 use read_fonts::tables::aat::*;
 use read_fonts::types::{FixedSize, GlyphId};
 
@@ -58,7 +58,7 @@ pub(crate) fn get_class<T: bytemuck::AnyBitPattern + FixedSize>(
 /// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout-common.hh#L108>
 #[doc(alias = "hb_aat_apply_context_t")]
 pub struct AatApplyContext<'a> {
-  pub plan: &'a hb_ot_shape_plan_t,
+  pub plan: &'a ShapePlan,
   pub face: &'a hb_font_t<'a>,
   pub scale: Scale,
   pub buffer: &'a mut hb_buffer_t,
@@ -76,7 +76,7 @@ pub struct AatApplyContext<'a> {
 
 impl<'a> AatApplyContext<'a> {
   pub fn new(
-    plan: &'a hb_ot_shape_plan_t,
+    plan: &'a ShapePlan,
     face: &'a hb_font_t<'a>,
     scale: Scale,
     buffer: &'a mut hb_buffer_t,

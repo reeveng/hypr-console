@@ -163,8 +163,13 @@ mod tests {
           },
         )?;
 
-        match ::core::primitive::bool::then_some(b_2 != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match b_2 {
+          0 => {
+            engine.value_stack.push(a_2).required()?;
+            engine.value_stack.push(b_2).required()?;
+            assert!(matches!(engine.op_div(), Err(HintErrorKind::DivideByZero)));
+          }
+          _ => {
             engine.test_exec(
               input,
               {
@@ -180,11 +185,6 @@ mod tests {
                 Ok(())
               },
             )?;
-          }
-          ::core::option::Option::None => {
-            engine.value_stack.push(a_2).required()?;
-            engine.value_stack.push(b_2).required()?;
-            assert!(matches!(engine.op_div(), Err(HintErrorKind::DivideByZero)));
           }
         }
       }

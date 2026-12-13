@@ -18,14 +18,21 @@ use console_application_settings_navigation::{Navigation, back_up, looking_at, p
 use crate::rows::{Opens, bluetooth_rows, join, meeting_rows, wifi_rows};
 use crate::{bluetooth, network_code, wifi};
 
-fn shared_network(held: &Navigation) -> Result<Option<wifi::Network>, Never> {
-  Ok(match held.address.get() {
+enum WifiView {
+  Networks,
+  Share(wifi::Network),
+}
+
+fn wifi_view(held: &Navigation) -> Result<WifiView, Never> {
+  let shared = match held.address.get() {
     Ok(state) => state.shared_network,
     Err(fault) => {
       console_core_logging::warn!("could not read the active Wi-Fi share: {fault}");
       None
     }
-  })
+  };
+
+  Ok(shared.map_or(WifiView::Networks, WifiView::Share))
 }
 
 const WIFI_RADIO: &str = "wifi radio";
@@ -56,11 +63,11 @@ fn wifi_at(
 }
 
 fn wifi_tab(looking: &Navigation) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(shown) = shared_network(looking);
+  let Ok(shown) = wifi_view(looking);
 
   match shown {
-    Some(network) => return network_code::rows(&network),
-    None => {}
+    WifiView::Share(network) => return network_code::rows(&network),
+    WifiView::Networks => {}
   }
 
   let Ok(radio) =
@@ -85,11 +92,11 @@ fn wifi_tab(looking: &Navigation) -> Result<Vec<console_panel_user_interface::pa
 fn wifi_meanwhile(
   looking: &Navigation,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(shown) = shared_network(looking);
+  let Ok(shown) = wifi_view(looking);
 
   match shown {
-    Some(_) => return Ok(Vec::new()),
-    None => {}
+    WifiView::Share(_) => return Ok(Vec::new()),
+    WifiView::Networks => {}
   }
 
   let Ok(radio) = LocalObservations::run(last(WIFI_RADIO));
@@ -250,27 +257,27 @@ pub fn wifi_page(title: &str, looking: &Navigation) -> Result<Page, Never> {
     rows
   });
   let Ok(page_3) = page_2.on_back(move |showing| {
-    let closed = match sharing
+    let back = match sharing
       .address
       .send(Event::Custom(SettingsEvent::HideNetwork))
     {
       Ok(effects) => effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Custom(SettingsEffect::NetworkHidden))),
+        .find(|effect| matches!(effect, Effect::Custom(SettingsEffect::NetworkHidden)))
+        .map_or(ActionOutcome::Close, |_| ActionOutcome::Stay),
       Err(fault) => {
         console_core_logging::warn!("could not close the active Wi-Fi share: {fault}");
-        false
+        ActionOutcome::Close
       }
     };
     let Ok(()) = network_code::put_away();
 
-    match closed.then_some(()) {
-      Some(()) => {
-        showing.refresh();
-        ActionOutcome::Stay
-      }
-      None => ActionOutcome::Close,
+    match back {
+      ActionOutcome::Stay => showing.refresh(),
+      ActionOutcome::Close => {}
     }
+
+    back
   });
 
   page_3.on_arriving(|showing| {

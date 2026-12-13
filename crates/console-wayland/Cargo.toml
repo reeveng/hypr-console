@@ -9,6 +9,7 @@ license.workspace = true
 features = "surface"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-atomic-writes = { workspace = true, optional = true }
 console-core-geometry = { workspace = true, features = ["std"] }
 console-core-highlight = { workspace = true, optional = true }
@@ -16,8 +17,8 @@ console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
 console-core-number-conversion.workspace = true
-console-core-pointer = { workspace = true, optional = true }
-console-core-time = { workspace = true, optional = true }
+console-core-pointer = { workspace = true, features = ["std"], optional = true }
+console-core-time.workspace = true
 console-input-key-symbols = { workspace = true, optional = true }
 console-input-keymaps = { workspace = true, optional = true }
 console-response-times = { workspace = true, optional = true }
@@ -27,13 +28,14 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"], optional = true }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-server = { version = "0.31", optional = true }
 
 [features]
+server = ["dep:wayland-server", "wayland-protocols/server", "wayland-protocols-wlr/server"]
 surface = [
     "dep:console-core-atomic-writes",
     "dep:console-core-highlight",
     "dep:console-core-pointer",
-    "dep:console-core-time",
     "dep:console-input-key-symbols",
     "dep:console-input-keymaps",
     "dep:console-response-times",

@@ -65,7 +65,7 @@ pub enum Event<E> {
   Custom(E),
 }
 
-pub type Elapsed = core::time::Duration;
+pub type Elapsed = console_core_time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {

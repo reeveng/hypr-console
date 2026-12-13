@@ -11,6 +11,7 @@ use alloc::{vec, vec::Vec};
 use core::fmt;
 
 use console_core_never::Never;
+use console_core_number_conversion::{checked_index, fixed_index};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplorationError {
@@ -23,13 +24,6 @@ enum Permutation {
   Exhausted,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "producer and request positions index the input slices"
-  )
-)]
 pub fn interleavings<R: Clone>(
   streams: &[&[R]],
   maximum: u32,
@@ -39,18 +33,22 @@ pub fn interleavings<R: Clone>(
     _ => {}
   }
 
-  let _request_count = streams.iter().try_fold(0_usize, |count, stream| {
+  let request_count = streams.iter().try_fold(0_u64, |count, stream| {
+    let Ok(stream_length) = fixed_index(stream.len());
+
     count
-      .checked_add(stream.len())
+      .checked_add(stream_length)
       .ok_or(ExplorationError::Overflow)
   })?;
+  let _capacity = checked_index(request_count).map_err(|_| ExplorationError::Overflow)?;
   let mut order = Vec::new();
 
   for (producer, stream) in streams.iter().enumerate() {
-    order.extend(core::iter::repeat_n(producer, stream.len()));
+    let Ok(producer_id) = fixed_index(producer);
+    order.extend(core::iter::repeat_n(producer_id, stream.len()));
   }
 
-  let mut buffers = (vec![0_usize; streams.len()], Vec::new());
+  let mut buffers = (vec![0_u64; streams.len()], Vec::new());
 
   explore(
     &mut order,
@@ -60,13 +58,15 @@ pub fn interleavings<R: Clone>(
       positions.fill(0);
       let mut requests = Vec::with_capacity(order_2.len());
 
-      for &producer in order_2 {
+      for &producer_id in order_2 {
+        let producer = checked_index(producer_id).map_err(|_| ExplorationError::Overflow)?;
         let position = positions
           .get_mut(producer)
           .ok_or(ExplorationError::Overflow)?;
+        let offset = checked_index(*position).map_err(|_| ExplorationError::Overflow)?;
         let request = streams
           .get(producer)
-          .and_then(|stream| stream.get(*position))
+          .and_then(|stream| stream.get(offset))
           .ok_or(ExplorationError::Overflow)?;
         requests.push(request.clone());
         *position = position.saturating_add(1);
@@ -83,18 +83,11 @@ pub fn interleavings<R: Clone>(
   Ok(schedules)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the order contains input slice indices"
-  )
-)]
 fn explore<C>(
-  order: &mut [usize],
+  order: &mut [u64],
   maximum: u32,
   context: &mut C,
-  mut visit: impl FnMut(&mut C, &[usize]) -> Result<(), ExplorationError>,
+  mut visit: impl FnMut(&mut C, &[u64]) -> Result<(), ExplorationError>,
 ) -> Result<(), ExplorationError> {
   for _ in 0..maximum {
     visit(context, order)?;
@@ -109,23 +102,18 @@ fn explore<C>(
   Err(ExplorationError::Limit(maximum))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "producer identifiers and the pivot are input slice indices"
-  )
-)]
-fn next_order(order: &mut [usize]) -> Result<Permutation, Never> {
-  let pivot = match order
+fn next_order(order: &mut [u64]) -> Result<Permutation, Never> {
+  let from_pivot = match order
     .array_windows::<2>()
     .rposition(|[left, right]| left < right)
   {
-    Some(position) => position,
+    Some(position) => match order.get_mut(position..) {
+      Some(tail) => tail,
+      None => return Ok(Permutation::Exhausted),
+    },
     None => return Ok(Permutation::Exhausted),
   };
 
-  let (_, from_pivot) = order.split_at_mut(pivot);
   let (value, tail) = match from_pivot.split_first_mut() {
     Some(parts) => parts,
     None => return Ok(Permutation::Exhausted),

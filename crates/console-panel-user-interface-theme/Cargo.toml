@@ -6,10 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
-console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 
 [lints]
 workspace = true

@@ -59,8 +59,8 @@ pub use lavd::Lavd;
 pub use replay::{JobBudget, Latency, Outcome, Task, Wake, Workload, replay};
 pub use round_robin::RoundRobin;
 
+use console_core_time::Duration;
 use core::fmt;
-use core::time::Duration;
 
 use console_core_never::Never;
 

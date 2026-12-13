@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{math::approx_powf, pipeline};
+use console_core_computer_concepts::Equality;
 use console_core_paths::{NormalizedF32, Scalar};
 use console_core_paths::{StrictNormalized, StrictNum};
 
@@ -63,10 +64,7 @@ impl ColorU8 {
       alpha == ALPHA_U8_OPAQUE
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsOpaqueAnswer::Yes,
-      ::core::option::Option::None => crate::IsOpaqueAnswer::No,
-    })
+    Ok(crate::IsOpaqueAnswer::from(decided))
   }
 
   pub fn premultiply(&self) -> Result<PremultipliedColorU8, console_core_never::Never> {
@@ -141,12 +139,9 @@ impl PremultipliedColorU8 {
     b: u8,
     a: u8,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(r <= a && g <= a && b <= a, ()) {
-        ::core::option::Option::Some(()) => Some(PremultipliedColorU8([r, g, b, a])),
-        ::core::option::Option::None => None,
-      },
-    )
+    let channels = [r, g, b];
+    let premultiplied = channels.iter().all(|&channel| channel <= a);
+    Ok(premultiplied.then_some(Self([r, g, b, a])))
   }
 
   pub(crate) const fn from_components(rgba: [u8; 4]) -> Result<Self, console_core_never::Never> {
@@ -178,55 +173,50 @@ impl PremultipliedColorU8 {
       alpha == ALPHA_U8_OPAQUE
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsOpaqueAnswer::Yes,
-      ::core::option::Option::None => crate::IsOpaqueAnswer::No,
-    })
+    Ok(crate::IsOpaqueAnswer::from(decided))
   }
 
   pub fn demultiply(&self) -> core::result::Result<ColorU8, console_core_never::Never> {
     let Ok(alpha) = self.alpha();
 
-    Ok(
-      match ::core::primitive::bool::then_some(alpha == ALPHA_U8_OPAQUE, ()) {
-        ::core::option::Option::Some(()) => ColorU8(self.0),
-        ::core::option::Option::None => {
-          let a = f64::from(alpha) / 255.0;
+    Ok(match Equality::from(alpha == ALPHA_U8_OPAQUE) {
+      Equality::Equal => ColorU8(self.0),
+      Equality::Unequal => {
+        let a = f64::from(alpha) / 255.0;
 
-          let Ok(red) = self.red();
-          let Ok(color_u8) = ColorU8::from_rgba(
-            {
-              let Ok(numeric_value) =
-                console_core_number_conversion::toward_zero_u8(f64::from(red) / a + 0.5);
-              numeric_value
-            },
-            {
-              let Ok(numeric_value) = console_core_number_conversion::toward_zero_u8(
-                f64::from({
-                  let Ok(explicit_value) = self.green();
-                  explicit_value
-                }) / a
-                  + 0.5,
-              );
-              numeric_value
-            },
-            {
-              let Ok(numeric_value) = console_core_number_conversion::toward_zero_u8(
-                f64::from({
-                  let Ok(explicit_value) = self.blue();
-                  explicit_value
-                }) / a
-                  + 0.5,
-              );
-              numeric_value
-            },
-            alpha,
-          );
+        let Ok(red) = self.red();
+        let Ok(color_u8) = ColorU8::from_rgba(
+          {
+            let Ok(numeric_value) =
+              console_core_number_conversion::toward_zero_u8(f64::from(red) / a + 0.5);
+            numeric_value
+          },
+          {
+            let Ok(numeric_value) = console_core_number_conversion::toward_zero_u8(
+              f64::from({
+                let Ok(explicit_value) = self.green();
+                explicit_value
+              }) / a
+                + 0.5,
+            );
+            numeric_value
+          },
+          {
+            let Ok(numeric_value) = console_core_number_conversion::toward_zero_u8(
+              f64::from({
+                let Ok(explicit_value) = self.blue();
+                explicit_value
+              }) / a
+                + 0.5,
+            );
+            numeric_value
+          },
+          alpha,
+        );
 
-          color_u8
-        }
-      },
-    )
+        color_u8
+      }
+    })
   }
 }
 
@@ -481,12 +471,10 @@ impl Color {
   pub fn is_opaque(
     &self,
   ) -> core::result::Result<crate::IsOpaqueAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.a == ALPHA_OPAQUE, ()) {
-        ::core::option::Option::Some(()) => crate::IsOpaqueAnswer::Yes,
-        ::core::option::Option::None => crate::IsOpaqueAnswer::No,
-      },
-    )
+    Ok(match Equality::from(self.a == ALPHA_OPAQUE) {
+      Equality::Equal => crate::IsOpaqueAnswer::Yes,
+      Equality::Unequal => crate::IsOpaqueAnswer::No,
+    })
   }
 
   pub fn premultiply(
@@ -657,9 +645,9 @@ impl ColorSpace {
       }),
       ColorSpace::FullSRGBGamma => {
         let x_2 = x.get();
-        let x_3 = match ::core::primitive::bool::then_some(x_2 <= 0.04045, ()) {
-          ::core::option::Option::Some(()) => x_2 / 12.92,
-          ::core::option::Option::None => {
+        let x_3 = match ::core::cmp::PartialOrd::partial_cmp(&(x_2), &(0.04045)) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => x_2 / 12.92,
+          Some(::core::cmp::Ordering::Greater) | None => {
             let normalized = NormalizedF32::new_clamped((x_2 + 0.055) / 1.055);
             let Ok(explicit_value) = approx_powf(normalized, crate::math::GammaExponent(2.4));
             explicit_value

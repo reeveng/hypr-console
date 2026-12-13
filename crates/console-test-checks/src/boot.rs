@@ -8,6 +8,7 @@
 //! claimed until something restarts it, and a boot that forgot to say it came
 //! up leaves the next one sitting at the menu.
 
+use console_core_computer_concepts::Equality;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, empty, same};
 use console_test_stages::device::Device;
 
@@ -69,14 +70,14 @@ fn menu(stage: &mut Device) -> CheckResult {
     None => (said.trim(), ""),
   };
 
-  match ::core::primitive::bool::then_some(root == ORDINARY, ()) {
-    ::core::option::Option::Some(()) => same(left, SKIPPED, || {
+  match Equality::from(root == ORDINARY) {
+    Equality::Equal => same(left, SKIPPED, || {
       format!(
         "this boot came up and did not say so, so the next one waits ten seconds at \
                  the boot menu: the one-shot timeout reads {left:?}"
       )
     }),
-    ::core::option::Option::None => same(left, "", || {
+    Equality::Unequal => same(left, "", || {
       format!(
         "this is a snapshot ({root}) and the next boot would skip the menu that is the \
                  only way back out of it: the one-shot timeout reads {left:?}"

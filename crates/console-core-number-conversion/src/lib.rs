@@ -61,12 +61,6 @@
 //! Where a caller does need to know, it should ask before it converts. The
 //! range is not a secret.
 //!
-//! A span said in seconds is the same question with a `Duration` at the end
-//! of it, and `Duration::from_secs_f64` answers it by panicking on anything
-//! negative, infinite or NaN. `duration_from_seconds` answers it the way
-//! everything else here does: nothing for a span that ended before it began
-//! or was never said, and the longest there is for one too long to hold.
-//!
 //! # Where a `usize` is met
 //!
 //! EXPLICIT051 holds every quantity at a width the source says, and the
@@ -117,7 +111,7 @@ pub use ranges::{indices, indices_from, indices_inclusive, indices_to, indices_t
 pub use bytes::FromBytes;
 
 use console_core_never::Never;
-use core::{num::FpCategory, time::Duration};
+use core::num::FpCategory;
 
 #[derive(Clone, Copy)]
 enum Sign {
@@ -468,23 +462,6 @@ pub fn fixed_offset(value: isize) -> Result<i64, Never> {
   fitted(value)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the boundary from a numeric seconds representation to the typed Duration; the function and parameter name the input unit, and the conversion owns the documented saturation policy"
-  )
-)]
-pub fn duration_from_seconds(seconds: f64) -> Result<Duration, Never> {
-  Ok(match Duration::try_from_secs_f64(seconds) {
-    Ok(span) => span,
-    Err(_out_of_range) => match Saturation::from(seconds > 0.0) {
-      Saturation::Upper => Duration::MAX,
-      Saturation::Lower => Duration::ZERO,
-    },
-  })
-}
-
 pub trait Float {
   fn float(self) -> Result<f64, Never>;
 }
@@ -552,19 +529,6 @@ mod tests {
     assert_eq!(whole_u32(0.9), Ok(1));
     assert_eq!(toward_zero_i32(-2.6), Ok(-2));
     assert_eq!(whole_i32(-2.6), Ok(-3));
-  }
-
-  #[test]
-  fn a_span_in_seconds_saturates_rather_than_falling_over() {
-    assert_eq!(duration_from_seconds(0.02), Ok(Duration::from_millis(20)));
-    assert_eq!(duration_from_seconds(f64::INFINITY), Ok(Duration::MAX));
-    assert_eq!(duration_from_seconds(1e300), Ok(Duration::MAX));
-    assert_eq!(
-      duration_from_seconds(-1.0),
-      Ok(Duration::ZERO),
-      "a span that ended before it began is no span"
-    );
-    assert_eq!(duration_from_seconds(f64::NAN), Ok(Duration::ZERO));
   }
 
   #[test]
@@ -636,21 +600,14 @@ mod tests {
       reason = "`as` is what every answer here is held against, so it is the one place it is written"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit015_no_bare_arithmetic",
-    allow(
-      explicit015_no_bare_arithmetic,
-      reason = "a generator that wraps on purpose, spelled the way the published constants are"
-    )
-  )]
   fn spread(state: &mut u64) -> Result<f64, Never> {
     *state = state
       .wrapping_mul(6364136223846793005)
       .wrapping_add(1442695040888963407);
     let raw = *state;
-    let unit = (raw >> 11) as f64 / (1_u64 << 53) as f64;
+    let unit = raw.wrapping_shr(11) as f64 / 9_007_199_254_740_992.0;
 
-    let reach = match raw % 7 {
+    let reach = match raw.wrapping_rem(7) {
       0 => 1.0,
       1 => 255.0,
       2 => 65535.0,
@@ -820,14 +777,8 @@ mod tests {
       reason = "`as` is what every answer here is held against, so it is the one place it is written"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit015_no_bare_arithmetic",
-    allow(
-      explicit015_no_bare_arithmetic,
-      reason = "a generator that wraps on purpose, spelled the way the published constants are"
-    )
-  )]
   fn a_count_becomes_exactly_the_float_as_made() {
+    const EXACT_FLOAT_LIMIT: u64 = 1_u64 << 53;
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
     let mut tried: Vec<u64> = vec![
       0,
@@ -835,13 +786,13 @@ mod tests {
       2,
       255,
       256,
-      u32::MAX as u64,
-      (1_u64 << 53) - 1,
-      1_u64 << 53,
-      (1_u64 << 53) + 1,
-      (1_u64 << 63),
+      u64::from(u32::MAX),
+      EXACT_FLOAT_LIMIT.saturating_sub(1),
+      EXACT_FLOAT_LIMIT,
+      EXACT_FLOAT_LIMIT.saturating_add(1),
+      i64::MIN.unsigned_abs(),
       u64::MAX,
-      u64::MAX - 1,
+      u64::MAX.saturating_sub(1),
     ];
 
     for _ in 0..200_000 {

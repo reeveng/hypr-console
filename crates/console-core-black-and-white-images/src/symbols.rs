@@ -167,9 +167,9 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
   let exported = reader.u32()?;
   let new = reader.u32()?;
 
-  match ::core::primitive::bool::then_some(exported.saturating_add(new) > MAX_SYMBOLS, ()) {
-    ::core::option::Option::Some(()) => return Err(DecodeError::Overflow),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(exported.saturating_add(new)), &(MAX_SYMBOLS)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let data = reader.tail()?;
@@ -195,13 +195,32 @@ struct Huffman<'a> {
   reader: Reader<'a>,
 }
 
+enum TextContexts {
+  Uninitialized,
+  Ready(Integers),
+}
+
+impl TextContexts {
+  fn integers(&mut self) -> Result<&mut Integers, DecodeError> {
+    match self {
+      Self::Ready(integers) => Ok(integers),
+      Self::Uninitialized => Err(DecodeError::InvalidSymbol),
+    }
+  }
+}
+
+enum ExportRun {
+  Skip,
+  Emit,
+}
+
 struct Arithmetical<'a> {
   decoder: Decoder<'a>,
   height: Integer,
   width: Integer,
   export: Integer,
   aggregate: Integer,
-  text: Option<Integers>,
+  text: TextContexts,
 }
 
 enum Coder<'a> {
@@ -246,7 +265,7 @@ fn coder<'a>(header: &Header<'a>, custom: &[&HuffmanTable]) -> Result<Coder<'a>,
         width,
         export,
         aggregate,
-        text: None,
+        text: TextContexts::Uninitialized,
       })))
     }
   }
@@ -354,9 +373,9 @@ impl Dictionary<'_, '_> {
 
   fn classes(&mut self) -> Result<(), DecodeError> {
     for _class in 0..MAX_SYMBOLS {
-      match ::core::primitive::bool::then_some(self.decoded >= self.header.new, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => return Ok(()),
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
       let delta = self.height_delta()?;
@@ -377,9 +396,9 @@ impl Dictionary<'_, '_> {
       }
     }
 
-    match ::core::primitive::bool::then_some(self.decoded >= self.header.new, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(DecodeError::NoSymbols),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Ok(()),
+      Some(::core::cmp::Ordering::Less) | None => Err(DecodeError::NoSymbols),
     }
   }
 
@@ -393,9 +412,11 @@ impl Dictionary<'_, '_> {
         None => return Ok(()),
       };
 
-      match ::core::primitive::bool::then_some(self.decoded >= self.header.new, ()) {
-        ::core::option::Option::Some(()) => return Err(DecodeError::TooManySymbols),
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          return Err(DecodeError::TooManySymbols);
+        }
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
       let widened = width
@@ -412,9 +433,9 @@ impl Dictionary<'_, '_> {
         .pixels
         .saturating_add(u64::from(width).saturating_mul(u64::from(self.height)));
 
-      match ::core::primitive::bool::then_some(self.pixels > MAX_DICTIONARY_PIXELS, ()) {
-        ::core::option::Option::Some(()) => return Err(DecodeError::Overflow),
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.pixels), &(MAX_DICTIONARY_PIXELS)) {
+        Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
       self.symbol(width)?;
@@ -489,11 +510,11 @@ impl Dictionary<'_, '_> {
   fn text_integers(&mut self, length: u32) -> Result<(), DecodeError> {
     match &mut self.coder {
       Coder::Decoder(arithmetical) => match arithmetical.text {
-        Some(_) => Ok(()),
-        None => {
+        TextContexts::Ready(_) => Ok(()),
+        TextContexts::Uninitialized => {
           let integers = Integers::new(length)?;
 
-          arithmetical.text = Some(integers);
+          arithmetical.text = TextContexts::Ready(integers);
 
           Ok(())
         }
@@ -562,10 +583,7 @@ impl Dictionary<'_, '_> {
         refinement::decode(&mut region, &mut decoder, refinement, &against, &settings)?;
       }
       Coder::Decoder(arithmetical) => {
-        let integers = arithmetical
-          .text
-          .as_mut()
-          .ok_or(DecodeError::InvalidSymbol)?;
+        let integers = arithmetical.text.integers()?;
         let id = integers.identifier.decode(&mut arithmetical.decoder)?;
         let x = in_band(integers.x.decode(&mut arithmetical.decoder))?;
         let y = in_band(integers.y.decode(&mut arithmetical.decoder))?;
@@ -636,10 +654,7 @@ impl Dictionary<'_, '_> {
         text::decode_with(source, &all, &settings, &mut region)?;
       }
       Coder::Decoder(arithmetical) => {
-        let integers = arithmetical
-          .text
-          .as_mut()
-          .ok_or(DecodeError::InvalidSymbol)?;
+        let integers = arithmetical.text.integers()?;
         let source = Source::Decoder {
           decoder: &mut arithmetical.decoder,
           integers,
@@ -722,35 +737,36 @@ impl Dictionary<'_, '_> {
     let total = self.total()?;
     let mut exported = Vec::new();
     let mut at = 0u32;
-    let mut exporting = false;
+    let mut export_run = ExportRun::Skip;
 
     for _run in 0..total.saturating_mul(2).saturating_add(2) {
-      match ::core::primitive::bool::then_some(at >= total, ()) {
-        ::core::option::Option::Some(()) => break,
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(at), &(total)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
       let run = self.run_length()?;
       let end = at.checked_add(run).ok_or(DecodeError::Overflow)?;
 
-      match ::core::primitive::bool::then_some(end > total, ()) {
-        ::core::option::Option::Some(()) => return Err(DecodeError::SymbolOutOfRange),
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(end), &(total)) {
+        Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::SymbolOutOfRange),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
-      match ::core::primitive::bool::then_some(exporting, ()) {
-        ::core::option::Option::Some(()) => {
+      export_run = match export_run {
+        ExportRun::Emit => {
           for id in at..end {
             let found = lookup(self.input, &self.new, id)?;
 
             exported.push(found.clone());
           }
+
+          ExportRun::Skip
         }
-        ::core::option::Option::None => {}
-      }
+        ExportRun::Skip => ExportRun::Emit,
+      };
 
       at = end;
-      exporting = !exporting;
     }
 
     let Ok(count) = fitted::<_, u32>(exported.len());

@@ -29,9 +29,9 @@ pub(super) fn apply(
   let Ok(root) = mask.root();
   let Ok(children) = root.children();
 
-  match children.is_empty().then_some(()) {
-    Some(()) => return target.fill(Color::TRANSPARENT),
-    None => {}
+  match Emptiness::from(children.is_empty()) {
+    Emptiness::Empty => return target.fill(Color::TRANSPARENT),
+    Emptiness::Nonempty => {}
   }
 
   let Ok(size) = target.size();
@@ -72,4 +72,18 @@ pub(super) fn apply(
   let Ok(alpha) = Mask::from_pixmap(view_2, coverage);
 
   target.apply_mask(&alpha)
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }

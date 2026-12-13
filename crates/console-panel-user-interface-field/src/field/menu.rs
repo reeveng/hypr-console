@@ -1,12 +1,14 @@
 //! Context actions for the focused text editor.
 
 use console_core_color::palette::Wearing;
+use console_core_computer_concepts::Equality;
 use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_shapes::{Edge, Panel, Round, Shape, Text, Weight};
 use console_draw_surface::{KeyPress, KeyPressKind, Keysym};
+use core::cmp::Ordering;
 
 const WIDE: u32 = 156;
 const ROW: u32 = 30;
@@ -114,12 +116,12 @@ impl Menu {
     let row = y.unsigned_abs().saturating_div(ROW);
 
     Ok(Some(
-      match (x >= 0 && x.unsigned_abs() < WIDE && y >= 0 && row < COUNT).then_some(()) {
-        Some(()) => {
+      match (x, y, x.unsigned_abs().cmp(&WIDE), row.cmp(&COUNT)) {
+        (0.., 0.., Ordering::Less, Ordering::Less) => {
           let Ok(input) = action(row);
           input
         }
-        None => Input::Consumed,
+        _ => Input::Consumed,
       },
     ))
   }
@@ -148,8 +150,8 @@ impl Menu {
       let Ok(top) = fitted::<_, i32>(ROW.saturating_mul(row));
       let y = menu.at.y.saturating_add(top);
 
-      match (row == menu.selected).then_some(()) {
-        Some(()) => shapes.push(Shape::Panel(Panel {
+      match Equality::from(row == menu.selected) {
+        Equality::Equal => shapes.push(Shape::Panel(Panel {
           at: Point { x: menu.at.x, y },
           size: Size {
             width: WIDE,
@@ -159,7 +161,7 @@ impl Menu {
           round: Round(4),
           edge: Edge::None,
         })),
-        None => {}
+        Equality::Unequal => {}
       }
 
       shapes.push(Shape::Text(Text {

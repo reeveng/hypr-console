@@ -1,0 +1,13 @@
+[package]
+name = "console-operating-system-process-supervision-local"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Select the host process supervisor for supported Cargo targets."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-process-supervision-linux.workspace = true
+
+[lints]
+workspace = true

@@ -1,17 +1,24 @@
+use console_core_computer_concepts::Equality;
 use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_shapes::Shape;
-use console_draw_surface::{KeyPress, Keysym, PointerEvent};
+use console_core_state_machine::portable::Effect;
+use console_draw_surface::{KeyPress, Keysym, PhysicalKeyPress, PointerEvent};
 use console_lock_screen::Method;
-use console_lock_screen::controls::{self, Key, PasswordKeyboard, Style};
+use console_lock_screen::controls::{
+  self, Key, MethodTabs, PasswordKeyboard, Style, TabFocus, TabInput,
+};
 use console_login_greeter::greeting::PatternFocus;
 use console_login_greeter::picture::in_the_room;
 use console_login_window::fingerprint::{Event, Verifier};
 use console_login_window::password::{Check, CheckError, Entry, Password};
 use console_login_window::{Availability, Verification};
+use console_panel_user_interface::keys::TabMotion;
+
+use super::preparation::{self, Credentials};
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -74,6 +81,7 @@ pub struct Unlock {
   password: Password,
   check: Option<PasswordAttempt>,
   keyboard: PasswordKeyboard,
+  tabs: MethodTabs,
   fingerprint_feedback: FingerprintFeedback,
   verification_feedback: Option<&'static str>,
 }
@@ -96,6 +104,7 @@ impl Unlock {
       password: Password::default(),
       check: None,
       keyboard: PasswordKeyboard::default(),
+      tabs: MethodTabs::default(),
       fingerprint_feedback: FingerprintFeedback::Scan,
       verification_feedback: None,
     };
@@ -107,9 +116,16 @@ impl Unlock {
     Ok(unlock)
   }
 
-  pub fn prepare(preferred: Option<Method>, pattern: Availability) -> Result<Self, Never> {
-    let Ok((password, fingerprint)) = crate::preparation::check(pattern);
-    Self::new(preferred, pattern, password, fingerprint)
+  #[must_use]
+  pub fn prepare<Dependency: Credentials>(
+    preferred: Option<Method>,
+    pattern: Availability,
+  ) -> impl Effect<Self, Never, Dependency> {
+    move |credentials: &mut Dependency| {
+      let Ok((password, fingerprint)) = preparation::check(pattern).run(credentials);
+
+      Self::new(preferred, pattern, password, fingerprint)
+    }
   }
 
   pub fn acquired(&mut self) -> Result<(), Never> {
@@ -195,7 +211,7 @@ impl Unlock {
   }
 
   #[must_use]
-  fn methods(&self) -> Result<impl Iterator<Item = Method> + '_, Never> {
+  fn methods(&self) -> Result<impl Iterator<Item = Method> + Clone + '_, Never> {
     Ok(
       Method::ALL
         .into_iter()
@@ -220,20 +236,19 @@ impl Unlock {
     }
   }
 
-  fn cycle(&mut self) -> Result<(), Never> {
+  fn cycle(&mut self, motion: TabMotion) -> Result<(), Never> {
     let Ok(methods) = self.methods();
-    let next = methods.skip_while(|method| *method != self.method).nth(1);
-    let Ok(first) = self.first_method();
+    let Ok(next) = controls::method_for_tab(methods, Some(self.method), motion);
 
-    match next.or(first) {
+    match next {
       Some(method) => self.select(method),
       None => Ok(()),
     }
   }
 
   fn select(&mut self, method: Method) -> Result<(), Never> {
-    match { ::core::primitive::bool::then_some(method != self.method, ()) } {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(method == self.method) {
+      Equality::Unequal => {
         let Ok(()) = self.password.clear();
 
         match &mut self.check {
@@ -255,7 +270,7 @@ impl Unlock {
         self.method = method;
         self.keyboard = PasswordKeyboard::default();
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     match method {
@@ -279,13 +294,31 @@ impl Unlock {
     Ok(())
   }
 
-  pub fn key(&mut self, press: KeyPress, focus: PatternFocus) -> Result<InputDisposition, Never> {
+  pub fn key(
+    &mut self,
+    physical: PhysicalKeyPress,
+    focus: PatternFocus,
+    credentials: &mut impl Credentials,
+  ) -> Result<InputDisposition, Never> {
     self.interaction = Interaction::Received;
+    let tab_focus = match self.method {
+      Method::Fingerprint | Method::Pattern => TabFocus::Navigation,
+      Method::Password => TabFocus::Password,
+    };
 
+    match self.tabs.key(physical, tab_focus) {
+      Ok(TabInput::Switch(motion)) => {
+        let Ok(()) = self.cycle(motion);
+        return Ok(InputDisposition::Handled);
+      }
+      Ok(TabInput::Consumed) => return Ok(InputDisposition::Handled),
+      Ok(TabInput::Continue) => {}
+    }
+
+    let press = physical.translated;
     let Ok(()) = match (self.method, press.key, focus) {
-      (_, Keysym::Tab | Keysym::ISO_Left_Tab, _)
-      | (Method::Fingerprint | Method::Password, Keysym::Down, _)
-      | (Method::Pattern, Keysym::Down, PatternFocus::Submit) => self.cycle(),
+      (Method::Fingerprint | Method::Password, Keysym::Down, _)
+      | (Method::Pattern, Keysym::Down, PatternFocus::Submit) => self.cycle(TabMotion::Next),
       (Method::Pattern, _, _) => return Ok(InputDisposition::ForwardToGreeter),
       (_, Keysym::Escape, _) => match self.first_method() {
         Ok(Some(method)) => self.select(method),
@@ -293,20 +326,22 @@ impl Unlock {
       },
       (Method::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space, _) => self.scan(),
       (Method::Fingerprint, _, _) => Ok(()),
-      (Method::Password, Keysym::Return | Keysym::KP_Enter, _) => self.act(Action::Submit),
+      (Method::Password, Keysym::Return | Keysym::KP_Enter, _) => {
+        self.act(Action::Submit, credentials)
+      }
       (Method::Password, Keysym::BackSpace, _) => {
-        let action = match (press.modifiers & KeyPress::CONTROL != 0).then_some(()) {
-          Some(()) => Action::EraseWord,
-          None => Action::Erase,
+        let action = match Equality::from(press.modifiers & KeyPress::CONTROL == 0) {
+          Equality::Unequal => Action::EraseWord,
+          Equality::Equal => Action::Erase,
         };
 
-        self.act(action)
+        self.act(action, credentials)
       }
       (Method::Password, key_2, _) => {
         let Ok(character) = key_2.char();
 
         match character {
-          Some(character_2) => self.act(Action::Type(character_2)),
+          Some(character_2) => self.act(Action::Type(character_2), credentials),
           None => Ok(()),
         }
       }
@@ -319,6 +354,7 @@ impl Unlock {
     &mut self,
     event: PointerEvent,
     canvas: Option<Size<u32>>,
+    credentials: &mut impl Credentials,
   ) -> Result<InputDisposition, Never> {
     match (event, canvas) {
       (PointerEvent::Down { at }, Some(size)) => {
@@ -331,7 +367,7 @@ impl Unlock {
 
         match pressed {
           Some(button) => {
-            let Ok(()) = self.act(button.action);
+            let Ok(()) = self.act(button.action, credentials);
             return Ok(InputDisposition::Handled);
           }
           None => {}
@@ -343,6 +379,7 @@ impl Unlock {
         | PointerEvent::Scrolled { .. }
         | PointerEvent::Pinched { .. }
         | PointerEvent::Up
+        | PointerEvent::Cancelled
         | PointerEvent::Left,
         _,
       ) => {}
@@ -354,7 +391,7 @@ impl Unlock {
     })
   }
 
-  fn act(&mut self, action: Action) -> Result<(), Never> {
+  fn act(&mut self, action: Action, credentials: &mut impl Credentials) -> Result<(), Never> {
     match (action, self.check.as_ref()) {
       (Action::Select(method), _) => return self.select(method),
       (Action::Scan, _) => return self.scan(),
@@ -391,7 +428,7 @@ impl Unlock {
           Entry::Entered => {}
         }
 
-        match Check::start(std::mem::take(&mut self.password)) {
+        match credentials.verify_password(std::mem::take(&mut self.password)) {
           Ok(check) => {
             self.check = Some(PasswordAttempt {
               check,
@@ -544,7 +581,21 @@ fn opening_method(
 
 #[cfg(test)]
 mod tests {
+  use console_draw_surface::KeyPressKind;
+  use console_input_event_devices::KeyCode;
+
+  use super::preparation::LocalCredentials;
   use super::*;
+
+  #[must_use]
+  fn key_at(code: KeyCode, symbol: Keysym, modifiers: u32) -> Result<PhysicalKeyPress, Never> {
+    let Ok(translated) = KeyPress::with_modifiers(symbol, modifiers);
+    Ok(PhysicalKeyPress {
+      code: u32::from(code.0),
+      depressed_modifiers: modifiers,
+      translated,
+    })
+  }
 
   #[test]
   fn automatic_unlock_starts_with_fingerprint_and_honors_an_available_preference() {
@@ -624,10 +675,10 @@ mod tests {
       Availability::Available,
       None,
     );
-    let Ok(tab) = KeyPress::unmodified(Keysym::Tab);
-    let Ok(letter) = KeyPress::unmodified(Keysym::a);
+    let Ok(tab) = key_at(KeyCode::KEY_TAB, Keysym::Tab, 0);
+    let Ok(letter) = key_at(KeyCode::KEY_A, Keysym::a, 0);
     assert_eq!(
-      screen.key(tab, PatternFocus::Dot),
+      screen.key(tab, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     assert_eq!(
@@ -638,13 +689,13 @@ mod tests {
       Method::Password
     );
     assert_eq!(
-      screen.key(letter, PatternFocus::Dot),
+      screen.key(letter, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     let Ok(mask) = screen.password.mask();
     assert_eq!(mask, "•");
     assert_eq!(
-      screen.key(tab, PatternFocus::Dot),
+      screen.key(tab, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     assert_eq!(
@@ -655,10 +706,47 @@ mod tests {
       Method::Pattern
     );
     assert_eq!(
-      screen.key(tab, PatternFocus::Dot),
+      screen.key(tab, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     assert_eq!(screen.password.entry(), Ok(Entry::Empty));
+  }
+
+  #[test]
+  fn shared_tab_shortcuts_switch_methods_and_preserve_password_typing() {
+    let Ok(mut screen) = Unlock::new(
+      Some(Method::Pattern),
+      Availability::Available,
+      Availability::Available,
+      None,
+    );
+    let Ok(shifted_l) = key_at(KeyCode::KEY_L, Keysym::I, 1);
+    let repeated_l = PhysicalKeyPress {
+      translated: KeyPress {
+        kind: KeyPressKind::Repeated,
+        ..shifted_l.translated
+      },
+      ..shifted_l
+    };
+    let Ok(shifted_h) = key_at(KeyCode::KEY_H, Keysym::M, 1);
+    let Ok(page_up) = key_at(KeyCode::KEY_PAGEUP, Keysym::Page_Up, 0);
+
+    for (press, selected, mask) in [
+      (shifted_l, Method::Password, ""),
+      (repeated_l, Method::Password, ""),
+      (shifted_l, Method::Password, "•"),
+      (shifted_h, Method::Password, "••"),
+      (page_up, Method::Pattern, ""),
+      (shifted_h, Method::Password, ""),
+    ] {
+      assert_eq!(
+        screen.key(press, PatternFocus::Dot, &mut LocalCredentials),
+        Ok(InputDisposition::Handled)
+      );
+      assert_eq!(screen.method(), Ok(selected));
+      let Ok(typed) = screen.password.mask();
+      assert_eq!(typed, mask);
+    }
   }
 
   #[test]
@@ -670,14 +758,14 @@ mod tests {
       None,
     );
     assert_eq!(screen.method(), Ok(Method::Password));
-    let Ok(tab) = KeyPress::unmodified(Keysym::Tab);
-    let Ok(escape) = KeyPress::unmodified(Keysym::Escape);
+    let Ok(tab) = key_at(KeyCode::KEY_TAB, Keysym::Tab, 0);
+    let Ok(escape) = key_at(KeyCode::KEY_ESC, Keysym::Escape, 0);
     assert_eq!(
-      screen.key(tab, PatternFocus::Dot),
+      screen.key(tab, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     assert_eq!(
-      screen.key(escape, PatternFocus::Dot),
+      screen.key(escape, PatternFocus::Dot, &mut LocalCredentials),
       Ok(InputDisposition::Handled)
     );
     assert_eq!(screen.method(), Ok(Method::Password));

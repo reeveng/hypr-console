@@ -2,17 +2,18 @@
 //! lock screen's main thread because Linux ties it to its spawning thread.
 //! Wait for enrollment before locking when there is no other usable method.
 
+use console_core_time::Duration;
 use std::sync::mpsc::{TrySendError, sync_channel};
-use std::time::Duration;
 
 use console_concurrency::HostWorkers;
 use console_core_parallel_execution::Workers;
+use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 use console_login_window::Availability;
 use console_login_window::fingerprint::Verifier;
-use console_login_window::password;
+use console_login_window::password::{self, Check, CheckError, Password};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 struct Preparation;
@@ -87,13 +88,58 @@ impl SingleEffectMachine for Preparation {
   }
 }
 
-pub fn check(pattern: Availability) -> Result<(Availability, Option<Verifier>), Never> {
+pub(super) trait Credentials {
+  fn fingerprint(&mut self) -> Result<Verifier, Never>;
+
+  fn password_status(&mut self, pattern: Availability) -> Result<Availability, Never>;
+
+  fn wait_for_enrollment(&mut self, verifier: &mut Verifier) -> Result<(), Never>;
+
+  fn verify_password(&mut self, password: Password) -> Result<Check, CheckError>;
+}
+
+pub(super) struct LocalCredentials;
+
+impl Credentials for LocalCredentials {
+  fn fingerprint(&mut self) -> Result<Verifier, Never> {
+    Verifier::for_session()
+  }
+
+  fn password_status(&mut self, pattern: Availability) -> Result<Availability, Never> {
+    check_password(pattern, &HostWorkers)
+  }
+
+  fn wait_for_enrollment(&mut self, verifier: &mut Verifier) -> Result<(), Never> {
+    await_enrollment(verifier)
+  }
+
+  fn verify_password(&mut self, password: Password) -> Result<Check, CheckError> {
+    Check::start(password)
+  }
+}
+
+#[must_use]
+pub(super) fn check<Dependency: Credentials>(
+  pattern: Availability,
+) -> impl portable::Effect<(Availability, Option<Verifier>), Never, Dependency> {
+  move |credentials: &mut Dependency| check_with(pattern, credentials)
+}
+
+fn check_with(
+  pattern: Availability,
+  credentials: &mut impl Credentials,
+) -> Result<(Availability, Option<Verifier>), Never> {
   let Ok(first) = Preparation::initialize(&pattern, None);
   let mut fingerprint = None;
-  let finished = Preparation::run_effects(first, 2, &mut fingerprint, |context, effect| {
-    let Ok(reply) = perform(context, effect);
-    reply
-  });
+  let finished = Preparation::run_effects(
+    first,
+    2,
+    &mut (&mut fingerprint, credentials),
+    |(verifier, services), effect| {
+      let Ok(reply) = perform(verifier, effect, *services);
+      reply
+    },
+  );
   Ok(match finished {
     Ok(State::Checked(password)) => (password, fingerprint),
     Ok(State::Checking(_) | State::WaitingForEnrollment) => {
@@ -107,18 +153,22 @@ pub fn check(pattern: Availability) -> Result<(Availability, Option<Verifier>), 
   })
 }
 
-fn perform(fingerprint: &mut Option<Verifier>, effect: Effect) -> Result<Request, Never> {
+fn perform(
+  fingerprint: &mut Option<Verifier>,
+  effect: Effect,
+  credentials: &mut impl Credentials,
+) -> Result<Request, Never> {
   Ok(match effect {
     Effect::Inspect(pattern) => {
-      let Ok(verifier) = Verifier::for_session();
+      let Ok(verifier) = credentials.fingerprint();
       *fingerprint = Some(verifier);
-      let Ok(ready) = check_password(pattern);
+      let Ok(ready) = credentials.password_status(pattern);
       Request::Inspected(ready)
     }
     Effect::AwaitEnrollment => {
       match fingerprint {
         Some(verifier) => {
-          let Ok(()) = await_enrollment(verifier);
+          let Ok(()) = credentials.wait_for_enrollment(verifier);
         }
         None => {}
       }
@@ -128,7 +178,7 @@ fn perform(fingerprint: &mut Option<Verifier>, effect: Effect) -> Result<Request
   })
 }
 
-fn check_password(pattern: Availability) -> Result<Availability, Never> {
+fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Availability, Never> {
   let Ok(enabled) = password::enable_for_lock();
 
   match (pattern, enabled) {
@@ -137,7 +187,7 @@ fn check_password(pattern: Availability) -> Result<Availability, Never> {
   }
 
   let (send, receive) = sync_channel(1);
-  let started = HostWorkers.start("lock-password-status".to_owned(), move || {
+  let started = workers.start("lock-password-status".to_owned(), move || {
     let Ok(availability) = password::configured_for_session();
 
     match send.try_send(availability) {

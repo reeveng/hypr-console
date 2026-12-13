@@ -132,6 +132,15 @@ pub(crate) enum MotionLayout {
   Partitioned,
 }
 
+impl From<bool> for MotionLayout {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Uniform,
+      false => Self::Partitioned,
+    }
+  }
+}
+
 impl MbState {
   pub(crate) fn motion_layout(&self) -> Result<MotionLayout, Never> {
     let uniform = self
@@ -144,10 +153,7 @@ impl MbState {
         other_refs.iter().all(|code| code == first_ref)
           && other_vectors.iter().all(|vector| vector == first_vector)
       });
-    Ok(match ::core::primitive::bool::then_some(uniform, ()) {
-      ::core::option::Option::Some(()) => MotionLayout::Uniform,
-      ::core::option::Option::None => MotionLayout::Partitioned,
-    })
+    Ok(MotionLayout::from(uniform))
   }
 }
 
@@ -240,10 +246,14 @@ impl Frame {
 
   pub fn publication(&self, row_index: u32) -> Result<Publication, Never> {
     let Ok(position) = index(row_index);
-    Ok(match self.rows.get(position).and_then(OnceLock::get) {
-      Some(_) => Publication::Published,
-      None => Publication::Pending,
-    })
+    Ok(
+      self
+        .rows
+        .get(position)
+        .and_then(OnceLock::get)
+        .as_ref()
+        .map_or(Publication::Pending, |_| Publication::Published),
+    )
   }
 
   #[inline]
@@ -630,10 +640,16 @@ pub(crate) fn retain_frame(frame: &FrameRef) -> Result<FrameRef, Never> {
   Ok(Arc::clone(frame))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ReferenceLifetime {
+  ShortTerm,
+  LongTerm,
+}
+
 #[derive(Clone)]
 pub struct RefPic {
   pub frame: FrameRef,
-  pub long_term: bool,
+  pub(crate) lifetime: ReferenceLifetime,
 }
 
 impl RefPic {

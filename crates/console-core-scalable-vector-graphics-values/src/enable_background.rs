@@ -18,14 +18,14 @@ impl core::str::FromStr for EnableBackground {
   fn from_str(text: &str) -> Result<Self, Self::Err> {
     let mut stream = Stream::from(text);
     let Ok(()) = stream.skip_spaces();
-    let Ok(accumulated) = stream.take_prefix(&[(b"accumulate", ())]);
+    let Ok(accumulated) = stream.take_prefix(&[(b"accumulate", Self::Accumulate)]);
 
     match accumulated {
-      Some(()) => {
+      Some(background) => {
         let Ok(()) = stream.skip_spaces();
         stream.require_end()?;
 
-        return Ok(Self::Accumulate);
+        return Ok(background);
       }
       None => {}
     }
@@ -48,15 +48,14 @@ impl core::str::FromStr for EnableBackground {
     let Ok(()) = stream.skip_spaces();
     stream.require_end()?;
 
-    match (width > 0.0 && height > 0.0).then_some(()) {
-      Some(()) => Ok(Self::NewWithRegion {
+    (width > 0.0 && height > 0.0)
+      .then_some(Self::NewWithRegion {
         x,
         y,
         width,
         height,
-      }),
-      None => Err(Error::InvalidValue),
-    }
+      })
+      .ok_or(Error::InvalidValue)
   }
 }
 

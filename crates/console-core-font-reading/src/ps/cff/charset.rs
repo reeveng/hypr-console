@@ -363,25 +363,17 @@ fn glyph_id_from_ranges<T: CharsetRange>(
     let first = range.first();
     let n_left = range.n_left();
 
-    match ::core::primitive::bool::then_some(
-      first <= sid && sid <= ::core::primitive::u32::wrapping_add(first, n_left),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        match (::core::primitive::u32::wrapping_sub(sid, first), &mut gid) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
-        };
+    let last = first.wrapping_add(n_left);
+    let position = (first..=last)
+      .contains(&sid)
+      .then(|| sid.wrapping_sub(first));
 
-        let Ok(value_5) = GlyphId::new(gid);
-
-        return Ok(value_5);
+    match position {
+      Some(offset) => {
+        let Ok(glyph) = GlyphId::new(gid.wrapping_add(offset));
+        return Ok(glyph);
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     match (::core::primitive::u32::wrapping_add(n_left, 1), &mut gid) {

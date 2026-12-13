@@ -42,6 +42,7 @@ let
     "console-bar.service.d/opening.conf" "console-input-controller.service.d/opening.conf"
     "console-home.service.d/opening.conf" "console-panels.service.d/opening.conf"
     "console-session.service.d/opening.conf"
+    "console-upload-errors.service.d/restarting.conf"
     "pipewire-pulse.service.d/console-playback-gain.conf"
     "wireplumber.service.d/console-playback-gain.conf" ];
 
@@ -63,13 +64,10 @@ let
       touchdevice = { output = "${cfg.monitor.output}",
         transform = ${toString cfg.monitor.transform} } } })
   '';
-  sessionStart = pkgs.writeShellScript "console-session" ''
+  sessionSetup = ''
     set -eu
     export PATH="${package}/bin:${environment}/bin:$PATH"
     export XDG_DATA_DIRS="${package}/share:${environment}/share:''${XDG_DATA_DIRS:-/run/current-system/sw/share}"
-    export XDG_CURRENT_DESKTOP=Hyprland
-    export XDG_SESSION_TYPE=wayland
-    export XDG_SESSION_DESKTOP=console
     # Copy only missing files in Console's own directory. Existing user files,
     # browser profiles, terminal settings and the other desktop stay theirs.
     ${lib.concatMapStringsSep "\n" (name:
@@ -80,14 +78,38 @@ let
         fi
       ''
     ) seedNames}
+  '';
+  hyprlandSetup = ''
     if [ ! -e "$HOME/.config/console/hypr/monitor.lua" ]; then
       ${pkgs.coreutils}/bin/install -Dm600 ${monitor} "$HOME/.config/console/hypr/monitor.lua"
     fi
-    trap '${pkgs.systemd}/bin/systemctl --user stop console.target || true' EXIT
-    ${package}/bin/console-compositor start "$HOME/.config/console/hypr/hyprland.lua"
   '';
+  rustMonitor = pkgs.writeText "console-compositor.json" (builtins.toJSON {
+    version = 1;
+    outputs.${cfg.monitor.output} = {
+      scale_percent = builtins.floor (cfg.monitor.scale * 100);
+      inherit (cfg.monitor) transform;
+    };
+  });
+  rustSetup = lib.optionalString cfg.rustCompositor.enable ''
+    config="''${XDG_CONFIG_HOME:-$HOME/.config}/console/compositor.json"
+    if [ ! -e "$config" ]; then
+      ${pkgs.coreutils}/bin/install -Dm600 ${rustMonitor} "$config"
+    fi
+  '';
+  nativeArguments = lib.optionalString cfg.rustCompositor.enable
+    "--native-kms ${lib.escapeShellArg cfg.rustCompositor.drmCard}";
+  launchSession = initial: ''
+    ${sessionSetup}
+    ${hyprlandSetup}
+    ${rustSetup}
+    exec ${package}/bin/session-start --desktop "$HOME/.config/console/hypr/hyprland.lua" \
+      ${nativeArguments} ${initial}
+  '';
+  sessionStart = pkgs.writeShellScript "console-session" (launchSession "");
+  rustSessionStart = pkgs.writeShellScript "console-rust-session" (launchSession "--initial-console");
   session = pkgs.runCommand "console-wayland-session" {
-    passthru.providedSessions = [ "console" ];
+    passthru.providedSessions = [ "console" ] ++ lib.optional cfg.rustCompositor.enable "console-rust";
   } ''
     mkdir -p "$out/share/wayland-sessions"
     cat > "$out/share/wayland-sessions/console.desktop" <<EOF
@@ -98,6 +120,16 @@ let
     Type=Application
     DesktopNames=Hyprland
     EOF
+    ${lib.optionalString cfg.rustCompositor.enable ''
+      cat > "$out/share/wayland-sessions/console-rust.desktop" <<EOF
+      [Desktop Entry]
+      Name=Console (Rust compositor)
+      Comment=Console desktop on its Rust compositor
+      Exec=${rustSessionStart}
+      Type=Application
+      DesktopNames=Console
+      EOF
+    ''}
   '';
 in
 {
@@ -110,7 +142,18 @@ in
     };
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./package.nix { src = source; };
+      default = pkgs.callPackage ./package.nix {
+        src = source;
+        withRustCompositor = cfg.rustCompositor.enable;
+      };
+    };
+    rustCompositor = {
+      enable = lib.mkEnableOption "the opt-in Console session with the Rust compositor";
+      drmCard = lib.mkOption {
+        type = lib.types.str;
+        default = "/dev/dri/card0";
+        description = "DRM card used by the Rust compositor login session";
+      };
     };
     monitor = {
       output = lib.mkOption { type = lib.types.str; default = "eDP-1"; };

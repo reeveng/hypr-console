@@ -9,6 +9,7 @@
 //! switcher's shell source and looked for paths in the text. It is a program
 //! now, and this asks it.
 
+use console_core_computer_concepts::Equality;
 use std::error::Error;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,7 +22,9 @@ use console_input_gamepad::router::{self, PROFILES};
 fn root() -> Result<PathBuf, Never> {
   let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
 
-  match from.canonicalize() {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&from),
+  ) {
     Ok(found) => Ok(found),
     Err(_not_there) => Ok(from),
   }
@@ -58,9 +61,9 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
   for (word, file) in every {
     let path = file.ok_or_else(|| format!("{word} loads no profile at all"))?;
 
-    match ::core::primitive::bool::then_some(path == written, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match Equality::from(path == written) {
+      Equality::Equal => continue,
+      Equality::Unequal => {}
     }
 
     let relative = Path::new(&path).strip_prefix("/")?;

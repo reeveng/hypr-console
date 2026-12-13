@@ -5,6 +5,7 @@
 //! GPU2 uses the same request header and replies with a `D` byte and a DMA-BUF
 //! descriptor, or the same error frame. Requests and replies are serialized.
 
+use console_core_time::Duration;
 use std::ffi::CStr;
 use std::io::{self, BufWriter, IoSliceMut, Write};
 use std::mem::MaybeUninit;
@@ -13,15 +14,15 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::thread::{self, ThreadId};
-use std::time::Duration;
 
 use console_core_number_conversion::{fitted, fixed_index, index};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 
-use crate::program_lifetime::LocalPipes;
-use crate::program_lifetime::{TimedPipe, TimedReadPipe, hooks, kill_and_reap};
+use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
+use console_operating_system_process_supervision_local::{BoundToParent, LocalSupervision};
+use console_program_lifetime::{LocalChildren, supervision};
 
 use super::{Batch, EMPTY_TRANSFER_BUFFER, MAX_WORDS};
 
@@ -90,7 +91,7 @@ pub(super) enum Reuse {
 }
 
 pub(super) struct Session {
-  child: Child,
+  child: BoundToParent,
   input: TimedPipe,
   output: TimedReadPipe,
   started_by: ThreadId,
@@ -102,14 +103,13 @@ impl Session {
     let (output, child_output) = UnixStream::pair()?;
     let writer = LocalPipes::run(TimedPipe::new(OwnedFd::from(input)))?;
     let reader = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(output)))?;
-    let mut command = Command::new(path);
+    let Ok(mut command) = console_core_external_programs::command_for(path);
     command
       .arg("--stream")
       .stdin(Stdio::from(OwnedFd::from(child_input)))
       .stdout(Stdio::from(OwnedFd::from(child_output)))
       .stderr(Stdio::null());
-    let Ok(()) = hooks::bind(&mut command);
-    let child = command.spawn()?;
+    let child = LocalSupervision::run(supervision::alongside(&mut command))?;
 
     Ok(Self {
       child,
@@ -122,7 +122,7 @@ impl Session {
   pub(super) fn reuse(&mut self) -> io::Result<Reuse> {
     match (self.started_by == thread::current().id()).then_some(&mut self.child) {
       Some(child) => {
-        let status = child.try_wait()?;
+        let status = LocalChildren::run(child.try_wait())?;
 
         Ok(status.map_or(Reuse::Keep, |_finished| Reuse::Restart))
       }
@@ -272,12 +272,6 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
       }
     }
     _ => Err(invalid()),
-  }
-}
-
-impl Drop for Session {
-  fn drop(&mut self) {
-    let Ok(()) = kill_and_reap(&mut self.child);
   }
 }
 

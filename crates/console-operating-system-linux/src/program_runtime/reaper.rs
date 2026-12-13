@@ -1,12 +1,12 @@
 //! One process-local worker reaps detached children as they become ready.
 
+use console_core_time::Duration;
 use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Mutex, TryLockError};
 use std::thread::Builder;
-use std::time::Duration;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
@@ -24,7 +24,7 @@ struct Reaper {
   wake: File,
 }
 
-struct Child {
+struct WatchedChild {
   handle: Detached,
   ready: Option<OwnedFd>,
 }
@@ -184,7 +184,7 @@ fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
     let Ok(()) = LocalWakeups::run(latch::drain(wake));
 
     for handle in incoming.try_iter() {
-      let Ok(child) = Child::watch(handle);
+      let Ok(child) = WatchedChild::watch(handle);
       children.push(child);
     }
 
@@ -266,7 +266,7 @@ fn running(child: &mut Detached) -> Result<ChildState, Never> {
   })
 }
 
-impl Child {
+impl WatchedChild {
   fn watch(handle: Detached) -> Result<Self, Never> {
     let Ok(id) = handle.id();
     let pid = match i32::try_from(id) {

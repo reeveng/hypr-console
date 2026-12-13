@@ -2,6 +2,7 @@
 
 pub use self::bool::PdfBoolean;
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 pub use crate::object::array::Array;
 pub use crate::object::date::DateTime;
 pub use crate::object::dict::Dict;
@@ -253,11 +254,11 @@ fn read_dictionary_or_stream<'a>(
     None => return Ok(None),
   };
   probe.skip_white_spaces_and_comments();
-  let Ok(marker) = probe.forward_tag(b"stream");
+  let Ok(marker) = probe.advance_tag(b"stream");
 
   match marker {
-    Some(()) => Ok(Stream::read(reader, context).map(Object::Stream)),
-    None => {
+    Advance::Complete => Ok(Stream::read(reader, context).map(Object::Stream)),
+    Advance::Incomplete => {
       let Ok(position) = probe.fixed_offset();
       let Ok(offset) = index(position);
       let Ok(()) = reader.jump(offset);

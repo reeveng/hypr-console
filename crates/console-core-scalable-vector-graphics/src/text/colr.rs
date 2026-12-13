@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_scalable_vector_graphics_values::Color;
 use skrifa::instance::LocationRef;
 use skrifa::prelude::Size;
@@ -42,14 +43,18 @@ impl<'a> Builder<'a> {
   }
 
   fn bounds(&self) -> Result<Option<console_core_paths::FloatRectangle>, Never> {
-    match ::core::primitive::bool::then_some(
-      self.min.x <= self.max.x && self.min.y <= self.max.y,
-      (),
+    use core::cmp::Ordering;
+
+    match (
+      self.min.x.partial_cmp(&self.max.x),
+      self.min.y.partial_cmp(&self.max.y),
     ) {
-      ::core::option::Option::Some(()) => console_core_paths::FloatRectangle::from_ltrb(
-        self.min.x, self.min.y, self.max.x, self.max.y,
-      ),
-      ::core::option::Option::None => Ok(None),
+      (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
+        console_core_paths::FloatRectangle::from_ltrb(
+          self.min.x, self.min.y, self.max.x, self.max.y,
+        )
+      }
+      (_, _) => Ok(None),
     }
   }
 
@@ -144,11 +149,11 @@ impl XmlWriterExt for console_core_extensible_markup_writer::XmlWriter {
     name: &str,
     ts: Transform,
   ) -> Result<(), console_core_extensible_markup_writer::Error> {
-    match ::core::primitive::bool::then_some(ts == Transform::default(), ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(ts == Transform::default()) {
+      Equality::Equal => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     self.write_attribute_fmt(

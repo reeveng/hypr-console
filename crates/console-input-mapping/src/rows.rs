@@ -302,7 +302,9 @@ pub fn row(part: &Part) -> Result<Row, Never> {
         match result {
           DispatchResult::Success => {}
           DispatchResult::Failure(fault) => {
-            eprintln!("mapping-panel: compositor action {action:?} failed: {fault}");
+            console_core_logging::warn!(
+              "mapping-panel: compositor action {action:?} failed: {fault}"
+            );
           }
         }
 

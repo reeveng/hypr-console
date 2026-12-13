@@ -40,6 +40,8 @@ mod units;
 mod up_to_date;
 
 use console_manifest_engine::{generations, machines, manifest, modes, unapplied};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -47,12 +49,12 @@ use std::process::ExitCode;
 
 use crate::install::User;
 use building::Names;
+use buttons::{CapabilitiesReport, RouterFile};
 use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with,
 };
 use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
-use console_core_external_programs::dependencies::{self, Invocation};
 use console_core_external_programs::{LocalPrograms, Program};
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
@@ -62,8 +64,11 @@ use console_core_state_machine::SingleEffectMachine;
 use console_core_words::Words;
 use console_manifest_migrations::done::Outstanding;
 use console_manifest_migrations::sweeping::Timing;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_battery::charge;
+use console_operating_system_battery_local::LocalBattery;
+use console_operating_system_dependency_check::Invocation;
 use console_operating_system_linux::program_runtime::{Cores, for_each};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use console_package_manager::system::{self, PacmanOutput};
 use console_terminal_progress::Progress;
 use laying::{Deploy, Put};
@@ -71,6 +76,81 @@ use machine::Ran;
 use manifest::{Manifest, Section};
 use unapplied::Unapplied;
 use up_to_date::UpToDate;
+
+enum InvocationMode {
+  Doctor,
+  Standard,
+}
+
+impl From<bool> for InvocationMode {
+  fn from(doctor: bool) -> Self {
+    match doctor {
+      true => Self::Doctor,
+      false => Self::Standard,
+    }
+  }
+}
+
+enum PackageSource {
+  Provided,
+  PackageManager,
+}
+
+impl From<bool> for PackageSource {
+  fn from(provided: bool) -> Self {
+    match provided {
+      true => Self::Provided,
+      false => Self::PackageManager,
+    }
+  }
+}
+
+enum UserUnits {
+  Changed,
+  Unchanged,
+}
+
+impl From<bool> for UserUnits {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Changed,
+      false => Self::Unchanged,
+    }
+  }
+}
+
+enum ApplyCompletion {
+  Pending,
+  Reported,
+}
+
+enum UnitKind {
+  Other,
+  Service,
+}
+
+impl From<bool> for UnitKind {
+  fn from(other: bool) -> Self {
+    match other {
+      true => Self::Other,
+      false => Self::Service,
+    }
+  }
+}
+
+enum BacklightRule {
+  Written,
+  Untouched,
+}
+
+impl From<bool> for BacklightRule {
+  fn from(written: bool) -> Self {
+    match written {
+      true => Self::Written,
+      false => Self::Untouched,
+    }
+  }
+}
 
 const RELEASE_ROOT: &str = console_repository::RELEASE_ROOT;
 
@@ -283,12 +363,12 @@ fn main() -> ExitCode {
   let first = arguments.next();
   let Ok(doctor_name) = Action::Doctor.word();
 
-  match first.as_deref().filter(|word| *word == doctor_name) {
-    Some(_) => {
+  match InvocationMode::from(first.as_deref().is_some_and(|word| word == doctor_name)) {
+    InvocationMode::Doctor => {
       let Ok(status) = doctor(&arguments.collect::<Vec<_>>());
       return status;
     }
-    None => {}
+    InvocationMode::Standard => {}
   }
 
   let read = first
@@ -310,7 +390,7 @@ fn main() -> ExitCode {
 
 #[must_use]
 fn doctor(arguments: &[OsString]) -> Result<ExitCode, Never> {
-  let result = LocalPrograms::run(dependencies::run(
+  let result = LocalPrograms::run(console_operating_system_dependency_check::run(
     Invocation::Doctor,
     arguments,
     &mut io::stdout().lock(),
@@ -348,13 +428,16 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
     Action::BootStarted => Some(boots::Event::Started),
     Action::BootComplete => Some(boots::Event::Complete),
     Action::BootFailed => Some(boots::Event::Failed),
-    Action::OrdinaryRoot => return ordinary_root(),
+    Action::OrdinaryRoot => {
+      let Ok(root) = ordinary_root();
+      return Ok(ExitCode::from(root));
+    }
     Action::BootFailedOnOrdinaryRoot => {
       let Ok(root) = ordinary_root();
 
-      match (root == ExitCode::SUCCESS).then_some(()) {
-        Some(()) => Some(boots::Event::Failed),
-        None => return Ok(root),
+      match root {
+        OrdinaryRoot::Mounted => Some(boots::Event::Failed),
+        OrdinaryRoot::Other => return Ok(ExitCode::FAILURE),
       }
     }
     Action::List
@@ -445,7 +528,21 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
   Ok(ExitCode::SUCCESS)
 }
 
-fn ordinary_root() -> Result<ExitCode, Never> {
+enum OrdinaryRoot {
+  Mounted,
+  Other,
+}
+
+impl From<OrdinaryRoot> for ExitCode {
+  fn from(root: OrdinaryRoot) -> Self {
+    match root {
+      OrdinaryRoot::Mounted => Self::SUCCESS,
+      OrdinaryRoot::Other => Self::FAILURE,
+    }
+  }
+}
+
+fn ordinary_root() -> Result<OrdinaryRoot, Never> {
   let reading =
     snapshot::mount_table_path().and_then(|path| LocalFiles::run(filesystem::read(path)));
   let mounts = match reading {
@@ -453,22 +550,14 @@ fn ordinary_root() -> Result<ExitCode, Never> {
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", snapshot::MOUNTS);
 
-      return Ok(ExitCode::FAILURE);
+      return Ok(OrdinaryRoot::Other);
     }
   };
-  #[cfg_attr(
-    dylint_lib = "explicit089_no_lossy_text",
-    expect(
-      explicit089_no_lossy_text,
-      reason = "non-UTF-8 bytes in unrelated mount paths cannot change an exact match on the ASCII root /@"
-    )
-  )]
-  let mount_table = String::from_utf8_lossy(&mounts);
-  let Ok(root) = snapshot::root_in(&mount_table);
+  let Ok(root) = snapshot::root_in(&mounts);
 
   Ok(match root {
-    Some("/@") => ExitCode::SUCCESS,
-    Some(_) | None => ExitCode::FAILURE,
+    Some(b"/@") => OrdinaryRoot::Mounted,
+    Some(_) | None => OrdinaryRoot::Other,
   })
 }
 
@@ -590,9 +679,9 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
   let drift = [
     LocalConfirmation::run(confirmation::to("packages", || {
       let Ok(drift) = under("packages", named, |package| {
-        let held = match provided.contains(package.as_str()).then_some(()) {
-          Some(()) => packages::PackageState::Ok,
-          None => {
+        let held = match PackageSource::from(provided.contains(package.as_str())) {
+          PackageSource::Provided => packages::PackageState::Ok,
+          PackageSource::PackageManager => {
             let Ok(state) = packages::package_state(&have, &asked_for, package);
             state
           }
@@ -668,12 +757,9 @@ fn units_drift(services: &[String]) -> Result<u32, Never> {
   LocalConfirmation::run(confirmation::to("services", || {
     let Ok(drift) = under("services", services, |unit| {
       let Ok((enabled, active)) = machine::unit_state(unit);
-      let ok = match ::core::primitive::bool::then_some(
-        enabled == "enabled" && active == "active",
-        (),
-      ) {
-        ::core::option::Option::Some(()) => UpToDate::Yes,
-        ::core::option::Option::None => UpToDate::No,
+      let ok = match (enabled.as_str(), active.as_str()) {
+        ("enabled", "active") => UpToDate::Yes,
+        _ => UpToDate::No,
       };
 
       (ok, format!("{enabled}, {active}"), unit.clone())
@@ -700,9 +786,9 @@ fn left_drift(root: &Path, manifest: &Manifest, whoever: &str) -> Result<u32, Ne
     .filter(|(_, stands)| *stands != pruning::Standing::Gone)
     .collect();
 
-  match ::core::primitive::bool::then_some(showing.is_empty() && pending.unread.is_empty(), ()) {
-    ::core::option::Option::Some(()) => return Ok(0),
-    ::core::option::Option::None => {}
+  match (showing.as_slice(), pending.unread.as_slice()) {
+    ([], []) => return Ok(0),
+    _ => {}
   }
 
   println!("{YELLOW}left{OFF}");
@@ -832,11 +918,11 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
     taken.push(on);
   }
 
-  match ::core::primitive::bool::then_some(taken.iter().any(|on| on.contains("/systemd/")), ()) {
-    ::core::option::Option::Some(()) => {
+  match UserUnits::from(taken.iter().any(|on| on.contains("/systemd/"))) {
+    UserUnits::Changed => {
       let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
     }
-    ::core::option::Option::None => {}
+    UserUnits::Unchanged => {}
   }
 
   Ok(())
@@ -846,9 +932,9 @@ fn masked_drift(masked: &[String]) -> Result<u32, Never> {
   LocalConfirmation::run(confirmation::to("masked", || {
     let Ok(drift) = under("masked", masked, |unit| {
       let Ok((enabled, _)) = machine::unit_state(unit);
-      let ok = match ::core::primitive::bool::then_some(enabled == "masked", ()) {
-        ::core::option::Option::Some(()) => UpToDate::Yes,
-        ::core::option::Option::None => UpToDate::No,
+      let ok = match enabled.as_str() {
+        "masked" => UpToDate::Yes,
+        _ => UpToDate::No,
       };
       let said = match enabled.len() {
         0 => "not masked".to_string(),
@@ -867,8 +953,8 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
 
   let Ok(settled) = standing.up_to_date();
 
-  match (standing.asked, settled) {
-    (false, _) => {
+  match (standing.capabilities, settled) {
+    (CapabilitiesReport::Unavailable, _) => {
       let Ok(()) = line(
         YELLOW,
         StatusLine {
@@ -877,7 +963,7 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
         },
       );
     }
-    (true, UpToDate::Yes) => {
+    (CapabilitiesReport::Answered, UpToDate::Yes) => {
       let Ok(()) = line(
         GREEN,
         StatusLine {
@@ -886,7 +972,7 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
         },
       );
     }
-    (true, UpToDate::No) => {
+    (CapabilitiesReport::Answered, UpToDate::No) => {
       for lost in &standing.missing {
         let Ok(()) = line(
           RED,
@@ -899,8 +985,8 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
     }
   }
 
-  match ::core::primitive::bool::then_some(standing.moved > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match standing.moved {
+    1.. => {
       let many = standing.moved;
       let Ok(()) = line(
         GREEN,
@@ -910,7 +996,7 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
         },
       );
     }
-    ::core::option::Option::None => {}
+    0 => {}
   }
 
   match standing.touchscreen {
@@ -957,18 +1043,20 @@ fn under<T>(
 }
 
 struct Updating {
-  finished: bool,
+  completion: ApplyCompletion,
 }
 
 impl Updating {
   fn started() -> Result<Self, Never> {
     let Ok(()) = machine::in_the_session(&["console-updating", "start"]);
 
-    Ok(Updating { finished: false })
+    Ok(Updating {
+      completion: ApplyCompletion::Pending,
+    })
   }
 
   fn finish(mut self) -> Result<(), Never> {
-    self.finished = true;
+    self.completion = ApplyCompletion::Reported;
 
     let Ok(()) = machine::in_the_session(&["console-updating", "done"]);
 
@@ -978,21 +1066,17 @@ impl Updating {
 
 impl Drop for Updating {
   fn drop(&mut self) {
-    match ::core::primitive::bool::then_some(!self.finished, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.completion {
+      ApplyCompletion::Pending => {
         let Ok(()) = machine::in_the_session(&["console-updating", "failed"]);
       }
-      ::core::option::Option::None => {}
+      ApplyCompletion::Reported => {}
     }
   }
 }
 
 fn the_battery() -> Result<console_battery::Charge, Never> {
-  let said = console_operating_system_linux::battery::LocalBattery::run(
-    console_operating_system_linux::battery::charge(),
-  )?;
-
-  console_battery::Charge::of(&said)
+  LocalBattery::run(charge())
 }
 
 fn the_room(at: &Path) -> Result<room::Left, Never> {
@@ -1025,7 +1109,7 @@ fn the_levels() -> Result<console_battery::Levels, Never> {
 
   match held {
     console_core_atomic_writes::Stored::Text(said) => {
-      console_operating_system_linux::battery::parse_levels(&said)
+      console_battery_alert_settings::parse_levels(&said)
     }
     console_core_atomic_writes::Stored::Absent => Ok(Levels::default()),
     console_core_atomic_writes::Stored::Failed(fault) => {
@@ -1058,10 +1142,7 @@ fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> 
       }
     });
 
-    match ::core::primitive::bool::then_some(over, ()) {
-      ::core::option::Option::Some(()) => leftovers.push(live.clone()),
-      ::core::option::Option::None => {}
-    }
+    leftovers.extend(over.then(|| live.clone()));
   }
 
   Ok(leftovers)
@@ -1122,14 +1203,12 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
   for live in files {
     let Ok(written) = manifest.write_policy(live);
     let Ok(state) = install::state(&source, live, User(user), written);
-    let Ok(settled) = state.up_to_date();
 
-    match ::core::primitive::bool::then_some(
-      state != install::State::ParseError && settled == UpToDate::No,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => standing.adrift.push(live.clone()),
-      ::core::option::Option::None => {}
+    match state {
+      install::State::Differs | install::State::NotFound | install::State::Unsourced => {
+        standing.adrift.push(live.clone())
+      }
+      install::State::Ok | install::State::WrittenOnce | install::State::ParseError => {}
     }
   }
 
@@ -1137,13 +1216,13 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
     let Ok(settled) = state.up_to_date();
 
-    match ::core::primitive::bool::then_some(settled == UpToDate::No, ()) {
-      ::core::option::Option::Some(()) => {
+    match settled {
+      UpToDate::No => {
         let Ok(live) = build::live(name);
 
         standing.adrift.push(live);
       }
-      ::core::option::Option::None => {}
+      UpToDate::Yes => {}
     }
   }
 
@@ -1155,13 +1234,14 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     };
     let Ok(active) = machine::mine(&["is-active", unit]);
 
-    match ::core::primitive::bool::then_some(active.out != "active", ()) {
-      ::core::option::Option::Some(()) => {
+    match active.out.as_str() {
+      "active" => {}
+      _ => {
         let Ok(result) = machine::mine(&["show", "-p", "Result", "--value", unit]);
 
-        match ::core::primitive::bool::then_some(result.out.trim() == DECLINED, ()) {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {}
+        match result.out.trim() {
+          DECLINED => continue,
+          _ => {}
         }
 
         let Ok(piece) = described(unit);
@@ -1169,12 +1249,11 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
         standing.failing.push(piece);
         continue;
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(!unit.ends_with(".service"), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match UnitKind::from(!unit.ends_with(".service")) {
+      UnitKind::Other => continue,
+      UnitKind::Service => {}
     }
 
     let Ok(restarts) = machine::mine(&["show", "-p", "NRestarts", "--value", unit]);
@@ -1196,9 +1275,9 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
 
   match left {
     room::Left::Reported(free) => {
-      let Ok(went) = match ::core::primitive::bool::then_some(free < room::A_BUILD, ()) {
-        ::core::option::Option::Some(()) => where_it_went(),
-        ::core::option::Option::None => Ok(Vec::new()),
+      let Ok(went) = match free.cmp(&room::A_BUILD) {
+        std::cmp::Ordering::Less => where_it_went(),
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Vec::new()),
       };
       let Ok(asking) = room::on_a_machine_standing(free, &went);
 
@@ -1226,9 +1305,9 @@ fn room(root: &Path) -> Result<ExitCode, Never> {
       return Ok(ExitCode::FAILURE);
     }
   };
-  let Ok(went) = match ::core::primitive::bool::then_some(free < room::STANDING, ()) {
-    ::core::option::Option::Some(()) => where_it_went(),
-    ::core::option::Option::None => Ok(Vec::new()),
+  let Ok(went) = match free.cmp(&room::STANDING) {
+    std::cmp::Ordering::Less => where_it_went(),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Vec::new()),
   };
   let Ok(asking) = room::before_an_apply(free, &went);
 
@@ -1354,9 +1433,9 @@ fn migrate(pending: Presence) -> Result<(), Unapplied> {
     Presence::Absent => {
       let Ok(root_is) = nix_is_root();
 
-      match ::core::primitive::bool::then_some(root_is == Root::No, ()) {
-        ::core::option::Option::Some(()) => return Err(Unapplied::AsRoot("migrate")),
-        ::core::option::Option::None => {}
+      match root_is {
+        Root::No => return Err(Unapplied::AsRoot("migrate")),
+        Root::Yes => {}
       }
 
       let Ok(whoever) = machine::whoever();
@@ -1393,9 +1472,9 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
   } = asked;
   let Ok(root_is) = nix_is_root();
 
-  match ::core::primitive::bool::then_some(root_is == Root::No, ()) {
-    ::core::option::Option::Some(()) => return Err(Unapplied::AsRoot("apply")),
-    ::core::option::Option::None => {}
+  match root_is {
+    Root::No => return Err(Unapplied::AsRoot("apply")),
+    Root::Yes => {}
   }
 
   let _alone = alone::LocalSocket::run(alone::taking())?;
@@ -1547,11 +1626,11 @@ fn switch_checkout(root: &Path, candidate: &Path, managed: &Path) -> Result<(), 
   )
   .map_err(Unapplied::CheckoutSwitch)?;
 
-  match ::core::primitive::bool::then_some(exchanged.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Unapplied::CheckoutSwitch(std::io::Error::other(
-      format!("mv exited with {exchanged}"),
-    ))),
+  match Ran::from(exchanged) {
+    Ran::Fine => Ok(()),
+    Ran::Badly => Err(Unapplied::CheckoutSwitch(std::io::Error::other(format!(
+      "mv exited with {exchanged}"
+    )))),
   }
 }
 
@@ -1687,7 +1766,7 @@ fn select_boot(config: &Path, selection: boots::Selection) -> Result<(), Unappli
 fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
   let Ok(command) = console_boot_entries::one_shot(identifier);
   let Ok(program) = command.program.name();
-  let mut starting = std::process::Command::new(program);
+  let Ok(mut starting) = console_core_external_programs::command_for(program);
   let Ok(answered) =
     machine::LocalCommands::run(machine::capture(starting.args(&command.arguments)));
 
@@ -1743,9 +1822,9 @@ fn enough_to_apply(root: &Path) -> Result<(), Unapplied> {
   let Ok(left) = the_room(root);
   let Ok(room) = match left {
     room::Left::Reported(free) => {
-      let Ok(went) = match ::core::primitive::bool::then_some(free < room::A_BUILD, ()) {
-        ::core::option::Option::Some(()) => where_it_went(),
-        ::core::option::Option::None => Ok(Vec::new()),
+      let Ok(went) = match free.cmp(&room::A_BUILD) {
+        std::cmp::Ordering::Less => where_it_went(),
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Vec::new()),
       };
 
       room::before_an_apply(free, &went)
@@ -1790,7 +1869,7 @@ fn packages_held(
     .map_err(Unapplied::PackageCheck)?;
   let Ok(installed) = going.during(going::PACKAGES, |moving| {
     match missing.len() {
-      0 => return true,
+      0 => return Ok(()),
       1.. => {}
     }
 
@@ -1837,32 +1916,30 @@ fn packages_held(
       },
     ));
 
-    installed.is_ok_and(|status| status.success())
+    match installed.map(Ran::from) {
+      Ok(Ran::Fine) => Ok(()),
+      Ok(Ran::Badly) | Err(_) => Err(Unapplied::PacmanRefused),
+    }
   });
 
-  match ::core::primitive::bool::then_some(installed, ()) {
-    Some(()) => {}
-    None => return Err(Unapplied::PacmanRefused),
-  }
+  installed?;
 
   let Ok(borrowed) = packages::borrowed(&wanted, &have, &asked_for);
   let Ok(kept) = going.through(going::KEEPING, || {
     match borrowed.len() {
-      0 => return true,
+      0 => return Ok(()),
       1.. => {}
     }
 
     println!("{YELLOW}keeping{OFF} {}", borrowed.join(" "));
 
-    system::LocalPacman::run(system::mark_explicit(borrowed)).is_ok_and(|status| status.success())
+    match system::LocalPacman::run(system::mark_explicit(borrowed)).map(Ran::from) {
+      Ok(Ran::Fine) => Ok(()),
+      Ok(Ran::Badly) | Err(_) => Err(Unapplied::PacmanUntold),
+    }
   });
 
-  match ::core::primitive::bool::then_some(kept, ()) {
-    Some(()) => {}
-    None => return Err(Unapplied::PacmanUntold),
-  }
-
-  Ok(())
+  kept
 }
 
 fn told_the_rest(
@@ -1887,14 +1964,15 @@ fn told_the_rest(
   let Ok(()) = going.through(going::SCREEN, || {
     let Ok(files) = manifest.of(Section::Files);
 
-    match files
-      .iter()
-      .find(|path| path.as_str() == screen::BACKLIGHT_RULE)
-    {
-      Some(_) => {
+    match BacklightRule::from(
+      files
+        .iter()
+        .any(|path| path.as_str() == screen::BACKLIGHT_RULE),
+    ) {
+      BacklightRule::Written => {
         let Ok(()) = screen::refresh_backlight();
       }
-      None => {}
+      BacklightRule::Untouched => {}
     }
 
     let Ok(home) = home();
@@ -1926,10 +2004,7 @@ fn started_services(
   use service_startup::{Checked, Effect, Report, Startup, State};
 
   const MAX_EFFECTS_WITH_RESTORE: u32 = 4;
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let Ok(first) = Startup::initialize(&(), None);
   let outcome = Startup::run_effects(
     first,
@@ -1974,6 +2049,7 @@ fn services_running<'a>(
   started: &Started<'_>,
 ) -> Result<Vec<&'a String>, Never> {
   let Started { source, written } = started;
+  let paths_written: BTreeSet<&str> = written.iter().map(String::as_str).collect();
   let mut asked_to_run: Vec<&String> = Vec::new();
   let Ok(()) = going.during_handed(
     going::SERVICES,
@@ -1986,25 +2062,25 @@ fn services_running<'a>(
         let Ok(()) = moving.at(Progress { done: done_2, many }, unit);
         let Ok((enabled, active)) = machine::unit_state(unit);
 
-        match ::core::primitive::bool::then_some(enabled != "enabled", ()) {
-          ::core::option::Option::Some(()) => {
+        match enabled.as_str() {
+          "enabled" => {}
+          _ => {
             let Ok(()) = moving.say(&format!("{YELLOW}enabling{OFF} {unit}"));
             let Ok(_) = machine::user_systemctl(&["enable", unit]);
           }
-          ::core::option::Option::None => {}
         }
 
-        let Ok(restart) = restarted_by(source, unit, written);
+        let Ok(restart) = restarted_by(source, unit, &paths_written);
 
         match active.as_str() {
-          "active" => match ::core::primitive::bool::then_some(restart == Restart::Wanted, ()) {
-            ::core::option::Option::Some(()) => {
+          "active" => match restart {
+            Restart::Wanted => {
               let Ok(()) = moving.say(&format!("{YELLOW}restarting{OFF} {unit}"));
               let Ok(_) = machine::user_systemctl(&["restart", unit]);
 
               asked_to_run_2.push(unit);
             }
-            ::core::option::Option::None => {}
+            Restart::No => {}
           },
           _ => {
             let Ok(()) = moving.say(&format!("{YELLOW}starting{OFF} {unit}"));
@@ -2037,14 +2113,11 @@ fn undone(
     }
   }
 
-  match ::core::primitive::bool::then_some(
-    written.iter().any(|path| path.contains("/systemd/")),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match UserUnits::from(written.iter().any(|path| path.contains("/systemd/"))) {
+    UserUnits::Changed => {
       let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
     }
-    ::core::option::Option::None => {}
+    UserUnits::Unchanged => {}
   }
 
   for unit in asked_to_run {
@@ -2062,13 +2135,13 @@ fn mask_units(manifest: &Manifest) -> Result<(), Never> {
   for unit in masked {
     let Ok((enabled, _)) = machine::unit_state(unit);
 
-    match ::core::primitive::bool::then_some(enabled != "masked", ()) {
-      ::core::option::Option::Some(()) => {
+    match enabled.as_str() {
+      "masked" => {}
+      _ => {
         println!("{YELLOW}masking{OFF} {unit}");
 
         let Ok(_) = machine::user_systemctl(&["mask", unit]);
       }
-      ::core::option::Option::None => {}
     }
   }
 
@@ -2154,7 +2227,11 @@ fn pressed_the_wallpapers(root: &Path) -> Result<(), Never> {
 
   let Ok(renderer) = InternalProgram::WallpaperRender.path();
   let Ok(_) = machine::LocalCommands::run(machine::see(
-    std::process::Command::new(renderer).current_dir(root),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(renderer);
+      prepared_command
+    }
+    .current_dir(root),
   ));
 
   Ok(())
@@ -2176,9 +2253,11 @@ fn told_the_front(root: &Path) -> Result<(), Never> {
   let Ok(standing) = buttons::check_buttons(root, &home);
   let Ok(settled) = standing.up_to_date();
 
-  match ::core::primitive::bool::then_some(!standing.asked || settled == UpToDate::Yes, ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match (standing.capabilities, settled) {
+    (CapabilitiesReport::Unavailable, _) | (CapabilitiesReport::Answered, UpToDate::Yes) => {
+      return Ok(());
+    }
+    (CapabilitiesReport::Answered, UpToDate::No) => {}
   }
 
   let Ok(summary) = standing.summary();
@@ -2188,13 +2267,13 @@ fn told_the_front(root: &Path) -> Result<(), Never> {
 
   let Ok(()) = machine::in_the_session(&["console-say", "buttons", &summary, &body]);
 
-  match ::core::primitive::bool::then_some(!standing.told, ()) {
-    ::core::option::Option::Some(()) => {
+  match standing.router {
+    RouterFile::Missing => {
       println!("{YELLOW}asking{OFF} which buttons this device has");
 
       let Ok(()) = machine::in_the_session(&["mapping-panel", "--first"]);
     }
-    ::core::option::Option::None => {}
+    RouterFile::Present => {}
   }
 
   Ok(())
@@ -2212,12 +2291,21 @@ enum Restart {
   No,
 }
 
-fn restarted_by(source: &Path, unit: &str, written: &[String]) -> Result<Restart, Never> {
+impl From<bool> for Restart {
+  fn from(wanted: bool) -> Self {
+    match wanted {
+      true => Self::Wanted,
+      false => Self::No,
+    }
+  }
+}
+
+fn restarted_by(source: &Path, unit: &str, written: &BTreeSet<&str>) -> Result<Restart, Never> {
   let its_own = format!("/etc/systemd/user/{unit}");
 
-  match ::core::primitive::bool::then_some(written.contains(&its_own), ()) {
-    ::core::option::Option::Some(()) => return Ok(Restart::Wanted),
-    ::core::option::Option::None => {}
+  match Restart::from(written.contains(its_own.as_str())) {
+    Restart::Wanted => return Ok(Restart::Wanted),
+    Restart::No => {}
   }
 
   let from = match install::source_of(source, &its_own) {
@@ -2231,19 +2319,11 @@ fn restarted_by(source: &Path, unit: &str, written: &[String]) -> Result<Restart
     Err(_unreadable) => return Ok(Restart::Wanted),
   };
   let Ok(named) = units::named_by(&held);
-  #[cfg_attr(
-    dylint_lib = "explicit028_no_search_in_a_loop",
-    allow(
-      explicit028_no_search_in_a_loop,
-      reason = "the units one file declares, which is one or two of them, asked of what this apply wrote"
-    )
-  )]
-  let its_program = named.iter().any(|program| written.contains(program));
+  let its_program = named
+    .iter()
+    .any(|program| written.contains(program.as_str()));
 
-  Ok(match ::core::primitive::bool::then_some(its_program, ()) {
-    ::core::option::Option::Some(()) => Restart::Wanted,
-    ::core::option::Option::None => Restart::No,
-  })
+  Ok(Restart::from(its_program))
 }
 
 fn fallen(cores: Cores, units: &[&String]) -> Result<Vec<String>, Never> {
@@ -2417,15 +2497,24 @@ fn compile<'a>(
     .collect();
   let built = cargo(root, &arguments, moving).run(&mut LocalCargo)?;
 
-  match ::core::primitive::bool::then_some(built.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(Unapplied::CargoRefused),
+  match Ran::from(built) {
+    Ran::Fine => Ok(()),
+    Ran::Badly => Err(Unapplied::CargoRefused),
   }
 }
 
 enum CargoColor {
   Always,
   Automatic,
+}
+
+impl From<bool> for CargoColor {
+  fn from(terminal: bool) -> Self {
+    match terminal {
+      true => Self::Always,
+      false => Self::Automatic,
+    }
+  }
 }
 
 trait CargoServices: Workers<StartError = io::Error> {
@@ -2452,10 +2541,7 @@ impl CargoServices for LocalCargo {
   fn color(&mut self) -> Result<CargoColor, Never> {
     use std::io::IsTerminal;
 
-    Ok(match io::stderr().is_terminal().then_some(()) {
-      Some(()) => CargoColor::Always,
-      None => CargoColor::Automatic,
-    })
+    Ok(CargoColor::from(io::stderr().is_terminal()))
   }
 
   fn launch(&mut self, command: &mut std::process::Command) -> io::Result<BoundToParent> {
@@ -2485,7 +2571,7 @@ fn cargo_with(
     None => return Err(Unapplied::NoProgram),
   };
 
-  let mut starting = std::process::Command::new(program);
+  let Ok(mut starting) = console_core_external_programs::command_for(program);
   starting
     .args(rest)
     .current_dir(root)
@@ -2509,9 +2595,9 @@ fn cargo_with(
   match erring {
     Some(said) => {
       let (say, heard) = std::sync::mpsc::sync_channel(64);
-      let output = console_operating_system_linux::program_lifetime::TimedReader::new(
+      let output = console_core_processes::pipe::TimedReader::new(
         std::os::fd::OwnedFd::from(said),
-        std::time::Duration::from_secs(1_800),
+        console_core_time::Duration::from_secs(1_800),
       )
       .map_err(Unapplied::CargoProgress)?;
       let reading = services
@@ -2561,8 +2647,7 @@ fn cargo_with(
     None => {}
   }
 
-  console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
-    .map_err(Unapplied::CargoUnwaited)
+  console_waiting::clock::LiveClock::run(child.wait()).map_err(Unapplied::CargoUnwaited)
 }
 
 fn write(
@@ -2606,9 +2691,9 @@ fn write(
 fn rebuttoned(_root: &Path, _manifest: &Manifest) -> Result<(), Unapplied> {
   let Ok(root_is) = nix_is_root();
 
-  match ::core::primitive::bool::then_some(root_is == Root::No, ()) {
-    ::core::option::Option::Some(()) => return Err(Unapplied::AsRoot("buttons")),
-    ::core::option::Option::None => {}
+  match root_is {
+    Root::No => return Err(Unapplied::AsRoot("buttons")),
+    Root::Yes => {}
   }
 
   let Ok(wrote) = buttons::wrote_router();
@@ -2698,12 +2783,10 @@ fn nix_is_root() -> Result<Root, Never> {
   let Ok(id) = Program::Id.name();
   let Ok(said) = machine::LocalCommands::run(machine::run(&[id, "-u"]));
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.out == "0", ()) {
-      ::core::option::Option::Some(()) => Root::Yes,
-      ::core::option::Option::None => Root::No,
-    },
-  )
+  Ok(match said.out.as_str() {
+    "0" => Root::Yes,
+    _ => Root::No,
+  })
 }
 
 #[cfg(test)]

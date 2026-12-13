@@ -128,9 +128,9 @@ fn side(frame: Rectangle<i32>, at: Point<i32>) -> Result<Switch, Never> {
   let middle = edges.left.saturating_add(wide.saturating_div(2));
 
   Ok(
-    match ::core::primitive::bool::then_some(at.x >= middle, ()) {
-      ::core::option::Option::Some(()) => Switch::On,
-      ::core::option::Option::None => Switch::Off,
+    match ::core::cmp::PartialOrd::partial_cmp(&(at.x), &(middle)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Switch::On,
+      Some(::core::cmp::Ordering::Less) | None => Switch::Off,
     },
   )
 }

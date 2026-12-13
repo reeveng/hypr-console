@@ -27,6 +27,7 @@ pub mod pictures {
   pub use console_compositor::thumbnails::*;
 }
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 
 use console_compositor::{
@@ -37,14 +38,13 @@ use console_core_fonts::TextStyle;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_i32, whole_u32};
+use console_core_pointer::{EDGE_SWIPE, LogicalPixelRadius, Swipe, Travel, swipe, travel};
 use console_core_shapes::{Edge, Panel, Picture, Pixels, Round, Shape, Text};
 use console_core_walking::{Ring, Step};
 
 pub const EDGE: u32 = 10;
 
-const PULL: f64 = 48.0;
-
-const SLOP: f64 = 12.0;
+const SLOP: LogicalPixelRadius<f64> = LogicalPixelRadius(12.0);
 
 const MARGIN: f64 = 32.0;
 
@@ -91,9 +91,9 @@ pub fn places(open: Vec<Window>) -> Result<Vec<Place>, Never> {
   let mut by_place: BTreeMap<PlaceId, Vec<Window>> = BTreeMap::new();
 
   for window in open {
-    let placed = match ::core::primitive::bool::then_some(window.workspace > 0, ()) {
-      ::core::option::Option::Some(()) => Some(PlaceId(window.workspace)),
-      ::core::option::Option::None => None,
+    let placed = match ::core::cmp::PartialOrd::partial_cmp(&(window.workspace), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => Some(PlaceId(window.workspace)),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
     };
 
     match placed {
@@ -126,6 +126,15 @@ pub enum Holds {
   No,
 }
 
+impl From<bool> for Holds {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Frame {
   pub fn holds(&self, at: Point<f64>) -> Result<Holds, Never> {
     let inside = at.x >= self.at.x
@@ -133,10 +142,7 @@ impl Frame {
       && at.x < self.at.x + self.size.width
       && at.y < self.at.y + self.size.height;
 
-    Ok(match ::core::primitive::bool::then_some(inside, ()) {
-      ::core::option::Option::Some(()) => Holds::Yes,
-      ::core::option::Option::None => Holds::No,
-    })
+    Ok(Holds::from(inside))
   }
 
   pub fn moved(&self, by: Point<f64>) -> Result<Frame, Never> {
@@ -386,13 +392,15 @@ fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
       .filter_map(|(left, right)| {
         let edge = left.frame.at.x + left.frame.size.width;
 
-        match ::core::primitive::bool::then_some((right.frame.at.x - edge).abs() <= TOUCHING, ())
-        {
-          ::core::option::Option::Some(()) => Some(Divider {
+        match ::core::cmp::PartialOrd::partial_cmp(
+          &((right.frame.at.x - edge).abs()),
+          &(TOUCHING),
+        ) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Some(Divider {
             left: left.address.clone(),
             x: HorizontalPixels(right.frame.at.x),
           }),
-          ::core::option::Option::None => None,
+          Some(::core::cmp::Ordering::Greater) | None => None,
         }
       })
       .collect(),
@@ -421,12 +429,12 @@ pub fn hit(overview: &Overview, at: Point<f64>) -> Result<Hit, Never> {
     found
   });
 
-  let on_close = match ::core::primitive::bool::then_some(
-    at.y < overview.close.at.y + overview.close.size.height + GAP,
-    (),
+  let on_close = match ::core::cmp::PartialOrd::partial_cmp(
+    &(at.y),
+    &(overview.close.at.y + overview.close.size.height + GAP),
   ) {
-    ::core::option::Option::Some(()) => Holds::Yes,
-    ::core::option::Option::None => Holds::No,
+    Some(::core::cmp::Ordering::Less) => Holds::Yes,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Holds::No,
   };
 
   Ok(match (on_card, on_close) {
@@ -493,9 +501,9 @@ impl Side {
     .into_iter()
     .fold(
       (across, Side::Left),
-      |nearer, next| match ::core::primitive::bool::then_some(next.0 < nearer.0, ()) {
-        ::core::option::Option::Some(()) => next,
-        ::core::option::Option::None => nearer,
+      |nearer, next| match ::core::cmp::PartialOrd::partial_cmp(&(next.0), &(nearer.0)) {
+        Some(::core::cmp::Ordering::Less) => next,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => nearer,
       },
     );
 
@@ -581,16 +589,14 @@ pub fn dropped(overview: &Overview, from: PlaceId, at: Point<f64>) -> Result<Dro
     } => {
       let Ok(side) = Side::nearest(frame, at);
 
-      return Ok(
-        match ::core::primitive::bool::then_some(under == from, ()) {
-          ::core::option::Option::Some(()) => Drop::Back,
-          ::core::option::Option::None => Drop::Beside {
-            place: under,
-            window: address,
-            side,
-          },
+      return Ok(match Equality::from(under == from) {
+        Equality::Equal => Drop::Back,
+        Equality::Unequal => Drop::Beside {
+          place: under,
+          window: address,
+          side,
         },
-      );
+      });
     }
     Hit::Divider { .. } => match overview
       .cards
@@ -604,9 +610,9 @@ pub fn dropped(overview: &Overview, from: PlaceId, at: Point<f64>) -> Result<Dro
 
   Ok(match target {
     Target::New => Drop::New,
-    Target::Place(id) => match ::core::primitive::bool::then_some(id == from, ()) {
-      ::core::option::Option::Some(()) => Drop::Back,
-      ::core::option::Option::None => Drop::Onto(id),
+    Target::Place(id) => match Equality::from(id == from) {
+      Equality::Equal => Drop::Back,
+      Equality::Unequal => Drop::Onto(id),
     },
   })
 }
@@ -618,42 +624,27 @@ pub struct Stroke {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Swipe {
-  Up,
-  Down,
-  Neither,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wandered {
   Yes,
   No,
 }
 
 impl Stroke {
-  pub fn swipe(&self) -> Result<Swipe, Never> {
-    let down = self.at.y - self.from.y;
-    let across = (self.at.x - self.from.x).abs();
-
-    Ok(
-      match (down.abs() >= PULL && down.abs() > across, down > 0.0) {
-        (true, true) => Swipe::Down,
-        (true, false) => Swipe::Up,
-        (false, _) => Swipe::Neither,
-      },
+  pub fn swipe(&self) -> Result<Option<Swipe>, Never> {
+    swipe(
+      (self.from.x, self.from.y),
+      (self.at.x, self.at.y),
+      EDGE_SWIPE,
     )
   }
 
   pub fn wandered(&self) -> Result<Wandered, Never> {
-    let across = self.at.x - self.from.x;
-    let down = self.at.y - self.from.y;
+    let Ok(travelled) = travel((self.from.x, self.from.y), (self.at.x, self.at.y), SLOP);
 
-    Ok(
-      match ::core::primitive::bool::then_some(across.hypot(down) > SLOP, ()) {
-        ::core::option::Option::Some(()) => Wandered::Yes,
-        ::core::option::Option::None => Wandered::No,
-      },
-    )
+    Ok(match travelled {
+      Travel::Outside => Wandered::Yes,
+      Travel::Within | Travel::Unknown => Wandered::No,
+    })
   }
 
   pub fn by(&self) -> Result<Point<f64>, Never> {
@@ -993,12 +984,10 @@ fn aim_dropped(overview: &Overview, carried: &Carried, aim: Aim) -> Result<Drop,
 
       match overview.cards.get(position).map(|card| card.target) {
         Some(Target::New) => Drop::New,
-        Some(Target::Place(id)) => {
-          match ::core::primitive::bool::then_some(id == carried.from, ()) {
-            ::core::option::Option::Some(()) => Drop::Back,
-            ::core::option::Option::None => Drop::Onto(id),
-          }
-        }
+        Some(Target::Place(id)) => match Equality::from(id == carried.from) {
+          Equality::Equal => Drop::Back,
+          Equality::Unequal => Drop::Onto(id),
+        },
         None => Drop::Back,
       }
     }
@@ -1130,13 +1119,12 @@ fn render_card(
   measure: &dyn Measure,
 ) -> Result<Vec<Shape>, Never> {
   let wearing = drawn.wearing;
-  let in_front = match (card.target, drawn.front) {
-    (Target::Place(id), Some(front)) => id == front,
-    (Target::Place(_) | Target::New, None) | (Target::New, Some(_)) => false,
-  };
-  let edge = match ::core::primitive::bool::then_some(in_front, ()) {
-    ::core::option::Option::Some(()) => wearing.pink,
-    ::core::option::Option::None => wearing.edge,
+  let edge = match (card.target, drawn.front) {
+    (Target::Place(id), Some(front)) => match Equality::from(id == front) {
+      Equality::Equal => wearing.pink,
+      Equality::Unequal => wearing.edge,
+    },
+    (Target::Place(_) | Target::New, None) | (Target::New, Some(_)) => wearing.edge,
   };
   let Ok(panel) = card.frame.panel(
     CARD_ROUND,
@@ -1148,30 +1136,24 @@ fn render_card(
   );
   let mut shapes = vec![Shape::Panel(panel)];
 
-  for tile in &card.tiles {
-    let lifted = drawn.held.is_some_and(|held| held.address == tile.address);
+  for tile in card
+    .tiles
+    .iter()
+    .filter(|tile| drawn.held.is_none_or(|held| held.address != tile.address))
+  {
+    let edge_2 = match Equality::from(drawn.chosen == Some(tile.address.as_str())) {
+      Equality::Equal => Edge::Of {
+        wide: CARD_EDGE,
+        color: wearing.pink,
+      },
+      Equality::Unequal => Edge::Of {
+        wide: 1,
+        color: wearing.soft,
+      },
+    };
+    let Ok(drawn_tile) = render_tile(drawn, tile.frame, tile, edge_2, measure);
 
-    match ::core::primitive::bool::then_some(lifted, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
-        let edge_2 = match ::core::primitive::bool::then_some(
-          drawn.chosen == Some(tile.address.as_str()),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Edge::Of {
-            wide: CARD_EDGE,
-            color: wearing.pink,
-          },
-          ::core::option::Option::None => Edge::Of {
-            wide: 1,
-            color: wearing.soft,
-          },
-        };
-        let Ok(drawn_tile) = render_tile(drawn, tile.frame, tile, edge_2, measure);
-
-        shapes.extend(drawn_tile);
-      }
-    }
+    shapes.extend(drawn_tile);
   }
 
   let Ok(named) = render_name(card, wearing, measure);
@@ -1722,10 +1704,10 @@ mod tests {
       at: Point { x: 400.0, y: 560.0 },
     };
 
-    assert_eq!(up.swipe(), Ok(Swipe::Up));
-    assert_eq!(tap.swipe(), Ok(Swipe::Neither));
+    assert_eq!(up.swipe(), Ok(Some(Swipe::Up)));
+    assert_eq!(tap.swipe(), Ok(None));
     assert_eq!(tap.wandered(), Ok(Wandered::No));
-    assert_eq!(along.swipe(), Ok(Swipe::Neither));
+    assert_eq!(along.swipe(), Ok(Some(Swipe::Right)));
   }
 
   #[test]

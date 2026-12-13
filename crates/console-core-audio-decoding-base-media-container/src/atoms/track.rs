@@ -4,7 +4,7 @@ use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error
 use console_core_byte_streams::ReadBytes;
 
 use crate::atoms::sample_table::StblAtom;
-use crate::atoms::{Atom, AtomHeader, AtomIterator, Kind};
+use crate::atoms::{Atom, AtomHeader, AtomIterator, Kind, Required};
 
 const MISSING_TKHD: Error = Error::DecodeError("isomp4: missing tkhd atom");
 
@@ -95,7 +95,7 @@ impl Atom for MdiaAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
     let mut mdhd = None;
-    let mut has_hdlr = false;
+    let mut handler = Required::Missing;
     let mut minf = None;
     let Ok(limit) = iter.atoms_at_most();
 
@@ -113,7 +113,7 @@ impl Atom for MdiaAtom {
         Some(AtomHeader {
           kind: Kind::HANDLER,
           ..
-        }) => has_hdlr = true,
+        }) => handler = Required::Seen,
         Some(AtomHeader {
           kind: Kind::MEDIA_INFO,
           ..
@@ -127,17 +127,13 @@ impl Atom for MdiaAtom {
     }
 
     let media_header = mdhd.ok_or(MISSING_MDHD)?;
+    handler.checked(MISSING_HDLR)?;
+    let media_info = minf.ok_or(MISSING_MINF)?;
 
-    match ::core::primitive::bool::then_some(has_hdlr, ()) {
-      ::core::option::Option::Some(()) => {
-        let parsed_minf_2 = minf.ok_or(MISSING_MINF)?;
-        Ok(MdiaAtom {
-          mdhd: media_header,
-          minf: parsed_minf_2,
-        })
-      }
-      ::core::option::Option::None => Err(MISSING_HDLR),
-    }
+    Ok(MdiaAtom {
+      mdhd: media_header,
+      minf: media_info,
+    })
   }
 }
 
@@ -148,7 +144,7 @@ pub struct TrakAtom {
 impl Atom for TrakAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
-    let mut has_tkhd = false;
+    let mut track_header = Required::Missing;
     let mut mdia = None;
     let Ok(limit) = iter.atoms_at_most();
 
@@ -159,7 +155,7 @@ impl Atom for TrakAtom {
         Some(AtomHeader {
           kind: Kind::TRACK_HEADER,
           ..
-        }) => has_tkhd = true,
+        }) => track_header = Required::Seen,
         Some(AtomHeader {
           kind: Kind::MEDIA, ..
         }) => {
@@ -171,14 +167,9 @@ impl Atom for TrakAtom {
       }
     }
 
-    match ::core::primitive::bool::then_some(has_tkhd, ()) {
-      ::core::option::Option::Some(()) => {
-        let parsed_mdia_2 = mdia.ok_or(MISSING_MDIA)?;
-        Ok(TrakAtom {
-          mdia: parsed_mdia_2,
-        })
-      }
-      ::core::option::Option::None => Err(MISSING_TKHD),
-    }
+    track_header.checked(MISSING_TKHD)?;
+    let media = mdia.ok_or(MISSING_MDIA)?;
+
+    Ok(TrakAtom { mdia: media })
   }
 }

@@ -404,9 +404,9 @@ impl<'memory> Heap<'memory> {
     // SAFETY: add supplies exclusive borrowed memory and deallocate requires a live allocation; merge retains only unallocated neighboring blocks.
     unsafe { merged.as_ptr().write(block) };
 
-    match previous.filter(|predecessor| *predecessor == merged) {
-      Some(_) => {}
-      None => {
+    match previous.cmp(&Some(merged)) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
         let Ok(()) = self.link(previous, Some(merged));
       }
     }

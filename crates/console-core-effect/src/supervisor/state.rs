@@ -1,7 +1,7 @@
 //! The supervised attempt state shared by the synchronous and async drivers.
 
-use core::cell::Cell;
-use core::time::Duration;
+use console_core_time::Duration;
+use core::{cell::Cell, cmp::Ordering};
 
 use console_core_never::Never;
 use console_core_schedules::{Decision, Driver, Elapsed};
@@ -14,14 +14,26 @@ pub(crate) enum Next {
   Stop(StopReason),
 }
 
+#[derive(Clone, Copy)]
+enum Outage {
+  None,
+  Recovering { since: Duration },
+}
+
+#[derive(Clone, Copy)]
+enum Attempt {
+  Starting,
+  Ready { since: Duration },
+}
+
 pub(crate) struct Supervision {
   policy: Supervisor,
   driver: Driver,
   began: Duration,
   budget_used: u32,
   restarts: u64,
-  outage_since: Cell<Option<Duration>>,
-  ready_since: Cell<Option<Duration>>,
+  outage: Cell<Outage>,
+  attempt: Cell<Attempt>,
 }
 
 impl Supervision {
@@ -34,21 +46,21 @@ impl Supervision {
       began,
       budget_used: 0,
       restarts: 0,
-      outage_since: Cell::new(None),
-      ready_since: Cell::new(None),
+      outage: Cell::new(Outage::None),
+      attempt: Cell::new(Attempt::Starting),
     })
   }
 
   pub(crate) fn begin(&mut self) -> Result<(), Never> {
-    self.ready_since.set(None);
+    self.attempt.set(Attempt::Starting);
 
-    match self.outage_since.get() {
-      Some(_) => {
+    match self.outage.get() {
+      Outage::Recovering { .. } => {
         self.budget_used = self.budget_used.saturating_add(1);
         self.restarts = self.restarts.saturating_add(1);
       }
-      None => {}
-    }
+      Outage::None => {}
+    };
 
     Ok(())
   }
@@ -58,15 +70,18 @@ impl Supervision {
     at: Duration,
     observe: &impl Fn(WorkerEvent<'_, E>) -> Result<(), Never>,
   ) -> Result<(), Never> {
-    self.ready_since.set(self.ready_since.get().or(Some(at)));
+    match self.attempt.get() {
+      Attempt::Starting => self.attempt.set(Attempt::Ready { since: at }),
+      Attempt::Ready { .. } => {}
+    };
 
-    match self.outage_since.take() {
-      Some(lost) => observe(WorkerEvent::Recovered {
+    match self.outage.replace(Outage::None) {
+      Outage::Recovering { since } => observe(WorkerEvent::Recovered {
         restarts: self.restarts,
         at,
-        outage: at.saturating_sub(lost),
+        outage: at.saturating_sub(since),
       }),
-      None => Ok(()),
+      Outage::None => Ok(()),
     }
   }
 
@@ -93,24 +108,30 @@ impl Supervision {
     };
 
     let now = elapsed();
-    let uptime = match self.ready_since.get() {
-      Some(connected) => now.saturating_sub(connected),
-      None => Duration::ZERO,
+    let uptime = match self.attempt.get() {
+      Attempt::Starting => Duration::ZERO,
+      Attempt::Ready { since } => {
+        let uptime = now.saturating_sub(since);
+
+        match uptime.cmp(&self.policy.steady_after) {
+          Ordering::Greater | Ordering::Equal => {
+            let Ok(reset) = self.policy.schedule.driver();
+            self.driver = reset;
+            self.budget_used = 0;
+            self.began = now;
+          }
+          Ordering::Less => {}
+        };
+
+        uptime
+      }
     };
 
-    match (self.ready_since.get().is_some() && uptime >= self.policy.steady_after).then_some(()) {
-      Some(()) => {
-        let Ok(reset) = self.policy.schedule.driver();
-        self.driver = reset;
-        self.budget_used = 0;
-        self.began = now;
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.budget_used), &(self.policy.max_restarts)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        return Ok(Next::Stop(StopReason::BudgetExhausted));
       }
-      None => {}
-    }
-
-    match (self.budget_used >= self.policy.max_restarts).then_some(()) {
-      Some(()) => return Ok(Next::Stop(StopReason::BudgetExhausted)),
-      None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(decision) = self.driver.next(Elapsed {
@@ -121,7 +142,12 @@ impl Supervision {
       Decision::Continue(gap) => gap,
       Decision::Finished => return Ok(Next::Stop(StopReason::BudgetExhausted)),
     };
-    self.outage_since.set(self.outage_since.get().or(Some(now)));
+
+    match self.outage.get() {
+      Outage::None => self.outage.set(Outage::Recovering { since: now }),
+      Outage::Recovering { .. } => {}
+    };
+
     let Ok(()) = observe(WorkerEvent::Retrying {
       cause: retryable,
       delay,

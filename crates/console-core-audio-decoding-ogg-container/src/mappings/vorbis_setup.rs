@@ -6,7 +6,8 @@
 //! the same header again for what they hold.
 
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
-use console_core_byte_streams::{BitReaderRtl, BufReader, FlagBit, ReadBitsRtl, ReadBytes};
+use console_core_byte_streams::{BitReaderRtl, BufReader, ReadBitsRtl, ReadBytes};
+use console_core_computer_concepts::Bit;
 use console_core_iteration::Step;
 use console_core_number_conversion::fitted;
 
@@ -28,11 +29,11 @@ pub enum Block {
   Long,
 }
 
-impl From<FlagBit> for Block {
-  fn from(long: FlagBit) -> Self {
+impl From<Bit> for Block {
+  fn from(long: Bit) -> Self {
     match long {
-      FlagBit::One => Self::Long,
-      FlagBit::Zero => Self::Short,
+      Bit::One => Self::Long,
+      Bit::Zero => Self::Short,
     }
   }
 }
@@ -42,11 +43,11 @@ enum OptionalField {
   Omitted,
 }
 
-impl From<FlagBit> for OptionalField {
-  fn from(encoded: FlagBit) -> Self {
+impl From<Bit> for OptionalField {
+  fn from(encoded: Bit) -> Self {
     match encoded {
-      FlagBit::One => Self::Encoded,
-      FlagBit::Zero => Self::Omitted,
+      Bit::One => Self::Encoded,
+      Bit::Zero => Self::Omitted,
     }
   }
 }
@@ -56,11 +57,11 @@ enum CodebookOrder {
   Unordered,
 }
 
-impl From<FlagBit> for CodebookOrder {
-  fn from(ordered: FlagBit) -> Self {
+impl From<Bit> for CodebookOrder {
+  fn from(ordered: Bit) -> Self {
     match ordered {
-      FlagBit::One => Self::Ordered,
-      FlagBit::Zero => Self::Unordered,
+      Bit::One => Self::Ordered,
+      Bit::Zero => Self::Unordered,
     }
   }
 }
@@ -70,11 +71,11 @@ enum CodebookLayout {
   Dense,
 }
 
-impl From<FlagBit> for CodebookLayout {
-  fn from(sparse: FlagBit) -> Self {
+impl From<Bit> for CodebookLayout {
+  fn from(sparse: Bit) -> Self {
     match sparse {
-      FlagBit::One => Self::Sparse,
-      FlagBit::Zero => Self::Dense,
+      Bit::One => Self::Sparse,
+      Bit::Zero => Self::Dense,
     }
   }
 }
@@ -120,8 +121,8 @@ pub fn read_blocks(packet: &[u8], channels: u8) -> Result<Vec<Block>> {
   let framing = bs.read_flag()?;
 
   match framing {
-    FlagBit::One => Ok(blocks),
-    FlagBit::Zero => decode_error("ogg (vorbis): setup header framing flag unset"),
+    Bit::One => Ok(blocks),
+    Bit::Zero => decode_error("ogg (vorbis): setup header framing flag unset"),
   }
 }
 

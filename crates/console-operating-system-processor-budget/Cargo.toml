@@ -1,0 +1,17 @@
+[package]
+name = "console-operating-system-processor-budget"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Portable worker budget observations and effects."
+
+[package.metadata.console]
+portable = true
+
+[dependencies]
+console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+
+[lints]
+workspace = true

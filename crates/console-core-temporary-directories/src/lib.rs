@@ -139,6 +139,15 @@ pub fn private_under<DirectoryService: TemporaryDirectories>(
   move |directories: &mut DirectoryService| directories.private_under(root, named)
 }
 
+#[must_use]
+pub fn create_private(at: &Path) -> impl Effect<(), std::io::Error, LocalTemporaryDirectories> {
+  move |_: &mut LocalTemporaryDirectories| {
+    let Ok(builder) = console_operating_system_files::private_directory_builder();
+
+    builder.create(at)
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
   expect(
@@ -190,13 +199,7 @@ fn make_private(named: &str) -> Result<PathBuf, Unmade> {
 
 fn make_private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
   let name = DirectoryName::new(named, std::process::id())?;
-  let mut builder = std::fs::DirBuilder::new();
-
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::DirBuilderExt;
-    builder.mode(0o700);
-  }
+  let Ok(builder) = console_operating_system_files::private_directory_builder();
 
   for _ in 0..8 {
     let mut random = [0; 16];
@@ -227,13 +230,14 @@ fn make_private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_operating_system_files::{read_directory, remove_empty_directory};
 
   type Failure = Box<dyn std::error::Error>;
 
   #[test]
   fn a_directory_is_made_and_is_empty() -> Result<(), Failure> {
     let at = LocalTemporaryDirectories::run(fresh("temporary-made"))?;
-    let inside = std::fs::read_dir(&at)?;
+    let inside = read_directory(&at)?;
 
     assert_eq!(inside.count(), 0);
 
@@ -247,7 +251,7 @@ mod tests {
     std::fs::create_dir(at.join("left"))?;
 
     let again = LocalTemporaryDirectories::run(fresh("temporary-again"))?;
-    let inside = std::fs::read_dir(&again)?;
+    let inside = read_directory(&again)?;
 
     assert_eq!(again, at);
     assert_eq!(inside.count(), 0);
@@ -302,8 +306,8 @@ mod tests {
     );
     let refused = LocalTemporaryDirectories::run(fresh(&named));
 
-    let contents = std::fs::read_dir(&kept)?;
-    let prefix_contents = std::fs::read_dir(&prefix)?;
+    let contents = read_directory(&kept)?;
+    let prefix_contents = read_directory(&prefix)?;
 
     assert!(matches!(&refused, Err(_invalid_name)), "{refused:?}");
     assert_eq!(contents.count(), 0);
@@ -315,7 +319,7 @@ mod tests {
   #[test]
   fn a_filename_can_contain_unicode_and_spaces() -> Result<(), Failure> {
     let at = LocalTemporaryDirectories::run(fresh("temporary-été 空"))?;
-    let inside = std::fs::read_dir(&at)?;
+    let inside = read_directory(&at)?;
 
     assert_eq!(inside.count(), 0);
 
@@ -336,8 +340,8 @@ mod tests {
         .is_some_and(|name| name.starts_with("console-temporary-été 空-"))
     );
 
-    std::fs::remove_dir(first)?;
-    std::fs::remove_dir(second)?;
+    remove_empty_directory(&first)?;
+    remove_empty_directory(&second)?;
 
     Ok(())
   }

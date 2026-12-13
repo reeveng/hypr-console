@@ -328,10 +328,8 @@ fn slid(image: &mut Image, ready: &[u32]) -> Result<(), JpegError> {
       .min(size.height);
     let Ok(room) = index(u64::from(rows).saturating_mul(u64::from(size.width)));
 
-    match plane.samples.get(from..to) {
-      Some(_) => plane.samples.copy_within(from..to, 0),
-      None => return Err(JpegError::Corrupt),
-    }
+    let _retained = plane.samples.get(from..to).ok_or(JpegError::Corrupt)?;
+    plane.samples.copy_within(from..to, 0);
 
     plane.top = keep;
 
@@ -719,26 +717,29 @@ fn drawn_beside(
 
   strips::drawing((rows, drawings), &mut below, &mut tasks)?;
 
-  match meanwhile.colors {
-    Some(colors) => assembly::coloring(
-      Paint {
-        held: &held,
-        geometry,
-        colors,
-        through,
-      },
-      (&mut *painting, &mut *meanwhile.band),
-      &mut tasks,
-    )?,
-    None => {}
-  }
+  let painted_through = match meanwhile.colors {
+    Some(colors) => {
+      assembly::coloring(
+        Paint {
+          held: &held,
+          geometry,
+          colors,
+          through,
+        },
+        (&mut *painting, &mut *meanwhile.band),
+        &mut tasks,
+      )?;
+      Some(through)
+    }
+    None => None,
+  };
 
   spread(&tasks)?;
 
   drop(tasks);
 
-  match meanwhile.colors {
-    Some(_) => assembly::set_down(painting, (meanwhile.band, geometry.output), through, spread),
+  match painted_through {
+    Some(row) => assembly::set_down(painting, (meanwhile.band, geometry.output), row, spread),
     None => Ok(()),
   }
 }

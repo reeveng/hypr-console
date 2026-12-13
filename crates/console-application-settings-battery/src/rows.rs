@@ -8,8 +8,8 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_lock_screen::LockScreen;
 use console_lock_screen::idle::{self, Delay};
+use console_lock_screen::{LocalPreferences, LockScreen};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Level, Row, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -179,13 +179,18 @@ fn charge_limit_row(
   Row::new(label, Aside(&format!("{}%", limit.percent)), edit)
 }
 
-pub fn power_rows() -> Result<Vec<Row>, Never> {
+pub(crate) fn immediate_power_rows() -> Result<Vec<Row>, Never> {
   let Ok(sleep) = power::row(Request::Sleep);
   let Ok(restart) = power::row(Request::Restart);
   let Ok(shut_down) = power::row(Request::ShutDown);
   let Ok(sign_out) = power::row(Request::LogOut);
-  let mut rows = vec![sleep, restart, shut_down, sign_out];
-  let Ok(locks) = console_lock_screen::current();
+
+  Ok(vec![sleep, restart, shut_down, sign_out])
+}
+
+pub fn power_rows() -> Result<Vec<Row>, Never> {
+  let Ok(mut rows) = immediate_power_rows();
+  let Ok(locks) = LocalPreferences::run(console_lock_screen::current());
 
   match locks {
     LockScreen::On => {
@@ -297,8 +302,8 @@ fn save_idle_delay(
   delay: Delay,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(before) = target.action.delay(target.profile);
-    let Ok(()) = target.action.choose(target.profile, delay);
+    let Ok(before) = LocalPreferences::run(target.action.delay(target.profile));
+    let Ok(()) = LocalPreferences::run(target.action.choose(target.profile, delay));
 
     let Ok(previous) = before.seconds();
     let Ok(chosen) = delay.seconds();
@@ -324,8 +329,10 @@ pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, 
       (idle::Profile::PluggedIn, "Plugged In"),
     ],
   };
-  let Ok(on_suspend) = idle::on_suspend();
-  let Ok(suspend_lock) = lock_switch("Lock Before Suspend", on_suspend, idle::choose_on_suspend);
+  let Ok(on_suspend) = LocalPreferences::run(idle::on_suspend());
+  let Ok(suspend_lock) = lock_switch("Lock Before Suspend", on_suspend, |chosen| {
+    LocalPreferences::run(idle::choose_on_suspend(chosen))
+  });
   let mut rows = vec![suspend_lock];
 
   for &(profile, title) in profiles {
@@ -348,7 +355,7 @@ fn inactivity_profile_rows(profile: idle::Profile) -> Result<Vec<Row>, Never> {
       idle::Action::Lock => "Lock After Inactivity",
       idle::Action::Suspend => "Suspend After Inactivity",
     };
-    let Ok(delay) = action.delay(profile);
+    let Ok(delay) = LocalPreferences::run(action.delay(profile));
     let Ok(controls) = idle_delay_rows(label, DelayTarget { action, profile }, delay);
     rows.extend(controls);
   }

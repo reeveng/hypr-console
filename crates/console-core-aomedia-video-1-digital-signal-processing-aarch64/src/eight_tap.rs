@@ -1,6 +1,6 @@
 //! NEON row kernels for eight-bit motion compensation.
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, SimdToken, arcane};
 use console_core_aomedia_video_1_digital_signal_processing::{
   MotionCompensation, MotionScratch, Prediction, RowFilters, SCRATCH_COLUMNS, VerticalInput,
@@ -51,14 +51,14 @@ fn h_filter_8tap_8bpc_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let s0 = safe_simd::vld1_u8(src[col..][..8].try_into().unwrap());
-    let s1 = safe_simd::vld1_u8(src[col + 1..][..8].try_into().unwrap());
-    let s2 = safe_simd::vld1_u8(src[col + 2..][..8].try_into().unwrap());
-    let s3 = safe_simd::vld1_u8(src[col + 3..][..8].try_into().unwrap());
-    let s4 = safe_simd::vld1_u8(src[col + 4..][..8].try_into().unwrap());
-    let s5 = safe_simd::vld1_u8(src[col + 5..][..8].try_into().unwrap());
-    let s6 = safe_simd::vld1_u8(src[col + 6..][..8].try_into().unwrap());
-    let s7 = safe_simd::vld1_u8(src[col + 7..][..8].try_into().unwrap());
+    let s0 = aarch64::vld1_u8(src[col..][..8].try_into().unwrap());
+    let s1 = aarch64::vld1_u8(src[col + 1..][..8].try_into().unwrap());
+    let s2 = aarch64::vld1_u8(src[col + 2..][..8].try_into().unwrap());
+    let s3 = aarch64::vld1_u8(src[col + 3..][..8].try_into().unwrap());
+    let s4 = aarch64::vld1_u8(src[col + 4..][..8].try_into().unwrap());
+    let s5 = aarch64::vld1_u8(src[col + 5..][..8].try_into().unwrap());
+    let s6 = aarch64::vld1_u8(src[col + 6..][..8].try_into().unwrap());
+    let s7 = aarch64::vld1_u8(src[col + 7..][..8].try_into().unwrap());
 
     let s0_16 = vreinterpretq_s16_u16(vmovl_u8(s0));
     let s1_16 = vreinterpretq_s16_u16(vmovl_u8(s1));
@@ -82,7 +82,7 @@ fn h_filter_8tap_8bpc_neon(
     let result = vshrq_n_s16::<2>(vaddq_s16(sum, rnd_vec));
 
     let dst_arr: &mut [i16; 8] = (&mut dst[col..col + 8]).try_into().unwrap();
-    safe_simd::vst1q_s16(dst_arr, result);
+    aarch64::vst1q_s16(dst_arr, result);
     col += 8;
   }
 
@@ -139,14 +139,14 @@ fn v_filter_8tap_8bpc_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let r0 = safe_simd::vld1q_s16(mid[0][col..][..8].try_into().unwrap());
-    let r1 = safe_simd::vld1q_s16(mid[1][col..][..8].try_into().unwrap());
-    let r2 = safe_simd::vld1q_s16(mid[2][col..][..8].try_into().unwrap());
-    let r3 = safe_simd::vld1q_s16(mid[3][col..][..8].try_into().unwrap());
-    let r4 = safe_simd::vld1q_s16(mid[4][col..][..8].try_into().unwrap());
-    let r5 = safe_simd::vld1q_s16(mid[5][col..][..8].try_into().unwrap());
-    let r6 = safe_simd::vld1q_s16(mid[6][col..][..8].try_into().unwrap());
-    let r7 = safe_simd::vld1q_s16(mid[7][col..][..8].try_into().unwrap());
+    let r0 = aarch64::vld1q_s16(mid[0][col..][..8].try_into().unwrap());
+    let r1 = aarch64::vld1q_s16(mid[1][col..][..8].try_into().unwrap());
+    let r2 = aarch64::vld1q_s16(mid[2][col..][..8].try_into().unwrap());
+    let r3 = aarch64::vld1q_s16(mid[3][col..][..8].try_into().unwrap());
+    let r4 = aarch64::vld1q_s16(mid[4][col..][..8].try_into().unwrap());
+    let r5 = aarch64::vld1q_s16(mid[5][col..][..8].try_into().unwrap());
+    let r6 = aarch64::vld1q_s16(mid[6][col..][..8].try_into().unwrap());
+    let r7 = aarch64::vld1q_s16(mid[7][col..][..8].try_into().unwrap());
 
     let r0_lo = vmovl_s16(vget_low_s16(r0));
     let r0_hi = vmovl_s16(vget_high_s16(r0));
@@ -195,7 +195,7 @@ fn v_filter_8tap_8bpc_neon(
     let result_8 = vqmovun_s16(result_16);
 
     let dst_arr: &mut [u8; 8] = (&mut dst[col..col + 8]).try_into().unwrap();
-    safe_simd::vst1_u8(dst_arr, result_8);
+    aarch64::vst1_u8(dst_arr, result_8);
     col += 8;
   }
 
@@ -247,14 +247,14 @@ fn h_filter_8tap_8bpc_put_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let s0 = safe_simd::vld1_u8(src[col..][..8].try_into().unwrap());
-    let s1 = safe_simd::vld1_u8(src[col + 1..][..8].try_into().unwrap());
-    let s2 = safe_simd::vld1_u8(src[col + 2..][..8].try_into().unwrap());
-    let s3 = safe_simd::vld1_u8(src[col + 3..][..8].try_into().unwrap());
-    let s4 = safe_simd::vld1_u8(src[col + 4..][..8].try_into().unwrap());
-    let s5 = safe_simd::vld1_u8(src[col + 5..][..8].try_into().unwrap());
-    let s6 = safe_simd::vld1_u8(src[col + 6..][..8].try_into().unwrap());
-    let s7 = safe_simd::vld1_u8(src[col + 7..][..8].try_into().unwrap());
+    let s0 = aarch64::vld1_u8(src[col..][..8].try_into().unwrap());
+    let s1 = aarch64::vld1_u8(src[col + 1..][..8].try_into().unwrap());
+    let s2 = aarch64::vld1_u8(src[col + 2..][..8].try_into().unwrap());
+    let s3 = aarch64::vld1_u8(src[col + 3..][..8].try_into().unwrap());
+    let s4 = aarch64::vld1_u8(src[col + 4..][..8].try_into().unwrap());
+    let s5 = aarch64::vld1_u8(src[col + 5..][..8].try_into().unwrap());
+    let s6 = aarch64::vld1_u8(src[col + 6..][..8].try_into().unwrap());
+    let s7 = aarch64::vld1_u8(src[col + 7..][..8].try_into().unwrap());
 
     let s0_16 = vreinterpretq_s16_u16(vmovl_u8(s0));
     let s1_16 = vreinterpretq_s16_u16(vmovl_u8(s1));
@@ -279,7 +279,7 @@ fn h_filter_8tap_8bpc_put_neon(
 
     let result_8 = vqmovun_s16(result);
     let dst_arr: &mut [u8; 8] = (&mut dst[col..col + 8]).try_into().unwrap();
-    safe_simd::vst1_u8(dst_arr, result_8);
+    aarch64::vst1_u8(dst_arr, result_8);
     col += 8;
   }
 
@@ -340,8 +340,8 @@ fn h_filter_8tap_8bpc_dotprod(
     filter[4], filter[5], filter[6], filter[7], filter[4], filter[5], filter[6], filter[7],
     filter[4], filter[5], filter[6], filter[7], filter[4], filter[5], filter[6], filter[7],
   ];
-  let vf_lo = safe_simd::vld1q_s8(&f_lo);
-  let vf_hi = safe_simd::vld1q_s8(&f_hi);
+  let vf_lo = aarch64::vld1q_s8(&f_lo);
+  let vf_hi = aarch64::vld1q_s8(&f_hi);
   let bias = vdupq_n_s8(-128i8);
   let rnd_vec = vdupq_n_s32(rnd + bias_corr);
 
@@ -355,8 +355,8 @@ fn h_filter_8tap_8bpc_dotprod(
       win_hi[l * 4..l * 4 + 4].copy_from_slice(&src[col + l + 4..col + l + 8]);
     }
 
-    let s_lo = vaddq_s8(vreinterpretq_s8_u8(safe_simd::vld1q_u8(&win_lo)), bias);
-    let s_hi = vaddq_s8(vreinterpretq_s8_u8(safe_simd::vld1q_u8(&win_hi)), bias);
+    let s_lo = vaddq_s8(vreinterpretq_s8_u8(aarch64::vld1q_u8(&win_lo)), bias);
+    let s_hi = vaddq_s8(vreinterpretq_s8_u8(aarch64::vld1q_u8(&win_hi)), bias);
 
     let acc = vdotq_s32(vdupq_n_s32(0), vf_lo, s_lo);
     let acc = vdotq_s32(acc, vf_hi, s_hi);
@@ -366,7 +366,7 @@ fn h_filter_8tap_8bpc_dotprod(
     let res16 = vqmovn_s32(res32);
 
     let out_arr: &mut [i16; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1_s16(out_arr, res16);
+    aarch64::vst1_s16(out_arr, res16);
     col += 4;
   }
 
@@ -404,8 +404,8 @@ fn h_filter_8tap_8bpc_i8mm(
     filter[4], filter[5], filter[6], filter[7], filter[4], filter[5], filter[6], filter[7],
     filter[4], filter[5], filter[6], filter[7], filter[4], filter[5], filter[6], filter[7],
   ];
-  let vf_lo = safe_simd::vld1q_s8(&f_lo);
-  let vf_hi = safe_simd::vld1q_s8(&f_hi);
+  let vf_lo = aarch64::vld1q_s8(&f_lo);
+  let vf_hi = aarch64::vld1q_s8(&f_hi);
   let rnd_vec = vdupq_n_s32(rnd);
 
   let mut col = 0;
@@ -416,8 +416,8 @@ fn h_filter_8tap_8bpc_i8mm(
       win_lo[l * 4..l * 4 + 4].copy_from_slice(&src[col + l..col + l + 4]);
       win_hi[l * 4..l * 4 + 4].copy_from_slice(&src[col + l + 4..col + l + 8]);
     }
-    let s_lo = safe_simd::vld1q_u8(&win_lo);
-    let s_hi = safe_simd::vld1q_u8(&win_hi);
+    let s_lo = aarch64::vld1q_u8(&win_lo);
+    let s_hi = aarch64::vld1q_u8(&win_hi);
 
     let acc = vusdotq_s32(vdupq_n_s32(0), s_lo, vf_lo);
     let acc = vusdotq_s32(acc, s_hi, vf_hi);
@@ -426,7 +426,7 @@ fn h_filter_8tap_8bpc_i8mm(
     let res32 = vshrq_n_s32_dyn(sum, sh);
     let res16 = vqmovn_s32(res32);
     let out_arr: &mut [i16; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1_s16(out_arr, res16);
+    aarch64::vst1_s16(out_arr, res16);
     col += 4;
   }
 
@@ -491,14 +491,14 @@ fn v_filter_8tap_8bpc_direct_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let r0 = safe_simd::vld1_u8(src[col..][..8].try_into().unwrap());
-    let r1 = safe_simd::vld1_u8(src[col + src_stride..][..8].try_into().unwrap());
-    let r2 = safe_simd::vld1_u8(src[col + 2 * src_stride..][..8].try_into().unwrap());
-    let r3 = safe_simd::vld1_u8(src[col + 3 * src_stride..][..8].try_into().unwrap());
-    let r4 = safe_simd::vld1_u8(src[col + 4 * src_stride..][..8].try_into().unwrap());
-    let r5 = safe_simd::vld1_u8(src[col + 5 * src_stride..][..8].try_into().unwrap());
-    let r6 = safe_simd::vld1_u8(src[col + 6 * src_stride..][..8].try_into().unwrap());
-    let r7 = safe_simd::vld1_u8(src[col + 7 * src_stride..][..8].try_into().unwrap());
+    let r0 = aarch64::vld1_u8(src[col..][..8].try_into().unwrap());
+    let r1 = aarch64::vld1_u8(src[col + src_stride..][..8].try_into().unwrap());
+    let r2 = aarch64::vld1_u8(src[col + 2 * src_stride..][..8].try_into().unwrap());
+    let r3 = aarch64::vld1_u8(src[col + 3 * src_stride..][..8].try_into().unwrap());
+    let r4 = aarch64::vld1_u8(src[col + 4 * src_stride..][..8].try_into().unwrap());
+    let r5 = aarch64::vld1_u8(src[col + 5 * src_stride..][..8].try_into().unwrap());
+    let r6 = aarch64::vld1_u8(src[col + 6 * src_stride..][..8].try_into().unwrap());
+    let r7 = aarch64::vld1_u8(src[col + 7 * src_stride..][..8].try_into().unwrap());
 
     let r0_16 = vreinterpretq_s16_u16(vmovl_u8(r0));
     let r1_16 = vreinterpretq_s16_u16(vmovl_u8(r1));
@@ -552,7 +552,7 @@ fn v_filter_8tap_8bpc_direct_neon(
     let result_16 = vcombine_s16(vqmovn_s32(sum_lo), vqmovn_s32(sum_hi));
     let result_8 = vqmovun_s16(result_16);
     let dst_arr: &mut [u8; 8] = (&mut dst[col..col + 8]).try_into().unwrap();
-    safe_simd::vst1_u8(dst_arr, result_8);
+    aarch64::vst1_u8(dst_arr, result_8);
     col += 8;
   }
 
@@ -619,14 +619,14 @@ fn v_filter_8tap_to_i16_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let r0 = safe_simd::vld1_s16(mid[0][col..][..4].try_into().unwrap());
-    let r1 = safe_simd::vld1_s16(mid[1][col..][..4].try_into().unwrap());
-    let r2 = safe_simd::vld1_s16(mid[2][col..][..4].try_into().unwrap());
-    let r3 = safe_simd::vld1_s16(mid[3][col..][..4].try_into().unwrap());
-    let r4 = safe_simd::vld1_s16(mid[4][col..][..4].try_into().unwrap());
-    let r5 = safe_simd::vld1_s16(mid[5][col..][..4].try_into().unwrap());
-    let r6 = safe_simd::vld1_s16(mid[6][col..][..4].try_into().unwrap());
-    let r7 = safe_simd::vld1_s16(mid[7][col..][..4].try_into().unwrap());
+    let r0 = aarch64::vld1_s16(mid[0][col..][..4].try_into().unwrap());
+    let r1 = aarch64::vld1_s16(mid[1][col..][..4].try_into().unwrap());
+    let r2 = aarch64::vld1_s16(mid[2][col..][..4].try_into().unwrap());
+    let r3 = aarch64::vld1_s16(mid[3][col..][..4].try_into().unwrap());
+    let r4 = aarch64::vld1_s16(mid[4][col..][..4].try_into().unwrap());
+    let r5 = aarch64::vld1_s16(mid[5][col..][..4].try_into().unwrap());
+    let r6 = aarch64::vld1_s16(mid[6][col..][..4].try_into().unwrap());
+    let r7 = aarch64::vld1_s16(mid[7][col..][..4].try_into().unwrap());
 
     let r0_32 = vmovl_s16(r0);
     let r1_32 = vmovl_s16(r1);
@@ -657,7 +657,7 @@ fn v_filter_8tap_to_i16_neon(
 
     let result = vqmovn_s32(sum);
     let dst_arr: &mut [i16; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1_s16(dst_arr, result);
+    aarch64::vst1_s16(dst_arr, result);
     col += 4;
   }
 

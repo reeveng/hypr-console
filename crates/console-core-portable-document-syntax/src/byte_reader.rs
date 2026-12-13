@@ -1,6 +1,42 @@
 //! A byte reader.
 
+use console_core_computer_concepts::Equality;
+use console_core_never::Never;
 use core::ops::Range;
+
+pub(crate) enum Advance {
+  Complete,
+  Incomplete,
+}
+
+impl<T> From<Option<T>> for Advance {
+  fn from(read: Option<T>) -> Self {
+    read.map_or(Self::Incomplete, |_| Self::Complete)
+  }
+}
+
+impl Advance {
+  fn optional(self) -> Result<Option<()>, Never> {
+    Ok(match self {
+      Self::Complete => Some(()),
+      Self::Incomplete => None,
+    })
+  }
+}
+
+enum ByteMatch {
+  Matches,
+  Differs,
+}
+
+impl From<bool> for ByteMatch {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Matches,
+      false => Self::Differs,
+    }
+  }
+}
 
 #[derive(Clone, Debug)]
 pub struct Reader<'a> {
@@ -26,9 +62,11 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn at_end(&self) -> core::result::Result<crate::End, console_core_never::Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.offset >= self.data.len(), ()) {
-        ::core::option::Option::Some(()) => crate::End::Reached,
-        ::core::option::Option::None => crate::End::Pending,
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.offset), &(self.data.len())) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          crate::End::Reached
+        }
+        Some(::core::cmp::Ordering::Less) | None => crate::End::Pending,
       },
     )
   }
@@ -135,9 +173,19 @@ impl<'a> Reader<'a> {
     &mut self,
     len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(bytes) = self.read_bytes(len);
+    let Ok(length) = console_core_number_conversion::fixed_index(len);
+    let Ok(advanced) = self.advance_bytes(length);
 
-    Ok(bytes.map(|_| {}))
+    advanced.optional()
+  }
+
+  pub(crate) fn advance_bytes(&mut self, len: u64) -> Result<Advance, Never> {
+    let Ok(bytes) = self.read_bytes(match console_core_number_conversion::checked_index(len) {
+      Ok(length) => length,
+      Err(_outside_address_space) => return Ok(Advance::Incomplete),
+    });
+
+    Ok(Advance::from(bytes))
   }
 
   #[inline]
@@ -169,12 +217,12 @@ impl<'a> Reader<'a> {
       None => return Ok(None),
     };
 
-    Ok(match ::core::primitive::bool::then_some(f(val), ()) {
-      ::core::option::Option::Some(()) => {
+    Ok(match ByteMatch::from(f(val)) {
+      ByteMatch::Matches => {
         let Ok(()) = self.forward();
         Some(val)
       }
-      ::core::option::Option::None => None,
+      ByteMatch::Differs => None,
     })
   }
 
@@ -191,24 +239,9 @@ impl<'a> Reader<'a> {
     &mut self,
     f: impl Fn(u8) -> bool,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(peek_byte) = self.peek_byte();
+    let Ok(eaten) = self.eat(f);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        f(match peek_byte {
-          Some(value) => value,
-          None => return Ok(None),
-        }),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let Ok(()) = self.forward();
-
-          Some(())
-        }
-        ::core::option::Option::None => None,
-      },
-    )
+    Advance::from(eaten).optional()
   }
 
   #[inline]
@@ -216,12 +249,12 @@ impl<'a> Reader<'a> {
     &mut self,
     f: impl Fn(u8) -> bool,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(explicit_value) = self.eat(&f);
+    let Ok(eaten) = self.eat(&f);
 
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    match Advance::from(eaten) {
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(None),
+    }
 
     let Ok(()) = self.forward_while(f);
 
@@ -233,12 +266,18 @@ impl<'a> Reader<'a> {
     &mut self,
     tag: &[u8],
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(explicit_value) = self.peek_tag(tag);
+    let Ok(advanced) = self.advance_tag(tag);
 
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    advanced.optional()
+  }
+
+  pub(crate) fn advance_tag(&mut self, tag: &[u8]) -> Result<Advance, Never> {
+    let Ok(peeked) = self.peek_tag(tag);
+
+    match ByteMatch::from(peeked.is_some()) {
+      ByteMatch::Matches => {}
+      ByteMatch::Differs => return Ok(Advance::Incomplete),
+    }
 
     {
       let ::core::result::Result::Ok(numeric_amount) =
@@ -251,7 +290,7 @@ impl<'a> Reader<'a> {
       );
     };
 
-    Ok(Some(()))
+    Ok(Advance::Complete)
   }
 
   #[inline]
@@ -265,11 +304,11 @@ impl<'a> Reader<'a> {
     };
 
     for &byte in segment {
-      match f(byte).then_some(()) {
-        Some(()) => {
+      match ByteMatch::from(f(byte)) {
+        ByteMatch::Matches => {
           let Ok(()) = self.forward();
         }
-        None => break,
+        ByteMatch::Differs => break,
       }
     }
 
@@ -286,11 +325,11 @@ impl<'a> Reader<'a> {
     for b in tag.iter().copied() {
       let Ok(peek_byte) = cloned.peek_byte();
 
-      match ::core::primitive::bool::then_some(peek_byte == Some(b), ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(peek_byte == Some(b)) {
+        Equality::Equal => {
           let Ok(()) = cloned.forward();
         }
-        ::core::option::Option::None => {
+        Equality::Unequal => {
           return Ok(None);
         }
       }

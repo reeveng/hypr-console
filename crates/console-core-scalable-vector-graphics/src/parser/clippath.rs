@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -32,11 +33,11 @@ pub(crate) fn convert(
 
   let Ok(tag_name) = node.tag_name();
 
-  match ::core::primitive::bool::then_some(tag_name != Some(EId::ClipPath), ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(tag_name == Some(EId::ClipPath)) {
+    Equality::Unequal => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   let mut transform = match {
@@ -53,10 +54,10 @@ pub(crate) fn convert(
     ::core::option::Option::None => Units::UserSpaceOnUse,
   };
 
-  let cacheable = units == Units::UserSpaceOnUse;
+  let reuse = converter::DefinitionReuse::from(units == Units::UserSpaceOnUse);
 
-  match ::core::primitive::bool::then_some(cacheable, ()) {
-    ::core::option::Option::Some(()) => {
+  match reuse {
+    converter::DefinitionReuse::Shared => {
       let Ok(element_id) = node.element_id();
 
       match cache.clip_paths.get(element_id) {
@@ -66,11 +67,11 @@ pub(crate) fn convert(
         None => {}
       }
     }
-    ::core::option::Option::None => {}
+    converter::DefinitionReuse::PerObject => {}
   }
 
-  match ::core::primitive::bool::then_some(units == Units::ObjectBoundingBox, ()) {
-    ::core::option::Option::Some(()) => {
+  match units {
+    Units::ObjectBoundingBox => {
       let object_bbox_2 = match object_bbox {
         Some(v) => v,
         None => {
@@ -83,7 +84,7 @@ pub(crate) fn convert(
       let Ok(pre_concat) = transform.pre_concat(ts);
       transform = pre_concat;
     }
-    ::core::option::Option::None => {}
+    Units::UserSpaceOnUse => {}
   }
 
   let mut clip_path = None;
@@ -97,11 +98,9 @@ pub(crate) fn convert(
         explicit_value
       };
 
-      match clip_path {
-        ::core::option::Option::None => {
-          return Ok(None);
-        }
-        ::core::option::Option::Some(_) => {}
+      match crate::Presence::from(clip_path.is_some()) {
+        crate::Presence::Absent => return Ok(None),
+        crate::Presence::Present => {}
       }
     }
     None => {}
@@ -114,19 +113,19 @@ pub(crate) fn convert(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    !cacheable
-      && cache.clip_paths.contains_key({
-        let Ok(explicit_value) = id.get();
-        explicit_value
-      }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      let Ok(gen_clip_path_id) = cache.gen_clip_path_id();
-      id = gen_clip_path_id;
+  match reuse {
+    converter::DefinitionReuse::PerObject => {
+      let Ok(name) = id.get();
+
+      match crate::Presence::from(cache.clip_paths.contains_key(name)) {
+        crate::Presence::Present => {
+          let Ok(new_id) = cache.gen_clip_path_id();
+          id = new_id;
+        }
+        crate::Presence::Absent => {}
+      }
     }
-    ::core::option::Option::None => {}
+    converter::DefinitionReuse::Shared => {}
   }
 
   let id_copy = ({

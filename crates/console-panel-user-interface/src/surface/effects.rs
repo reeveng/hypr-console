@@ -94,11 +94,9 @@ impl Front {
       None => return Ok(front),
     };
 
-    let zoom = match &state.zoom {
-      Some((on, zoom)) => match ::core::primitive::bool::then_some(*on == moving.of, ()) {
-        ::core::option::Option::Some(()) => *zoom,
-        ::core::option::Option::None => crate::zoom::Zoom::default(),
-      },
+    let relevant = state.zoom.as_ref().filter(|(on, _)| *on == moving.of);
+    let zoom = match relevant {
+      Some((_, setting)) => *setting,
       None => crate::zoom::Zoom::default(),
     };
 

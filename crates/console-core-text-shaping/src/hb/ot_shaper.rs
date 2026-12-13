@@ -3,9 +3,9 @@ use super::common::TagExt;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_shape::*;
 use super::ot_shape_normalize::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::unicode::Codepoint;
-use super::{Direction, Script, hb_tag_t, script};
+use super::{Direction, Script, Tag, script};
 use alloc::boxed::Box;
 use core::any::Any;
 
@@ -68,16 +68,15 @@ pub struct hb_ot_shaper_t {
 
   /// Called at the end of `shape_plan()`.
   /// Whatever shapers return will be accessible through `plan.data()` later.
-  pub create_data: Option<fn(&hb_ot_shape_plan_t) -> Box<dyn Any + Send + Sync>>,
+  pub create_data: Option<fn(&ShapePlan) -> Box<dyn Any + Send + Sync>>,
 
   /// Called during `shape()`.
   /// Shapers can use to modify text before shaping starts.
-  pub preprocess_text: Option<fn(&hb_ot_shape_plan_t, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
+  pub preprocess_text: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
   /// Called during `shape()`.
   /// Shapers can use to modify text before shaping starts.
-  pub postprocess_glyphs:
-    Option<fn(&hb_ot_shape_plan_t, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
+  pub postprocess_glyphs: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
   /// How to normalize.
   pub normalization_preference: hb_ot_shape_normalization_mode_t,
@@ -91,15 +90,15 @@ pub struct hb_ot_shaper_t {
   /// Called during `shape()`.
   /// Shapers should use map to get feature masks and set on buffer.
   /// Shapers may NOT modify characters.
-  pub setup_masks: Option<fn(&hb_ot_shape_plan_t, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
+  pub setup_masks: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
   /// If not `None`, then must match found GPOS script tag for
   /// GPOS to be applied.  Otherwise, fallback positioning will be used.
-  pub gpos_tag: Option<hb_tag_t>,
+  pub gpos_tag: Option<Tag>,
 
   /// Called during `shape()`.
   /// Shapers can use to modify ordering of combining marks.
-  pub reorder_marks: Option<fn(&hb_ot_shape_plan_t, &mut hb_buffer_t, usize, usize)>,
+  pub reorder_marks: Option<fn(&ShapePlan, &mut hb_buffer_t, usize, usize)>,
 
   /// If and when to zero-width marks.
   pub zero_width_marks: hb_ot_shape_zero_width_marks_type_t,
@@ -127,11 +126,11 @@ pub const DUMBER_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
 pub fn hb_ot_shape_complex_categorize(
   script: Script,
   direction: Direction,
-  gsub_script: Option<hb_tag_t>,
+  gsub_script: Option<Tag>,
 ) -> &'static hb_ot_shaper_t {
   match script {
     script::ARABIC | script::SYRIAC => {
-      match (gsub_script != Some(hb_tag_t::default_script()) || script == script::ARABIC)
+      match (gsub_script != Some(Tag::default_script()) || script == script::ARABIC)
         && direction.is_horizontal()
       {
         true => &crate::hb::ot_shaper_arabic::ARABIC_SHAPER,
@@ -154,10 +153,10 @@ pub fn hb_ot_shape_complex_categorize(
     | script::ORIYA
     | script::TAMIL
     | script::TELUGU => {
-      if gsub_script == Some(hb_tag_t::default_script())
+      if gsub_script == Some(Tag::default_script())
         || gsub_script
           == Some({
-            let Ok(value) = hb_tag_t::new(b"latn");
+            let Ok(value) = Tag::new(b"latn");
             value
           })
       {
@@ -178,15 +177,15 @@ pub fn hb_ot_shape_complex_categorize(
     script::KHMER => &crate::hb::ot_shaper_khmer::KHMER_SHAPER,
 
     script::MYANMAR => {
-      if gsub_script == Some(hb_tag_t::default_script())
+      if gsub_script == Some(Tag::default_script())
         || gsub_script
           == Some({
-            let Ok(value) = hb_tag_t::new(b"latn");
+            let Ok(value) = Tag::new(b"latn");
             value
           })
         || gsub_script
           == Some({
-            let Ok(value) = hb_tag_t::new(b"mymr");
+            let Ok(value) = Tag::new(b"mymr");
             value
           })
       {
@@ -286,10 +285,10 @@ pub fn hb_ot_shape_complex_categorize(
     | script::SIDETIC
     | script::TAI_YO
     | script::TOLONG_SIKI => {
-      if gsub_script == Some(hb_tag_t::default_script())
+      if gsub_script == Some(Tag::default_script())
         || gsub_script
           == Some({
-            let Ok(value) = hb_tag_t::new(b"latn");
+            let Ok(value) = Tag::new(b"latn");
             value
           })
       {

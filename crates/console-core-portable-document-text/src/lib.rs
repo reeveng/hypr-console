@@ -221,9 +221,9 @@ impl PageText {
       let Ok(text) = fold(&glyph.text, case);
 
       for letter in text.chars() {
-        let character = match letter.is_whitespace().then_some(()) {
-          Some(()) => ' ',
-          None => letter,
+        let character = match Whitespace::from(letter.is_whitespace()) {
+          Whitespace::Whitespace => ' ',
+          Whitespace::Other => letter,
         };
         stream.characters.push(character);
         stream.owners.push(position);
@@ -323,12 +323,12 @@ impl SearchStream {
             .checked_sub(1)
             .and_then(|slot| self.characters.get(slot));
           let after = self.characters.get(end);
-          let word = |letter: Option<&char>| letter.is_some_and(|one| one.is_alphanumeric());
+          let adjoining_word = [before, after]
+            .into_iter()
+            .flatten()
+            .find(|character| character.is_alphanumeric());
 
-          match (word(before) || word(after)).then_some(()) {
-            Some(()) => Ok(None),
-            None => self.glyph_range(span),
-          }
+          adjoining_word.map_or_else(|| self.glyph_range(span), |_| Ok(None))
         }
       },
     }
@@ -747,15 +747,12 @@ enum BidiDirection {
 }
 
 fn bidi_direction(text: &str) -> Result<BidiDirection, Never> {
-  Ok(match text.chars().find(|character| {
+  Ok(text.chars().find(|character| {
     matches!(
       u32::from(*character),
       0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
     )
-  }) {
-    Some(_) => BidiDirection::RightToLeft,
-    None => BidiDirection::LeftToRight,
-  })
+  }).as_ref().map_or(BidiDirection::LeftToRight, |_| BidiDirection::RightToLeft))
 }
 
 enum ScriptSpacing {
@@ -872,11 +869,13 @@ fn without_copies(glyphs: Vec<TextGlyph>) -> Result<Vec<ReadingGlyph>, Never> {
   for glyph in &glyphs {
     let [x, y, ..] = glyph.rect;
     let Ok(height) = glyph.height();
-    let duplicate = previous.iter().rev().flatten().any(|older: &&TextGlyph| {
-      let [px, py, ..] = older.rect;
-      older.text == glyph.text
-        && (px - x).abs() < height.0 * 0.2
-        && (py - y).abs() < height.0 * 0.2
+    let next = Some(glyph).filter(|candidate| {
+      !previous.iter().rev().flatten().any(|older: &&TextGlyph| {
+        let [px, py, ..] = older.rect;
+        older.text == candidate.text
+          && (px - x).abs() < height.0 * 0.2
+          && (py - y).abs() < height.0 * 0.2
+      })
     });
 
     match previous.len() {
@@ -886,10 +885,6 @@ fn without_copies(glyphs: Vec<TextGlyph>) -> Result<Vec<ReadingGlyph>, Never> {
       _other => {}
     }
 
-    let next = match duplicate.then_some(()) {
-      Some(()) => None,
-      None => Some(glyph),
-    };
     keep.push(next.is_some());
     previous.push_back(next);
   }
@@ -1210,22 +1205,27 @@ fn rtl_run(glyphs: &[ReadingGlyph]) -> Result<u32, Never> {
     };
     let Ok(direction) = bidi_direction(&glyph.glyph.text);
 
-    let continuing = match direction {
-      BidiDirection::RightToLeft => true,
-      BidiDirection::LeftToRight => {
-        glyph.glyph.text.trim().is_empty()
-          && rest.peek().is_some_and(|next| {
-            matches!(
-              bidi_direction(&next.glyph.text),
-              Ok(BidiDirection::RightToLeft)
-            )
-          })
-      }
+    let run_direction = match direction {
+      BidiDirection::RightToLeft => direction,
+      BidiDirection::LeftToRight => match glyph.glyph.text.trim() {
+        "" => {
+          let Ok(next) = rest
+            .peek()
+            .map(|following| bidi_direction(&following.glyph.text))
+            .transpose();
+
+          match next {
+            Some(following) => following,
+            None => direction,
+          }
+        }
+        _ => direction,
+      },
     };
 
-    match continuing.then_some(()) {
-      Some(()) => width = width.saturating_add(1),
-      None => break,
+    match run_direction {
+      BidiDirection::RightToLeft => width = width.saturating_add(1),
+      BidiDirection::LeftToRight => break,
     }
   }
 
@@ -1634,6 +1634,20 @@ mod tests {
       let Ok(text) = layout(glyphs);
       let Ok(plain) = text.plain_text();
       assert_eq!(plain, expected);
+    }
+  }
+}
+
+enum Whitespace {
+  Whitespace,
+  Other,
+}
+
+impl ::core::convert::From<bool> for Whitespace {
+  fn from(is_whitespace: bool) -> Self {
+    match is_whitespace {
+      true => Self::Whitespace,
+      false => Self::Other,
     }
   }
 }

@@ -15,9 +15,10 @@ pub mod layer;
 #[cfg(feature = "host")]
 mod process;
 mod resource;
+pub mod supervision;
 #[cfg(feature = "host")]
 pub mod threads;
-#[cfg(all(unix, feature = "host"))]
+#[cfg(feature = "host")]
 pub mod wait;
 
 #[cfg(feature = "host")]

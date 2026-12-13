@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 
 use console_core_fixed_capacity_vectors::FixedVec;
@@ -24,7 +25,27 @@ struct ClipLimits {
   bottom: Row,
 }
 
+enum RowOverlap {
+  Intersects,
+  Outside,
+  Unordered,
+}
+
 impl ClipLimits {
+  fn row_overlap(self, [top, bottom]: [Row; 2]) -> Result<RowOverlap, Never> {
+    Ok(
+      match (
+        bottom.0.partial_cmp(&self.top.0),
+        top.0.partial_cmp(&self.bottom.0),
+      ) {
+        (Some(Ordering::Greater), Some(Ordering::Less)) => RowOverlap::Intersects,
+        (Some(Ordering::Less | Ordering::Equal), _)
+        | (_, Some(Ordering::Equal | Ordering::Greater)) => RowOverlap::Outside,
+        _ => RowOverlap::Unordered,
+      },
+    )
+  }
+
   fn from_rect(rect: &FloatRectangle) -> Result<Self, Never> {
     let Ok(left) = rect.left();
     let Ok(top) = rect.top();
@@ -97,9 +118,11 @@ impl EdgeClipper {
     let Ok(top) = bounds.top();
     let Ok(bottom) = bounds.bottom();
 
-    match (top >= limits.bottom.0 || bottom <= limits.top.0).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    let Ok(overlap) = limits.row_overlap([Row(top), Row(bottom)]);
+
+    match overlap {
+      RowOverlap::Outside => return Ok(None),
+      RowOverlap::Intersects | RowOverlap::Unordered => {}
     }
 
     let Ok(zero) = Point::zero();
@@ -129,9 +152,11 @@ impl EdgeClipper {
     );
     let [top, _, bottom] = points;
 
-    match (bottom.y <= limits.top.0 || top.y >= limits.bottom.0).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    let Ok(overlap) = limits.row_overlap([Row(top.y), Row(bottom.y)]);
+
+    match overlap {
+      RowOverlap::Outside => return Ok(()),
+      RowOverlap::Intersects | RowOverlap::Unordered => {}
     }
 
     let Ok(()) = clip_quad_rows(&mut points, limits);
@@ -146,22 +171,26 @@ impl EdgeClipper {
       (false, false) => {}
     }
 
-    match (left.x < limits.left.0).then_some(()) {
-      Some(()) => match split_quad(&points, Boundary::Vertical(limits.left)) {
-        Ok(Some([first_2, _, mut cross, mut control, end_2])) => {
-          let Ok(()) = self.push_vertical(limits.left, [Row(first_2.y), Row(cross.y)], order);
-          cross.x = limits.left.0;
-          control.x = control.x.max(limits.left.0);
-          points = [cross, control, end_2];
+    match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(limits.left.0)) {
+      Some(::core::cmp::Ordering::Less) => {
+        match split_quad(&points, Boundary::Vertical(limits.left)) {
+          Ok(Some([first_2, _, mut cross, mut control, end_2])) => {
+            let Ok(()) = self.push_vertical(limits.left, [Row(first_2.y), Row(cross.y)], order);
+            cross.x = limits.left.0;
+            control.x = control.x.max(limits.left.0);
+            points = [cross, control, end_2];
+          }
+          Ok(None) => return self.push_vertical(limits.left, rows, order),
         }
-        Ok(None) => return self.push_vertical(limits.left, rows, order),
-      },
-      None => {}
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match (right.x > limits.right.0).then_some(()) {
-      Some(()) => self.limit_quad_right(points, limits.right, order),
-      None => self.push_quad(points, order),
+    match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(limits.right.0)) {
+      Some(::core::cmp::Ordering::Greater) => self.limit_quad_right(points, limits.right, order),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        self.push_quad(points, order)
+      }
     }
   }
 
@@ -211,25 +240,31 @@ impl EdgeClipper {
     let Ok(limits) = ClipLimits::from_rect(&self.clip);
     let Ok(extent) = ClipLimits::from_rect(&bounds);
 
-    match (extent.bottom.0 > limits.top.0 && extent.top.0 < limits.bottom.0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    let Ok(overlap) = limits.row_overlap([extent.top, extent.bottom]);
+
+    match overlap {
+      RowOverlap::Intersects => {}
+      RowOverlap::Outside | RowOverlap::Unordered => return Ok(None),
     }
 
     #[doc = "Beyond this distance, integer pixel boundaries lose precision in f32."]
     const MAX_PRECISE_EXTENT: f32 = 4_194_304.0;
-    let far = extent.left.0 < -MAX_PRECISE_EXTENT
-      || extent.top.0 < -MAX_PRECISE_EXTENT
-      || extent.right.0 > MAX_PRECISE_EXTENT
-      || extent.bottom.0 > MAX_PRECISE_EXTENT;
 
-    match far.then_some(()) {
-      Some(()) => {
+    match (
+      extent.left.0.partial_cmp(&-MAX_PRECISE_EXTENT),
+      extent.top.0.partial_cmp(&-MAX_PRECISE_EXTENT),
+      extent.right.0.partial_cmp(&MAX_PRECISE_EXTENT),
+      extent.bottom.0.partial_cmp(&MAX_PRECISE_EXTENT),
+    ) {
+      (Some(Ordering::Less), _, _, _)
+      | (_, Some(Ordering::Less), _, _)
+      | (_, _, Some(Ordering::Greater), _)
+      | (_, _, _, Some(Ordering::Greater)) => {
         let [start, _, _, end] = points;
 
         return self.clip_line([start, end]);
       }
-      None => {}
+      _ => {}
     }
 
     let Ok(()) = self.clip_cubic_pieces(&points, limits);
@@ -265,9 +300,11 @@ impl EdgeClipper {
     );
     let [top, _, _, bottom] = points;
 
-    match (bottom.y <= limits.top.0 || top.y >= limits.bottom.0).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    let Ok(overlap) = limits.row_overlap([Row(top.y), Row(bottom.y)]);
+
+    match overlap {
+      RowOverlap::Outside => return Ok(()),
+      RowOverlap::Intersects | RowOverlap::Unordered => {}
     }
 
     let Ok(()) = clip_cubic_rows(&mut points, limits);
@@ -282,8 +319,8 @@ impl EdgeClipper {
       (false, false) => {}
     }
 
-    match (left.x < limits.left.0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(limits.left.0)) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok([first_2, _, _, mut cross, mut control, second, end_2]) =
           split_cubic(&points, Boundary::Vertical(limits.left));
         let Ok(()) = self.push_vertical(limits.left, [Row(first_2.y), Row(cross.y)], order);
@@ -291,11 +328,11 @@ impl EdgeClipper {
         control.x = control.x.max(limits.left.0);
         points = [cross, control, second, end_2];
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match (right.x > limits.right.0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(limits.right.0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok([start_2, first_3, mut second, mut cross, _, _, end_3]) =
           split_cubic(&points, Boundary::Vertical(limits.right));
         cross.x = limits.right.0;
@@ -304,7 +341,9 @@ impl EdgeClipper {
 
         self.push_vertical(limits.right, [Row(cross.y), Row(end_3.y)], order)
       }
-      None => self.push_cubic(points, order),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        self.push_cubic(points, order)
+      }
     }
   }
 
@@ -358,8 +397,9 @@ impl Iterator for EdgeClipperIter<'_> {
   type Item = ClippedEdges;
 
   fn next(&mut self) -> Option<Self::Item> {
-    for edge in self.edges.by_ref() {
-      let Ok(clipper) = EdgeClipper::new(self.clip);
+    let clip = self.clip;
+    self.edges.find_map(|edge| {
+      let Ok(clipper) = EdgeClipper::new(clip);
       let Ok(clipped) = match edge {
         PathEdge::Line(start, end) => clipper.clip_line([start, end]),
         PathEdge::Quad(start, control, end) => clipper.clip_quad([start, control, end]),
@@ -368,13 +408,8 @@ impl Iterator for EdgeClipperIter<'_> {
         }
       };
 
-      match clipped {
-        Some(_) => return clipped,
-        None => {}
-      }
-    }
-
-    None
+      clipped
+    })
   }
 }
 
@@ -405,32 +440,36 @@ fn split_quad(points: &[Point; 3], boundary: Boundary) -> Result<Option<[Point; 
 fn clip_quad_rows(points: &mut [Point; 3], limits: ClipLimits) -> Result<(), Never> {
   let [start, _, end] = *points;
 
-  match (start.y < limits.top.0).then_some(()) {
-    Some(()) => match split_quad(points, Boundary::Horizontal(limits.top)) {
-      Ok(Some([_, _, mut cross, mut control, last])) => {
-        cross.y = limits.top.0;
-        control.y = control.y.max(limits.top.0);
-        *points = [cross, control, last];
+  match ::core::cmp::PartialOrd::partial_cmp(&(start.y), &(limits.top.0)) {
+    Some(::core::cmp::Ordering::Less) => {
+      match split_quad(points, Boundary::Horizontal(limits.top)) {
+        Ok(Some([_, _, mut cross, mut control, last])) => {
+          cross.y = limits.top.0;
+          control.y = control.y.max(limits.top.0);
+          *points = [cross, control, last];
+        }
+        Ok(None) => {
+          let Ok(()) = clamp_rows(points, limits.top, Ordering::Less);
+        }
       }
-      Ok(None) => {
-        let Ok(()) = clamp_rows(points, limits.top, Ordering::Less);
-      }
-    },
-    None => {}
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match (end.y > limits.bottom.0).then_some(()) {
-    Some(()) => match split_quad(points, Boundary::Horizontal(limits.bottom)) {
-      Ok(Some([first, mut control, mut cross, _, _])) => {
-        control.y = control.y.min(limits.bottom.0);
-        cross.y = limits.bottom.0;
-        *points = [first, control, cross];
+  match ::core::cmp::PartialOrd::partial_cmp(&(end.y), &(limits.bottom.0)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      match split_quad(points, Boundary::Horizontal(limits.bottom)) {
+        Ok(Some([first, mut control, mut cross, _, _])) => {
+          control.y = control.y.min(limits.bottom.0);
+          cross.y = limits.bottom.0;
+          *points = [first, control, cross];
+        }
+        Ok(None) => {
+          let Ok(()) = clamp_rows(points, limits.bottom, Ordering::Greater);
+        }
       }
-      Ok(None) => {
-        let Ok(()) = clamp_rows(points, limits.bottom, Ordering::Greater);
-      }
-    },
-    None => {}
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(())
@@ -438,9 +477,9 @@ fn clip_quad_rows(points: &mut [Point; 3], limits: ClipLimits) -> Result<(), Nev
 
 fn clamp_rows(points: &mut [Point], row: Row, replace: Ordering) -> Result<(), Never> {
   for point in points {
-    match (point.y.partial_cmp(&row.0) == Some(replace)).then_some(()) {
-      Some(()) => point.y = row.0,
-      None => {}
+    match Equality::from(point.y.partial_cmp(&row.0) == Some(replace)) {
+      Equality::Equal => point.y = row.0,
+      Equality::Unequal => {}
     }
   }
 
@@ -450,35 +489,38 @@ fn clamp_rows(points: &mut [Point], row: Row, replace: Ordering) -> Result<(), N
 fn clip_cubic_rows(points: &mut [Point; 4], limits: ClipLimits) -> Result<(), Never> {
   let [start, _, _, end] = *points;
 
-  match (start.y < limits.top.0).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(start.y), &(limits.top.0)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(split) = split_cubic(points, Boundary::Horizontal(limits.top));
       let [_, _, _, cross, control, second, last] = split;
-      let still_above =
-        cross.y < limits.top.0 && control.y < limits.top.0 && second.y < limits.top.0;
-      let Ok([_, _, _, mut cut, mut handle, next, finish]) = match still_above.then_some(()) {
-        Some(()) => split_cubic(
+      let location = [cross, control, second].map(|point| point.y.partial_cmp(&limits.top.0));
+      let Ok([_, _, _, mut cut, mut handle, next, finish]) = match location {
+        [
+          Some(Ordering::Less),
+          Some(Ordering::Less),
+          Some(Ordering::Less),
+        ] => split_cubic(
           &[cross, control, second, last],
           Boundary::Horizontal(limits.top),
         ),
-        None => Ok(split),
+        _ => Ok(split),
       };
       cut.y = limits.top.0;
       handle.y = handle.y.max(limits.top.0);
       *points = [cut, handle, next, finish];
     }
-    None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match (end.y > limits.bottom.0).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(end.y), &(limits.bottom.0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let Ok([first, control, mut second, mut cross, _, _, _]) =
         split_cubic(points, Boundary::Horizontal(limits.bottom));
       cross.y = limits.bottom.0;
       second.y = second.y.min(limits.bottom.0);
       *points = [first, control, second, cross];
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(())
@@ -489,9 +531,9 @@ fn split_cubic(points: &[Point; 4], boundary: Boundary) -> Result<[Point; 7], Ne
   let mut split = [zero; 7];
   let Ok(selected) = path_geometry::chop_mono_cubic(points, boundary, &mut split);
 
-  match matches!(selected, crate::CubicDchopAtInterceptAnswer::Yes).then_some(()) {
-    Some(()) => {}
-    None => {
+  match selected {
+    crate::CubicDchopAtInterceptAnswer::Yes => {}
+    crate::CubicDchopAtInterceptAnswer::No => {
       let Ok(parameter) = closest_cubic_parameter(points, boundary);
       let Ok(()) = path_geometry::chop_cubic_at2(points, parameter, &mut split);
     }
@@ -523,25 +565,24 @@ fn closest_cubic_parameter(
     let location = kurbo::bezier::evaluate(a, [b, c], sample) * sample;
     let distance = (location - target).abs();
 
-    match (closest > distance).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(closest), &(distance)) {
+      Some(::core::cmp::Ordering::Greater) => {
         closest = distance;
         best = sample;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let previous = sample;
-    sample += match (location < target).then_some(()) {
-      Some(()) => step,
-      None => -step,
+    sample += match ::core::cmp::PartialOrd::partial_cmp(&(location), &(target)) {
+      Some(::core::cmp::Ordering::Less) => step,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => -step,
     };
     step *= 0.5;
 
-    match (closest > 0.25 && previous.partial_cmp(&sample) != Some(Ordering::Equal)).then_some(())
-    {
-      Some(()) => {}
-      None => break,
+    match (closest.partial_cmp(&0.25), previous.partial_cmp(&sample)) {
+      (Some(Ordering::Greater), Some(Ordering::Less | Ordering::Greater) | None) => {}
+      _ => break,
     }
   }
 

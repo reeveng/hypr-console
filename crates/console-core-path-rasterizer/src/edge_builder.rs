@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -91,12 +92,12 @@ impl BasicEdgeBuilder {
 
     let Ok(build) = builder.build(path, clip);
 
-    match ::core::primitive::bool::then_some(!matches!(build, crate::BuildAnswer::Yes), ()) {
-      ::core::option::Option::Some(()) => {
+    match build {
+      crate::BuildAnswer::No => {
         console_core_logging::warn!("infinite or NaN segments detected during edges building");
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      crate::BuildAnswer::Yes => {}
     }
 
     match builder.edges.len().cmp(&2) {
@@ -206,18 +207,12 @@ impl BasicEdgeBuilder {
     match line_edge {
       Some(edge) => {
         let Ok(is_vertical) = edge.is_vertical();
-        let combine = match ::core::primitive::bool::then_some(
-          matches!(is_vertical, crate::IsVerticalAnswer::Yes) && !self.edges.is_empty(),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => match self.edges.last_mut() {
-            Some(Edge::Line(last)) => {
-              let Ok(explicit_value) = combine_vertical(&edge, last);
-              explicit_value
-            }
-            Some(Edge::Quadratic(_) | Edge::Cubic(_)) | None => Combine::No,
-          },
-          ::core::option::Option::None => Combine::No,
+        let combine = match (is_vertical, self.edges.last_mut()) {
+          (crate::IsVerticalAnswer::Yes, Some(Edge::Line(last))) => {
+            let Ok(outcome) = combine_vertical(&edge, last);
+            outcome
+          }
+          _ => Combine::No,
         };
 
         match combine {
@@ -270,13 +265,13 @@ impl BasicEdgeBuilder {
 fn combine_vertical(edge: &LineEdge, last: &mut LineEdge) -> Result<Combine, Never> {
   use core::cmp::Ordering::{Equal, Greater, Less};
 
-  match (last.dx == 0 && edge.x == last.x).then_some(()) {
-    Some(()) => {}
-    None => return Ok(Combine::No),
+  match (last.dx, Equality::from(edge.x == last.x)) {
+    (0, Equality::Equal) => {}
+    _ => return Ok(Combine::No),
   }
 
-  match (edge.winding == last.winding).then_some(()) {
-    Some(()) => {
+  match Equality::from(edge.winding == last.winding) {
+    Equality::Equal => {
       return Ok(
         match (
           edge.last_y.wrapping_add(1) == last.first_y,
@@ -294,7 +289,7 @@ fn combine_vertical(edge: &LineEdge, last: &mut LineEdge) -> Result<Combine, Nev
         },
       );
     }
-    None => {}
+    Equality::Unequal => {}
   }
 
   match (
@@ -396,7 +391,7 @@ impl Iterator for PathEdgeIter<'_> {
 
   fn next(&mut self) -> Option<Self::Item> {
     for segment in self.segments.by_ref() {
-      let edge = match segment {
+      let candidate = match segment {
         PathSegment::MoveTo(start) => {
           let Ok(closing_line) = self.contour.close();
           self.contour = Contour::AtStart(start);
@@ -425,8 +420,8 @@ impl Iterator for PathEdgeIter<'_> {
         }
       };
 
-      match edge {
-        Some(_) => return edge,
+      match candidate {
+        Some(edge) => return Some(edge),
         None => {}
       }
     }

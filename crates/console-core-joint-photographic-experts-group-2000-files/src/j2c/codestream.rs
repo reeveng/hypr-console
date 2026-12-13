@@ -460,30 +460,38 @@ impl CodingStyleFlags {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the JPEG 2000 coding-style marker defines independent bit flags for these five controls"
-  )
-)]
 pub(crate) struct CodeBlockStyle {
-  pub(crate) selective_arithmetic_coding_bypass: bool,
-  pub(crate) reset_context_probabilities: bool,
-  pub(crate) termination_on_each_pass: bool,
-  pub(crate) vertically_causal_context: bool,
-  pub(crate) segmentation_symbols: bool,
+  pub(crate) selective_arithmetic_coding_bypass: crate::states::SelectiveBypass,
+  pub(crate) reset_context_probabilities: crate::states::ContextReset,
+  pub(crate) termination_on_each_pass: crate::states::PassTermination,
+  pub(crate) vertically_causal_context: crate::states::VerticalContext,
+  pub(crate) segmentation_symbols: crate::states::SegmentationSymbols,
 }
 
 impl CodeBlockStyle {
   fn from_u8(value: u8) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self {
-      selective_arithmetic_coding_bypass: (value & 0x01) != 0,
-      reset_context_probabilities: (value & 0x02) != 0,
-      termination_on_each_pass: (value & 0x04) != 0,
-      vertically_causal_context: (value & 0x08) != 0,
+      selective_arithmetic_coding_bypass: match value & 0x01 {
+        0 => crate::states::SelectiveBypass::Disabled,
+        _ => crate::states::SelectiveBypass::Enabled,
+      },
+      reset_context_probabilities: match value & 0x02 {
+        0 => crate::states::ContextReset::Retain,
+        _ => crate::states::ContextReset::Reset,
+      },
+      termination_on_each_pass: match value & 0x04 {
+        0 => crate::states::PassTermination::AtSegmentEnd,
+        _ => crate::states::PassTermination::AfterEachPass,
+      },
+      vertically_causal_context: match value & 0x08 {
+        0 => crate::states::VerticalContext::Full,
+        _ => crate::states::VerticalContext::Causal,
+      },
 
-      segmentation_symbols: (value & 0x20) != 0,
+      segmentation_symbols: match value & 0x20 {
+        0 => crate::states::SegmentationSymbols::Omitted,
+        _ => crate::states::SegmentationSymbols::Included,
+      },
     })
   }
 }
@@ -525,7 +533,7 @@ pub(crate) struct QuantizationInfo {
 pub(crate) struct CodingStyleDefault {
   pub(crate) progression_order: ProgressionOrder,
   pub(crate) num_layers: u8,
-  pub(crate) mct: bool,
+  pub(crate) mct: crate::states::ComponentTransform,
 
   pub(crate) component_parameters: CodingStyleComponent,
 }
@@ -645,97 +653,74 @@ fn size_marker(reader: &mut BitReader<'_>) -> Result<SizeData> {
   })
   .ok_or(MarkerError::ParseFailure("SIZ"))?;
 
-  match ::core::primitive::bool::then_some(
-    size_data.tile_width == 0
-      || size_data.tile_height == 0
-      || size_data.reference_grid_width == 0
-      || size_data.reference_grid_height == 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::ValidationError,
-      >>::from(ValidationError::InvalidDimensions));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(size_data.tile_width == 0
+    || size_data.tile_height == 0
+    || size_data.reference_grid_width == 0
+    || size_data.reference_grid_height == 0))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
+        ValidationError::InvalidDimensions,
+      )
+    })?;
 
-  match ::core::primitive::bool::then_some(
-    size_data.tile_x_offset >= size_data.reference_grid_width
-      || size_data.tile_y_offset >= size_data.reference_grid_height,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::ValidationError,
-      >>::from(ValidationError::InvalidDimensions));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(size_data.tile_x_offset >= size_data.reference_grid_width
+    || size_data.tile_y_offset >= size_data.reference_grid_height))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
+        ValidationError::InvalidDimensions,
+      )
+    })?;
 
-  match ::core::primitive::bool::then_some(
-    size_data.tile_x_offset > size_data.image_area_x_offset
-      || size_data.tile_y_offset > size_data.image_area_y_offset,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::TileError,
-      >>::from(crate::TileError::InvalidOffsets));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(size_data.tile_x_offset > size_data.image_area_x_offset
+    || size_data.tile_y_offset > size_data.image_area_y_offset))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::TileError>>::from(
+        crate::TileError::InvalidOffsets,
+      )
+    })?;
 
   let checked_value = size_data
     .tile_x_offset
     .checked_add(size_data.tile_width)
     .ok_or(crate::TileError::InvalidOffsets)?;
 
-  match ::core::primitive::bool::then_some(
-    checked_value <= size_data.image_area_x_offset || {
-      let checked_value_2 = size_data
-        .tile_y_offset
-        .checked_add(size_data.tile_height)
-        .ok_or(crate::TileError::InvalidOffsets)?;
-      checked_value_2
-    } <= size_data.image_area_y_offset,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::TileError,
-      >>::from(crate::TileError::InvalidOffsets));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(checked_value <= size_data.image_area_x_offset || {
+    let checked_value_2 = size_data
+      .tile_y_offset
+      .checked_add(size_data.tile_height)
+      .ok_or(crate::TileError::InvalidOffsets)?;
+    checked_value_2
+  } <= size_data.image_area_y_offset))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::TileError>>::from(
+        crate::TileError::InvalidOffsets,
+      )
+    })?;
 
   for comp in &size_data.component_sizes {
-    match ::core::primitive::bool::then_some(
-      comp.precision == 0 || comp.vertical_resolution == 0 || comp.horizontal_resolution == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Err(<crate::error::DecodeError as ::core::convert::From<
-          crate::error::ValidationError,
-        >>::from(ValidationError::InvalidComponentMetadata));
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(comp.precision == 0 || comp.vertical_resolution == 0 || comp.horizontal_resolution == 0))
+      .then_some(())
+      .ok_or_else(|| {
+        <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
+          ValidationError::InvalidComponentMetadata,
+        )
+      })?;
   }
 
   let Ok(width) = size_data.image_width();
   let Ok(height) = size_data.image_height();
 
-  match (u64::from(width) > crate::MAX_IMAGE_SIDE || u64::from(height) > crate::MAX_IMAGE_SIDE)
+  (!(u64::from(width) > crate::MAX_IMAGE_SIDE || u64::from(height) > crate::MAX_IMAGE_SIDE))
     .then_some(())
-  {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::ValidationError,
-      >>::from(ValidationError::ImageTooLarge));
-    }
-    ::core::option::Option::None => {}
-  }
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
+        ValidationError::ImageTooLarge,
+      )
+    })?;
 
   Ok(size_data)
 }
@@ -812,11 +797,9 @@ fn size_marker_inner(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(x_osiz >= xsiz || y_osiz >= ysiz, ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match (x_osiz.cmp(&xsiz), y_osiz.cmp(&ysiz)) {
+    (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+    _ => return Ok(None),
   }
 
   match csiz {
@@ -832,9 +815,6 @@ fn size_marker_inner(
     None => return Ok(None),
   };
 
-  let mut x_shrink_factor = 1;
-  let mut y_shrink_factor = 1;
-
   let (first, rest) = match components.as_slice() {
     [first, rest @ ..] => (first, rest),
     [] => return Ok(None),
@@ -845,17 +825,11 @@ fn size_marker_inner(
     component.horizontal_resolution == hr && component.vertical_resolution == vr
   });
 
-  match ::core::primitive::bool::then_some(same_resolution, ()) {
-    ::core::option::Option::Some(()) => {
-      x_shrink_factor = match console_core_number_conversion::wrapped::<u8, u32>(hr) {
-        Ok(converted) => converted,
-      };
-      y_shrink_factor = match console_core_number_conversion::wrapped::<u8, u32>(vr) {
-        Ok(converted) => converted,
-      };
-    }
-    ::core::option::Option::None => {}
-  }
+  let common_shrink_factors = same_resolution.then_some([u32::from(hr), u32::from(vr)]);
+  let [x_shrink_factor, y_shrink_factor] = match common_shrink_factors {
+    Some(factors) => factors,
+    None => [1; 2],
+  };
 
   Ok(Some(SizeData {
     reference_grid_width: xsiz,
@@ -902,16 +876,16 @@ fn read_component_sizes(
 
     let _is_signed = (ssiz & 0x80) != 0;
 
-    match ::core::primitive::bool::then_some(
-      (match console_core_number_conversion::wrapped::<u8, u32>(precision) {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(match console_core_number_conversion::wrapped::<u8, u32>(precision) {
         Ok(converted) => converted,
-      }) > BITPLANE_BIT_SIZE,
-      (),
+      }),
+      &(BITPLANE_BIT_SIZE),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     components.push(ComponentSizeInfo {
@@ -934,11 +908,12 @@ fn coding_style_parameters(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(num_decomposition_levels > MAX_RESOLUTION_COUNT, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(num_decomposition_levels), &(MAX_RESOLUTION_COUNT))
+  {
+    Some(::core::cmp::Ordering::Greater) => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let num_resolution_levels = match num_decomposition_levels.checked_add(1) {
@@ -991,11 +966,10 @@ fn coding_style_parameters(
 
   let mut precinct_exponents = Vec::new();
 
-  let Ok(has_precincts) = (coding_style.has_precincts())
-    .map(|state| matches!(state, crate::states::Precincts::Explicit));
+  let Ok(precincts) = coding_style.has_precincts();
 
-  match ::core::primitive::bool::then_some(has_precincts, ()) {
-    ::core::option::Option::Some(()) => {
+  match precincts {
+    crate::states::Precincts::Explicit => {
       for _ in 0..num_resolution_levels {
         let precinct_size = match match reader.read_byte() {
           Ok(value) => value,
@@ -1006,20 +980,15 @@ fn coding_style_parameters(
         let width_exp = precinct_size & 0xF;
         let height_exp = u8::wrapping_shr(precinct_size, 4u32);
 
-        match ::core::primitive::bool::then_some(
-          width_exp > MAX_PRECINCT_EXPONENT || height_exp > MAX_PRECINCT_EXPONENT,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            return Ok(None);
-          }
-          ::core::option::Option::None => {}
+        match (width_exp, height_exp) {
+          (0..=MAX_PRECINCT_EXPONENT, 0..=MAX_PRECINCT_EXPONENT) => {}
+          _ => return Ok(None),
         }
 
         precinct_exponents.push((width_exp, height_exp));
       }
     }
-    ::core::option::Option::None => {
+    crate::states::Precincts::Default => {
       for _ in 0..num_resolution_levels {
         precinct_exponents.push((15, 15));
       }
@@ -1136,13 +1105,7 @@ pub(crate) fn skip_marker_segment(
     Some(value) => value,
     None => return Ok(None),
   };
-  let Ok(skip_bytes) = reader.skip_bytes(u64::from(length));
-  (match skip_bytes {
-    Some(value) => value,
-    None => return Ok(None),
-  });
-
-  Ok(Some(()))
+  reader.skip_bytes(u64::from(length))
 }
 
 pub(crate) fn cod_marker(
@@ -1179,26 +1142,19 @@ pub(crate) fn cod_marker(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    num_layers == 0
-      || num_layers
-        > (match console_core_number_conversion::wrapped::<u8, u16>(MAX_LAYER_COUNT) {
-          Ok(converted) => converted,
-        }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  let max_layers = u16::from(MAX_LAYER_COUNT);
+
+  match (num_layers, num_layers.cmp(&max_layers)) {
+    (1.., core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => {}
+    _ => return Ok(None),
   }
 
-  let mct = (match match reader.read_byte() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
+  let Ok(transform) = reader.read_byte();
+  let mct = match transform {
+    Some(1) => crate::states::ComponentTransform::Enabled,
+    Some(_) => crate::states::ComponentTransform::Disabled,
     None => return Ok(None),
-  }) == 1;
+  };
 
   let coding_style_parameters = match match coding_style_parameters(reader, &coding_style_flags) {
     Ok(value) => value,
@@ -1231,8 +1187,8 @@ pub(crate) fn coc_marker(
     None => return Ok(None),
   };
 
-  let component_index = match ::core::primitive::bool::then_some(csiz < 257, ()) {
-    ::core::option::Option::Some(()) => {
+  let component_index = match ::core::cmp::PartialOrd::partial_cmp(&(csiz), &(257)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(byte) = reader.read_byte();
 
       match console_core_number_conversion::wrapped::<u8, u16>(match byte {
@@ -1242,7 +1198,7 @@ pub(crate) fn coc_marker(
         Ok(converted) => converted,
       }
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
       match match reader.read_u16() {
         Ok(value) => value,
       } {
@@ -1324,8 +1280,8 @@ pub(crate) fn qcc_marker(
     None => return Ok(None),
   };
 
-  let component_index = match ::core::primitive::bool::then_some(csiz < 257, ()) {
-    ::core::option::Option::Some(()) => {
+  let component_index = match ::core::cmp::PartialOrd::partial_cmp(&(csiz), &(257)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(byte) = reader.read_byte();
 
       match console_core_number_conversion::wrapped::<u8, u16>(match byte {
@@ -1335,7 +1291,7 @@ pub(crate) fn qcc_marker(
         Ok(converted) => converted,
       }
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
       match match reader.read_u16() {
         Ok(value) => value,
       } {
@@ -1359,9 +1315,9 @@ pub(crate) fn qcc_marker(
   };
   let guard_bits = u8::wrapping_shr(sqcc_val, 5u32) & 0x07;
 
-  let component_index_size = match ::core::primitive::bool::then_some(csiz < 257, ()) {
-    ::core::option::Option::Some(()) => 1,
-    ::core::option::Option::None => 2,
+  let component_index_size = match ::core::cmp::PartialOrd::partial_cmp(&(csiz), &(257)) {
+    Some(::core::cmp::Ordering::Less) => 1,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 2,
   };
   let remaining_bytes = match length.checked_sub(3u16.wrapping_add(component_index_size)) {
     Some(value) => value,

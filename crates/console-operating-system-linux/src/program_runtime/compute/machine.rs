@@ -75,7 +75,10 @@ impl TransitionTable {
   }
 
   fn decision(&self, input: Continuation) -> Result<u32, Rejected> {
-    match (input.state.cmp(&self.states.get()), input.event.cmp(&self.events.get())) {
+    match (
+      input.state.cmp(&self.states.get()),
+      input.event.cmp(&self.events.get()),
+    ) {
       (Ordering::Less, Ordering::Less) => {}
       _ => return Err(Rejected),
     }
@@ -284,32 +287,19 @@ where
     mut slots: Vec<Slot>,
     limits: Limits,
   ) -> Exit<Vec<u32>, E> {
-    let Ok(capacity) = index(limits.concurrent_effects.get());
     let Ok(mut ready_count) = fixed_index(slots.len());
     let transitions = u128::from(ready_count).saturating_mul(u128::from(limits.rounds.get()));
     let turns = transitions.saturating_mul(2).saturating_add(1);
     let mut queued = VecDeque::new();
-    let mut pending = Vec::new();
+    let Ok(mut pending) = driver.batch(limits.concurrent_effects);
 
     for _ in 0..turns {
-      'launch: for _ in pending.len()..capacity {
-        let effect: LaneEffect<E, R> = match queued.pop_front() {
-          Some(effect) => effect,
-          None => break 'launch,
-        };
-
-        match driver.run(effect.fork_scoped()).await {
-          Exit::Success(fiber) => pending.push(fiber),
-          Exit::Failure(fault) => return Exit::Failure(fault),
-        }
-      }
-
       let mode = match ready_count {
         0 => JoinMode::Wait,
         1.. => JoinMode::Ready,
       };
 
-      match driver.join_ready(&mut pending, mode).await {
+      match pending.join_queued(&mut queued, mode).await {
         Exit::Success(replies) => {
           for (position, state) in replies {
             let Ok(offset) = index(position);
@@ -330,8 +320,10 @@ where
         Exit::Failure(fault) => return Exit::Failure(fault),
       }
 
-      match (pending.len().cmp(&capacity), queued.len()) {
-        (Ordering::Less, 1..) => continue,
+      let Ok(available) = pending.available();
+
+      match (available, queued.len()) {
+        (1.., 1..) => continue,
         _ => {}
       }
 

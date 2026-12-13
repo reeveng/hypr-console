@@ -8,7 +8,7 @@ use console_core_audio_decoding_interfaces::errors::{Error, Result, unsupported_
 use console_core_byte_streams::{FiniteStream, ReadBytes, ScopedStream};
 use console_core_never::Never;
 
-use crate::atoms::{Atom, AtomHeader, OVERFLOW};
+use crate::atoms::{Atom, AtomHeader, OVERFLOW, Required};
 
 const ES_DESCRIPTOR: u8 = 0x03;
 const DECODER_CONFIG_DESCRIPTOR: u8 = 0x04;
@@ -85,9 +85,12 @@ fn read_decoder_config<B: ReadBytes>(reader: &mut B, len: u32) -> Result<Decoder
   let Ok(limit) = descriptors_at_most(scoped.bytes_available());
 
   for _ in 0..limit {
-    match ::core::primitive::bool::then_some(scoped.bytes_available() > MIN_DESCRIPTOR_SIZE, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => break,
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(scoped.bytes_available()),
+      &(MIN_DESCRIPTOR_SIZE),
+    ) {
+      Some(::core::cmp::Ordering::Greater) => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
     }
 
     let (desc, desc_len) = read_descriptor_header(&mut scoped)?;
@@ -143,13 +146,16 @@ fn read_es_descriptor<B: ReadBytes>(reader: &mut B, len: u32) -> Result<DecoderC
   let scope = u64::from(len).checked_sub(3).ok_or(OVERFLOW)?;
   let Ok(mut scoped) = ScopedStream::new(reader, scope);
   let mut dec_config = None;
-  let mut has_sl_config = false;
+  let mut sl_config = Required::Missing;
   let Ok(limit) = descriptors_at_most(scoped.bytes_available());
 
   for _ in 0..limit {
-    match ::core::primitive::bool::then_some(scoped.bytes_available() > MIN_DESCRIPTOR_SIZE, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => break,
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(scoped.bytes_available()),
+      &(MIN_DESCRIPTOR_SIZE),
+    ) {
+      Some(::core::cmp::Ordering::Greater) => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
     }
 
     let (desc, desc_len) = read_descriptor_header(&mut scoped)?;
@@ -161,7 +167,7 @@ fn read_es_descriptor<B: ReadBytes>(reader: &mut B, len: u32) -> Result<DecoderC
       }
       SL_CONFIG_DESCRIPTOR => {
         read_sl_config(&mut scoped)?;
-        has_sl_config = true;
+        sl_config = Required::Seen;
       }
       _ => scoped.ignore_bytes(u64::from(desc_len))?,
     }
@@ -170,10 +176,9 @@ fn read_es_descriptor<B: ReadBytes>(reader: &mut B, len: u32) -> Result<DecoderC
   scoped.ignore()?;
   let configuration = dec_config.ok_or(MISSING_DECODER_CONFIG)?;
 
-  match ::core::primitive::bool::then_some(has_sl_config, ()) {
-    ::core::option::Option::Some(()) => Ok(configuration),
-    ::core::option::Option::None => Err(MISSING_SL_CONFIG),
-  }
+  sl_config.checked(MISSING_SL_CONFIG)?;
+
+  Ok(configuration)
 }
 
 impl Atom for EsdsAtom {
@@ -185,10 +190,12 @@ impl Atom for EsdsAtom {
     let Ok(limit) = descriptors_at_most(scoped.bytes_available());
 
     for _ in 0..limit {
-      match ::core::primitive::bool::then_some(scoped.bytes_available() > MIN_DESCRIPTOR_SIZE, ())
-      {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => break,
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(scoped.bytes_available()),
+        &(MIN_DESCRIPTOR_SIZE),
+      ) {
+        Some(::core::cmp::Ordering::Greater) => {}
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
       }
 
       let (desc, desc_len) = read_descriptor_header(&mut scoped)?;

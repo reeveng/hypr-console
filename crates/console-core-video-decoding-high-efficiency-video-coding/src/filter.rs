@@ -7,6 +7,7 @@
 use crate::picture::{ColMv, FrameRow};
 use crate::places::{read, write};
 use crate::slicedec::{F_CODED, F_INTRA, PicState, ReferencePrediction, SliceInfo};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -28,9 +29,9 @@ pub fn ctb_decoded(picture: &mut PicState, band: u64) -> Result<(), Never> {
   for row in picture.rows_complete..height {
     let Ok(done) = read(&picture.row_done, row);
 
-    match (u64::from(done) == width).then_some(()) {
-      Some(()) => picture.rows_complete = row.wrapping_add(1),
-      None => break,
+    match Equality::from(u64::from(done) == width) {
+      Equality::Equal => picture.rows_complete = row.wrapping_add(1),
+      Equality::Unequal => break,
     }
   }
 
@@ -41,22 +42,28 @@ fn advance(picture: &mut PicState) -> Result<(), Never> {
   let height = picture.hctb;
 
   for row in picture.rows_deblocked..height {
-    match (picture.rows_complete >= row.wrapping_add(2).min(height)).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(picture.rows_complete),
+      &(row.wrapping_add(2).min(height)),
+    ) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(()) = deblock::deblock(picture, row);
         picture.rows_deblocked = row.wrapping_add(1);
       }
-      None => break,
+      Some(::core::cmp::Ordering::Less) | None => break,
     }
   }
 
   for row in picture.rows_published..height {
-    match (picture.rows_deblocked >= row.wrapping_add(2).min(height)).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(picture.rows_deblocked),
+      &(row.wrapping_add(2).min(height)),
+    ) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(()) = publish_row(picture, row);
         picture.rows_published = row.wrapping_add(1);
       }
-      None => break,
+      Some(::core::cmp::Ordering::Less) | None => break,
     }
   }
 
@@ -120,9 +127,9 @@ fn temporal_motion(picture: &PicState, position: Point<u64>) -> Result<ColMv, Ne
     .wrapping_add(position.x.wrapping_shr(2));
   let Ok(block) = read(&picture.blk, block_index);
 
-  match (block.flags & F_CODED == 0 || block.flags & F_INTRA != 0).then_some(()) {
-    Some(()) => return Ok(ColMv::default()),
-    None => {}
+  match (block.flags & F_CODED, block.flags & F_INTRA) {
+    (0, _) | (_, 1..) => return Ok(ColMv::default()),
+    (1.., 0) => {}
   }
 
   let width = picture.wctb;

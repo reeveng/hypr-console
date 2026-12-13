@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_never::Never;
 use console_core_paths::{NormalizedF32, Scalar, ScalarProximity, StrictNormalized, StrictNum};
@@ -38,9 +39,30 @@ enum Spacing {
   Uneven,
 }
 
+impl From<bool> for Spacing {
+  fn from(uniform: bool) -> Self {
+    match uniform {
+      true => Self::Uniform,
+      false => Self::Uneven,
+    }
+  }
+}
+
 enum FirstStop {
   Existing,
   Inserted,
+}
+
+pub(super) struct GradientTransform(Transform);
+
+pub(super) struct SingularTransform;
+
+impl GradientTransform {
+  pub(super) fn checked(transform: Transform) -> Result<Self, SingularTransform> {
+    let Ok(inverse) = transform.invert();
+
+    inverse.map(|_| Self(transform)).ok_or(SingularTransform)
+  }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -54,10 +76,10 @@ pub struct Gradient {
 }
 
 impl Gradient {
-  pub fn new(
+  pub(super) fn new(
     mut stops: Vec<GradientStop>,
     tile_mode: SpreadMode,
-    transform: Transform,
+    GradientTransform(transform): GradientTransform,
     points_to_unit: Transform,
   ) -> Result<Option<Self>, Never> {
     let (first, last) = match stops.as_slice() {
@@ -81,9 +103,9 @@ impl Gradient {
       }
     };
 
-    match (last.position.get().to_bits() == 1.0_f32.to_bits()).then_some(()) {
-      Some(()) => {}
-      None => stops.push(GradientStop {
+    match Equality::from(last.position.get().to_bits() == 1.0_f32.to_bits()) {
+      Equality::Equal => {}
+      Equality::Unequal => stops.push(GradientStop {
         position: NormalizedF32::ONE,
         color: last.color,
       }),
@@ -201,10 +223,7 @@ fn opacity_of(stops: &[GradientStop]) -> Result<IsOpaqueAnswer, Never> {
     opacity == IsOpaqueAnswer::Yes
   });
 
-  Ok(match opaque.then_some(()) {
-    Some(()) => IsOpaqueAnswer::Yes,
-    None => IsOpaqueAnswer::No,
-  })
+  Ok(IsOpaqueAnswer::from(opaque))
 }
 
 fn distribute(stops: &mut [GradientStop]) -> Result<Spacing, Never> {
@@ -229,10 +248,7 @@ fn distribute(stops: &mut [GradientStop]) -> Result<Spacing, Never> {
   equal &= expected.is_nearly_equal(1.0 - previous) == ScalarProximity::WithinTolerance;
   last.position = NormalizedF32::ONE;
 
-  Ok(match equal.then_some(()) {
-    Some(()) => Spacing::Uniform,
-    None => Spacing::Uneven,
-  })
+  Ok(Spacing::from(equal))
 }
 
 fn gradient_bands(
@@ -260,12 +276,12 @@ fn gradient_bands(
     let Ok(color_2) = colorspace.expand_color(stop.color);
     let right = GradientColor::from(color_2);
 
-    match (start.get() < stop.position.get()).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(start.get()), &(stop.position.get())) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok(coeffs) = coefficients(left, right, start..stop.position);
         bands.push(GradientBand { start, coeffs });
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     start = stop.position;
@@ -285,23 +301,23 @@ fn gradient_bands(
 
 fn deduplicated_ends(stops: &[GradientStop]) -> Result<&[GradientStop], Never> {
   let head = match stops {
-    [first, second, ..] => match (first.color == second.color).then_some(()) {
-      Some(()) => match stops.split_first() {
+    [first, second, ..] => match Equality::from(first.color == second.color) {
+      Equality::Equal => match stops.split_first() {
         Some((_, rest)) => rest,
         None => stops,
       },
-      None => stops,
+      Equality::Unequal => stops,
     },
     [] | [_] => stops,
   };
 
   Ok(match head {
-    [.., before, last] => match (before.color == last.color).then_some(()) {
-      Some(()) => match head.split_last() {
+    [.., before, last] => match Equality::from(before.color == last.color) {
+      Equality::Equal => match head.split_last() {
         Some((_, rest)) => rest,
         None => head,
       },
-      None => head,
+      Equality::Unequal => head,
     },
     [] | [_] => head,
   })

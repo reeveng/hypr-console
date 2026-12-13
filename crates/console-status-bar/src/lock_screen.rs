@@ -36,6 +36,7 @@
 //! Nothing here reads the machine or runs anything. What the machine said
 //! arrives as a request, and what a press wants done leaves as an effect.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -339,9 +340,9 @@ impl LockScreenBar {
 
     match (activation, action) {
       (Activation::At(_), BarAction::Menu(menu)) => {
-        let menu_2 = match ::core::primitive::bool::then_some(self.menu == Some(menu), ()) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some(menu),
+        let menu_2 = match Equality::from(self.menu == Some(menu)) {
+          Equality::Equal => None,
+          Equality::Unequal => Some(menu),
         };
 
         Ok(LockScreenBar {
@@ -418,12 +419,7 @@ impl LockScreenBar {
     let focused = self.focus == Some(action);
     let hanging = self.menu.map(BarAction::Menu) == Some(action);
 
-    Ok(
-      match ::core::primitive::bool::then_some(focused || hanging, ()) {
-        ::core::option::Option::Some(()) => Lit::Yes,
-        ::core::option::Option::None => Lit::No,
-      },
-    )
+    Ok(Lit::from(focused || hanging))
   }
 
   pub fn layout(&self) -> Result<Layout, Never> {

@@ -88,9 +88,9 @@ fn keep_span(
   fitting: Fitting,
   width: u32,
 ) -> Result<Fit, Never> {
-  match (size.width <= width).then_some(()) {
-    Some(()) => return Ok(Fit::Yes),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(size.width), &(width)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => return Ok(Fit::Yes),
+    Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
   match span.face {
@@ -100,14 +100,14 @@ fn keep_span(
 
   let Ok((text, fits)) = shortened(span, fitting, width);
 
-  match (fits.width <= width).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(fits.width), &(width)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       span.text = text;
       *size = fits;
 
       Ok(Fit::Yes)
     }
-    None => Ok(Fit::No),
+    Some(::core::cmp::Ordering::Greater) | None => Ok(Fit::No),
   }
 }
 
@@ -125,9 +125,9 @@ fn shortened(span: &Span, fitting: Fitting, width: u32) -> Result<(String, Measu
   );
   let Ok(size) = measure(&text, span.face, fitting);
 
-  match (size.width <= width).then_some(()) {
-    Some(()) => Ok((text, size)),
-    None => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(size.width), &(width)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok((text, size)),
+    Some(::core::cmp::Ordering::Greater) | None => {
       let ellipsis = CUT.to_string();
       let Ok(ellipsis_size) = measure(&ellipsis, span.face, fitting);
 

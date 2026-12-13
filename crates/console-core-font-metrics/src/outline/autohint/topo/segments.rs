@@ -510,7 +510,7 @@ fn build_segments(outline: &mut Outline, axis: &mut Axis) -> bool {
     }
     last_ix = point_ix;
     let mut on_edge = false;
-    let mut passed = false;
+    let mut visited_start = false;
     loop {
       match on_edge {
         true => {
@@ -641,13 +641,13 @@ fn build_segments(outline: &mut Outline, axis: &mut Axis) -> bool {
       }
       match point_ix == last_ix {
         true => {
-          match passed {
+          match visited_start {
             true => {
               break;
             }
             false => {}
           }
-          passed = true;
+          visited_start = true;
         }
         false => {}
       }

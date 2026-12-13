@@ -10,8 +10,8 @@
 //! the last press, so the whole of this can be asked about without anyone
 //! waiting for it.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
-use std::time::Duration;
 
 use console_core_never::Never;
 
@@ -32,7 +32,7 @@ pub fn awake(since: Duration) -> Result<Wake, Never> {
 
 #[cfg(test)]
 mod tests {
-  use std::time::Duration;
+  use console_core_time::Duration;
 
   use super::{QUIET, Wake, awake};
 

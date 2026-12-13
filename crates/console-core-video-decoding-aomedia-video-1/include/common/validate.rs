@@ -42,13 +42,27 @@ impl<T, E> ValidatedIntoResult<T, E> for Result<T, E> {
   }
 }
 
+enum InputValidation {
+  Accepted,
+  Rejected,
+}
+
+impl From<bool> for InputValidation {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Accepted,
+      false => Self::Rejected,
+    }
+  }
+}
+
 impl<E> ValidatedIntoResult<(), E> for (bool, E) {
   fn into_result(self) -> Result<(), E> {
-    let (ok, e) = self;
+    let (condition, error) = self;
 
-    match ::core::primitive::bool::then_some(ok, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(e),
+    match InputValidation::from(condition) {
+      InputValidation::Accepted => Ok(()),
+      InputValidation::Rejected => Err(error),
     }
   }
 }

@@ -1,11 +1,14 @@
 //! Bounded file loading and a single decoded canvas for all outputs.
 
-use std::fs::{File, Metadata, OpenOptions};
+use console_core_time::Duration;
+use std::fs::{File, Metadata};
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
+use console_core_filesystem_contract::{
+  Effect, LinkResolution, NonblockingFiles, open_nonblocking_read,
+};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_webp_files::{Animation, Picture, Playback, measured};
@@ -226,8 +229,13 @@ impl Drawing {
 }
 
 impl Decode {
-  pub fn prepare(self) -> io::Result<Prepared> {
-    let (file, version) = open(&self.at)?;
+  #[must_use]
+  pub fn prepare<Files: NonblockingFiles>(self) -> impl Effect<Prepared, io::Error, Files> {
+    move |files: &mut Files| self.read(files)
+  }
+
+  fn read(self, files: &mut impl NonblockingFiles) -> io::Result<Prepared> {
+    let (file, version) = open(&self.at, files)?;
 
     match VersionMatch::from(self.shown == Some(version)) {
       VersionMatch::Same => return Ok(Prepared::Reuse(self.motion)),
@@ -237,7 +245,10 @@ impl Decode {
     let bytes =
       console_core_bounded_reads::run(&file, console_core_bounded_reads::bytes(MOST_FILE_BYTES))?;
     playback_size(&bytes)?;
-    let after = file.metadata()?;
+    let after = console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::file_metadata(),
+      &file,
+    )?;
     let Ok(observed) = FileVersion::read(&after);
 
     match VersionMatch::from(observed == version) {
@@ -298,14 +309,12 @@ fn decode(file: Vec<u8>, ground: [u8; 3]) -> io::Result<(Size<u32>, Vec<u8>, Con
   }
 }
 
-fn open(at: &Path) -> io::Result<(File, FileVersion)> {
-  let flags = rustix::fs::OFlags::NONBLOCK.bits();
-  let Ok(nonblocking) = console_core_number_conversion::fitted::<_, i32>(flags);
-  let file = OpenOptions::new()
-    .read(true)
-    .custom_flags(nonblocking)
-    .open(at)?;
-  let metadata = file.metadata()?;
+fn open(at: &Path, files: &mut impl NonblockingFiles) -> io::Result<(File, FileVersion)> {
+  let file = open_nonblocking_read(at, LinkResolution::Follow).run(files)?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  )?;
 
   match (
     metadata.is_file(),

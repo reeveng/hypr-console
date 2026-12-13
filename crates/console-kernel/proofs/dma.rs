@@ -110,39 +110,47 @@ fn dma_admission_is_limited_to_the_grant_and_stops_at_revocation() {
 fn dma_release_needs_matching_drain_and_invalidation_in_order_and_happens_once() {
   let id = grant_id();
   let mut grant = Grant::new(id, kani::any());
-  let mut stopped = false;
-  let mut drained = false;
-  let mut invalidated = false;
-  let mut released = false;
+  #[derive(PartialEq, Eq)]
+  enum Expected {
+    Granted,
+    WaitingForDrain,
+    WaitingForInvalidation,
+    Releasable,
+    Retired,
+  }
+  let mut expected = Expected::Granted;
 
   for _ in 0..6 {
     let acknowledgement = if kani::any() { id } else { grant_id() };
     match kani::any::<u8>() % 4 {
       0 => {
         grant.stop();
-        stopped = true;
+        if expected == Expected::Granted {
+          expected = Expected::WaitingForDrain;
+        }
       }
       1 => {
         grant.drained(acknowledgement);
-        drained |= stopped && acknowledgement == id;
+        if expected == Expected::WaitingForDrain && acknowledgement == id {
+          expected = Expected::WaitingForInvalidation;
+        }
       }
       2 => {
         grant.invalidated(acknowledgement);
-        invalidated |= drained && acknowledgement == id;
+        if expected == Expected::WaitingForInvalidation && acknowledgement == id {
+          expected = Expected::Releasable;
+        }
       }
       _ => {
         let result = grant.release();
-        assert_eq!(
-          result.is_some(),
-          stopped && drained && invalidated && !released
-        );
+        assert_eq!(result.is_some(), expected == Expected::Releasable);
         if let Some(receipt) = result {
           assert_eq!(receipt.grant(), id);
-          released = true;
+          expected = Expected::Retired;
         }
       }
     }
-    assert_eq!(grant.allows(id, false), !stopped);
+    assert_eq!(grant.allows(id, false), expected == Expected::Granted);
   }
-  kani::cover!(released);
+  kani::cover!(expected == Expected::Retired);
 }

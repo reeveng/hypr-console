@@ -49,9 +49,9 @@ fn kept_there(stage: &mut Device) -> CheckResult {
   let Ok(said) = stage.user(&format!("console-resource-usage --file {store}"));
   let Ok(_) = stage.user(&format!("rm -f {store}"));
 
-  match ::core::primitive::bool::then_some(said.contains(A_PROGRAM), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(format!("two readings came to {said:?}")),
+  match Membership::from(said.contains(A_PROGRAM)) {
+    Membership::Included => Ok(()),
+    Membership::Excluded => failed(format!("two readings came to {said:?}")),
   }
 }
 
@@ -61,8 +61,22 @@ fn taken_on_its_own(stage: &mut Device) -> CheckResult {
     "journalctl --user -u {UNIT} -o cat --since=-1min --no-pager"
   ));
 
-  match ::core::primitive::bool::then_some(said.contains(COMPLAINT), ()) {
-    ::core::option::Option::None => Ok(()),
-    ::core::option::Option::Some(()) => failed(format!("the timer's reading said {said:?}")),
+  match Membership::from(said.contains(COMPLAINT)) {
+    Membership::Excluded => Ok(()),
+    Membership::Included => failed(format!("the timer's reading said {said:?}")),
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

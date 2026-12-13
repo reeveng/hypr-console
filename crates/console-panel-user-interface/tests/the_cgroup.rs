@@ -15,12 +15,16 @@
 //! or without a user systemd to talk to. Both are common in a CI environment
 //! and neither is a reason to fail the rest of the suite.
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use console_core_time::Duration;
+use std::process::Stdio;
 
+use console_core_external_programs::command_for;
 use console_core_never::Never;
+use console_operating_system_linux::Effect;
 use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::systemd::{Scopes, in_a_scope_of_its_own, scopes};
+use console_operating_system_process_supervision_local::alongside;
+use console_waiting::clock::LiveClock;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -52,11 +56,12 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
   let (program, rest) = wrapped
     .split_first()
     .ok_or("the scope wrapped the program in nothing")?;
-  let spawned = Command::new(program)
+  let Ok(mut command) = command_for(program);
+  command
     .args(rest)
     .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .spawn();
+    .stderr(Stdio::null());
+  let spawned = alongside().run(&mut command);
   let mut child = match spawned {
     Ok(child) => child,
     Err(_unstarted) => {
@@ -67,13 +72,9 @@ fn a_launched_program_is_in_a_scope_of_its_own() -> Result<(), Failure> {
       return Ok(());
     }
   };
-  let pid = child.id();
+  let Ok(pid) = child.id();
   let Ok(cgroup) = wait_for_cgroup(pid);
-  let _the_sleep_may_already_have_ended = child.kill();
-  let _exit = console_program_lifetime::Children::wait(
-    &mut console_program_lifetime::LocalChildren,
-    &mut child,
-  )?;
+  let _exit = LiveClock::run(child.terminate_within(MOVES))?;
   let observed = cgroup.ok_or(format!(
     "/proc/{pid}/cgroup could not be read, though the program was given {HELD} seconds \
          to be there. Something ended it early, and this test has asked nothing."
@@ -94,15 +95,11 @@ fn moved(cgroup: &str) -> Result<Moved, Never> {
     None => "",
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      segment.starts_with("run-") && segment.ends_with(".scope"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Moved::Yes,
-      ::core::option::Option::None => Moved::No,
-    },
-  )
+  let scope = segment
+    .strip_prefix("run-")
+    .and_then(|name| name.strip_suffix(".scope"));
+
+  Ok(scope.map_or(Moved::No, |_| Moved::Yes))
 }
 
 fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {

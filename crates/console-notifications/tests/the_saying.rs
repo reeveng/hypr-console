@@ -21,11 +21,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use console_core_external_programs::Program;
+use console_core_external_programs::{LocalPrograms, Program, Programs};
 
 const SAY: &str = env!("CARGO_BIN_EXE_console-say");
 const REPORT_CRASH: &str = env!("CARGO_BIN_EXE_console-report-crash");
-#[cfg(target_os = "linux")]
 const UPLOAD: &str = env!("CARGO_BIN_EXE_console-upload-errors");
 
 const LOUD: u32 = 5;
@@ -98,16 +97,13 @@ impl Subscriber {
     arguments: &[&str],
     result: Option<&str>,
   ) -> Result<Command, Failure> {
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      allow(
-        explicit026_env_read_once,
-        reason = "the program is run with the stubs in front of the path this test was given, so the path it was given is what is read"
-      )
-    )]
-    let given = std::env::var("PATH")?;
+    let Ok(configured) = LocalPrograms.path_setting();
+    let search_path = configured.ok_or(std::env::VarError::NotPresent)?;
+    let given = search_path
+      .into_string()
+      .map_err(std::env::VarError::NotUnicode)?;
     let path = format!("{}:{given}", self.here.join("bin").display());
-    let mut running = Command::new(program);
+    let Ok(mut running) = console_core_external_programs::command_for(program);
 
     running
       .args(arguments)
@@ -198,7 +194,6 @@ fn a_failed_journal_command_reports_the_original_message_on_stderr() -> Result<(
   Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn write_upload_receiver(listening: &Subscriber) -> Result<(), Failure> {
   let Ok(curl) = Program::Curl.name();
   let at = listening.program(curl)?;
@@ -222,9 +217,13 @@ printf '%s' "$TEST_HTTP_STATUS"
   Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn an_orbit_crash_report_stays_queued_until_accepted() -> Result<(), Failure> {
+  match console_operating_system_error_upload::local() {
+    Ok(Some(_upload)) => {}
+    Ok(None) => return Ok(()),
+  }
+
   let listening = Subscriber::new("orbit")?;
   write_upload_receiver(&listening)?;
   let dsn = "https://feedface@orbit.invalid/errors/1";
@@ -298,7 +297,6 @@ fn an_orbit_crash_report_stays_queued_until_accepted() -> Result<(), Failure> {
   Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn assert_missing(at: &Path) -> Result<(), Failure> {
   match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::link_metadata(at),
@@ -314,7 +312,6 @@ fn assert_missing(at: &Path) -> Result<(), Failure> {
   }
 }
 
-#[cfg(target_os = "linux")]
 #[cfg(test)]
 fn assert_crash_envelope(report: &str) -> Result<(), Failure> {
   #[derive(serde::Deserialize)]

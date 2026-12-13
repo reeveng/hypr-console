@@ -1,0 +1,523 @@
+//! A framed content area, compact navigation and labeled data rows for Console windows.
+
+use console_core_color::palette::Wearing;
+use console_core_geometry::{Point, Size};
+use console_core_never::Never;
+
+use crate::canvas::{Align, Area, AreaLayout, Canvas, Face, Frame};
+use crate::icons::Icon;
+use crate::strip;
+use crate::ui::shapes::{Edge, Panel, Pixels, Round, Shape};
+
+const HEADER_HEIGHT: i32 = 52;
+const PANEL_RADIUS: u32 = 16;
+const INSET: i32 = 16;
+
+pub struct Workspace {
+  pub bounds: Area,
+  pub header: Area,
+  pub content: Area,
+}
+
+impl Workspace {
+  pub fn within(bounds: Area) -> Result<Self, Never> {
+    let header = Area {
+      origin: Point {
+        x: bounds.origin.x.saturating_add(INSET),
+        ..bounds.origin
+      },
+      size: Size {
+        width: bounds
+          .size
+          .width
+          .saturating_sub(INSET.saturating_mul(2))
+          .max(0),
+        height: HEADER_HEIGHT,
+      },
+    };
+    let content = Area {
+      origin: Point {
+        y: bounds.origin.y.saturating_add(HEADER_HEIGHT),
+        ..bounds.origin
+      },
+      size: Size {
+        height: bounds.size.height.saturating_sub(HEADER_HEIGHT).max(0),
+        ..bounds.size
+      },
+    };
+
+    Ok(Self {
+      bounds,
+      header,
+      content,
+    })
+  }
+
+  pub fn draw<A: Copy + PartialEq>(
+    &self,
+    canvas: &mut Canvas<A>,
+    title: &str,
+    close: A,
+    colors: &Wearing,
+  ) -> Result<(), Never> {
+    let Ok(()) = canvas.panel(self.bounds, colors.panel, PANEL_RADIUS, Some(colors.fill));
+    let Ok(()) = strip::title_bar(canvas, self.header, title, close, colors);
+    let line = Point {
+      x: self.content.origin.x.saturating_add(1),
+      y: self.content.origin.y,
+    };
+
+    rule(
+      canvas,
+      line,
+      Width(self.content.size.width.saturating_sub(2)),
+      colors,
+    )
+  }
+
+  pub fn backdrop<A: Copy + PartialEq>(
+    &self,
+    canvas: &mut Canvas<A>,
+    pixels: &Pixels,
+  ) -> Result<(), Never> {
+    let width = self.content.size.width.saturating_sub(4).max(0);
+    let Ok(source_width) = console_core_number_conversion::fitted::<_, i32>(pixels.width);
+    let Ok(source_height) = console_core_number_conversion::fitted::<_, i32>(pixels.height);
+    let desired = width
+      .saturating_mul(source_height)
+      .saturating_div(source_width.max(1));
+    let height = desired
+      .min(self.content.size.height.saturating_sub(4))
+      .max(0);
+    let bottom = self
+      .content
+      .origin
+      .y
+      .saturating_add(self.content.size.height);
+    let picture = Area {
+      origin: Point {
+        x: self.content.origin.x.saturating_add(2),
+        y: bottom.saturating_sub(height.saturating_add(2)),
+      },
+      size: Size { width, height },
+    };
+
+    canvas.cover(picture, pixels)
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum Selection {
+  Current,
+  Resting,
+}
+
+pub fn dock<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  dock: Area,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  canvas.panel(dock, colors.ground, 26, Some(colors.fill))
+}
+
+pub fn dock_entry<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  area: Area,
+  initials: &str,
+  selection: Selection,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let badge = Area {
+    origin: Point {
+      x: area.origin.x.saturating_add(9),
+      ..area.origin
+    },
+    size: Size {
+      width: 40,
+      height: 40,
+    },
+  };
+  let Ok(()) = canvas.panel(badge, colors.fill, 14, None);
+
+  match selection {
+    Selection::Current => {
+      let marker = Area {
+        origin: Point {
+          x: area.origin.x.saturating_add(1),
+          y: area.origin.y.saturating_add(6),
+        },
+        size: Size {
+          width: 3,
+          height: 28,
+        },
+      };
+      let Ok(()) = canvas.panel(marker, colors.text, 2, None);
+    }
+    Selection::Resting => {}
+  }
+
+  canvas.text(
+    badge,
+    initials,
+    13,
+    Face::Medium,
+    colors.text,
+    Align::Center,
+  )
+}
+
+pub enum SectionIcon<'a> {
+  Symbol(Icon),
+  Picture(&'a Pixels),
+}
+
+pub struct Section<'a, A> {
+  pub title: &'a str,
+  pub icon: Option<SectionIcon<'a>>,
+  pub action: A,
+  pub selection: Selection,
+}
+
+pub fn section<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  area: Area,
+  entry: Section<'_, A>,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let ink = match entry.selection {
+    Selection::Current => {
+      let Ok(()) = canvas.panel(area, colors.pink, 10, None);
+      colors.night
+    }
+    Selection::Resting => colors.text,
+  };
+
+  match entry.icon {
+    Some(SectionIcon::Symbol(symbol)) => {
+      let Ok(glyph) = symbol.glyph();
+      let Ok(icon) = cell(area, 10, Width(18));
+      let Ok(()) = canvas.text(icon, glyph, 20, Face::Symbol, ink, Align::Center);
+    }
+    Some(SectionIcon::Picture(pixels)) => {
+      const ICON: i32 = 18;
+      let origin = Point {
+        x: area.origin.x.saturating_add(10),
+        y: area.origin.y.saturating_add(
+          area
+            .size
+            .height
+            .saturating_sub(ICON)
+            .max(0)
+            .saturating_div(2),
+        ),
+      };
+      let Ok(()) = canvas.cover(
+        Area {
+          origin,
+          size: Size {
+            width: ICON,
+            height: ICON,
+          },
+        },
+        pixels,
+      );
+    }
+    None => {}
+  }
+
+  let Ok(label) = cell(area, 34, Width(area.size.width.saturating_sub(42)));
+  let Ok(()) = canvas.text(label, entry.title, 13, Face::Medium, ink, Align::Left);
+
+  canvas.hit(area, entry.action)
+}
+
+pub fn focus_outline<A: Copy + PartialEq>(
+  frame: &mut Frame<A>,
+  action: A,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let Ok(target) = frame.targets.area_of(action);
+  let area = match target {
+    Some(target_area) => target_area,
+    None => return Ok(()),
+  };
+  let Ok(size) = area.pixel_size();
+  let existing = frame.shapes.iter_mut().rev().find_map(|shape| match shape {
+    Shape::Panel(panel) => (panel.at == area.origin && panel.size == size).then_some(panel),
+    Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
+      None
+    }
+  });
+
+  match existing {
+    Some(panel) => {
+      panel.edge = Edge::Of {
+        wide: 2,
+        color: colors.text,
+      };
+      return Ok(());
+    }
+    None => {}
+  }
+
+  let panel = Panel {
+    at: area.origin,
+    size,
+    round: Round(0),
+    fill: colors.ground,
+    edge: Edge::None,
+  };
+  let Ok(lines) = panel.focus_outline(colors.text);
+  frame.shapes.extend(lines.map(Shape::Line));
+
+  Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub enum ColumnWidth {
+  Fixed(i32),
+  Flexible,
+}
+
+pub struct Column<'a> {
+  pub heading: &'a str,
+  pub width: ColumnWidth,
+  pub align: Align,
+}
+
+pub struct Table<'a> {
+  pub columns: &'a [Column<'a>],
+}
+
+pub const TABLE_HEADER: i32 = 32;
+const COLUMN_GAP: i32 = 10;
+
+impl Table<'_> {
+  pub fn draw<A: Copy + PartialEq>(
+    &self,
+    canvas: &mut Canvas<A>,
+    area: Area,
+    colors: &Wearing,
+  ) -> Result<(), Never> {
+    let Ok(()) = canvas.panel(area, colors.ground, 12, Some(colors.fill));
+    let header = Area {
+      size: Size {
+        height: TABLE_HEADER,
+        ..area.size
+      },
+      ..area
+    };
+    self.draw_cells(
+      canvas,
+      header,
+      self.columns.iter().map(|column| column.heading),
+      colors,
+      12,
+    )
+  }
+
+  pub fn row<A: Copy + PartialEq>(
+    &self,
+    canvas: &mut Canvas<A>,
+    area: Area,
+    values: &[&str],
+    selection: Selection,
+    colors: &Wearing,
+  ) -> Result<(), Never> {
+    match selection {
+      Selection::Current => {
+        let Ok(inside) = cell(area, 1, Width(area.size.width.saturating_sub(2)));
+        let Ok(()) = canvas.panel(inside, colors.fill, 0, None);
+      }
+      Selection::Resting => {}
+    }
+
+    let start = Point {
+      x: area.origin.x.saturating_add(1),
+      ..area.origin
+    };
+    let Ok(()) = rule(
+      canvas,
+      start,
+      Width(area.size.width.saturating_sub(2)),
+      colors,
+    );
+    self.draw_cells(canvas, area, values.iter().copied(), colors, 13)
+  }
+
+  fn draw_cells<'a, A: Copy + PartialEq>(
+    &self,
+    canvas: &mut Canvas<A>,
+    area: Area,
+    values: impl Iterator<Item = &'a str>,
+    colors: &Wearing,
+    text_height: u32,
+  ) -> Result<(), Never> {
+    let Ok(count) = console_core_number_conversion::fitted::<_, i32>(self.columns.len());
+    let mut remaining = area.size.width.saturating_sub(INSET.saturating_mul(2));
+    let mut flexible = 0i32;
+
+    for column in self.columns {
+      match column.width {
+        ColumnWidth::Fixed(width) => remaining = remaining.saturating_sub(width.max(0)),
+        ColumnWidth::Flexible => flexible = flexible.saturating_add(1),
+      }
+    }
+
+    let flexible_width = remaining
+      .saturating_sub(count.saturating_sub(1).saturating_mul(COLUMN_GAP))
+      .max(0)
+      .saturating_div(flexible.max(1));
+    let end = area.size.width.saturating_sub(INSET);
+    let mut at = INSET;
+
+    for (column, value) in self.columns.iter().zip(values) {
+      let (width, ink) = match column.width {
+        ColumnWidth::Fixed(width) => (width, colors.soft),
+        ColumnWidth::Flexible => (flexible_width, colors.text),
+      };
+      let visible_width = width.clamp(0, end.saturating_sub(at).max(0));
+      let Ok(place) = cell(area, at, Width(visible_width));
+      let Ok(()) = canvas.text(place, value, text_height, Face::Body, ink, column.align);
+      at = at.saturating_add(visible_width.saturating_add(COLUMN_GAP));
+    }
+
+    Ok(())
+  }
+}
+
+struct Width(i32);
+
+fn cell(area: Area, offset: i32, Width(width): Width) -> Result<Area, Never> {
+  Ok(Area {
+    origin: Point {
+      x: area.origin.x.saturating_add(offset),
+      ..area.origin
+    },
+    size: Size {
+      width: width.max(0),
+      ..area.size
+    },
+  })
+}
+
+pub const PROPERTY_HEIGHT: i32 = 54;
+
+pub struct Property<'a, A> {
+  pub label: &'a str,
+  pub value: &'a str,
+  pub edit: Option<A>,
+}
+
+pub fn properties<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  area: Area,
+  fields: &[Property<'_, A>],
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let Ok(()) = canvas.panel(area, colors.ground, 12, Some(colors.fill));
+  let lines = area.size.height.max(0).saturating_div(PROPERTY_HEIGHT);
+  let Ok(visible) = console_core_number_conversion::index(lines.cast_unsigned());
+  let mut y = area.origin.y.saturating_add(9);
+  let width = area
+    .size
+    .width
+    .saturating_sub(INSET.saturating_mul(2))
+    .max(0);
+  let x = area.origin.x.saturating_add(INSET);
+
+  for field in fields.iter().take(visible) {
+    let label = Area {
+      origin: Point { x, y },
+      size: Size { width, height: 16 },
+    };
+    let value = Area {
+      origin: Point {
+        x,
+        y: y.saturating_add(17),
+      },
+      size: Size { width, height: 22 },
+    };
+    let Ok(()) = canvas.text(label, field.label, 12, Face::Body, colors.soft, Align::Left);
+    let answer = match field.edit {
+      Some(action) => {
+        let Ok(()) = canvas.panel(value, colors.panel, 6, Some(colors.edge));
+        let Ok(()) = canvas.hit(value, action);
+        let Ok(inset) = cell(value, 9, Width(value.size.width.saturating_sub(18)));
+        inset
+      }
+      None => value,
+    };
+    let Ok(()) = canvas.text(
+      answer,
+      field.value,
+      13,
+      Face::Body,
+      colors.text,
+      Align::Left,
+    );
+    y = y.saturating_add(PROPERTY_HEIGHT);
+  }
+
+  Ok(())
+}
+
+fn rule<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  origin: Point<i32>,
+  Width(width): Width,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let area = Area {
+    origin,
+    size: Size { width, height: 1 },
+  };
+
+  canvas.panel(area, colors.fill, 0, None)
+}
+
+pub struct Choice<'a, A> {
+  pub label: &'a str,
+  pub action: A,
+  pub selection: Selection,
+}
+
+pub fn segmented<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  area: Area,
+  choices: &[Choice<'_, A>],
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let Ok(count) = console_core_number_conversion::fitted::<_, i32>(choices.len());
+  let width = area
+    .size
+    .width
+    .saturating_sub(6)
+    .saturating_div(count.max(1));
+  let Ok(()) = canvas.panel(area, colors.ground, 10, Some(colors.fill));
+  let mut at = Area {
+    origin: Point {
+      x: area.origin.x.saturating_add(3),
+      y: area.origin.y.saturating_add(3),
+    },
+    size: Size {
+      width,
+      height: area.size.height.saturating_sub(6),
+    },
+  };
+
+  for choice in choices {
+    let ink = match choice.selection {
+      Selection::Current => {
+        let Ok(()) = canvas.panel(at, colors.fill, 7, None);
+        colors.text
+      }
+      Selection::Resting => colors.soft,
+    };
+    let Ok(()) = canvas.text(at, choice.label, 12, Face::Medium, ink, Align::Center);
+    let Ok(()) = canvas.hit(at, choice.action);
+    at.origin.x = at.origin.x.saturating_add(width);
+  }
+
+  Ok(())
+}

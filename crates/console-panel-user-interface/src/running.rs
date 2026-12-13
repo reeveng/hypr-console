@@ -29,7 +29,8 @@
 //! a closed panel is meant to cost nothing in.
 
 use console_core_internal_programs::LocalInternalPrograms;
-use std::{io, path::PathBuf, time::Duration};
+use console_core_time::Duration;
+use std::{io, path::PathBuf};
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -253,13 +254,16 @@ mod tests {
 
     let patience = Schedule::of(Duration::from_secs(5))?;
     let gone = console_waiting::clock::LiveClock::run(until(patience, || {
-      Ok(match std::fs::metadata(&at) {
+      let state = match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&at),
+      ) {
         Ok(_still_in_proc) => Ready::NotYet,
         Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
           ::core::cmp::Ordering::Equal => Ready::Yes,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Ready::NotYet,
         },
-      })
+      };
+      Ok(state)
     }));
 
     assert_eq!(

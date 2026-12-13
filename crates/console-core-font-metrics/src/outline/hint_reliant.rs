@@ -1,7 +1,7 @@
 //! Name detection for fonts that require hinting to be run for correct
 //! contours (FreeType calls these "tricky" fonts).
 
-use crate::{FontRef, MetadataProvider, Tag, string::StringId};
+use crate::{FontRef, MetadataProvider, Tag, string::NameId};
 
 pub(super) fn require_interpreter(font: &FontRef) -> bool {
   is_hint_reliant_by_name(font) || matches_hint_reliant_id_list(FontId::from_font(font))
@@ -9,7 +9,7 @@ pub(super) fn require_interpreter(font: &FontRef) -> bool {
 
 fn is_hint_reliant_by_name(font: &FontRef) -> bool {
   font
-    .localized_strings(StringId::FAMILY_NAME)
+    .localized_strings(NameId::FAMILY_NAME)
     .english_or_first()
     .map(|name| {
       let mut buf = [0u8; MAX_HINT_RELIANT_NAME_LEN];

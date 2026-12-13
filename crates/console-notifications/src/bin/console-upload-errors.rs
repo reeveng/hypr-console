@@ -1,143 +1,163 @@
 //! Deliver queued diagnostics to the configured Orbit space.
 
-#[cfg(target_os = "linux")]
-use std::{
-  ffi::OsString,
-  io::{self, Write},
-  path::Path,
-  process::{Command, Output, Stdio},
-};
+use std::io;
+use std::process::ExitCode;
 
-#[cfg(target_os = "linux")]
-use console_core_external_programs::Program;
-#[cfg(target_os = "linux")]
-use console_core_logging::orbit::{Destination, LocalOrbit};
-#[cfg(target_os = "linux")]
-use console_core_places::LocalPlaces;
-#[cfg(target_os = "linux")]
-use console_program_lifetime::Effect;
+use console_bus::connection::{Bus, ConnectionError, Connector, Effect, LocalBus};
+use console_bus::messages::{Kind, Message, Value, Whom};
+use console_core_never::Never;
+use console_operating_system_error_upload::Upload;
 
-fn main() {
-  #[cfg(target_os = "linux")]
-  match upload() {
-    Ok(()) => {}
-    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotConnected) {
-      ::core::cmp::Ordering::Equal => return,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-        console_core_logging::warn!("Orbit reports are still queued: {fault}")
+const NETWORK: &str = "org.freedesktop.NetworkManager";
+const NETWORK_PATH: &str = "/org/freedesktop/NetworkManager";
+const STATE_CHANGED: &str = "StateChanged";
+const CONNECTED_SITE: u32 = 60;
+const CONNECTED_GLOBAL: u32 = 70;
+const SYSTEMD: &str = "org.freedesktop.systemd1";
+
+fn main() -> ExitCode {
+  match std::env::args_os()
+    .nth(1)
+    .as_deref()
+    .and_then(std::ffi::OsStr::to_str)
+  {
+    Some("--watch-network") => match watch_network().run(&mut LocalBus) {
+      Ok(()) => ExitCode::SUCCESS,
+      Err(fault) => {
+        console_core_logging::warn!("Orbit network subscription: {fault}");
+        ExitCode::FAILURE
       }
     },
+    Some(_) | None => {
+      let Ok(delivery) = console_operating_system_error_upload::local();
+      let mut deliver = match delivery {
+        Some(deliver) => deliver,
+        None => return ExitCode::SUCCESS,
+      };
+      let Ok(()) = upload().run(&mut deliver);
+
+      ExitCode::SUCCESS
+    }
   }
 }
 
-#[cfg(target_os = "linux")]
-fn upload() -> io::Result<()> {
-  let configured = LocalOrbit::run(Destination::configured())?;
-  let destination = match configured {
-    Some(destination) => destination,
-    None => return Ok(()),
-  };
-  let Ok(queued) = LocalPlaces::run(destination.outbox());
-
-  match queued {
-    Some(outbox) => LocalOrbit::run(
-      outbox.send_pending(|report| send(&destination, report).run(&mut LocalUpload)),
-    ),
-    None => Ok(()),
-  }
-}
-
-#[cfg(target_os = "linux")]
-trait UploadTransport {
-  fn exchange(
-    &mut self,
-    command: &mut Command,
-    authorization: &str,
-  ) -> io::Result<(Output, io::Result<()>)>;
-}
-
-#[cfg(target_os = "linux")]
-struct LocalUpload;
-
-#[cfg(target_os = "linux")]
-impl UploadTransport for LocalUpload {
-  fn exchange(
-    &mut self,
-    command: &mut Command,
-    authorization: &str,
-  ) -> io::Result<(Output, io::Result<()>)> {
-    let mut running = console_program_lifetime::let_go().run(command)?;
-    let Ok(input) = running.take_stdin();
-    let written = match input {
-      Some(mut stdin) => writeln!(stdin, "{authorization}"),
-      None => Err(io::Error::new(
-        io::ErrorKind::BrokenPipe,
-        "curl did not open its input",
-      )),
-    };
-    let response = console_program_lifetime::LocalChildren::run(running.wait_with_output())?;
-
-    Ok((response, written))
-  }
-}
-
-#[cfg(target_os = "linux")]
 #[must_use]
-fn send<'request, Dependency: UploadTransport>(
-  destination: &'request Destination,
-  report: &'request Path,
-) -> impl Effect<(), io::Error, Dependency> + 'request {
-  move |transport: &mut Dependency| upload_report(destination, report, transport)
+fn watch_network<Connection: Connector>() -> impl Effect<(), ConnectionError, Connection> {
+  |connections: &mut Connection| watch(connections)
 }
 
-#[cfg(target_os = "linux")]
-fn upload_report(
-  destination: &Destination,
-  report: &Path,
-  transport: &mut impl UploadTransport,
-) -> io::Result<()> {
-  let mut file = OsString::from("@");
-  file.push(report);
-  let Ok(endpoint) = destination.endpoint();
-  let Ok(authorization) = destination.authorization();
-  let Ok(mut command) = Program::Curl.command();
-  command
-    .args([
-      "--disable",
-      "--silent",
-      "--proto",
-      "=https",
-      "--max-time",
-      "8",
-      "--header",
-      "Content-Type: application/x-sentry-envelope",
-      "--header",
-      "@-",
-      "--output",
-      "/dev/null",
-      "--write-out",
-      "%{http_code}",
-      "--data-binary",
-    ])
-    .arg(file)
-    .args(["--", endpoint])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-  let (response, written) = transport.exchange(&mut command, &authorization)?;
-  let status = match std::str::from_utf8(&response.stdout) {
-    Ok(code) => match code.parse::<u16>() {
-      Ok(status) => Some(status),
-      Err(_not_status) => None,
-    },
-    Err(_invalid_status_bytes) => None,
-  };
+fn watch(connections: &mut impl Connector) -> Result<(), ConnectionError> {
+  let mut bus = Bus::system().run(connections)?;
+  let rule = format!(
+    "type='signal',sender='{NETWORK}',path='{NETWORK_PATH}',interface='{NETWORK}',member='{STATE_CHANGED}'"
+  );
+  Bus::subscribe(&rule).run(&mut bus)?;
+  let Ok(state) = Message::call(&Whom {
+    to: NETWORK,
+    at: NETWORK_PATH,
+    on: NETWORK,
+    calling: "state",
+  });
+  let current = Bus::call(&state).run(&mut bus)?;
+  let Ok(()) = request_upload(&current.values, connections);
 
-  match (status, response.status.success()) {
-    (Some(200..=299), true) => written,
-    (None | Some(0), _) => Err(io::Error::from(io::ErrorKind::NotConnected)),
-    (Some(code), _) => Err(io::Error::other(format!(
-      "Orbit upload returned HTTP {code}"
-    ))),
+  #[cfg_attr(
+    dylint_lib = "explicit054_no_loop",
+    expect(
+      explicit054_no_loop,
+      reason = "systemd owns the blocking subscription process, and closing the bus ends the receive"
+    )
+  )]
+  loop {
+    let message = Bus::receive().run(&mut bus)?;
+
+    match (message.kind, message.member.as_deref()) {
+      (Kind::Signal, Some(STATE_CHANGED)) => {
+        let Ok(()) = request_upload(&message.values, connections);
+      }
+      _ => {}
+    }
+  }
+}
+
+fn request_upload(state: &[Value], connections: &mut impl Connector) -> Result<(), Never> {
+  let Ok(network) = reachable(state);
+
+  match network {
+    Network::Reachable => match start_upload().run(connections) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("Orbit: scheduling a retry: {fault}"),
+    },
+    Network::Unavailable => {}
+  }
+
+  Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Network {
+  Reachable,
+  Unavailable,
+}
+
+fn reachable(state: &[Value]) -> Result<Network, Never> {
+  Ok(match state {
+    [Value::Unsigned32(CONNECTED_SITE | CONNECTED_GLOBAL)] => Network::Reachable,
+    _ => Network::Unavailable,
+  })
+}
+
+#[must_use]
+fn start_upload<Connection: Connector>() -> impl Effect<(), ConnectionError, Connection> {
+  |connections: &mut Connection| {
+    let mut bus = Bus::session().run(connections)?;
+    let Ok(start) = Message::call(&Whom {
+      to: SYSTEMD,
+      at: "/org/freedesktop/systemd1",
+      on: "org.freedesktop.systemd1.Manager",
+      calling: "StartUnit",
+    });
+    let Ok(request) = start.carrying(
+      "ss",
+      vec![
+        Value::Word("console-upload-errors.service".to_owned()),
+        Value::Word("fail".to_owned()),
+      ],
+    );
+    let _job = Bus::call(&request).run(&mut bus)?;
+
+    Ok(())
+  }
+}
+
+#[must_use]
+fn upload() -> impl Effect<(), Never, Upload> {
+  |deliver: &mut Upload| {
+    match deliver() {
+      Ok(()) => {}
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotConnected) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!("Orbit reports are still queued: {fault}")
+        }
+      },
+    }
+
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn orbit_waits_for_a_connection_beyond_the_local_link() {
+    assert_eq!(
+      reachable(&[Value::Unsigned32(50)]),
+      Ok(Network::Unavailable)
+    );
+    assert_eq!(reachable(&[Value::Unsigned32(60)]), Ok(Network::Reachable));
+    assert_eq!(reachable(&[Value::Unsigned32(70)]), Ok(Network::Reachable));
   }
 }

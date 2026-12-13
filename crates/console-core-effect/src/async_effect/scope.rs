@@ -34,6 +34,19 @@ pub struct Fiber<A, E> {
   cancel: Arc<Cancel>,
 }
 
+impl<A, E> Fiber<A, E> {
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "interrupt only signals the child. Join observes its typed exit and cleanup"
+    )
+  )]
+  pub fn interrupt(&self) {
+    let Ok(()) = self.cancel.interrupt();
+  }
+}
+
 impl<A, E> Fiber<A, E>
 where
   A: Send + 'static,
@@ -48,17 +61,6 @@ where
   )]
   pub(super) fn poll_join(&self, cx: &Context<'_>) -> Poll<Exit<A, E>> {
     poll_exit(&self.state, cx)
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "interrupt only signals the child. Join observes its typed exit and cleanup"
-    )
-  )]
-  pub fn interrupt(&self) {
-    let Ok(()) = self.cancel.interrupt();
   }
 
   #[doc = "Wait for this child's exit, including its finalizers, and propagate it."]
@@ -119,11 +121,10 @@ fn poll_exit<A, E>(shared: &Mutex<FiberState<A, E>>, cx: &Context<'_>) -> Poll<E
   match &mut *state {
     FiberState::Running(waiters) => {
       match waiters
-        .iter()
-        .any(|waiting| waiting.will_wake(cx.waker()))
-        .then_some(())
+        .iter_mut()
+        .find(|waiting| waiting.will_wake(cx.waker()))
       {
-        Some(()) => {}
+        Some(registered) => registered.clone_from(cx.waker()),
         None => waiters.push(cx.waker().clone()),
       }
 
@@ -162,7 +163,39 @@ fn publish<A, E>(state: &Mutex<FiberState<A, E>>, exit: Exit<A, E>) -> Result<()
 struct ChildTask<E> {
   cancel: Arc<Cancel>,
   task: Option<Task<(), E>>,
-  unjoined: Box<dyn FnOnce() -> Exit<(), E> + Send>,
+  completion: Box<dyn ChildCompletion<E> + Send>,
+}
+
+trait ChildCompletion<E> {
+  fn joined(&self) -> Result<Option<()>, Never>;
+
+  fn unjoined(self: Box<Self>) -> Exit<(), E>;
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the scope retains the same reply cell as the public fiber handle"
+  )
+)]
+impl<A, E> ChildCompletion<E> for Arc<Mutex<FiberState<A, E>>> {
+  fn joined(&self) -> Result<Option<()>, Never> {
+    Ok(match &*self.lock() {
+      FiberState::Joined => Some(()),
+      FiberState::Running(_) | FiberState::Completed(_) => None,
+    })
+  }
+
+  fn unjoined(self: Box<Self>) -> Exit<(), E> {
+    let outcome = core::mem::replace(&mut *self.lock(), FiberState::Joined);
+
+    match outcome {
+      FiberState::Completed(exit) => after_interruption(exit),
+      FiberState::Joined => Exit::Success(()),
+      FiberState::Running(_) => Exit::Failure(Cause::Die(Defect::ClosedScope)),
+    }
+  }
 }
 
 impl<E> ChildTask<E> {
@@ -263,15 +296,7 @@ where
 
           Exit::Success(())
         })),
-        unjoined: Box::new(move || {
-          let outcome = core::mem::replace(&mut *remaining.lock(), FiberState::Joined);
-
-          match outcome {
-            FiberState::Completed(exit) => after_interruption(exit),
-            FiberState::Joined => Exit::Success(()),
-            FiberState::Running(_) => Exit::Failure(Cause::Die(Defect::ClosedScope)),
-          }
-        }),
+        completion: Box::new(remaining),
       };
 
       context.scope.0.lock().children.push(child);
@@ -296,18 +321,31 @@ where
   )
 )]
 #[must_use]
-pub(super) fn scoped<A, E, R>(effect: Effect<A, E, R>, context: ContextOf<E, R>) -> Task<A, E>
+pub(super) fn scoped<A, E, R, ParentError>(
+  effect: Effect<A, E, R>,
+  context: ContextOf<ParentError, R>,
+) -> Task<A, E>
 where
   A: Send + 'static,
   E: Send + 'static,
   R: Send + Sync + 'static,
 {
+  let ContextOf {
+    services,
+    clock,
+    concurrency,
+    cancel,
+    scope: _,
+  } = context;
   Box::pin(async move {
     let scope = Arc::new(Scope::default());
     let task = guarded(
       effect.run(ContextOf {
+        services,
+        clock,
+        concurrency,
+        cancel,
         scope: Arc::clone(&scope),
-        ..context
       }),
       None,
     );
@@ -336,7 +374,7 @@ where
     drained.await;
 
     for child in children {
-      result = combine(result, (child.unjoined)());
+      result = combine(result, child.completion.unjoined());
     }
 
     let finalizers = core::mem::take(&mut scope.0.lock().finalizers);
@@ -357,15 +395,26 @@ where
     reason = "the scheduler uses the standard future protocol to poll children until they drain"
   )
 )]
-fn poll_children<E>(children: &mut [ChildTask<E>], cx: &mut Context<'_>) -> Poll<()> {
+#[cfg_attr(
+  dylint_lib = "explicit047_no_captured_permission",
+  expect(
+    explicit047_no_captured_permission,
+    reason = "retaining children compacts their shared scheduler array and records readiness for the current poll"
+  )
+)]
+fn poll_children<E>(children: &mut Vec<ChildTask<E>>, cx: &mut Context<'_>) -> Poll<()> {
   let mut drained = Poll::Ready(());
 
-  for child in children {
-    match child.poll(cx) {
-      Poll::Ready(()) => {}
-      Poll::Pending => drained = Poll::Pending,
+  children.retain_mut(|child| match child.poll(cx) {
+    Poll::Ready(()) => {
+      let Ok(joined) = child.completion.joined();
+      joined.is_none()
     }
-  }
+    Poll::Pending => {
+      drained = Poll::Pending;
+      true
+    }
+  });
 
   drained
 }
@@ -494,13 +543,13 @@ fn record<T>(
   future: core::pin::Pin<&mut (impl core::future::Future<Output = T> + ?Sized)>,
   cx: &mut Context<'_>,
 ) -> Result<(), Never> {
-  match slot {
-    Some(_) => {}
+  *slot = match slot.take() {
+    Some(recorded) => Some(recorded),
     None => match future.poll(cx) {
-      Poll::Ready(value) => *slot = Some(value),
-      Poll::Pending => {}
+      Poll::Ready(value) => Some(value),
+      Poll::Pending => None,
     },
-  }
+  };
 
   Ok(())
 }

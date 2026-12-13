@@ -18,6 +18,10 @@ fn characters_and_casing_cover_legacy_and_unicode_symbols() {
   assert_eq!(Keysym::a.to_uppercase(), Ok(Keysym::A));
   assert_eq!(Keysym::from_char('α'), Ok(Keysym::Greek_alpha));
   assert_eq!(Keysym::Greek_alpha.to_uppercase(), Ok(Keysym::Greek_ALPHA));
+  let Ok(deseret) = Keysym::from_char('𐐨');
+  assert_eq!(deseret.to_uppercase(), Keysym::from_char('𐐀'));
+  let expanding = Keysym(0x0100_0149);
+  assert_eq!(expanding.to_uppercase(), Ok(expanding));
   let Ok(emoji) = Keysym::from_char('😀');
   assert_eq!(Keysym::from_str("U1f600"), Ok(Some(emoji)));
   assert_eq!(emoji.char(), Ok(Some('😀')));

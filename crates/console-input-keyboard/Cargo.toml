@@ -42,6 +42,7 @@ port = [
 ]
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true
 console-core-bytes.workspace = true
@@ -54,8 +55,11 @@ console-concurrency = { workspace = true, optional = true }
 console-core-parallel-execution = { workspace = true, optional = true }
 console-core-number-conversion.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true
+console-core-interprocess-communication = { workspace = true, features = ["std"] }
 console-operating-system-linux.workspace = true
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true

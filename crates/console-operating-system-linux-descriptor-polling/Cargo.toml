@@ -1,0 +1,15 @@
+[package]
+name = "console-operating-system-linux-descriptor-polling"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux descriptor readiness and timed polling."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-effect.workspace = true
+console-core-time.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

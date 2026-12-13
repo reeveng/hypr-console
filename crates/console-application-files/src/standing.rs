@@ -20,7 +20,7 @@
 //! The disk is not read here. Standing on a thing by name needs to know where
 //! that name is in the folder, so the folder's names are handed in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::session::{Tab, View};
@@ -120,6 +120,10 @@ impl Standing {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilesEvent {
+  Places {
+    now: Vec<Place>,
+    previous: Vec<Option<u32>>,
+  },
   Typed {
     tab: u32,
     word: String,
@@ -233,6 +237,10 @@ fn decide(
   };
 
   let Ok(turn) = match heard {
+    FilesEvent::Places { now, previous } => {
+      let Ok(updated) = changed_places(state, now, previous);
+      Transition::without_effects(updated)
+    }
     FilesEvent::Typed { tab, word } => {
       let Ok(typed) = search_text(&state, *tab);
 
@@ -313,6 +321,90 @@ fn decide(
   };
 
   Ok(turn)
+}
+
+fn changed_places(
+  state: Standing,
+  places: &[Place],
+  previous: &[Option<u32>],
+) -> Result<Standing, Never> {
+  let Ok(mut changed) = Standing::of(places.to_vec());
+  let retained: BTreeMap<_, _> = previous
+    .iter()
+    .enumerate()
+    .filter_map(|(slot, former)| {
+      let Ok(next) = console_core_number_conversion::fitted::<_, u32>(slot);
+      former.map(|old| (old, next))
+    })
+    .collect();
+  let removed: BTreeSet<_> = state
+    .places
+    .iter()
+    .enumerate()
+    .filter_map(|(slot, place)| {
+      let Ok(former) = console_core_number_conversion::fitted::<_, u32>(slot);
+      (!retained.contains_key(&former)).then_some(place.path.as_path())
+    })
+    .collect();
+
+  for ((walk, destination, typed), prior) in changed
+    .walks
+    .iter_mut()
+    .zip(&mut changed.onto)
+    .zip(&mut changed.typed)
+    .map(|((walk, destination), typed)| (walk, destination, typed))
+    .zip(previous.iter().copied())
+  {
+    let former = match prior {
+      Some(former) => former,
+      None => continue,
+    };
+    let Ok(slot) = console_core_number_conversion::index(former);
+
+    match (
+      state.walks.get(slot),
+      state.onto.get(slot),
+      state.typed.get(slot),
+    ) {
+      (Some(saved_walk), Some(saved_destination), Some(saved_text)) => {
+        walk.clone_from(saved_walk);
+        destination.clone_from(saved_destination);
+        typed.clone_from(saved_text);
+      }
+      _ => {}
+    }
+  }
+
+  changed.stand_on = state
+    .stand_on
+    .and_then(|(tab, name)| retained.get(&tab).map(|next| (*next, name)));
+  changed.viewports = state
+    .viewports
+    .into_iter()
+    .filter_map(|(mut viewport, position)| {
+      let next = retained.get(&viewport.tab)?;
+      viewport.tab = *next;
+
+      Some((viewport, position))
+    })
+    .collect();
+  changed.holding = state.holding.filter(|holding| {
+    holding
+      .paths
+      .iter()
+      .all(|path| !path.ancestors().any(|ancestor| removed.contains(ancestor)))
+  });
+  changed.recalled = state.recalled;
+  changed
+    .recalled
+    .tabs
+    .retain(|path, _| !removed.contains(path.as_path()));
+  changed.recalled.active = changed
+    .recalled
+    .active
+    .filter(|path| !removed.contains(path.as_path()));
+
+  Ok(changed)
 }
 
 fn viewport(state: &Standing, tab: u32) -> Result<Viewport, Never> {
@@ -767,6 +859,39 @@ mod tests {
 
   fn thing(name: &str) -> Result<Entry, Never> {
     Entry::file(name, 0)
+  }
+
+  #[test]
+  fn removing_a_mount_does_not_move_another_drives_folder()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(mut before) = places();
+    let Ok(other) = Place::new("Other", PathBuf::from("/mnt/other"));
+    before.push(other.clone());
+    let Ok(mut opened) = Standing::of(before);
+    let Ok(walked) = Files::transition(
+      opened,
+      Event::Custom(FilesEvent::Walked {
+        tab: 2,
+        steps: vec!["Pictures".to_owned()],
+      }),
+    );
+    opened = walked.state;
+    let Ok(places) = places();
+    let home = places.first().ok_or("home")?;
+    let home_place = home.clone();
+    let Ok(updated) = Files::transition(
+      opened,
+      Event::Custom(FilesEvent::Places {
+        now: vec![home_place, other],
+        previous: vec![Some(0), Some(2)],
+      }),
+    );
+    assert_eq!(
+      here(&updated.state, 1),
+      Ok(PathBuf::from("/mnt/other/Pictures"))
+    );
+
+    Ok(())
   }
 
   #[test]

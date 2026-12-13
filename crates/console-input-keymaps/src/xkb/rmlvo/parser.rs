@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 pub(crate) mod error;
 
@@ -156,6 +157,11 @@ fn rule_keyword(meaning: Meaning, ident: Interned) -> Result<RuleKey, Never> {
   })
 }
 
+enum Escape {
+  Plain,
+  AfterPercent,
+}
+
 fn expand_escapes(
   map: &mut CodeMap,
   diagnostics: &mut DiagnosticSink,
@@ -163,18 +169,18 @@ fn expand_escapes(
   bytes: &[u8],
 ) -> Result<Vec<u8>, Never> {
   let mut res = vec![];
-  let mut last_was_percent = false;
+  let mut escape = Escape::Plain;
 
   for (offset, c) in (0_u32..).zip(bytes.iter().copied()) {
-    match ::core::primitive::bool::then_some(last_was_percent, ()) {
-      ::core::option::Option::Some(()) => {
-        last_was_percent = false;
+    match escape {
+      Escape::AfterPercent => {
+        escape = Escape::Plain;
         let lo = ident.span.lo.saturating_add(offset).saturating_sub(1);
         let Ok(()) = expand_escape(map, diagnostics, lo, c, &mut res);
       }
-      ::core::option::Option::None => match c {
+      Escape::Plain => match c {
         b'%' => {
-          last_was_percent = true;
+          escape = Escape::AfterPercent;
         }
         _ => {
           res.push(c);
@@ -282,9 +288,9 @@ impl Parser<'_, '_, '_> {
     let Ok(expected) = token.expected();
     let t = self.next(expected)?;
 
-    match ::core::primitive::bool::then_some(t.val == Token::Punctuation(token), ()) {
-      ::core::option::Option::Some(()) => Ok(t.span),
-      ::core::option::Option::None => {
+    match Equality::from(t.val == Token::Punctuation(token)) {
+      Equality::Equal => Ok(t.span),
+      Equality::Unequal => {
         let Ok(unexpected_token) = self.unexpected_token(expected, t);
         Err(unexpected_token)
       }
@@ -297,10 +303,9 @@ impl Parser<'_, '_, '_> {
   ) -> Result<Spanned<Line<'a>>, Spanned<ParserError>> {
     let t = self.peek(START_OF_LINE)?;
 
-    match ::core::primitive::bool::then_some(t.val == Token::Punctuation(Punctuation::Exclam), ())
-    {
-      ::core::option::Option::Some(()) => self.parse_exclam_line(cache),
-      ::core::option::Option::None => self.parse_rule(cache),
+    match Equality::from(t.val == Token::Punctuation(Punctuation::Exclam)) {
+      Equality::Equal => self.parse_exclam_line(cache),
+      Equality::Unequal => self.parse_rule(cache),
     }
   }
 
@@ -315,9 +320,9 @@ impl Parser<'_, '_, '_> {
       Token::Ident(i) => {
         let Ok(meaning) = self.meaning_cache.get_case_sensitive(self.interner, i);
 
-        match ::core::primitive::bool::then_some(meaning == Meaning::Include, ()) {
-          ::core::option::Option::Some(()) => self.parse_include(),
-          ::core::option::Option::None => self.parse_mapping(cache),
+        match Equality::from(meaning == Meaning::Include) {
+          Equality::Equal => self.parse_include(),
+          Equality::Unequal => self.parse_mapping(cache),
         }
       }
       Token::Punctuation(Punctuation::Equals) => self.parse_mapping(cache),
@@ -367,9 +372,9 @@ impl Parser<'_, '_, '_> {
 
     let Ok(val) = self.interner.get(ident.val);
 
-    match ::core::primitive::bool::then_some(val.contains(&b'%'), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Membership::from(val.contains(&b'%')) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(map) = ident.map(Line::Include);
         return Ok(map);
       }
@@ -565,5 +570,19 @@ impl Parser<'_, '_, '_> {
     }
 
     Ok(Line::Rule(&cache.rule_keys, &cache.rule_values).spanned(lo, hi))
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

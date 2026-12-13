@@ -3,6 +3,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use console_core_never::Never;
+use console_core_state_machine::{Decoder, Encoder, ParseError, Serializable};
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FilePath(Vec<u8>);
 
@@ -30,29 +33,14 @@ impl AsRef<[u8]> for FilePath {
   }
 }
 
-#[cfg(all(unix, feature = "std"))]
-mod unix {
-  use std::ffi::OsStr;
-  use std::os::unix::ffi::{OsStrExt, OsStringExt};
-  use std::path::{Path, PathBuf};
-
-  use super::FilePath;
-
-  impl From<&Path> for FilePath {
-    fn from(path: &Path) -> Self {
-      Self(path.as_os_str().as_bytes().to_vec())
-    }
+impl Serializable for FilePath {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.counted(&self.0)
   }
 
-  impl From<PathBuf> for FilePath {
-    fn from(path: PathBuf) -> Self {
-      Self(path.into_os_string().into_vec())
-    }
-  }
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let path = decoder.counted_slice()?;
 
-  impl AsRef<Path> for FilePath {
-    fn as_ref(&self) -> &Path {
-      Path::new(OsStr::from_bytes(&self.0))
-    }
+    Ok(Self(path.to_vec()))
   }
 }

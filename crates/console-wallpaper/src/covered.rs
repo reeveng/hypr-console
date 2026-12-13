@@ -40,8 +40,10 @@
 //! daemon's answer again.
 
 use console_compositor::events::CompositorEvent;
+use console_compositor::socket::Connection;
 use console_compositor::{ActiveWorkspace, Layers};
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_onscreen::{Over, over_the_desktop};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,14 +53,7 @@ pub enum Notified {
   Already,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit106_no_import_alias",
-  expect(
-    explicit106_no_import_alias,
-    reason = "BEHIND is the public wallpaper name for the shared system surfaces and is checked by the home screen contract"
-  )
-)]
-pub use console_onscreen::SYSTEM_SURFACES as BEHIND;
+pub use console_onscreen::SYSTEM_SURFACES;
 
 pub fn holds_a_window(front: Option<&console_compositor::Workspace>) -> Result<Covered, Never> {
   Ok(match front {
@@ -86,11 +81,17 @@ pub fn something_over_it(layers: &[console_compositor::Layer]) -> Result<Covered
   })
 }
 
-pub fn now(told: &mut Notified) -> Result<Covered, Never> {
-  let (front, layers) = match console_compositor::LocalCompositor::run(
-    console_compositor::ask_together(ActiveWorkspace, Layers),
-  ) {
-    Ok(observed) => observed,
+#[must_use]
+pub fn now<Dependency: Connection>(
+  told: &mut Notified,
+) -> impl Effect<Covered, Never, Dependency> {
+  move |compositor: &mut Dependency| observe(told, compositor)
+}
+
+fn observe(told: &mut Notified, compositor: &mut impl Connection) -> Result<Covered, Never> {
+  let reply = console_compositor::ask_together(ActiveWorkspace, Layers).run(compositor);
+  let (front, layers) = match reply {
+    Ok(workspace_and_layers) => workspace_and_layers,
     Err(why) => {
       match *told {
         Notified::NotYet => {

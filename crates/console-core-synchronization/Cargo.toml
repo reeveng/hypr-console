@@ -9,6 +9,7 @@ license.workspace = true
 portable = true
 
 [dependencies]
+console-core-time.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 

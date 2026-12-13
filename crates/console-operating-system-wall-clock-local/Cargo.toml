@@ -1,0 +1,18 @@
+[package]
+name = "console-operating-system-wall-clock-local"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Select the Console wall-clock provider for the Cargo target."
+
+[target.'cfg(any(unix, windows))'.dependencies]
+console-core-never.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-standard-library.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-wall-clock-linux.workspace = true
+
+[lints]
+workspace = true

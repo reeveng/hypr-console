@@ -24,6 +24,7 @@ name = "the_simulation"
 required-features = ["programs"]
 
 [dependencies]
+console-core-time.workspace = true
 console-program-contract = { path = "../console-program-contract", default-features = false, optional = true }
 console-core-effect.workspace = true
 console-core-iteration = { workspace = true, optional = true }

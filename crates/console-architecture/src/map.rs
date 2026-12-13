@@ -68,7 +68,9 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
   for found in listed {
     let entry = found.map_err(|fault| Unread::Read(at.to_path_buf(), fault))?;
     let path = entry.path();
-    let metadata = match path.metadata() {
+    let metadata = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&path),
+    ) {
       Ok(metadata) => metadata,
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => continue,
@@ -78,8 +80,8 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
       },
     };
 
-    match ::core::primitive::bool::then_some(metadata.is_file(), ()) {
-      ::core::option::Option::Some(()) => {
+    match RegularFile::from(metadata.is_file()) {
+      RegularFile::Regular => {
         let name = entry
           .file_name()
           .into_string()
@@ -88,7 +90,7 @@ fn unit_files(at: &Path) -> Result<Vec<Unit>, Unread> {
 
         units.push(Unit { name, text: said });
       }
-      ::core::option::Option::None => {}
+      RegularFile::Other => {}
     }
   }
 
@@ -120,5 +122,19 @@ impl Architecture {
 
   pub fn page(&self) -> Result<String, serde_json::Error> {
     drawing::page(self)
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

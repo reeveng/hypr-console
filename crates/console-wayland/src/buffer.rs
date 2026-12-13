@@ -135,11 +135,26 @@ impl ShmBuffer {
   where
     State: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
   {
-    let dimensions = Dimensions::new(size)?;
-    let _length = i32::try_from(dimensions.bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
-    let memory = crate::memory::LocalSharedMemory::run(Shared::of(dimensions.bytes))?;
+    crate::memory::LocalSharedMemory::run(Self::allocate(shm, hand, size, format))
+  }
 
-    Self::from_memory(shm, hand, dimensions, format, memory)
+  #[must_use]
+  pub fn allocate<State, Memory: crate::memory::SharedMemory>(
+    shm: &wl_shm::WlShm,
+    hand: &QueueHandle<State>,
+    size: Size<u32>,
+    format: wl_shm::Format,
+  ) -> impl crate::Effect<Self, io::Error, Memory>
+  where
+    State: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
+  {
+    move |memory: &mut Memory| {
+      let dimensions = Dimensions::new(size)?;
+      let _length = i32::try_from(dimensions.bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
+      let shared = crate::Effect::run(Shared::of(dimensions.bytes), memory)?;
+
+      Self::from_memory(shm, hand, dimensions, format, shared)
+    }
   }
 
   pub(crate) fn prepared<State>(
@@ -306,7 +321,15 @@ impl ShmBuffer {
   }
 
   pub fn write(&self, pixels: &[u8]) -> io::Result<()> {
-    crate::memory::LocalSharedMemory::run(self.memory.write_pixels(pixels))
+    crate::memory::LocalSharedMemory::run(self.write_pixels(pixels))
+  }
+
+  #[must_use]
+  pub fn write_pixels<Memory: crate::memory::SharedMemory>(
+    &self,
+    pixels: &[u8],
+  ) -> impl crate::Effect<(), io::Error, Memory> {
+    self.memory.write_pixels(pixels)
   }
 
   #[must_use]

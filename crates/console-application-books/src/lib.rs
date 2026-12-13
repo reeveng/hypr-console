@@ -21,18 +21,19 @@
 //! a laptop with no screen, and the `books` program is the one that opens
 //! files and draws.
 
-pub mod annotating;
+pub use console_application_books_annotations::{annotating, notes};
+
+pub mod library {
+  pub use console_application_books_library::*;
+}
+
+pub use console_application_books_reading::{flow, pages, progress, reading};
+
 pub mod appearance;
-pub mod flow;
 pub mod grid;
-pub mod library;
 pub mod live_text;
-pub mod notes;
 pub mod open;
-pub mod pages;
 pub mod portable_document;
-pub mod progress;
-pub mod reading;
 
 pub use console_core_electronic_publication_files::publication;
 

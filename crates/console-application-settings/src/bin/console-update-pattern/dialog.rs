@@ -6,16 +6,20 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
 use console_lock_screen::Method;
-use console_lock_screen::controls::{self, Key, PasswordKeyboard, Style};
+use console_lock_screen::controls::{
+  self, Key, MethodTabs, PasswordKeyboard, Style, TabFocus, TabInput,
+};
 use console_login_greeter::greeting::{Greeting, Status};
 use console_login_greeter::picture::{self, FONT, from_the_room};
 use console_login_greeter::session::{press, touch};
 use console_login_pattern::{Clicked, Direction, Pattern, Secret, Target, Touch};
 use console_login_window::password::{Entry, Password};
+use console_panel_user_interface::keys::TabMotion;
 use console_panel_user_interface::ui::painting::{Rendered, painter};
 use console_panel_user_interface::ui::shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
 use console_panel_user_interface::ui::surface::{
-  Anchor, Closed, KeyPress, Keyboard, Keysym, Margin, PointerEvent, Room, Surface, Under, Wanted,
+  Anchor, Closed, KeyPress, Keyboard, Keysym, Margin, PhysicalKeyPress, PointerEvent, Room,
+  Surface, Under, Wanted,
 };
 
 use super::{Approval, DialogError, WHO};
@@ -96,6 +100,7 @@ impl Credential {
 struct Dialog<'a> {
   methods: &'a [Method],
   credential: Credential,
+  tabs: MethodTabs,
   focus: Focus,
   feedback: Option<&'static str>,
 }
@@ -116,6 +121,7 @@ impl<'a> Dialog<'a> {
     Ok(Self {
       methods: selection.methods,
       credential,
+      tabs: MethodTabs::default(),
       focus: Focus::Credential,
       feedback: selection.feedback,
     })
@@ -139,25 +145,9 @@ impl<'a> Dialog<'a> {
     Ok(Outcome::AwaitingInput)
   }
 
-  fn cycle(&mut self, direction: Direction) -> Result<Outcome, Never> {
+  fn cycle(&mut self, motion: TabMotion) -> Result<Outcome, Never> {
     let Ok(current) = self.credential.method();
-    let next = match direction {
-      Direction::Right | Direction::Down => self
-        .methods
-        .iter()
-        .copied()
-        .skip_while(|method| Some(*method) != current)
-        .nth(1)
-        .or_else(|| self.methods.first().copied()),
-      Direction::Left | Direction::Up => self
-        .methods
-        .iter()
-        .rev()
-        .copied()
-        .skip_while(|method| Some(*method) != current)
-        .nth(1)
-        .or_else(|| self.methods.last().copied()),
-    };
+    let Ok(next) = controls::method_for_tab(self.methods.iter().copied(), current, motion);
 
     match next {
       Some(method) => self.select(method),
@@ -165,14 +155,29 @@ impl<'a> Dialog<'a> {
     }
   }
 
-  fn key(&mut self, key: KeyPress) -> Result<Outcome, Never> {
+  fn key(&mut self, physical: PhysicalKeyPress) -> Result<Outcome, Never> {
+    let tab_focus = match (self.focus, &self.credential) {
+      (Focus::Credential, Credential::Password { .. }) => TabFocus::Password,
+      (Focus::Cancel, _)
+      | (
+        Focus::Credential,
+        Credential::Unavailable | Credential::Fingerprint | Credential::Pattern(_),
+      ) => TabFocus::Navigation,
+    };
+
+    match self.tabs.key(physical, tab_focus) {
+      Ok(TabInput::Switch(motion)) => return self.cycle(motion),
+      Ok(TabInput::Consumed) => return Ok(Outcome::AwaitingInput),
+      Ok(TabInput::Continue) => {}
+    }
+
+    let key = physical.translated;
+
     match (self.focus, key.key) {
       (_, Keysym::Escape)
       | (Focus::Cancel, Keysym::Return | Keysym::KP_Enter | Keysym::space | Keysym::BackSpace) => {
         return Ok(Outcome::Dismissed);
       }
-      (_, Keysym::Tab) => return self.cycle(Direction::Right),
-      (_, Keysym::ISO_Left_Tab) => return self.cycle(Direction::Left),
       (Focus::Cancel, _) => {
         self.focus = Focus::Credential;
         return Ok(Outcome::AwaitingInput);
@@ -198,10 +203,10 @@ impl<'a> Dialog<'a> {
         Ok(Outcome::Submitted(Proof::Fingerprint))
       }
       (Credential::Fingerprint | Credential::Password { .. }, Keysym::Left) => {
-        self.cycle(Direction::Left)
+        self.cycle(TabMotion::Previous(1))
       }
       (Credential::Fingerprint | Credential::Password { .. }, Keysym::Right | Keysym::Down) => {
-        self.cycle(Direction::Right)
+        self.cycle(TabMotion::Next)
       }
       (Credential::Fingerprint, _) => Ok(Outcome::AwaitingInput),
       (
@@ -209,7 +214,7 @@ impl<'a> Dialog<'a> {
           at: Target::Login, ..
         }),
         Keysym::Down,
-      ) => self.cycle(Direction::Right),
+      ) => self.cycle(TabMotion::Next),
       (Credential::Pattern(pattern), _) => {
         let Ok(button) = press(key.key);
         pattern_press(pattern, button, &mut self.feedback)
@@ -247,7 +252,7 @@ impl<'a> Dialog<'a> {
 
     match touched {
       Some(Touch::Down(at)) => self.tap(at, verb),
-      Some(movement @ (Touch::Moved(_) | Touch::Up)) => self.trace(movement),
+      Some(movement @ (Touch::Moved(_) | Touch::Up | Touch::Cancelled)) => self.trace(movement),
       None => Ok(Outcome::AwaitingInput),
     }
   }
@@ -435,7 +440,7 @@ impl Window<'_> {
   }
 
   fn input(&mut self, canvas: Size<u32>, verb: &'static str) -> Result<Outcome, Never> {
-    let Ok(keys) = self.surface.key_presses();
+    let Ok(keys) = self.surface.physical_key_presses();
     let Ok(pointers) = self.surface.pointer_events();
 
     for key in keys {
@@ -650,7 +655,19 @@ fn password_shapes(
 
 #[cfg(test)]
 mod tests {
+  use console_input_event_devices::KeyCode;
+
   use super::*;
+
+  #[must_use]
+  fn key_at(code: KeyCode, symbol: Keysym, modifiers: u32) -> Result<PhysicalKeyPress, Never> {
+    let Ok(translated) = KeyPress::with_modifiers(symbol, modifiers);
+    Ok(PhysicalKeyPress {
+      code: u32::from(code.0),
+      depressed_modifiers: modifiers,
+      translated,
+    })
+  }
 
   #[test]
   fn tabs_switch_credentials_and_clear_the_password() {
@@ -659,9 +676,9 @@ mod tests {
       preferred: Some(Method::Password),
       feedback: None,
     });
-    let Ok(typed) = KeyPress::unmodified(Keysym::a);
-    let Ok(tab) = KeyPress::unmodified(Keysym::Tab);
-    let Ok(enter) = KeyPress::unmodified(Keysym::Return);
+    let Ok(typed) = key_at(KeyCode::KEY_A, Keysym::a, 0);
+    let Ok(tab) = key_at(KeyCode::KEY_TAB, Keysym::Tab, 0);
+    let Ok(enter) = key_at(KeyCode::KEY_ENTER, Keysym::Return, 0);
 
     assert!(matches!(dialog.key(typed), Ok(Outcome::AwaitingInput)));
     assert!(matches!(dialog.key(tab), Ok(Outcome::AwaitingInput)));
@@ -673,6 +690,32 @@ mod tests {
     assert!(matches!(dialog.key(tab), Ok(Outcome::AwaitingInput)));
     assert_eq!(dialog.credential.method(), Ok(Some(Method::Password)));
     assert!(matches!(dialog.key(enter), Ok(Outcome::AwaitingInput)));
+  }
+
+  #[test]
+  fn shortcut_direction_follows_the_order_of_the_credential_tabs() {
+    let Ok(mut dialog) = Dialog::new(Selection {
+      methods: &Method::ALL,
+      preferred: Some(Method::Pattern),
+      feedback: None,
+    });
+    let Ok(previous) = key_at(KeyCode::KEY_H, Keysym::M, 1);
+    let Ok(next) = key_at(KeyCode::KEY_L, Keysym::I, 1);
+    let Ok(page_up) = key_at(KeyCode::KEY_PAGEUP, Keysym::Page_Up, 0);
+    let Ok(page_down) = key_at(KeyCode::KEY_PAGEDOWN, Keysym::Page_Down, 0);
+    let Ok(shift_tab) = key_at(KeyCode::KEY_TAB, Keysym::ISO_Left_Tab, 1);
+
+    for (press, method) in [
+      (previous, Method::Fingerprint),
+      (next, Method::Pattern),
+      (next, Method::Password),
+      (page_up, Method::Pattern),
+      (page_down, Method::Password),
+      (shift_tab, Method::Pattern),
+    ] {
+      assert!(matches!(dialog.key(press), Ok(Outcome::AwaitingInput)));
+      assert_eq!(dialog.credential.method(), Ok(Some(method)));
+    }
   }
 
   #[test]
@@ -696,8 +739,8 @@ mod tests {
       Ok(Outcome::Dismissed)
     ));
 
-    let Ok(up) = KeyPress::unmodified(Keysym::Up);
-    let Ok(choose) = KeyPress::unmodified(Keysym::Return);
+    let Ok(up) = key_at(KeyCode::KEY_UP, Keysym::Up, 0);
+    let Ok(choose) = key_at(KeyCode::KEY_ENTER, Keysym::Return, 0);
     assert!(matches!(dialog.key(up), Ok(Outcome::AwaitingInput)));
     assert!(matches!(dialog.key(choose), Ok(Outcome::Dismissed)));
   }
@@ -714,7 +757,7 @@ mod tests {
       path: vec![0, 1, 2, 3],
       finger: None,
     });
-    let Ok(choose) = KeyPress::unmodified(Keysym::Return);
+    let Ok(choose) = key_at(KeyCode::KEY_ENTER, Keysym::Return, 0);
 
     assert!(matches!(
       dialog.key(choose),

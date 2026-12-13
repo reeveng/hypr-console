@@ -171,7 +171,7 @@ impl Readiness {
   pub(crate) fn wait_until_reading(
     &self,
     previous: Option<u64>,
-    limit: std::time::Duration,
+    limit: console_core_time::Duration,
   ) -> io::Result<u64> {
     let current = |interest: &Interest| {
       interest

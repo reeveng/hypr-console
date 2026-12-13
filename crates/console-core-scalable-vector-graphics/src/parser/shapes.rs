@@ -4,7 +4,7 @@ use console_core_scalable_vector_graphics_values::Length;
 
 use super::svgtree::{AId, EId, SvgNode};
 use super::{converter, units};
-use crate::{ApproxEqUlps, FloatRectangle, IsValidLength};
+use crate::{ApproxZeroUlps, FloatRectangle, IsValidLength, ZeroProximity};
 
 pub(crate) fn convert(node: SvgNode, state: &converter::State) -> Result<Option<Path>, Never> {
   let Ok(tag) = node.tag_name();
@@ -157,8 +157,8 @@ fn convert_rect(
     | ::core::option::Option::None => {}
   }
 
-  let path = match ::core::primitive::bool::then_some(rx.approx_eq_ulps(&0.0, 4), ()) {
-    ::core::option::Option::Some(()) => {
+  let path = match rx.zero_proximity(4) {
+    ZeroProximity::NearZero => {
       let Ok(rect) = FloatRectangle::from_xywh(x, y, width, height);
       let Ok(path_builder) = console_core_paths::PathBuilder::from_rect(match rect {
         Some(value) => value,
@@ -167,7 +167,7 @@ fn convert_rect(
 
       path_builder
     }
-    ::core::option::Option::None => {
+    ZeroProximity::Nonzero => {
       let Ok(mut builder) = console_core_paths::PathBuilder::new();
       let Ok(()) = builder.move_to(x + rx, y);
 
@@ -223,28 +223,10 @@ fn resolve_rx_ry(
   node: SvgNode,
   state: &converter::State,
 ) -> core::result::Result<(f32, f32), console_core_never::Never> {
-  let Ok(mut rx_opt) = node.attribute::<Length>(AId::Rx);
-  let Ok(mut ry_opt) = node.attribute::<Length>(AId::Ry);
-
-  match rx_opt {
-    Some(v) => match ::core::primitive::bool::then_some(v.number.is_sign_negative(), ()) {
-      ::core::option::Option::Some(()) => {
-        rx_opt = None;
-      }
-      ::core::option::Option::None => {}
-    },
-    None => {}
-  }
-
-  match ry_opt {
-    Some(v) => match ::core::primitive::bool::then_some(v.number.is_sign_negative(), ()) {
-      ::core::option::Option::Some(()) => {
-        ry_opt = None;
-      }
-      ::core::option::Option::None => {}
-    },
-    None => {}
-  }
+  let Ok(horizontal) = node.attribute::<Length>(AId::Rx);
+  let Ok(vertical) = node.attribute::<Length>(AId::Ry);
+  let rx_opt = horizontal.filter(|length| length.number.is_sign_positive());
+  let ry_opt = vertical.filter(|length| length.number.is_sign_positive());
 
   Ok(match (rx_opt, ry_opt) {
     (None, None) => (0.0, 0.0),
@@ -363,11 +345,9 @@ fn points_to_path(node: SvgNode, shape: &str) -> Result<Option<PathBuilder>, Nev
   });
 
   match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(
-      (match ::console_core_number_conversion::index(length) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      }),
-    ),
+    &::core::convert::identity(match ::console_core_number_conversion::index(length) {
+      ::core::result::Result::Ok(native_position) => native_position,
+    }),
     &::core::convert::identity(2),
   ) {
     ::core::cmp::Ordering::Less => {

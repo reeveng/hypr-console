@@ -121,19 +121,16 @@ impl Mask {
             explicit_value
           }) / 255.0;
 
-          match ::core::primitive::bool::then_some(
-            ({
-              let Ok(explicit_value) = p.alpha();
-              explicit_value
-            }) != 0,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match {
+            let Ok(explicit_value) = p.alpha();
+            explicit_value
+          } {
+            0 => {}
+            _ => {
               r /= a;
               g /= a;
               b /= a;
             }
-            ::core::option::Option::None => {}
           }
 
           let luma = r * 0.2126 + g * 0.7152 + b * 0.0722;

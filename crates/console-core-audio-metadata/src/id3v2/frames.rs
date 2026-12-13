@@ -16,14 +16,14 @@
 //! count as one per tag where the standard says so, without their contents
 //! being taken apart.
 
-use console_content_types::MimeType;
-use console_core_audio_decoding_interfaces::id3v2::frame_flags::{
+use crate::id3v2_fields::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised,
 };
-use console_core_audio_decoding_interfaces::id3v2::{
+use crate::id3v2_fields::{
   FrameFields, FrameIdentifier, FrameNameValidity, check_frame_name, read_frame_fields,
   read_frame_identifier, synchsafe_word, undo_unsynchronisation,
 };
+use console_content_types::MimeType;
 use console_core_audio_decoding_interfaces::io::BufReader;
 use console_core_never::Never;
 

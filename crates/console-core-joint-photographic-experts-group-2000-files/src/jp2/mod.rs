@@ -20,7 +20,7 @@ pub(crate) mod pclr;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ImageBoxes {
-  pub(crate) color_specification: Option<ColorSpecificationBox>,
+  pub(crate) color_specification: ColorSpecificationBox,
   pub(crate) channel_definition: Option<ChannelDefinitionBox>,
   pub(crate) palette: Option<PaletteBox>,
   pub(crate) component_mapping: Option<ComponentMappingBox>,

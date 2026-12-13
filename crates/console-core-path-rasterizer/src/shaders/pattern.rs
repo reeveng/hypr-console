@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_u64;
 use console_core_paths::{IsIdentityAnswer, IsTranslateAnswer, NormalizedF32, StrictNormalized};
@@ -104,12 +105,12 @@ impl<'a> Pattern<'a> {
     };
     let Ok(()) = self.sample(filter, builder);
 
-    match (self.opacity != NormalizedF32::ONE).then_some(()) {
-      Some(()) => {
+    match Equality::from(self.opacity == NormalizedF32::ONE) {
+      Equality::Unequal => {
         builder.ctx.current_coverage = self.opacity;
         let Ok(()) = builder.push(Stage::Scale1Float);
       }
-      None => {}
+      Equality::Equal => {}
     }
 
     let Ok(expand) = color_space.expand_stage();

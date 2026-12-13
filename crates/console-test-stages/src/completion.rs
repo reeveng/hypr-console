@@ -6,7 +6,7 @@
 //! dry runs and tests advance virtual time, live checks spend actual elapsed
 //! time, and an interruption ends the wait without asking the device again.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_waiting::clock::Clock;

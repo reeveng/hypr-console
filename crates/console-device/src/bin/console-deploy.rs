@@ -213,16 +213,12 @@ fn read_holder(at: &Path) -> Result<Holder, LockError> {
   let here = here()?;
 
   Ok(Holder {
-    alive: match ::core::primitive::bool::then_some(
+    alive: Alive::from(
       console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::metadata(format!("/proc/{pid}")),
       )
       .is_ok_and(|metadata| metadata.is_dir()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Alive::Yes,
-      ::core::option::Option::None => Alive::No,
-    },
+    ),
     on,
     since,
     here,

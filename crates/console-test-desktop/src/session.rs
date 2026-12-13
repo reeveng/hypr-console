@@ -26,11 +26,11 @@
 //! whatever happened to be flushed. A display is that shape; half a pid is
 //! not.
 
+use console_core_time::Duration;
 use console_operating_system_linux::systemd::LocalSystemd;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_compositor::session::{InstanceStatus, responds};
 use console_compositor::socket::{self, Socket};
@@ -167,16 +167,13 @@ fn wait_for_count_past(
   let Ok(found) = until(patience, || {
     let Ok(now) = count(at);
 
-    match ::core::primitive::bool::then_some(now > already, ()) {
-      ::core::option::Option::Some(()) => Some(()),
-      ::core::option::Option::None => None,
+    match ::core::cmp::PartialOrd::partial_cmp(&(now), &(already)) {
+      Some(::core::cmp::Ordering::Greater) => Some(()),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
     }
   });
 
-  Ok(match found {
-    Some(()) => Wrote::Some,
-    None => Wrote::None,
-  })
+  Ok(found.as_ref().map_or(Wrote::None, |_| Wrote::Some))
 }
 
 fn last_told(at: &Path) -> Result<Option<Description>, Never> {
@@ -195,7 +192,7 @@ fn last_told(at: &Path) -> Result<Option<Description>, Never> {
     {
       Some(Ok(told)) => Some(told),
       Some(Err(unread)) => {
-        eprintln!("console-desktop: {}: {unread}", at.display());
+        console_core_logging::warn!("console-desktop: {}: {unread}", at.display());
 
         None
       }
@@ -225,10 +222,7 @@ pub fn wait_for_the_keyboard(at: &Path, patience: Duration) -> Result<Wrote, Nev
     }
   });
 
-  Ok(match found {
-    Some(()) => Wrote::Some,
-    None => Wrote::None,
-  })
+  Ok(found.as_ref().map_or(Wrote::None, |_| Wrote::Some))
 }
 
 pub fn wait_for_presses_past(
@@ -248,9 +242,9 @@ pub fn remove_tree(at: &Path) -> std::io::Result<()> {
     console_core_atomic_writes::filesystem::remove_folder_tree(at),
   )
   .or_else(
-    |fault| match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
     },
   )
 }
@@ -396,14 +390,10 @@ impl Starting {
       }
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "the lock two nested desktops start under, whose whole point is the open file and not its bytes"
-      )
-    )]
-    let held = match File::create(stages.join("starting.lock")) {
+    let lock = stages.join("starting.lock");
+    let held = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::open_lock_file(&lock),
+    ) {
       Ok(file) => match rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive) {
         Ok(()) => Some(file),
         Err(fault) => {

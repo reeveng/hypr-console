@@ -14,14 +14,18 @@
 //! The session this runs in is the greeter's own, which logind has made the
 //! active one, so the card opens for it and the first to open it holds it.
 
-use std::ffi::{c_int, c_ulong, c_void};
+use console_core_computer_concepts::Equality;
+use std::ffi::{OsStr, c_int, c_ulong, c_void};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_operating_system_files::transactions;
 
 const CARDS: &str = "/dev/dri";
 
@@ -250,12 +254,11 @@ fn query_entries<T: Clone>(count: u32, default: T) -> Result<Vec<T>, Unshown> {
 
 impl Display {
   pub fn open() -> Result<Display, Unshown> {
-    use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
+    use rustix::fs::FileType;
 
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let directory = open(CARDS, flags, Mode::empty())
+    let directory = transactions::open_directory_no_follow(Path::new(CARDS))
       .map_err(|why| Unshown::Query("open the device directory", io::Error::from(why)))?;
-    let entries = Dir::read_from(&directory)
+    let entries = transactions::read_directory_descriptor(&directory)
       .map_err(|why| Unshown::Query("list the devices", io::Error::from(why)))?;
     let mut cards: Vec<_> = entries
       .flatten()
@@ -267,17 +270,18 @@ impl Display {
     cards.sort();
 
     for name in cards {
-      let flags_2 = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-      let opened = openat(&directory, &name, flags_2, Mode::empty()).and_then(|card| {
-        let checked_value = fstat(&card)?;
+      let entry = Path::new(OsStr::from_bytes(name.to_bytes()));
+      let opened =
+        transactions::open_read_write_at_no_follow(&directory, entry).and_then(|card| {
+          let metadata = transactions::descriptor_metadata(&card)?;
 
-        let kind = FileType::from_raw_mode(checked_value.st_mode);
+          let kind = FileType::from_raw_mode(metadata.st_mode);
 
-        match bool::then_some(kind == FileType::CharacterDevice, ()) {
-          Some(()) => Ok(File::from(card)),
-          None => Err(rustix::io::Errno::NODEV),
-        }
-      });
+          match Equality::from(kind == FileType::CharacterDevice) {
+            Equality::Equal => Ok(card),
+            Equality::Unequal => Err(rustix::io::Errno::NODEV),
+          }
+        });
 
       match opened {
         Ok(card) => match Display::on(card) {

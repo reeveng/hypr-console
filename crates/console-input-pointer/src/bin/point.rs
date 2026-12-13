@@ -32,8 +32,8 @@
 //! screenshot taken seconds later still has the pointer standing on whatever
 //! this stood it on.
 
+use console_core_time::Duration;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_compositor::LocalCompositor;
 use console_core_geometry::{Point, Size};

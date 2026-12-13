@@ -1,5 +1,6 @@
 //! Store details and their input focus within the catalogue window.
 
+use std::cmp::Ordering;
 use std::convert::Infallible;
 
 use console_core_geometry::Point;
@@ -148,9 +149,9 @@ impl DetailView {
       Some(NavigationEffect::Apply(Meaning::Close | Meaning::Abandon)) => Ok(Some(Action::Back)),
       Some(NavigationEffect::Apply(Meaning::Choose)) => Ok(self.focus),
       Some(NavigationEffect::Apply(Meaning::Step(step) | Meaning::Nudge(step))) => {
-        let direction = match step.is_negative().then_some(()) {
-          Some(()) => FocusDirection::Previous,
-          None => FocusDirection::Next,
+        let direction = match step.cmp(&0) {
+          Ordering::Less => FocusDirection::Previous,
+          Ordering::Equal | Ordering::Greater => FocusDirection::Next,
         };
         let Ok(()) = self.walk(direction);
         Ok(None)
@@ -180,11 +181,11 @@ impl DetailView {
         self.pressed = target.map(|action| (action, point));
         self.navigation = Navigation::Ready;
 
-        match (target.is_none() && y < f64::from(strip::HEIGHT)).then_some(()) {
-          Some(()) => {
+        match (target, y.partial_cmp(&f64::from(strip::HEIGHT))) {
+          (None, Some(Ordering::Less)) => {
             let Ok(()) = surface.move_window();
           }
-          None => {}
+          (Some(_), _) | (None, Some(Ordering::Equal | Ordering::Greater) | None) => {}
         }
       }
       PointerEvent::Up => {
@@ -198,7 +199,7 @@ impl DetailView {
         Some((_, point)) => *point = Point { x, y },
         None => {}
       },
-      PointerEvent::Left => self.pressed = None,
+      PointerEvent::Cancelled | PointerEvent::Left => self.pressed = None,
       PointerEvent::Pinched { .. } => self.pressed = None,
       PointerEvent::Scrolled { .. } => {}
     }

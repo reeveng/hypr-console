@@ -33,7 +33,9 @@ fn root() -> Result<PathBuf, std::io::Error> {
     .nth(2)
     .ok_or_else(|| std::io::Error::other("the crate is outside the workspace"))?;
 
-  workspace.canonicalize()
+  LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(
+    &workspace,
+  ))
 }
 
 fn table(every: &[&Measured], vocabulary: &Vocabulary<'_>) -> Result<String, Never> {

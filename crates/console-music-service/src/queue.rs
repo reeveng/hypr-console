@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use console_bus::connection::{Bus, ConnectionError};
+use console_bus::connection::{self, Bus, ConnectionError, Connector};
 use console_bus::messages::{Kind, Message, Truth, Value, Whom};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -57,19 +57,26 @@ pub(crate) fn path(value: &Value) -> Result<Option<PathBuf>, Never> {
   }
 }
 
-pub fn tracks() -> Result<Vec<Track>, ConnectionError> {
-  let answer = called(Call {
-    method: GET,
-    signature: "",
-    values: Vec::new(),
-  })?;
+#[must_use]
+pub fn tracks<SessionBus: Connector>()
+-> impl connection::Effect<Vec<Track>, ConnectionError, SessionBus> {
+  |connector: &mut SessionBus| {
+    let answer = called(
+      Call {
+        method: GET,
+        signature: "",
+        values: Vec::new(),
+      },
+      connector,
+    )?;
 
-  match answer.values.as_slice() {
-    [Value::Unsigned64(revision), Value::List(tracks)] => tracks
-      .iter()
-      .map(|track| read_track(track, *revision))
-      .collect(),
-    _malformed => Err(ConnectionError::Rejected("unreadable queue".to_owned())),
+    match answer.values.as_slice() {
+      [Value::Unsigned64(revision), Value::List(tracks)] => tracks
+        .iter()
+        .map(|track| read_track(track, *revision))
+        .collect(),
+      _malformed => Err(ConnectionError::Rejected("unreadable queue".to_owned())),
+    }
   }
 }
 
@@ -96,7 +103,10 @@ fn read_track(value: &Value, revision: u64) -> Result<Track, ConnectionError> {
   }
 }
 
-pub fn edit(change: &Edit) -> Result<(), ConnectionError> {
+#[must_use]
+pub fn edit<SessionBus: Connector>(
+  change: &Edit,
+) -> impl connection::Effect<(), ConnectionError, SessionBus> {
   let call = match change {
     Edit::Insert { path, placement } => {
       let Ok(location) = uri(path);
@@ -122,9 +132,8 @@ pub fn edit(change: &Edit) -> Result<(), ConnectionError> {
       call
     }
   };
-  let _reply = called(call)?;
 
-  Ok(())
+  move |connector: &mut SessionBus| called(call, connector).map(|_reply| ())
 }
 
 fn entry_call(method: &'static str, entry: &Entry) -> Result<Call, Never> {
@@ -144,9 +153,8 @@ struct Call {
   values: Vec<Value>,
 }
 
-fn called(call: Call) -> Result<Message, ConnectionError> {
-  let mut bus =
-    console_bus::connection::Effect::run(Bus::session(), &mut console_bus::connection::LocalBus)?;
+fn called(call: Call, connector: &mut impl Connector) -> Result<Message, ConnectionError> {
+  let mut bus = connection::Effect::run(Bus::session(), connector)?;
   let Ok(asked) = Message::call(&Whom {
     to: answers::NAME,
     at: answers::OBJECT,
@@ -154,7 +162,7 @@ fn called(call: Call) -> Result<Message, ConnectionError> {
     calling: call.method,
   });
   let Ok(message) = asked.carrying(call.signature, call.values);
-  let answer = console_bus::connection::Effect::run(Bus::call(&message), &mut bus)?;
+  let answer = connection::Effect::run(Bus::call(&message), &mut bus)?;
 
   match answer.kind {
     Kind::Answer => Ok(answer),
@@ -222,5 +230,51 @@ impl Machine for PlaybackQueue {
     }
 
     Ok(list)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::fd::OwnedFd;
+
+  struct FailingSession(u32);
+
+  impl Connector for FailingSession {
+    fn session_address(&mut self) -> Result<Option<String>, Never> {
+      Ok(None)
+    }
+
+    fn session(&mut self) -> Result<Bus, ConnectionError> {
+      self.0 = self.0.saturating_add(1);
+
+      Err(ConnectionError::Ended)
+    }
+
+    fn system(&mut self, _stop: Option<&OwnedFd>) -> Result<Bus, ConnectionError> {
+      Err(ConnectionError::Nowhere)
+    }
+  }
+
+  #[test]
+  fn reads_and_edits_connect_to_the_supplied_session_when_run() {
+    let mut bus = FailingSession(0);
+    let read = tracks();
+    let change = Edit::Jump(Entry {
+      revision: 1,
+      position: 2,
+    });
+    let jump = edit(&change);
+
+    assert_eq!(bus.0, 0);
+    assert_eq!(
+      connection::Effect::run(read, &mut bus),
+      Err(ConnectionError::Ended)
+    );
+    assert_eq!(
+      connection::Effect::run(jump, &mut bus),
+      Err(ConnectionError::Ended)
+    );
+    assert_eq!(bus.0, 2);
   }
 }

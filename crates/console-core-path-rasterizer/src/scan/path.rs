@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::ops::Range;
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
@@ -99,9 +100,11 @@ pub(super) fn fill_path_impl(
   let Ok(bottom) = shifted_rect.bottom();
   let Ok(clip_top) = fitted::<u32, i32>(top);
   let Ok(clip_bottom) = fitted::<u32, i32>(bottom);
-  let (first, stop) = match clip {
-    Some(_) => (shifted_start.max(clip_top), shifted_stop.min(clip_bottom)),
-    None => (shifted_start, shifted_stop),
+  let (first, stop) = match comparison {
+    Some(ContainsAnswer::Yes) => (shifted_start, shifted_stop),
+    Some(ContainsAnswer::No) | None => {
+      (shifted_start.max(clip_top), shifted_stop.min(clip_bottom))
+    }
   };
   let row_range = match (u32::try_from(first), u32::try_from(stop)) {
     (Ok(start), Ok(end)) => start..end.max(start.saturating_add(1)),
@@ -195,15 +198,12 @@ fn draw_span(span: Range<u32>, row: u32, blitter: &mut dyn SpanBlitter) -> Resul
 impl ScanEdges {
   fn new(mut slots: Vec<Edge>) -> Result<Option<Self>, Never> {
     let Ok(count) = fixed_index(slots.len());
+    const MAX_EDGES: u32 = u32::MAX - 2;
     let last = match u32::try_from(count) {
-      Ok(total) => total,
-      Err(_too_many_edges_for_the_link_representation) => return Ok(None),
+      Ok(total @ ..=MAX_EDGES) => total,
+      Ok(_) => return Ok(None),
+      Err(_outside_link_range) => return Ok(None),
     };
-
-    match last.checked_add(2) {
-      Some(_) => {}
-      None => return Ok(None),
-    }
 
     slots.sort_by_key(|edge| (edge.first_y, edge.x));
 
@@ -357,9 +357,9 @@ impl ScanEdges {
       None => return Ok(()),
     };
 
-    match (after == id || following == id).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match (Equality::from(after == id), Equality::from(following == id)) {
+      (Equality::Equal, _) | (_, Equality::Equal) => return Ok(()),
+      (Equality::Unequal, Equality::Unequal) => {}
     }
 
     let Ok(()) = self.detach(id);

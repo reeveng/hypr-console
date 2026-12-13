@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use console_core_color::Oklch;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -100,12 +101,14 @@ impl View<'_> {
         ink,
       }));
 
-      match caret_row.filter(|active| std::ptr::eq(*active, line)) {
-        Some(_) => {
+      let active = caret_row.is_some_and(|row| std::ptr::eq(row, line));
+
+      match Equality::from(active) {
+        Equality::Equal => {
           let Ok(offset) = line.offset(text, caret);
           let Ok(()) = line.marker(shapes, offset..offset.saturating_add(2), colors.caret);
         }
-        None => {}
+        Equality::Unequal => {}
       }
     }
 
@@ -133,13 +136,13 @@ impl Line {
     let start = range.start.max(self.row.start);
     let end = range.end.min(self.row.end);
 
-    match (start < end).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(end)) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok(from) = self.offset(text, start);
         let Ok(to) = self.offset(text, end);
         self.marker(shapes, from..to, fill)
       }
-      None => Ok(()),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(()),
     }
   }
 
@@ -176,9 +179,11 @@ pub fn caret_position(said: &str, font: &Font, weight: Weight, x: u32) -> Result
     let Ok(right) = advance(prefix, font, weight);
     let middle = previous.saturating_add(right.saturating_sub(previous).div_ceil(2));
 
-    match (x < middle).then_some(()) {
-      Some(()) => return Ok(caret.saturating_sub(1)),
-      None => previous = right,
+    match ::core::cmp::PartialOrd::partial_cmp(&(x), &(middle)) {
+      Some(::core::cmp::Ordering::Less) => return Ok(caret.saturating_sub(1)),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        previous = right
+      }
     }
   }
 

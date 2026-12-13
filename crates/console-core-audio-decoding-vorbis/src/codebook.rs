@@ -19,8 +19,9 @@ use std::cmp::Ordering;
 use std::iter::repeat_n;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
+use console_core_byte_streams::ReadBitsRtl;
 use console_core_byte_streams::vlc::{BitOrder, Codebook, CodebookBuilder, Entry32x32};
-use console_core_byte_streams::{FlagBit, ReadBitsRtl};
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32, toward_zero_u32};
 
@@ -309,8 +310,8 @@ fn read_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u8>, Err
   let ordered = bs.read_flag()?;
 
   match ordered {
-    FlagBit::One => read_ordered_lengths(bs, entries),
-    FlagBit::Zero => read_listed_lengths(bs, entries),
+    Bit::One => read_ordered_lengths(bs, entries),
+    Bit::Zero => read_listed_lengths(bs, entries),
   }
 }
 
@@ -320,17 +321,17 @@ fn read_listed_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u
 
   for _ in 0..entries {
     let used = match sparse {
-      FlagBit::One => bs.read_flag()?,
-      FlagBit::Zero => FlagBit::One,
+      Bit::One => bs.read_flag()?,
+      Bit::Zero => Bit::One,
     };
 
     let code_len = match used {
-      FlagBit::One => {
+      Bit::One => {
         let encoded_length = bs.bits_u8(5)?;
 
         encoded_length.saturating_add(1)
       }
-      FlagBit::Zero => 0,
+      Bit::Zero => 0,
     };
 
     code_lens.push(code_len);
@@ -402,8 +403,8 @@ fn read_quantizer<B: ReadBitsRtl>(bs: &mut B) -> Result<(Quantizer, u32), Error>
   let Ok(minimum) = float32_unpack(raw_minimum);
   let Ok(delta) = float32_unpack(raw_delta);
   let accumulation = match sequence {
-    FlagBit::One => Accumulation::Running,
-    FlagBit::Zero => Accumulation::Fresh,
+    Bit::One => Accumulation::Running,
+    Bit::Zero => Accumulation::Fresh,
   };
 
   Ok((

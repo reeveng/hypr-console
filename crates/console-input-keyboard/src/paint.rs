@@ -48,9 +48,9 @@ fn configured_font(description: &str) -> Result<FontDescription, Never> {
         Ok(parsed) => {
           family = name;
           size = parsed;
-          factor = match ::core::primitive::bool::then_some(last.ends_with("px"), ()) {
-            ::core::option::Option::Some(()) => 1.0,
-            ::core::option::Option::None => factor,
+          factor = match SuffixMatch::from(last.ends_with("px")) {
+            SuffixMatch::Found => 1.0,
+            SuffixMatch::Missing => factor,
           };
         }
         Err(fault) => {
@@ -215,12 +215,10 @@ fn one(
     | Kind::Next
     | Kind::Symbols
     | Kind::Compose
-    | Kind::EndRow => {
-      match ::core::primitive::bool::then_some(shifted && !key.shift.is_empty(), ()) {
-        ::core::option::Option::Some(()) => key.shift,
-        ::core::option::Option::None => key.label,
-      }
-    }
+    | Kind::EndRow => match (shifted, key.shift.as_bytes()) {
+      (true, [_, ..]) => key.shift,
+      (false, _) | (true, []) => key.label,
+    },
   };
 
   match label.len() {
@@ -313,5 +311,19 @@ mod tests {
     );
     let gap = right.origin.x - (left.origin.x + left.size.width);
     assert!((gap - EDGE.0 * 2.0).abs() < 0.001, "the gap is {gap}");
+  }
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

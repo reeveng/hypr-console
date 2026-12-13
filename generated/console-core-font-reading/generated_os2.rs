@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck :: AnyBitPattern)]
@@ -324,15 +322,18 @@ impl TopLevelTable for Os2<'_> {
 }
 
 impl<'a> FontRead<'a> for Os2<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_4) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_4) = data.len();
 
-        match ::core::primitive::bool::then_some(value_4 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_4), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

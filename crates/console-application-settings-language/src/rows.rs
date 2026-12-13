@@ -2,6 +2,7 @@ use crate::languages::{Language, Locale, Made, Names, generation_state};
 use console_application_settings_controls::rows::{Chosen, leading, running, the_language};
 use console_application_settings_controls::words::Word;
 use console_application_settings_general::machine::MachineSetting;
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
@@ -17,9 +18,9 @@ pub fn dictation_rows(language: &str, back: impl Chosen) -> Result<Vec<Row>, Nev
   let mut rows = vec![way_back, naming];
 
   for offered in &console_input_dictation::languages::EVERY {
-    let mark = match ::core::primitive::bool::then_some(offered.key == language, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
+    let mark = match Equality::from(offered.key == language) {
+      Equality::Equal => NOW,
+      Equality::Unequal => "",
     };
     let key = offered.key;
     let back_2 = back.clone();
@@ -88,9 +89,9 @@ pub fn language_picker_rows(
   };
 
   for (at, language) in languages.iter().enumerate() {
-    let mark = match ::core::primitive::bool::then_some(language.language == here, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
+    let mark = match Equality::from(language.language == here) {
+      Equality::Equal => NOW,
+      Equality::Unequal => "",
     };
     let Ok(at_2) = console_core_number_conversion::fitted::<_, u32>(at);
     let Ok(opens) = opening(at_2.saturating_add(first), &language.language);
@@ -120,14 +121,14 @@ pub fn place_rows(
   };
 
   for locale in &language.locales {
-    let mark = match ::core::primitive::bool::then_some(locale.name == here, ()) {
-      ::core::option::Option::Some(()) => NOW.to_string(),
-      ::core::option::Option::None => String::new(),
+    let mark = match Equality::from(locale.name == here) {
+      Equality::Equal => NOW.to_string(),
+      Equality::Unequal => String::new(),
     };
     let Ok(region) = names.where_(locale);
-    let says = match bool::then_some(region.is_empty(), ()) {
-      Some(()) => language.says.clone(),
-      None => region,
+    let says = match Emptiness::from(region.is_empty()) {
+      Emptiness::Empty => language.says.clone(),
+      Emptiness::Nonempty => region,
     };
 
     let Ok(made) = generation_state(generated, locale);
@@ -159,4 +160,18 @@ pub fn place_rows(
   }
 
   Ok(rows)
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }

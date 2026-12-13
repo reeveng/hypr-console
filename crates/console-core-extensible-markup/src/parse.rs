@@ -332,10 +332,7 @@ impl Default for ParsingOptions<'_> {
 
 impl fmt::Debug for ParsingOptions<'_> {
   fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let entity_resolver = match self.entity_resolver {
-      Some(_) => "Some(..)",
-      None => "None",
-    };
+    let entity_resolver = self.entity_resolver.map_or("None", |_| "Some(..)");
 
     fmt
       .debug_struct("ParsingOptions")

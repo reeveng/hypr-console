@@ -2,6 +2,7 @@
 //! decodes all tiles of one tile column (tile columns are independent of each other; tile rows
 //! of a column are decoded in order).
 
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 use console_core_geometry::Size;
@@ -9,8 +10,10 @@ use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 
 use crate::boolcoder::BoolDecoder;
-use crate::frame::{Frame, FrameKind, MiGrid, MiInfo, MiPlace, Mv, Subsampling, filled};
-use crate::header::{FrameHeader, MapUpdate, Segmentation, SegmentationStatus};
+use crate::frame::{
+  Frame, FrameKind, MiGrid, MiInfo, MiPlace, Mv, ResidualCoding, Subsampling, filled,
+};
+use crate::header::{FrameHeader, MapUpdate, SegmentSkip, Segmentation, SegmentationStatus};
 use crate::places::{counted, length, read, row, row_mut, span, span_mut, write};
 use crate::probs::{Counts, FrameContext};
 use crate::tables::*;
@@ -303,9 +306,9 @@ impl ReferenceNeighbors {
       (Single(a), Single(b)) => {
         2u64.wrapping_mul(u64::from(a == GOLDEN).wrapping_add(u64::from(b == GOLDEN)))
       }
-      (Compound(a), Compound(b)) => match (a == b).then_some(()) {
-        Some(()) => 3u64.wrapping_mul(u64::from(a.contains(&GOLDEN))),
-        None => 2,
+      (Compound(a), Compound(b)) => match Equality::from(a == b) {
+        Equality::Equal => 3u64.wrapping_mul(u64::from(a.contains(&GOLDEN))),
+        Equality::Unequal => 2,
       },
       (Single(single), Compound(pair)) | (Compound(pair), Single(single)) => {
         let golden = u64::from(pair.contains(&GOLDEN));
@@ -422,7 +425,7 @@ struct Blk {
   size: u8,
   neighbors: BlockNeighbors,
   seg_id: u8,
-  skip: bool,
+  residual_coding: ResidualCoding,
   tx_size: u8,
   prediction: BlockPrediction,
   y_mode: u8,
@@ -721,9 +724,11 @@ impl<'a> TileDecoder<'a> {
   ) -> Result<Option<[PartitionNode; 4]>, Never> {
     let PartitionNode { origin: at, size } = node;
 
-    match (at.row >= self.mi_rows || at.col >= self.mi_cols).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match PartitionCoverage::from((at.row < self.mi_rows, at.col < self.mi_cols)) {
+      PartitionCoverage::Both => {}
+      PartitionCoverage::Rows | PartitionCoverage::Columns | PartitionCoverage::Neither => {
+        return Ok(None);
+      }
     }
 
     let Ok(width) = read(&NUM_8X8_WIDE, u64::from(size));
@@ -874,9 +879,9 @@ impl<'a> TileDecoder<'a> {
 
   fn decode_block(&mut self, bd: &mut BoolDecoder, at: MiPlace, size: u8) -> Result<(), Never> {
     let Ok(chroma_size) = subsampled_size(size, self.subsampling);
-    let size_2 = match (size >= BLOCK_8X8 && chroma_size == BLOCK_INVALID).then_some(()) {
-      Some(()) => BLOCK_8X8,
-      None => size,
+    let size_2 = match (size, chroma_size) {
+      (BLOCK_8X8.., BLOCK_INVALID) => BLOCK_8X8,
+      _ => size,
     };
     let Ok(neighbors) = self.block_neighbors(at);
     let mut block = Blk {
@@ -896,15 +901,20 @@ impl<'a> TileDecoder<'a> {
       }
     }
 
-    let counter = match (block.prediction == BlockPrediction::Inter).then_some(()) {
-      Some(()) => &mut self.strip.inter_blocks,
-      None => &mut self.strip.intra_blocks,
+    let counter = match block.prediction {
+      BlockPrediction::Inter => &mut self.strip.inter_blocks,
+      BlockPrediction::Intra => &mut self.strip.intra_blocks,
     };
     *counter = counter.wrapping_add(1);
     let Ok(()) = self.residual(bd, &mut block);
-    block.skip |= block.prediction == BlockPrediction::Inter
-      && block.size >= BLOCK_8X8
-      && block.eob_total == 0;
+
+    match (block.prediction, block.size, block.eob_total) {
+      (BlockPrediction::Inter, BLOCK_8X8.., 0) => {
+        block.residual_coding = ResidualCoding::Skipped;
+      }
+      _ => {}
+    }
+
     self.store_block(at, block)
   }
 
@@ -919,15 +929,16 @@ impl<'a> TileDecoder<'a> {
         Some(*info)
       }
     };
-    let left = match (at.col > self.strip.columns.start).then_some(()) {
-      Some(()) => {
+    let left = match ::core::cmp::PartialOrd::partial_cmp(&(at.col), &(self.strip.columns.start))
+    {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(info) = self.mi_at(MiPlace {
           row: at.row,
           col: at.col.wrapping_sub(1),
         });
         Some(*info)
       }
-      None => None,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
     };
 
     Ok(BlockNeighbors { above, left })
@@ -936,7 +947,7 @@ impl<'a> TileDecoder<'a> {
   fn store_block(&mut self, at: MiPlace, block: Blk) -> Result<(), Never> {
     let info = MiInfo {
       sb_size: block.size,
-      skip: block.skip,
+      residual_coding: block.residual_coding,
       tx_size: block.tx_size,
       y_mode: block.y_mode,
       sub_modes: block.sub_modes,
@@ -1038,17 +1049,21 @@ impl<'a> TileDecoder<'a> {
   }
 
   fn read_skip(&mut self, bd: &mut BoolDecoder, block: &mut Blk) -> Result<(), Never> {
-    let Ok(feature) = self.s.seg.feature(block.seg_id, SEG_LVL_SKIP);
+    let Ok(mode) = self.s.seg.skip_mode(block.seg_id);
 
-    match feature {
-      Some(_) => block.skip = true,
-      None => {
-        let above = u64::from(block.neighbors.above.is_some_and(|mi| mi.skip));
-        let left = u64::from(block.neighbors.left.is_some_and(|mi| mi.skip));
+    match mode {
+      SegmentSkip::Forced => block.residual_coding = ResidualCoding::Skipped,
+      SegmentSkip::Signaled => {
+        let skipped = |mi: MiInfo| mi.residual_coding == ResidualCoding::Skipped;
+        let above = u64::from(block.neighbors.above.is_some_and(skipped));
+        let left = u64::from(block.neighbors.left.is_some_and(skipped));
         let context = above.wrapping_add(left);
         let Ok(probability) = read(&self.fc.skip, context);
         let Ok(skip) = bd.read_bool(probability);
-        block.skip = skip != 0;
+        block.residual_coding = match skip {
+          0 => ResidualCoding::Coded,
+          _ => ResidualCoding::Skipped,
+        };
         let choice = ContextChoice {
           context,
           value: u64::from(skip),
@@ -1086,9 +1101,9 @@ impl<'a> TileDecoder<'a> {
     block: &Blk,
     maximum: u8,
   ) -> Result<u8, Never> {
-    let selected = |mi: MiInfo| match mi.skip.then_some(()) {
-      Some(()) => maximum,
-      None => mi.tx_size,
+    let selected = |mi: MiInfo| match mi.residual_coding {
+      ResidualCoding::Skipped => maximum,
+      ResidualCoding::Coded => mi.tx_size,
     };
     let above = block.neighbors.above.map(selected);
     let left = block.neighbors.left.map(selected);
@@ -1127,7 +1142,10 @@ impl<'a> TileDecoder<'a> {
     let Ok(()) = self.read_skip(bd, block);
     let Ok(prediction) = self.read_prediction(bd, block);
     block.prediction = prediction;
-    let selection = TransformSelection::from(!block.skip || prediction == BlockPrediction::Intra);
+    let selection = match (block.residual_coding, prediction) {
+      (ResidualCoding::Skipped, BlockPrediction::Inter) => TransformSelection::Infer,
+      _ => TransformSelection::Read,
+    };
     let Ok(()) = self.read_tx_size(bd, block, selection);
 
     match prediction {
@@ -1139,9 +1157,9 @@ impl<'a> TileDecoder<'a> {
   fn get_segment_id(&self, block: &Blk) -> Result<u8, Never> {
     let prev = self.s.prev_seg_ids;
 
-    match prev.is_empty().then_some(()) {
-      Some(()) => return Ok(0),
-      None => {}
+    match Emptiness::from(prev.is_empty()) {
+      Emptiness::Empty => return Ok(0),
+      Emptiness::Nonempty => {}
     }
 
     let Ok(width) = read(&NUM_8X8_WIDE, u64::from(block.size));
@@ -1416,5 +1434,19 @@ impl<'a> TileDecoder<'a> {
       choice,
     );
     Ok(bit)
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

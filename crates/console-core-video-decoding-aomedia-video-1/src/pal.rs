@@ -50,12 +50,9 @@ impl PaletteBlock {
       (1.., 1..) => {}
     }
 
-    match (self.visible.width <= self.block.width && self.visible.height <= self.block.height)
+    (self.visible.width <= self.block.width && self.visible.height <= self.block.height)
       .then_some(())
-    {
-      Some(()) => {}
-      None => return Err(EINVAL),
-    }
+      .ok_or_else(|| EINVAL)?;
 
     let shape = self;
     let packed_width = self.block.width.wrapping_div(2);

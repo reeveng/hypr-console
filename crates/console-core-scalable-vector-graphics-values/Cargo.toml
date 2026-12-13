@@ -49,6 +49,7 @@ name = "console_core_scalable_vector_graphics_values"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 
 [dependencies.console-core-application-programming-interface-compatibility]

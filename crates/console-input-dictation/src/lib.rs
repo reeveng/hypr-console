@@ -16,6 +16,7 @@
 pub mod comparing;
 pub mod languages;
 
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -57,7 +58,8 @@ pub const RECORDING_FORMAT: Pcm = Pcm {
   sample: Sample::I16,
 };
 
-pub const RECORDING_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+pub const RECORDING_STOP_TIMEOUT: console_core_time::Duration =
+  console_core_time::Duration::from_secs(2);
 
 pub const THREADS: &str = "12";
 
@@ -294,9 +296,9 @@ pub fn level(wav: &[u8]) -> Result<Level, Never> {
 
   let Ok(counted) = fitted::<_, u32>(frames.len());
 
-  match ::core::primitive::bool::then_some(counted < ENOUGH, ()) {
-    ::core::option::Option::Some(()) => return Ok(Level::default()),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(counted), &(ENOUGH)) {
+    Some(::core::cmp::Ordering::Less) => return Ok(Level::default()),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   frames.sort_by(f32::total_cmp);
@@ -340,22 +342,20 @@ fn data(wav: &[u8]) -> Result<Option<&[u8]>, Never> {
 
     let Ok(long) = index(size);
 
-    Ok(
-      match ::core::primitive::bool::then_some(kind == b"data", ()) {
-        ::core::option::Option::Some(()) => Step::Halt(Some(match body.get(..long) {
-          Some(chunk) => chunk,
-          None => body,
-        })),
-        ::core::option::Option::None => {
-          let Ok(padded) = index(size.saturating_add(size & 1));
+    Ok(match Equality::from(kind == b"data") {
+      Equality::Equal => Step::Halt(Some(match body.get(..long) {
+        Some(chunk) => chunk,
+        None => body,
+      })),
+      Equality::Unequal => {
+        let Ok(padded) = index(size.saturating_add(size & 1));
 
-          match body.get(padded..) {
-            Some(rest_4) => Step::Again(rest_4),
-            None => Step::Halt(None),
-          }
+        match body.get(padded..) {
+          Some(rest_4) => Step::Again(rest_4),
+          None => Step::Halt(None),
         }
-      },
-    )
+      }
+    })
   });
 
   Ok(match found {
@@ -379,16 +379,22 @@ pub fn detect_speech(wav: &[u8]) -> Result<VoiceActivity, Never> {
   }) = level(wav);
   let spoke = (loud > 0.0 && loud >= middle * SPEAKS) || middle >= LOUD;
 
-  Ok(match ::core::primitive::bool::then_some(spoke, ()) {
-    ::core::option::Option::Some(()) => VoiceActivity::Speech,
-    ::core::option::Option::None => VoiceActivity::Silence,
-  })
+  Ok(VoiceActivity::from(spoke))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceActivity {
   Speech,
   Silence,
+}
+
+impl From<bool> for VoiceActivity {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Speech,
+      false => Self::Silence,
+    }
+  }
 }
 
 pub fn tidy(heard: &str) -> Result<String, Never> {
@@ -418,18 +424,21 @@ enum Line {
   Spoken,
 }
 
+impl From<bool> for Line {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::TheRoom,
+      false => Self::Spoken,
+    }
+  }
+}
+
 fn is_a_noise(line: &str) -> Result<Line, Never> {
   let bracketed = |open: char, close: char| line.starts_with(open) && line.ends_with(close);
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      bracketed('[', ']') || bracketed('(', ')') || bracketed('*', '*'),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Line::TheRoom,
-      ::core::option::Option::None => Line::Spoken,
-    },
-  )
+  Ok(Line::from(
+    bracketed('[', ']') || bracketed('(', ')') || bracketed('*', '*'),
+  ))
 }
 
 pub const SHORT: u32 = 6;
@@ -437,9 +446,9 @@ pub const SHORT: u32 = 6;
 pub fn plainly(said: &str) -> Result<String, Never> {
   let Ok(spoken) = count_words(said);
 
-  match ::core::primitive::bool::then_some(spoken > SHORT, ()) {
-    ::core::option::Option::Some(()) => return Ok(said.to_string()),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(spoken), &(SHORT)) {
+    Some(::core::cmp::Ordering::Greater) => return Ok(said.to_string()),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let letters: Vec<char> = said.chars().collect();
@@ -463,12 +472,11 @@ pub fn plainly(said: &str) -> Result<String, Never> {
 fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
   let Ok(upon) = is_upon_a_letter(one);
 
-  match ::core::primitive::bool::then_some(
-    one.is_alphanumeric() || one.is_whitespace() || upon == Letter::OfAWord,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => return Ok(Letter::OfAWord),
-    ::core::option::Option::None => {}
+  let ordinarily_kept = one.is_alphanumeric() || one.is_whitespace() || upon == Letter::OfAWord;
+
+  match Letter::from(ordinarily_kept) {
+    Letter::OfAWord => return Ok(Letter::OfAWord),
+    Letter::AMark => {}
   }
 
   let letter = |one_2: Option<&char>| one_2.is_some_and(|one_3| one_3.is_alphanumeric());
@@ -479,10 +487,7 @@ fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
   let kept =
     matches!(one, '\'' | '\u{2019}' | '-') && (inside_a_word || starts == Letter::OfAWord);
 
-  Ok(match ::core::primitive::bool::then_some(kept, ()) {
-    ::core::option::Option::Some(()) => Letter::OfAWord,
-    ::core::option::Option::None => Letter::AMark,
-  })
+  Ok(Letter::from(kept))
 }
 
 fn starts_a_word(said: &[char], at: u32) -> Result<Letter, Never> {
@@ -494,10 +499,7 @@ fn starts_a_word(said: &[char], at: u32) -> Result<Letter, Never> {
     && said.get(after).is_some_and(|one| one.is_alphabetic())
     && boundary(said.get(beyond));
 
-  Ok(match ::core::primitive::bool::then_some(opens, ()) {
-    ::core::option::Option::Some(()) => Letter::OfAWord,
-    ::core::option::Option::None => Letter::AMark,
-  })
+  Ok(Letter::from(opens))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,13 +508,19 @@ enum Letter {
   AMark,
 }
 
+impl From<bool> for Letter {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::OfAWord,
+      false => Self::AMark,
+    }
+  }
+}
+
 fn is_upon_a_letter(one: char) -> Result<Letter, Never> {
   let upon = ('\u{0e31}'..='\u{0e3a}').contains(&one) || ('\u{0e47}'..='\u{0e4e}').contains(&one);
 
-  Ok(match ::core::primitive::bool::then_some(upon, ()) {
-    ::core::option::Option::Some(()) => Letter::OfAWord,
-    ::core::option::Option::None => Letter::AMark,
-  })
+  Ok(Letter::from(upon))
 }
 
 fn count_words(said: &str) -> Result<u32, Never> {
@@ -545,9 +553,9 @@ enum Script {
 
 fn unspaced(one: &char) -> Result<Script, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(('\u{0e00}'..='\u{0e7f}').contains(one), ()) {
-      ::core::option::Option::Some(()) => Script::Unspaced,
-      ::core::option::Option::None => Script::Spaced,
+    match RangeMembership::from(('\u{0e00}'..='\u{0e7f}').contains(one)) {
+      RangeMembership::Within => Script::Unspaced,
+      RangeMembership::Outside => Script::Spaced,
     },
   )
 }
@@ -950,5 +958,19 @@ mod tests {
     assert_eq!(told_by("1234"), Ok(None));
     assert_eq!(told_by(""), Ok(None));
     assert_eq!(told_by("not a number at all"), Ok(None));
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

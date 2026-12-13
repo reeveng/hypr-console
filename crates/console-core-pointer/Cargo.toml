@@ -7,6 +7,10 @@ license.workspace = true
 
 [dependencies]
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-time = { path = "../console-core-time" }
+
+[features]
+std = []
 
 [lints]
 workspace = true

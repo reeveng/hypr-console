@@ -1,5 +1,6 @@
 //! The privileged operation for configuring uinput on a development machine.
 
+use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::Permissions;
@@ -8,13 +9,15 @@ use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_with_permissions};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::{Effect, program_lifetime::alongside};
+use console_core_places::{LocalPlaces, sudo_invoker};
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::files::require_real_access;
+use console_operating_system_process_supervision_local::alongside;
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 const MODULE: &str = "/etc/modules-load.d/uinput.conf";
@@ -104,20 +107,13 @@ impl UinputInstaller for LocalUinputInstaller {
       (false, _) | (true, false) => return Err(InstallError::NeedsRoot),
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      expect(
-        explicit026_env_read_once,
-        reason = "the root installer owns the optional SUDO_UID used for its device ACL"
-      )
-    )]
-    let uid = std::env::var_os("SUDO_UID");
+    let Ok(uid) = LocalPlaces::run(sudo_invoker());
     Ok(uid)
   }
 
   fn check_acl_tool(&mut self) -> Result<(), InstallError> {
-    rustix::fs::access("/usr/bin/setfacl", rustix::fs::Access::EXEC_OK)
-      .map_err(|fault| InstallError::MissingAclTool(io::Error::from(fault)))
+    require_real_access(Path::new("/usr/bin/setfacl"), rustix::fs::Access::EXEC_OK)
+      .map_err(InstallError::MissingAclTool)
   }
 
   fn command(&mut self, program: Program, arguments: &[&str]) -> Result<(), InstallError> {
@@ -246,7 +242,7 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
   let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
   let finished = console_waiting::Effect::run(
     until_some_handed_result(schedule, &mut child, |process| {
-      console_operating_system_linux::program_lifetime::LocalChildren::run(process.try_wait())
+      console_program_lifetime::LocalChildren::run(process.try_wait())
     }),
     &mut clock,
   )
@@ -257,9 +253,7 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
       .success()
       .then_some(())
       .ok_or(InstallError::Command(program, status)),
-    None => match console_operating_system_linux::program_lifetime::LiveClock::run(
-      child.terminate_within(REAP_TIME),
-    ) {
+    None => match console_waiting::clock::LiveClock::run(child.terminate_within(REAP_TIME)) {
       Ok(_stopped) => Err(InstallError::TimedOut(program)),
       Err(fault) => Err(InstallError::StopTimedOut(program, fault)),
     },

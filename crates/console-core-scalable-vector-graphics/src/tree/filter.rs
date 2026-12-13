@@ -83,35 +83,27 @@ impl Kind {
     &self,
     input: &Input,
   ) -> core::result::Result<crate::HasInputAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        {
-          match self {
-            Kind::Blend(fe) => fe.input1 == *input || fe.input2 == *input,
-            Kind::ColorMatrix(fe) => fe.input == *input,
-            Kind::ComponentTransfer(fe) => fe.input == *input,
-            Kind::Composite(fe) => fe.input1 == *input || fe.input2 == *input,
-            Kind::ConvolveMatrix(fe) => fe.input == *input,
-            Kind::DiffuseLighting(fe) => fe.input == *input,
-            Kind::DisplacementMap(fe) => fe.input1 == *input || fe.input2 == *input,
-            Kind::DropShadow(fe) => fe.input == *input,
-            Kind::Flood(_) => false,
-            Kind::GaussianBlur(fe) => fe.input == *input,
-            Kind::Image(_) => false,
-            Kind::Merge(fe) => fe.inputs.iter().any(|i| i == input),
-            Kind::Morphology(fe) => fe.input == *input,
-            Kind::Offset(fe) => fe.input == *input,
-            Kind::SpecularLighting(fe) => fe.input == *input,
-            Kind::Tile(fe) => fe.input == *input,
-            Kind::Turbulence(_) => false,
-          }
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::HasInputAnswer::Yes,
-        ::core::option::Option::None => crate::HasInputAnswer::No,
-      },
-    )
+    Ok(crate::HasInputAnswer::from({
+      match self {
+        Kind::Blend(fe) => fe.input1 == *input || fe.input2 == *input,
+        Kind::ColorMatrix(fe) => fe.input == *input,
+        Kind::ComponentTransfer(fe) => fe.input == *input,
+        Kind::Composite(fe) => fe.input1 == *input || fe.input2 == *input,
+        Kind::ConvolveMatrix(fe) => fe.input == *input,
+        Kind::DiffuseLighting(fe) => fe.input == *input,
+        Kind::DisplacementMap(fe) => fe.input1 == *input || fe.input2 == *input,
+        Kind::DropShadow(fe) => fe.input == *input,
+        Kind::Flood(_) => false,
+        Kind::GaussianBlur(fe) => fe.input == *input,
+        Kind::Image(_) => false,
+        Kind::Merge(fe) => fe.inputs.iter().any(|i| i == input),
+        Kind::Morphology(fe) => fe.input == *input,
+        Kind::Offset(fe) => fe.input == *input,
+        Kind::SpecularLighting(fe) => fe.input == *input,
+        Kind::Tile(fe) => fe.input == *input,
+        Kind::Turbulence(_) => false,
+      }
+    }))
   }
 }
 
@@ -306,12 +298,7 @@ impl ConvolveMatrix {
   pub fn preserve_alpha(
     &self,
   ) -> core::result::Result<crate::PreserveAlphaAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.preserve_alpha, ()) {
-        ::core::option::Option::Some(()) => crate::PreserveAlphaAnswer::Yes,
-        ::core::option::Option::None => crate::PreserveAlphaAnswer::No,
-      },
-    )
+    Ok(crate::PreserveAlphaAnswer::from(self.preserve_alpha))
   }
 }
 
@@ -369,18 +356,21 @@ impl ConvolveMatrixData {
     };
     let Ok(count_at_storage) = console_core_number_conversion::wrapped_index(count);
 
-    match ::core::primitive::bool::then_some(
-      count_at_storage == data.len() && target.x < columns && target.y < rows,
-      (),
+    use core::cmp::Ordering;
+
+    match (
+      count_at_storage.cmp(&data.len()),
+      target.x.cmp(&columns),
+      target.y.cmp(&rows),
     ) {
-      ::core::option::Option::Some(()) => Ok(Some(Self {
+      (Ordering::Equal, Ordering::Less, Ordering::Less) => Ok(Some(Self {
         target_x: target.x,
         target_y: target.y,
         columns,
         rows,
         data,
       })),
-      ::core::option::Option::None => Ok(None),
+      (_, _, _) => Ok(None),
     }
   }
 
@@ -392,8 +382,10 @@ impl ConvolveMatrixData {
     )
   )]
   pub fn get(&self, x: u32, y: u32) -> Result<Option<f32>, Never> {
-    match ::core::primitive::bool::then_some(x < self.columns && y < self.rows, ()) {
-      ::core::option::Option::Some(()) => {
+    use core::cmp::Ordering;
+
+    match (x.cmp(&self.columns), y.cmp(&self.rows)) {
+      (Ordering::Less, Ordering::Less) => {
         let offset = match y
           .checked_mul(self.columns)
           .and_then(|row| row.checked_add(x))
@@ -405,7 +397,7 @@ impl ConvolveMatrixData {
 
         Ok(self.data.get(index).copied())
       }
-      ::core::option::Option::None => Ok(None),
+      (_, _) => Ok(None),
     }
   }
 }
@@ -428,12 +420,14 @@ mod tests {
       Vec::new(),
     );
 
-    match matrix {
-      None => Ok(()),
-      Some(_) => Err(std::io::Error::other(
-        "overflowing convolution dimensions were accepted",
-      )),
-    }
+    matrix.map_or_else(
+      || Ok(()),
+      |_| {
+        Err(std::io::Error::other(
+          "overflowing convolution dimensions were accepted",
+        ))
+      },
+    )
   }
 }
 
@@ -830,12 +824,7 @@ impl Turbulence {
   pub fn stitch_tiles(
     &self,
   ) -> core::result::Result<crate::StitchTilesAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.stitch_tiles, ()) {
-        ::core::option::Option::Some(()) => crate::StitchTilesAnswer::Yes,
-        ::core::option::Option::None => crate::StitchTilesAnswer::No,
-      },
-    )
+    Ok(crate::StitchTilesAnswer::from(self.stitch_tiles))
   }
 
   pub fn kind(&self) -> core::result::Result<TurbulenceKind, console_core_never::Never> {

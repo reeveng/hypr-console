@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-time.workspace = true
 console-core-places = { workspace = true }
 console-core-atomic-writes.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -19,4 +20,5 @@ path = "src/lib.rs"
 workspace = true
 
 [dev-dependencies]
+console-waiting.workspace = true
 console-core-temporary-directories.workspace = true

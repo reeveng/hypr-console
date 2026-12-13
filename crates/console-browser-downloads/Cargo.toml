@@ -6,13 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-bounded-reads.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-places.workspace = true
 console-core-temporary-directories.workspace = true
-rustix.workspace = true
+console-operating-system-unix = { path = "../console-operating-system-unix" }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [lints]

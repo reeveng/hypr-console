@@ -36,3 +36,6 @@ features = ["scaler_test"]
 
 [lints]
 workspace = true
+
+[dependencies]
+console-core-computer-concepts.workspace = true

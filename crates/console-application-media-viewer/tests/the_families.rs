@@ -34,7 +34,9 @@ fn root() -> Result<PathBuf, Failure> {
     .parent()
     .and_then(Path::parent)
     .ok_or("the repository root")?;
-  let root = checkout.canonicalize()?;
+  let root = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&checkout),
+  )?;
 
   Ok(root)
 }

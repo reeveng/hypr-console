@@ -1,8 +1,9 @@
-//! Wayland client setup and resources shared by Console's protocol handlers.
+//! Wayland setup and protocol bindings shared by Console's client and server.
 
 #![forbid(unsafe_code)]
 
 pub mod buffer;
+pub mod key_array;
 pub mod key_repeat;
 #[cfg(feature = "virtual-keyboard")]
 pub mod keyboard;
@@ -16,6 +17,11 @@ pub mod waiting;
 
 pub mod client {
   pub use wayland_client::*;
+}
+
+#[cfg(feature = "server")]
+pub mod server {
+  pub use wayland_server::*;
 }
 
 pub mod protocols {

@@ -12,7 +12,8 @@ use console_program_runtime::{Invocation, ReplyStatus};
 
 use super::Arrived;
 use super::commands::{Linux, finished};
-use crate::program_lifetime::{ForkCancellation, Forked};
+use console_operating_system_process_supervision_linux::ForkCancellation;
+use console_operating_system_process_supervision_local::{Forked, LocalSignals};
 
 #[derive(Default)]
 pub(super) struct Tasks(BTreeMap<Task, Running>);
@@ -59,8 +60,7 @@ impl Tasks {
     match self.0.get_mut(job) {
       Some(running) => {
         let Ok((insistence, interruption)) = running.interruption.again();
-        let Ok(_reached) =
-          crate::program_lifetime::LocalSignals::run(running.cancellation.interrupt(insistence));
+        let Ok(_reached) = LocalSignals::run(running.cancellation.interrupt(insistence));
 
         running.interruption = interruption;
       }
@@ -102,9 +102,7 @@ impl Tasks {
     let running = std::mem::take(&mut self.0);
 
     for job in running.values() {
-      let Ok(_reached) = crate::program_lifetime::LocalSignals::run(
-        job.cancellation.interrupt(Insistence::Insist),
-      );
+      let Ok(_reached) = LocalSignals::run(job.cancellation.interrupt(Insistence::Insist));
     }
 
     for job in running.into_values() {
@@ -207,8 +205,8 @@ fn report<E>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::Duration;
   use std::sync::mpsc::sync_channel;
-  use std::time::Duration;
 
   use console_core_external_programs::Program;
   use console_core_state_machine::{Machine, Queue};

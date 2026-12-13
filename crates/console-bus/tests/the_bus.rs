@@ -12,15 +12,18 @@
 //! fault: the wire is still held by everything above.
 
 use std::error::Error;
-use std::process::Command;
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::time::Duration;
+use std::io;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 
-use console_bus::connection::{Bus, ConnectionError, NameRequestResult};
+use console_bus::connection::{Bus, ConnectionError, NameRequestResult, Receiver, Sender};
 use console_bus::connection::{Effect, LocalBus};
-use console_bus::messages::{Kind, Value};
+use console_bus::messages::{Kind, Message, Value};
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
+use console_core_never::Never;
+use console_operating_system_linux::{run_shared, unix_stream};
+use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
 const PATH: &str = "/console/Bus";
 
@@ -32,6 +35,55 @@ fn bus() -> Result<Option<Bus>, ConnectionError> {
     Err(ConnectionError::Nowhere) => Ok(None),
     Err(why) => Err(why),
   }
+}
+
+struct ShutdownReceiver(UnixStream);
+
+impl Drop for ShutdownReceiver {
+  fn drop(&mut self) {
+    let _closed = run_shared(unix_stream::shutdown(Shutdown::Both), &self.0);
+  }
+}
+
+fn answering<Reply: Send + 'static>(
+  bus: Bus,
+  member: &'static str,
+  respond: impl Fn(Message) -> Result<(Message, Reply), Never> + Send + 'static,
+) -> io::Result<Fiber<ShutdownReceiver, Reply, ConnectionError>> {
+  let Ok((receiver, sender)) = bus.split();
+  let socket = run_shared(Receiver::shutdown_handle(), &receiver)?;
+
+  LocalThreads::run(Fiber::start(ShutdownReceiver(socket), move || {
+    let report = iterate(receiver, |mut listening| {
+      let request = match Receiver::receive().run(&mut listening) {
+        Ok(request) => request,
+        Err(fault) => return Ok(Step::Halt(Err(fault))),
+      };
+
+      Ok(
+        match (
+          request.kind,
+          request.member.as_deref().filter(|name| *name == member),
+        ) {
+          (Kind::Call, Some(_)) => {
+            let Ok((answer, value)) = respond(request);
+            let sent = run_shared(Sender::say(&answer), &sender);
+
+            Step::Halt(sent.map(|_serial| value))
+          }
+          (Kind::Call, None) | (Kind::Answer | Kind::ErrorReply | Kind::Signal, _) => {
+            Step::Again(listening)
+          }
+        },
+      )
+    });
+
+    match report {
+      Ok(Ok(value)) => Exit::Success(value),
+      Ok(Err(fault)) => Exit::Failure(Cause::Fail(fault)),
+      Err(_endless) => Exit::Failure(Cause::Fail(ConnectionError::Ended)),
+    }
+  }))
 }
 
 #[test]
@@ -58,7 +110,11 @@ fn a_name_taken_here_is_a_name_the_bus_says_we_have() -> Result<(), Box<dyn Erro
   let Ok(busctl) = Program::Busctl.name();
   let listing = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    &mut Command::new(busctl).args(["--user", "list"]),
+    &mut {
+      let Ok(prepared_command) = console_core_external_programs::command_for(busctl);
+      prepared_command
+    }
+    .args(["--user", "list"]),
   )?;
   let listed = String::from_utf8(listing.stdout)?;
 
@@ -84,40 +140,26 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
     Ok(NameRequestResult::PrimaryOwner)
   );
 
-  let (say, heard) = sync_channel(1);
+  let worker = answering(bus, "Asked", |message| {
+    let value = match message.values.first().map(Value::text) {
+      Some(Ok(Some(value))) => value,
+      Some(Ok(None)) | None => "",
+    };
+    let Ok(answer) = message.answering();
+    let Ok(reply) = answer.carrying("s", vec![Value::Word(format!("heard: {value}"))]);
 
-  let _answer_is_reported_over_the_channel = std::thread::spawn(move || {
-    let served = iterate(bus, |mut bus_3| {
-      let message = match Bus::receive().run(&mut bus_3) {
-        Ok(message) => message,
-        Err(why) => return Ok(Step::Halt(Err(why))),
-      };
-
-      Ok(match (message.kind, message.member.as_deref()) {
-        (Kind::Call, Some("Asked")) => {
-          let value = match message.values.first().map(Value::text) {
-            Some(Ok(Some(value))) => value,
-            Some(Ok(None)) | None => "",
-          };
-          let Ok(answer) = message.answering();
-          let Ok(answer_2) = answer.carrying("s", vec![Value::Word(format!("heard: {value}"))]);
-
-          Step::Halt(Bus::say(&answer_2).run(&mut bus_3).map(|_serial| ()))
-        }
-        (Kind::Call, Some(_)) | (Kind::Call, None) => Step::Again(bus_3),
-        (Kind::Answer | Kind::ErrorReply | Kind::Signal, _) => Step::Again(bus_3),
-      })
-    })
-    .map_err(|endless| endless.to_string())
-    .and_then(|reply| reply.map_err(|why| why.to_string()));
-    say.send(served)
-  });
+    Ok((reply, ()))
+  })?;
 
   let Ok(busctl) = Program::Busctl.name();
 
   let called = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(busctl).args([
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(busctl);
+      prepared_command
+    }
+    .args([
       "--user",
       "call",
       "console.Bus.Answering",
@@ -135,11 +177,9 @@ fn a_call_from_someone_else_is_read_and_the_answer_is_read_back() -> Result<(), 
   assert!(called.status.success(), "busctl value: {complained}");
   assert!(printed.contains(HEARD), "busctl read back {printed:?}");
 
-  match heard.recv_timeout(Duration::from_secs(10)) {
-    Ok(Ok(())) => Ok(()),
-    Ok(Err(why)) => Err(Box::from(format!("answering the call went wrong: {why}"))),
-    Err(RecvTimeoutError::Timeout) => Err(Box::from("the call was never heard")),
-    Err(RecvTimeoutError::Disconnected) => Err(Box::from("the thread holding the bus is gone")),
+  match worker.join() {
+    Exit::Success(()) => Ok(()),
+    Exit::Failure(fault) => Err(Box::from(format!("answering the call went wrong: {fault}"))),
   }
 }
 
@@ -157,39 +197,22 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
     Ok(NameRequestResult::PrimaryOwner)
   );
 
-  let (say, heard) = sync_channel(1);
+  let worker = answering(bus, "Hinted", |message| {
+    let Ok(answer) = message.answering();
+    let Ok(reply) = answer.carrying("", Vec::new());
 
-  let _answer_is_reported_over_the_channel = std::thread::spawn(move || {
-    let served = iterate(bus, |mut bus_3| {
-      let message = match Bus::receive().run(&mut bus_3) {
-        Ok(message) => message,
-        Err(why) => return Ok(Step::Halt(Err(why))),
-      };
-
-      Ok(match (message.kind, message.member.as_deref()) {
-        (Kind::Call, Some("Hinted")) => {
-          let Ok(answer) = message.answering();
-          let Ok(answer_2) = answer.carrying("", Vec::new());
-          Step::Halt(
-            Bus::say(&answer_2)
-              .run(&mut bus_3)
-              .map(|_serial| message.values),
-          )
-        }
-        (Kind::Call, Some(_)) | (Kind::Call, None) => Step::Again(bus_3),
-        (Kind::Answer | Kind::ErrorReply | Kind::Signal, _) => Step::Again(bus_3),
-      })
-    })
-    .map_err(|endless| endless.to_string())
-    .and_then(|reply| reply.map_err(|why| why.to_string()));
-    say.send(served)
-  });
+    Ok((reply, message.values))
+  })?;
 
   let Ok(busctl) = Program::Busctl.name();
 
   let called = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(busctl).args([
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(busctl);
+      prepared_command
+    }
+    .args([
       "--user",
       "call",
       "console.Bus.Hinted",
@@ -212,8 +235,12 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
   let complained = String::from_utf8(called.stderr)?;
   assert!(called.status.success(), "busctl value: {complained}");
 
-  let report = heard.recv_timeout(Duration::from_secs(10))?;
-  let value = report?;
+  let value = match worker.join() {
+    Exit::Success(value) => value,
+    Exit::Failure(fault) => {
+      return Err(Box::from(format!("answering the call went wrong: {fault}")));
+    }
+  };
 
   let (console, hints, seven) = match value.as_slice() {
     [console, hints, seven] => (console, hints, seven),

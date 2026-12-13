@@ -46,8 +46,12 @@ fn in_the_tree(fork: &str) -> Result<PathBuf, console_repository::InvalidRelativ
 }
 
 fn as_tracked(path: &Path) -> Result<String, std::io::Error> {
-  let root = Path::new(ROOT).canonicalize()?;
-  let path_2 = path.canonicalize()?;
+  let root = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&Path::new(ROOT)),
+  )?;
+  let path_2 = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&path),
+  )?;
 
   let relative = match path_2.strip_prefix(&root) {
     Ok(inside) => inside,

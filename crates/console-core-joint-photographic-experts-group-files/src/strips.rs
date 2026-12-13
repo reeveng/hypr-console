@@ -24,7 +24,7 @@
 use alloc::vec::Vec;
 
 #[cfg(not(feature = "std"))]
-use core::cell::{RefCell as Mutex, RefMut as MutexGuard};
+use core::cell::{RefCell, RefMut};
 #[cfg(feature = "std")]
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
@@ -40,8 +40,42 @@ use crate::kept::{DETAILED, Prepared};
 use crate::scans::Plane;
 
 pub struct Task<'a> {
-  strip: Mutex<&'a mut [u8]>,
+  strip: TaskSlot<&'a mut [u8]>,
   work: Work<'a>,
+}
+
+pub(crate) struct TaskSlot<Value> {
+  #[cfg(feature = "std")]
+  value: Mutex<Value>,
+  #[cfg(not(feature = "std"))]
+  value: RefCell<Value>,
+}
+
+impl<Value> TaskSlot<Value> {
+  fn new(value: Value) -> Result<Self, Never> {
+    Ok(Self {
+      #[cfg(feature = "std")]
+      value: Mutex::new(value),
+      #[cfg(not(feature = "std"))]
+      value: RefCell::new(value),
+    })
+  }
+
+  #[cfg(feature = "std")]
+  fn available(&self) -> Result<MutexGuard<'_, Value>, JpegError> {
+    self.value.try_lock().map_err(|fault| match fault {
+      TryLockError::WouldBlock => JpegError::TaskBusy,
+      TryLockError::Poisoned(_previous_job_panicked) => JpegError::Corrupt,
+    })
+  }
+
+  #[cfg(not(feature = "std"))]
+  fn available(&self) -> Result<RefMut<'_, Value>, JpegError> {
+    self
+      .value
+      .try_borrow_mut()
+      .map_err(|_task_is_borrowed| JpegError::TaskBusy)
+  }
 }
 
 pub type Spread<'s> = &'s dyn Fn(&[Task<'_>]) -> Result<(), JpegError>;
@@ -64,7 +98,7 @@ pub(crate) enum Work<'a> {
   },
   Colored(Coloring<'a>),
   Turned(Turning<'a>),
-  Beside(Mutex<Beside<'a>>),
+  Beside(TaskSlot<Beside<'a>>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,10 +122,9 @@ pub(crate) struct Drawing {
 }
 
 pub(crate) fn task<'a>(strip: &'a mut [u8], work: Work<'a>) -> Result<Task<'a>, Never> {
-  Ok(Task {
-    strip: Mutex::new(strip),
-    work,
-  })
+  let Ok(slot) = TaskSlot::new(strip);
+
+  Ok(Task { strip: slot, work })
 }
 
 pub(crate) fn one_after_another(tasks: &[Task<'_>]) -> Result<(), JpegError> {
@@ -100,7 +133,7 @@ pub(crate) fn one_after_another(tasks: &[Task<'_>]) -> Result<(), JpegError> {
 
 impl Task<'_> {
   pub fn done(&self) -> Result<(), JpegError> {
-    let mut strip = available(&self.strip)?;
+    let mut strip = self.strip.available()?;
     let strip_2: &mut [u8] = &mut strip;
 
     match &self.work {
@@ -116,25 +149,12 @@ impl Task<'_> {
       Work::Colored(coloring) => assembly::colored(strip_2, coloring),
       Work::Turned(turning) => assembly::turned_into(strip_2, turning),
       Work::Beside(beside) => {
-        let mut reading = available(beside)?;
+        let mut reading = beside.available()?;
 
         reading.read()
       }
     }
   }
-}
-
-#[cfg(feature = "std")]
-fn available<T>(job: &Mutex<T>) -> Result<MutexGuard<'_, T>, JpegError> {
-  job.try_lock().map_err(|fault| match fault {
-    TryLockError::WouldBlock => JpegError::TaskBusy,
-    TryLockError::Poisoned(_previous_job_panicked) => JpegError::Corrupt,
-  })
-}
-
-#[cfg(not(feature = "std"))]
-fn available<T>(job: &Mutex<T>) -> Result<MutexGuard<'_, T>, JpegError> {
-  job.try_borrow_mut().map_err(|_| JpegError::TaskBusy)
 }
 
 fn read_drawn(strip: &mut [u8], read: (&[Row], u32), drawing: &Drawing) -> Result<(), JpegError> {
@@ -357,7 +377,9 @@ fn strip_length(layout: Layout, tall: u32) -> Result<u64, JpegError> {
 }
 
 pub(crate) fn beside(reading: Beside<'_>) -> Result<Task<'_>, Never> {
-  task(&mut [], Work::Beside(Mutex::new(reading)))
+  let Ok(slot) = TaskSlot::new(reading);
+
+  task(&mut [], Work::Beside(slot))
 }
 
 pub(crate) fn parted(

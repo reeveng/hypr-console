@@ -7,6 +7,7 @@
 
 use alloc::alloc::Layout;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_number_conversion::{checked_index, fixed_index, index};
 
@@ -77,22 +78,24 @@ impl Backing {
 
     let Ok(live) = fixed_index(self.live.len());
 
-    match bool::then_some(live >= self.object_limit, ()) {
-      Some(()) => return Err(HandleError::NoResources),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(live), &(self.object_limit)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        return Err(HandleError::NoResources);
+      }
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let mut start = 0_u64;
     let mut before = live;
 
     for (position, span) in (0..live).zip(&self.live) {
-      match bool::then_some(span.start.saturating_sub(start) >= length, ()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(span.start.saturating_sub(start)), &(length)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           before = position;
 
           break;
         }
-        None => start = span.end,
+        Some(::core::cmp::Ordering::Less) | None => start = span.end,
       }
     }
 
@@ -119,15 +122,15 @@ impl Backing {
     let Ok(initialized) = fixed_index(self.bytes.len());
     let reused_end = initialized.min(span.end);
 
-    match bool::then_some(span.start < reused_end, ()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(span.start), &(reused_end)) {
+      Some(::core::cmp::Ordering::Less) => {
         let reused = self.contents(Span {
           start: span.start,
           end: reused_end,
         })?;
         reused.fill(0);
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let end =
@@ -145,9 +148,9 @@ impl Backing {
   }
 
   pub(crate) fn release(&mut self, span: Span) -> Result<(), HandleError> {
-    match bool::then_some(span == Span::EMPTY, ()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match Equality::from(span == Span::EMPTY) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     let position = match self
@@ -164,9 +167,9 @@ impl Backing {
     let Ok(native) = index(position);
     let rest = self.live.get_mut(native..).ok_or(HandleError::BadState)?;
 
-    match bool::then_some(rest.first() == Some(&span), ()) {
-      Some(()) => rest.rotate_left(1),
-      None => return Err(HandleError::BadState),
+    match Equality::from(rest.first() == Some(&span)) {
+      Equality::Equal => rest.rotate_left(1),
+      Equality::Unequal => return Err(HandleError::BadState),
     }
 
     let _released = self.live.pop().ok_or(HandleError::BadState)?;

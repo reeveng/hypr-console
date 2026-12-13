@@ -1,0 +1,68 @@
+//! Locations, pattern files, and defaults supplied to lock screen effects.
+
+use std::path::{Path, PathBuf};
+
+use console_core_atomic_writes::{Effect, LocalFiles, Reader};
+use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
+use console_defaults::{LocalDefaults, Setting, Store, Unread};
+
+pub trait Preferences: Store {
+  type Places: Locations;
+  type Files: Reader;
+
+  fn places(&mut self) -> &mut Self::Places;
+
+  fn files(&mut self) -> &mut Self::Files;
+}
+
+pub struct LocalPreferences {
+  places: LocalPlaces,
+  files: LocalFiles,
+  defaults: LocalDefaults,
+}
+
+impl LocalPreferences {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalPreferences {
+  fn default() -> Self {
+    Self {
+      places: LocalPlaces,
+      files: LocalFiles,
+      defaults: LocalDefaults,
+    }
+  }
+}
+
+impl Preferences for LocalPreferences {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.places
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+}
+
+impl Store for LocalPreferences {
+  fn path(&mut self) -> Result<Option<PathBuf>, Never> {
+    self.defaults.path()
+  }
+
+  fn read(&mut self, at: &Path) -> Result<String, Unread> {
+    self.defaults.read(at)
+  }
+
+  fn set(&mut self, at: &Path, setting: Setting<'_>) -> Result<(), Never> {
+    self.defaults.set(at, setting)
+  }
+}

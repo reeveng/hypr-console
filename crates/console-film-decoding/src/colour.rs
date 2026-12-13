@@ -36,11 +36,12 @@ mod compute;
 pub use compute::{DmaBufFrame, colour_glsl};
 
 use console_concurrency::Cores;
-use console_core_geometry::Size;
+use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, index, whole_i32};
+use console_core_number_conversion::{fitted, fixed_index, index, whole_i32};
 use console_core_picture_scaling::{Plane, scaled_plane};
-use console_core_pixel_buffers::RowLayout;
+use console_core_pixel_buffers::{BYTES_PER_PIXEL, PixelTarget, RowLayout, copy_rotated_region};
+use console_core_screen_orientation::Transform;
 use console_core_video_decoding::{Colour, Decoded, Matrix, Planes, Range, Strides};
 
 use crate::Seconds;
@@ -325,46 +326,57 @@ fn drawn<T: Sample>(
   Ok(rgba)
 }
 
-fn turned(rgba: &[u8], stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, Never> {
-  let pixels = rgba.as_chunks::<4>().0;
-  let Size { width, height } = stored;
-  let Ok(expected) = index(u64::from(width).saturating_mul(u64::from(height)));
+#[doc = "Apply the stored picture's clockwise turn using the screen transform's inverse mapping."]
+fn turned(mut rgba: Vec<u8>, stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, Never> {
+  let transform = match turn {
+    Turn::Upright => Transform::Normal,
+    Turn::Quarter => Transform::Degrees270,
+    Turn::Half => Transform::Degrees180,
+    Turn::ThreeQuarters => Transform::Degrees90,
+  };
+  let Ok(size) = transform.picture_size(stored);
+  let stride = match size.width.checked_mul(BYTES_PER_PIXEL) {
+    Some(stride) => stride,
+    None => return Ok(Vec::new()),
+  };
+  let required = u64::from(stride).wrapping_mul(u64::from(size.height));
+  let (pixels, _) = rgba.as_chunks::<4>();
+  let Ok(available) = fixed_index(pixels.as_flattened().len());
 
-  match pixels.len().cmp(&expected) {
+  match available.cmp(&required) {
     Ordering::Equal => {}
     Ordering::Less | Ordering::Greater => return Ok(Vec::new()),
   }
 
-  let at = |x: u32, y: u32| -> [u8; 4] {
-    let Ok(position) = index(
-      u64::from(y)
-        .saturating_mul(u64::from(width))
-        .saturating_add(u64::from(x)),
-    );
+  let Ok(length) = index(available);
+  rgba.truncate(length);
 
-    match pixels.get(position) {
-      Some(pixel) => *pixel,
-      None => [0, 0, 0, u8::MAX],
+  match turn {
+    Turn::Upright => return Ok(rgba),
+    Turn::Half => {
+      rgba.as_chunks_mut::<4>().0.reverse();
+      return Ok(rgba);
     }
+    Turn::Quarter | Turn::ThreeQuarters => {}
+  }
+
+  let mut output = vec![0; rgba.len()];
+  let target = PixelTarget {
+    bytes: &mut output,
+    size,
+    stride,
+  };
+  let region = Rectangle {
+    origin: Point::default(),
+    size: stored,
   };
 
-  let last_across = width.saturating_sub(1);
-  let last_down = height.saturating_sub(1);
-
-  let out: Vec<[u8; 4]> = match turn {
-    Turn::Upright => pixels.to_vec(),
-    Turn::Half => pixels.iter().rev().copied().collect(),
-    Turn::Quarter => (0..width)
-      .flat_map(|row| (0..height).map(move |column| (column, row)))
-      .map(|(column, row)| at(row, last_down.saturating_sub(column)))
-      .collect(),
-    Turn::ThreeQuarters => (0..width)
-      .flat_map(|row| (0..height).map(move |column| (column, row)))
-      .map(|(column, row)| at(last_across.saturating_sub(row), column))
-      .collect(),
-  };
-
-  Ok(out.into_flattened())
+  Ok(
+    match copy_rotated_region(transform, &rgba, target, region) {
+      Ok(()) => output,
+      Err(_outside_pixels) => Vec::new(),
+    },
+  )
 }
 
 impl Picture {
@@ -410,7 +422,7 @@ impl Picture {
     let rgba_2 = match self.turn {
       Turn::Upright => rgba,
       Turn::Half | Turn::Quarter | Turn::ThreeQuarters => {
-        let Ok(turned) = turned(&rgba, self.stored, self.turn);
+        let Ok(turned) = turned(rgba, self.stored, self.turn);
 
         turned
       }
@@ -425,8 +437,21 @@ impl Picture {
   }
 }
 
-fn eight_bit<T: Sample>(plane: &[T], depth: u32) -> Result<Vec<u8>, Never> {
-  Ok(plane.iter().map(|sample| sample.eight(depth)).collect())
+#[derive(Clone, Copy)]
+enum Samples<'picture> {
+  Eight(&'picture [u8]),
+  Deep { values: &'picture [u16], depth: u32 },
+}
+
+impl<'picture> Samples<'picture> {
+  fn eight_bit(self) -> Result<Cow<'picture, [u8]>, Never> {
+    Ok(match self {
+      Self::Eight(values) => Cow::Borrowed(values),
+      Self::Deep { values, depth } => {
+        Cow::Owned(values.iter().map(|sample| sample.eight(depth)).collect())
+      }
+    })
+  }
 }
 
 fn coloured_at(
@@ -476,39 +501,30 @@ impl Picture {
   }
 
   fn scaled_planes(&self, made: Size<u32>, cores: Cores) -> Result<[Vec<u8>; 3], Never> {
-    let [luma, blue, red]: [Cow<'_, [u8]>; 3] = match &self.planes {
-      Planes::Eight([luma, blue, red]) => [
-        Cow::Borrowed(luma.as_slice()),
-        Cow::Borrowed(blue.as_slice()),
-        Cow::Borrowed(red.as_slice()),
-      ],
-      Planes::Deep(planes, depth) => planes.each_ref().map(|plane| {
-        let Ok(eight) = eight_bit(plane, *depth);
-
-        Cow::Owned(eight)
+    let [luma, blue, red] = match &self.planes {
+      Planes::Eight(planes) => planes.each_ref().map(|plane| Samples::Eight(plane)),
+      Planes::Deep(planes, depth) => planes.each_ref().map(|plane| Samples::Deep {
+        values: plane,
+        depth: *depth,
       }),
     };
 
     let planes = [
-      Plane {
-        samples: &luma,
-        stride: self.strides.luma,
-        size: self.stored,
-      },
-      Plane {
-        samples: &blue,
-        stride: self.strides.chroma,
-        size: self.chroma,
-      },
-      Plane {
-        samples: &red,
-        stride: self.strides.chroma,
-        size: self.chroma,
-      },
+      (luma, self.strides.luma, self.stored),
+      (blue, self.strides.chroma, self.chroma),
+      (red, self.strides.chroma, self.chroma),
     ];
 
-    let scaled = console_concurrency::map(cores, &planes, |plane| {
-      let Ok(scaled) = scaled_plane(*plane, made);
+    let scaled = console_concurrency::map(cores, &planes, |&(samples, stride, size)| {
+      let Ok(eight) = samples.eight_bit();
+      let Ok(scaled) = scaled_plane(
+        Plane {
+          samples: &eight,
+          stride,
+          size,
+        },
+        made,
+      );
 
       scaled
     });
@@ -534,7 +550,7 @@ impl Picture {
     let rgba_2 = match self.turn {
       Turn::Upright => rgba,
       Turn::Half | Turn::Quarter | Turn::ThreeQuarters => {
-        let Ok(turned) = turned(&rgba, made, self.turn);
+        let Ok(turned) = turned(rgba, made, self.turn);
 
         turned
       }
@@ -645,8 +661,11 @@ mod tests {
       width: 3,
       height: 2,
     };
-    let Ok(quarter) = turned(&rgba, stored, Turn::Quarter);
-    let Ok(three) = turned(&rgba, stored, Turn::ThreeQuarters);
+    let Ok(quarter) = turned(rgba.clone(), stored, Turn::Quarter);
+    let half_source = rgba.clone();
+    let allocation = half_source.as_ptr();
+    let Ok(half) = turned(half_source, stored, Turn::Half);
+    let Ok(three) = turned(rgba, stored, Turn::ThreeQuarters);
     let reds = |rgba_2: &[u8]| {
       rgba_2
         .as_chunks::<4>()
@@ -657,8 +676,44 @@ mod tests {
     };
 
     assert_eq!(reds(&quarter), vec![4, 1, 5, 2, 6, 3]);
+    assert_eq!(half.as_ptr(), allocation);
+    assert_eq!(reds(&half), vec![6, 5, 4, 3, 2, 1]);
     assert_eq!(reds(&three), vec![3, 6, 2, 5, 1, 4]);
 
     Ok(())
+  }
+
+  #[test]
+  fn scaled_deep_planes_keep_their_colour_channels_when_using_several_workers() {
+    let stored = Size {
+      width: 2,
+      height: 2,
+    };
+    let chroma = Size {
+      width: 1,
+      height: 1,
+    };
+    let colour = Colour {
+      matrix: Matrix::Bt709,
+      range: Range::Full,
+    };
+    let picture = Picture {
+      at: Seconds(0.0),
+      stored,
+      chroma,
+      planes: Planes::Deep([vec![400; 4], vec![480], vec![544]], 10),
+      strides: Strides { luma: 2, chroma: 1 },
+      colour,
+      turn: Turn::Upright,
+    };
+    let Ok(one) = Cores::one();
+    let several = std::num::NonZeroU32::MIN.saturating_add(2);
+    let Ok(three) = Cores::limited(several);
+    let Ok(serial) = picture.color_pixels_at(chroma, one);
+    let Ok(parallel) = picture.color_pixels_at(chroma, three);
+    let Ok(expected) = coloured_at([&[100], &[120], &[136]], chroma, colour, stored.height);
+
+    assert_eq!(serial.bytes, expected);
+    assert_eq!(parallel, serial);
   }
 }

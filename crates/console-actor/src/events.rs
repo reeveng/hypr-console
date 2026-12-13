@@ -2,12 +2,12 @@
 //! requests occupy capacity until their completions are received. Each reply
 //! owns one reserved slot and can publish a result or a closure outcome.
 
+use console_core_time::Duration;
 use std::fmt;
 use std::num::NonZeroU16;
 use std::sync::mpsc::{
   Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -120,7 +120,7 @@ impl<M: Machine<Effect: Send + 'static>> Actor<M> {
         Ok(()) => {}
         Err(TrySendError::Disconnected(completion)) => drop(completion),
         Err(TrySendError::Full(_)) => {
-          eprintln!("the actor's reserved completion queue was full")
+          console_core_logging::warn!("the actor's reserved completion queue was full")
         }
       },
     );

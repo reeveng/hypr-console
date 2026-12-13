@@ -34,7 +34,7 @@ use crate::xkb::span::Spanned;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_input_keymaps_derive::ad_hoc_display;
-use hashbrown::HashSet;
+use hashbrown::HashMap;
 use std::collections::VecDeque;
 
 #[derive(Copy, Clone)]
@@ -89,7 +89,7 @@ struct Includer<'a, 'b, 'c> {
   files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
   meaning_cache: &'a mut MeaningCache,
   remaining_runtime: &'a mut u64,
-  active_includes: HashSet<IncludeKey>,
+  active_includes: HashMap<IncludeKey, ()>,
   num_includes: u64,
   max_includes: u64,
   max_include_depth: u64,
@@ -253,8 +253,8 @@ impl Includer<'_, '_, '_> {
     unresolved: Unresolved,
     resolving: &mut Resolving,
   ) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(depth >= self.max_include_depth, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(depth), &(self.max_include_depth)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(()) = self.diagnostics.push(
           self.map,
           DiagnosticKind::MaxIncludeDepthReached,
@@ -263,7 +263,7 @@ impl Includer<'_, '_, '_> {
         );
         resolving.results.push(None);
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less) | None => {
         let Ok(parsed) = parse_include(interner, unresolved.path);
         resolving.loading = Some(Loading {
           ty: unresolved.ty,
@@ -301,8 +301,8 @@ impl Includer<'_, '_, '_> {
     };
     self.num_includes = self.num_includes.saturating_add(1);
 
-    match ::core::primitive::bool::then_some(self.num_includes > self.max_includes, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.num_includes), &(self.max_includes)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(()) = self.diagnostics.push(
           self.map,
           DiagnosticKind::MaxIncludesReached,
@@ -314,7 +314,7 @@ impl Includer<'_, '_, '_> {
 
         return Ok(Stepped::Went);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let mut span = wanted.file.span;
@@ -329,9 +329,11 @@ impl Includer<'_, '_, '_> {
     let file_map = wanted.map.map(|m| m.val);
     let key = (loading.ty, wanted.file.val, file_map);
 
-    match ::core::primitive::bool::then_some(self.active_includes.insert(key), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match self.active_includes.entry(key) {
+      hashbrown::hash_map::Entry::Vacant(fresh) => {
+        fresh.insert(());
+      }
+      hashbrown::hash_map::Entry::Occupied(_) => {
         let Ok(()) = self.diagnostics.push(
           self.map,
           DiagnosticKind::RecursiveInclude,

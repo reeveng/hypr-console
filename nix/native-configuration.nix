@@ -1,9 +1,1 @@
-{ lib, configuration }:
-(lib.evalModules {
-  modules = [
-    {
-      options.programs.calculator.enable = lib.mkEnableOption "the native Console Calculator";
-    }
-    configuration
-  ];
-}).config.programs
+import ../crates/console-operating-system-unified-extensible-firmware-interface/distribution/configuration.nix

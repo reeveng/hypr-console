@@ -30,7 +30,9 @@ pub type Failure = Box<dyn Error>;
 pub fn root() -> Result<PathBuf, Never> {
   let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
 
-  match from.canonicalize() {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&from),
+  ) {
     Ok(found) => Ok(found),
     Err(_not_there) => Ok(from),
   }
@@ -66,7 +68,7 @@ impl Plug<'_> {
 }
 
 impl Plugged for Plug<'_> {
-  fn every(&self) -> Vec<DeviceInfo> {
+  fn every(&mut self) -> Vec<DeviceInfo> {
     let Ok(plugged) = self.devices.sink.plugged();
 
     plugged
@@ -96,10 +98,7 @@ impl Plugged for Plug<'_> {
   fn open(&mut self, path: &str) -> Took {
     let Ok(role) = self.devices.sink.role_at(path);
 
-    match role {
-      Some(_) => Took::Acquired,
-      None => Took::Denied,
-    }
+    role.as_ref().map_or(Took::Denied, |_| Took::Acquired)
   }
 
   fn ranges(&self, path: &str) -> Ranges {

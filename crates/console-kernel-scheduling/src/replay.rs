@@ -1,8 +1,8 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
+use console_core_time::Duration;
 use core::cmp::Ordering;
 use core::mem;
-use core::time::Duration;
 
 use console_core_never::Never;
 

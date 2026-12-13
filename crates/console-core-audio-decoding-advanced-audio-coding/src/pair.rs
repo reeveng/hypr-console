@@ -9,7 +9,8 @@
 
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 
 use crate::ics::{Grouping, Ics, Window};
 use crate::lane::Lane;
@@ -38,11 +39,11 @@ enum BandCoding {
   MidSide,
 }
 
-impl From<FlagBit> for BandCoding {
-  fn from(flag: FlagBit) -> Self {
+impl From<Bit> for BandCoding {
+  fn from(flag: Bit) -> Self {
     match flag {
-      FlagBit::Zero => Self::LeftRight,
-      FlagBit::One => Self::MidSide,
+      Bit::Zero => Self::LeftRight,
+      Bit::One => Self::MidSide,
     }
   }
 }
@@ -124,8 +125,8 @@ impl ChannelPair {
   ) -> Result<()> {
     let common = bs.read_flag()?;
     let window = match common {
-      FlagBit::One => Window::Common,
-      FlagBit::Zero => Window::Own,
+      Bit::One => Window::Common,
+      Bit::Zero => Window::Own,
     };
 
     match window {

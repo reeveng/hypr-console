@@ -1,5 +1,7 @@
 use crate::StrictNum;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Bounds;
+use core::cmp::Ordering;
 use core::convert::TryFrom;
 
 use crate::{FiniteF32, IntSize, LengthU32, Point, SaturateRound, Size, Transform};
@@ -156,30 +158,24 @@ impl IntRect {
     &self,
     other: &Self,
   ) -> core::result::Result<crate::ContainsAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.x <= other.x
-          && self.y <= other.y
-          && ({
-            let Ok(explicit_value) = self.right();
-            explicit_value
-          }) >= ({
-            let Ok(explicit_value) = other.right();
-            explicit_value
-          })
-          && ({
-            let Ok(explicit_value) = self.bottom();
-            explicit_value
-          }) >= ({
-            let Ok(explicit_value) = other.bottom();
-            explicit_value
-          }),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::ContainsAnswer::Yes,
-        ::core::option::Option::None => crate::ContainsAnswer::No,
-      },
-    )
+    Ok(crate::ContainsAnswer::from(
+      self.x <= other.x
+        && self.y <= other.y
+        && ({
+          let Ok(explicit_value) = self.right();
+          explicit_value
+        }) >= ({
+          let Ok(explicit_value) = other.right();
+          explicit_value
+        })
+        && ({
+          let Ok(explicit_value) = self.bottom();
+          explicit_value
+        }) >= ({
+          let Ok(explicit_value) = other.bottom();
+          explicit_value
+        }),
+    ))
   }
 
   pub fn intersect(
@@ -497,43 +493,35 @@ impl FloatRectangle {
       None => return Ok(None),
     };
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        left_2.get() <= right_2.get() && top_2.get() <= bottom_2.get(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let Ok(width) = checked_f32_sub(self::CheckedF32SubArguments {
-            end: right_2,
-            start: left_2,
-          });
-          let Ok(height) = checked_f32_sub(self::CheckedF32SubArguments {
-            end: bottom_2,
-            start: top_2,
-          });
+    let bounds = Bounds {
+      x0: left_2,
+      y0: top_2,
+      x1: right_2,
+      y1: bottom_2,
+    };
+    let horizontal = left_2.get().partial_cmp(&right_2.get());
+    let vertical = top_2.get().partial_cmp(&bottom_2.get());
 
-          match width {
-            Some(_finite) => {}
-            None => return Ok(None),
-          };
+    match (horizontal, vertical) {
+      (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {}
+      (Some(Ordering::Greater) | None, _) | (_, Some(Ordering::Greater) | None) => {
+        return Ok(None);
+      }
+    }
 
-          match height {
-            Some(_finite) => {}
-            None => return Ok(None),
-          };
+    let Ok(width) = checked_f32_sub(CheckedF32SubArguments {
+      end: bounds.x1,
+      start: bounds.x0,
+    });
+    let Ok(height) = checked_f32_sub(CheckedF32SubArguments {
+      end: bounds.y1,
+      start: bounds.y0,
+    });
 
-          Some(FloatRectangle {
-            bounds: Bounds {
-              x0: left_2,
-              y0: top_2,
-              x1: right_2,
-              y1: bottom_2,
-            },
-          })
-        }
-        ::core::option::Option::None => None,
-      },
-    )
+    Ok(match (width, height) {
+      (Some(_), Some(_)) => Some(Self { bounds }),
+      (None, _) | (_, None) => None,
+    })
   }
 
   #[cfg_attr(
@@ -597,15 +585,9 @@ impl FloatRectangle {
 
   #[inline]
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.bounds.x0 == self.bounds.x1 || self.bounds.y0 == self.bounds.y1,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::Emptiness::Empty,
-        ::core::option::Option::None => crate::Emptiness::NonEmpty,
-      },
-    )
+    Ok(crate::Emptiness::from(
+      self.bounds.x0 == self.bounds.x1 || self.bounds.y0 == self.bounds.y1,
+    ))
   }
 
   pub fn round(&self) -> core::result::Result<Option<IntRect>, console_core_never::Never> {
@@ -811,14 +793,11 @@ impl FloatRectangle {
       max = maximum;
     }
 
-    match ::core::primitive::bool::then_some(
-      accum * Float32x4::default() != Float32x4::default(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(accum * Float32x4::default() == Float32x4::default()) {
+      Equality::Unequal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let [min_x0, min_y0, min_x1, min_y1] = <[f32; 4]>::from(min);
@@ -981,14 +960,13 @@ fn checked_f32_sub(
 ) -> core::result::Result<Option<f32>, console_core_never::Never> {
   let difference = f64::from(end.get()) - f64::from(start.get());
 
-  match ::core::primitive::bool::then_some(
-    difference <= f64::from(f32::MIN) || difference >= f64::from(f32::MAX),
-    (),
+  match (
+    difference.partial_cmp(&f64::from(f32::MIN)),
+    difference.partial_cmp(&f64::from(f32::MAX)),
   ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+    (Some(Ordering::Greater), Some(Ordering::Less)) => {}
+    (Some(Ordering::Less | Ordering::Equal) | None, _)
+    | (_, Some(Ordering::Greater | Ordering::Equal) | None) => return Ok(None),
   }
 
   let Ok(value) = console_core_number_conversion::nearest_f32_from_f64(difference);
@@ -1115,60 +1093,20 @@ impl NonZeroRect {
     right: f32,
     bottom: f32,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let left_2 = match FiniteF32::new(left) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let top_2 = match FiniteF32::new(top) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let right_2 = match FiniteF32::new(right) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let bottom_2 = match FiniteF32::new(bottom) {
-      Some(value) => value,
+    let Ok(rectangle) = FloatRectangle::from_ltrb(left, top, right, bottom);
+    let bounds = match rectangle {
+      Some(finite) => finite.bounds,
       None => return Ok(None),
     };
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        left_2.get() < right_2.get() && top_2.get() < bottom_2.get(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let Ok(width) = checked_f32_sub(self::CheckedF32SubArguments {
-            end: right_2,
-            start: left_2,
-          });
-          let Ok(height) = checked_f32_sub(self::CheckedF32SubArguments {
-            end: bottom_2,
-            start: top_2,
-          });
+    let horizontal = left.partial_cmp(&right);
+    let vertical = top.partial_cmp(&bottom);
 
-          match width {
-            Some(_finite) => {}
-            None => return Ok(None),
-          };
-
-          match height {
-            Some(_finite) => {}
-            None => return Ok(None),
-          };
-
-          Some(Self {
-            bounds: Bounds {
-              x0: left_2,
-              y0: top_2,
-              x1: right_2,
-              y1: bottom_2,
-            },
-          })
-        }
-        ::core::option::Option::None => None,
-      },
-    )
+    Ok(match (horizontal, vertical) {
+      (Some(Ordering::Less), Some(Ordering::Less)) => Some(Self { bounds }),
+      (Some(Ordering::Equal | Ordering::Greater) | None, _)
+      | (_, Some(Ordering::Equal | Ordering::Greater) | None) => None,
+    })
   }
 
   #[cfg_attr(

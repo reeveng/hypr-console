@@ -14,17 +14,21 @@ name = "console-desktop"
 path = "src/main.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
 console-operating-system-linux.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-words.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-directory-listing.workspace = true
 console-compositor.workspace = true
 console-core-external-programs.workspace = true
 console-core-initialization-files.workspace = true
 console-core-internal-programs.workspace = true
-console-core-logging.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-temporary-directories.workspace = true
 console-manifest-engine.workspace = true
 console-manifest-migrations.workspace = true

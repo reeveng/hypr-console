@@ -1,6 +1,6 @@
 //! Runs one worker attempt at a time and observes its recovery and termination.
 
-use core::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 

@@ -195,7 +195,7 @@ fn pretty(said: &Value) -> Result<String, Never> {
   Ok(match serde_json::to_string_pretty(said) {
     Ok(written) => format!("{written}\n"),
     Err(fault) => {
-      eprintln!("console-default-applications: writing the policies: {fault}");
+      console_core_logging::warn!("console-default-applications: writing the policies: {fault}");
 
       String::new()
     }

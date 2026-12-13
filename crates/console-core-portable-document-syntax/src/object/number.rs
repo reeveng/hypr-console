@@ -1,6 +1,7 @@
 //! Numbers.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::math::{powi_f64, trunc_f64};
 use crate::object::macros::object;
 use crate::object::{Object, ObjectLike};
@@ -63,14 +64,11 @@ impl Number {
 
         let Ok(truncated) = trunc_f64(r);
 
-        match ::core::primitive::bool::then_some(
-          truncated.partial_cmp(&r) != Some(core::cmp::Ordering::Equal),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match truncated.partial_cmp(&r) {
+          Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None => {
             debug!("float {r} was truncated to {res}");
           }
-          ::core::option::Option::None => {}
+          Some(core::cmp::Ordering::Equal) => {}
         }
 
         res
@@ -138,10 +136,10 @@ impl Skippable for Number {
           )
         });
         forward_while_1?;
-        let Ok(explicit_value) = r.forward_tag(b".");
+        let Ok(decimal_point) = r.advance_tag(b".");
 
-        match explicit_value {
-          Some(()) => {
+        match decimal_point {
+          Advance::Complete => {
             let Ok(()) = r.forward_while(|argument_0| {
               matches!(
                 {
@@ -152,7 +150,7 @@ impl Skippable for Number {
               )
             });
           }
-          None => {}
+          Advance::Incomplete => {}
         }
       }
 
@@ -166,27 +164,23 @@ impl Skippable for Number {
       }
     }
 
-    let Ok(r_peek_byte) = r.peek_byte();
+    let Ok(following) = following_regular_character(r);
 
-    match ::core::primitive::bool::then_some(
-      r_peek_byte.is_some_and(|argument_0| {
-        matches!(
-          {
-            let Ok(explicit_value) = is_regular_character(argument_0);
-            explicit_value
-          },
-          crate::IsRegularCharacterAnswer::Yes
-        )
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return None;
-      }
-      ::core::option::Option::None => {}
+    match following {
+      crate::IsRegularCharacterAnswer::Yes => return None,
+      crate::IsRegularCharacterAnswer::No => {}
     }
 
     Some(())
+  }
+}
+
+fn following_regular_character(r: &Reader<'_>) -> Result<crate::IsRegularCharacterAnswer, Never> {
+  let Ok(next) = r.peek_byte();
+
+  match next {
+    Some(byte) => is_regular_character(byte),
+    None => Ok(crate::IsRegularCharacterAnswer::No),
   }
 }
 
@@ -306,24 +300,11 @@ fn read_inner(
     (Digits::Present, _, _) => {}
   }
 
-  let Ok(r_peek_byte) = r.peek_byte();
+  let Ok(following) = following_regular_character(r);
 
-  match ::core::primitive::bool::then_some(
-    r_peek_byte.is_some_and(|argument_0| {
-      matches!(
-        {
-          let Ok(explicit_value) = is_regular_character(argument_0);
-          explicit_value
-        },
-        crate::IsRegularCharacterAnswer::Yes
-      )
-    }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match following {
+    crate::IsRegularCharacterAnswer::Yes => return Ok(None),
+    crate::IsRegularCharacterAnswer::No => {}
   }
 
   Ok(match decimal_point {
@@ -557,32 +538,24 @@ impl ObjectLike<'_> for f64 {}
 pub(crate) fn is_digit(
   byte: u8,
 ) -> core::result::Result<crate::IsDigitAnswer, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(byte.is_ascii_digit(), ()) {
-      ::core::option::Option::Some(()) => crate::IsDigitAnswer::Yes,
-      ::core::option::Option::None => crate::IsDigitAnswer::No,
-    },
-  )
+  Ok(match Digit::from(byte.is_ascii_digit()) {
+    Digit::Decimal => crate::IsDigitAnswer::Yes,
+    Digit::Other => crate::IsDigitAnswer::No,
+  })
 }
 
 pub(crate) fn is_digit_or_minus(
   byte: u8,
 ) -> core::result::Result<crate::IsDigitOrMinusAnswer, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      matches!(
-        {
-          let Ok(explicit_value) = is_digit(byte);
-          explicit_value
-        },
-        crate::IsDigitAnswer::Yes
-      ) || byte == b'-',
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::IsDigitOrMinusAnswer::Yes,
-      ::core::option::Option::None => crate::IsDigitOrMinusAnswer::No,
-    },
-  )
+  Ok(crate::IsDigitOrMinusAnswer::from(
+    matches!(
+      {
+        let Ok(explicit_value) = is_digit(byte);
+        explicit_value
+      },
+      crate::IsDigitAnswer::Yes
+    ) || byte == b'-',
+  ))
 }
 
 #[cfg(test)]
@@ -718,5 +691,19 @@ mod tests {
   #[test]
   fn large_number_2() {
     assert_eq!(read::<u32>(b"4294966260"), Ok(Some(4294966260)));
+  }
+}
+
+enum Digit {
+  Decimal,
+  Other,
+}
+
+impl ::core::convert::From<bool> for Digit {
+  fn from(is_digit: bool) -> Self {
+    match is_digit {
+      true => Self::Decimal,
+      false => Self::Other,
+    }
   }
 }

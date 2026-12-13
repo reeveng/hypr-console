@@ -42,9 +42,10 @@
 //! takes one picture of one session and cannot put a panel away and open
 //! another, so a check written for it would be a check about a sleep.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_test_stages::checking::{
-  Body, Check, CheckResult, empty, failed, happened, not_empty, same,
+  Body, Check, CheckResult, Why, empty, failed, happened, not_empty, same,
 };
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
 
@@ -98,12 +99,10 @@ fn opened(stage: &mut Device, button: &str, who: Layer<'_>) -> Result<Option<(u3
 fn alone(seen: &mut Device, who: Layer<'_>) -> Result<Ready, Never> {
   let Ok(up) = seen.menus();
 
-  Ok(
-    match ::core::primitive::bool::then_some(up.as_slice() == [who.0], ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(match Equality::from(up.as_slice() == [who.0]) {
+    Equality::Equal => Ready::Yes,
+    Equality::Unequal => Ready::NotYet,
+  })
 }
 
 fn console_put_away(stage: &mut Device) -> CheckResult {
@@ -127,14 +126,11 @@ fn again(stage: &mut Device) -> CheckResult {
 
   let Ok(between) = opened(stage, OPENS_THE_PANEL, Layer("settings-panel"));
 
-  match between {
-    Some(_) => {}
-    None => {
-      return failed(
-        "the settings panel did not draw, so the menu was never opened over anything".to_string(),
-      );
-    }
-  }
+  let _drawn = between.ok_or_else(|| {
+    Why::Failed(
+      "the settings panel did not draw, so the menu was never opened over anything".to_string(),
+    )
+  })?;
 
   let Ok(()) = stage.press(OPENS_THE_MENU);
   let Ok(replaced) = stage.until::<Never>(|seen| alone(seen, Layer(MENU)), PATIENCE);

@@ -2900,15 +2900,15 @@ fn dct32x32_cols_simd(
         None => {}
     }
 
-    let narrow = clipping.lower == i32::from(i16::MIN) && clipping.upper == i32::from(i16::MAX);
+    let clipping_16bit = (i16::try_from(clipping.lower), i16::try_from(clipping.upper));
     let bounds = VectorBounds {
         lower: _mm256_set1_epi32(clipping.lower),
         upper: _mm256_set1_epi32(clipping.upper),
     };
     apply_transform_columns_avx2(token, residuals, size, bounds, |active_token, values, limits| {
-        match narrow.then_some(()) {
-            Some(()) => dct32_1d_cols8_i16(active_token, values, limits),
-            None => dct32_1d_cols8(active_token, values, limits),
+        match clipping_16bit {
+            (Ok(i16::MIN), Ok(i16::MAX)) => dct32_1d_cols8_i16(active_token, values, limits),
+            (_, _) => dct32_1d_cols8(active_token, values, limits),
         }
     })
 }

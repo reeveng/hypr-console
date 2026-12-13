@@ -64,14 +64,11 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   for (idx, def) in definitions.iter().enumerate() {
     let Ok(def_channel_index) = console_core_number_conversion::wrapped_index(def.channel_index);
 
-    match ::core::primitive::bool::then_some(def_channel_index != idx, ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(<crate::error::DecodeError as ::core::convert::From<
-          crate::error::FormatError,
-        >>::from(FormatError::InvalidBox));
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(def_channel_index != idx)).then_some(()).ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::FormatError>>::from(
+        FormatError::InvalidBox,
+      )
+    })?;
   }
 
   boxes.channel_definition = Some(ChannelDefinitionBox {

@@ -2,6 +2,7 @@
 
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, Wearing};
+use console_core_computer_concepts::Equality;
 use console_panel_user_interface_theme::theme::{self, Ink, Surface};
 
 use super::Refresh;
@@ -54,12 +55,12 @@ impl Theme {
   pub fn refresh(&mut self) -> Result<Refresh, PaletteError> {
     let next = Self::current()?;
 
-    Ok(match (*self != next).then_some(()) {
-      Some(()) => {
+    Ok(match Equality::from(*self == next) {
+      Equality::Unequal => {
         *self = next;
         Refresh::Changed
       }
-      None => Refresh::Unchanged,
+      Equality::Equal => Refresh::Unchanged,
     })
   }
 }

@@ -39,7 +39,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, arcane, rite};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 use super::itx_arm_neon_8x8::{smull_smlal_q, smull_smlsl_q, sqrshrn_pair, transpose_8x8h};
 use super::itx_arm_neon_16x16::idct_16_q;
@@ -51,9 +51,9 @@ pub(crate) type V16 = [int16x8_t; 16];
 #[cfg(target_arch = "aarch64")]
 #[rite(neon)]
 pub(crate) fn idct32_odd_q(v: V16) -> V16 {
-  let c0 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[16..24]).unwrap());
+  let c0 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[16..24]).unwrap());
 
-  let c1 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[24..32]).unwrap());
+  let c1 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[24..32]).unwrap());
 
   let (lo, hi) = smull_smlsl_q(
     match v {
@@ -325,7 +325,7 @@ pub(crate) fn idct32_odd_q(v: V16) -> V16 {
   );
   let t24a = sqrshrn_pair(lo, hi);
 
-  let c_main = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
+  let c_main = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
 
   let s17 = vqsubq_s16(t16a, t17a);
   let s16 = vqaddq_s16(t16a, t17a);
@@ -479,7 +479,7 @@ pub(crate) fn horz_dct_32x8(
     let col = ::core::primitive::usize::wrapping_mul(c, 2);
     let base = coeff_base + col * coeff_stride;
     let arr: [i16; 8] = coeff[base..base + 8].try_into().unwrap();
-    even_in[c] = safe_simd::vld1q_s16(&arr);
+    even_in[c] = aarch64::vld1q_s16(&arr);
 
     coeff[base..base + 8].fill(0);
   }
@@ -592,7 +592,7 @@ pub(crate) fn horz_dct_32x8(
       ::core::primitive::usize::wrapping_add(::core::primitive::usize::wrapping_mul(c, 2), 1);
     let base = coeff_base + col * coeff_stride;
     let arr: [i16; 8] = coeff[base..base + 8].try_into().unwrap();
-    odd_in[c] = safe_simd::vld1q_s16(&arr);
+    odd_in[c] = aarch64::vld1q_s16(&arr);
     coeff[base..base + 8].fill(0);
   }
 
@@ -735,7 +735,7 @@ pub(crate) fn rev128_s16(v: int16x8_t) -> int16x8_t {
 #[inline(always)]
 pub(crate) fn store_v16(buf: &mut [i16], off: usize, v: int16x8_t) {
   let mut tmp = [0i16; 8];
-  safe_simd::vst1q_s16(&mut tmp, v);
+  aarch64::vst1q_s16(&mut tmp, v);
   buf[off..off + 8].copy_from_slice(&tmp);
 }
 
@@ -744,7 +744,7 @@ pub(crate) fn store_v16(buf: &mut [i16], off: usize, v: int16x8_t) {
 #[inline(always)]
 pub(crate) fn load_v16(buf: &[i16], off: usize) -> int16x8_t {
   let arr: [i16; 8] = buf[off..off + 8].try_into().unwrap();
-  safe_simd::vld1q_s16(&arr)
+  aarch64::vld1q_s16(&arr)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -786,11 +786,11 @@ pub(crate) fn vert_dct_add_8x32_8bpc(
     let row_off =
       dst_base.wrapping_add_signed(::core::primitive::usize::cast_signed(i) * dst_stride);
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(shifted), dst_u8));
     let result = vqmovun_s16(sum);
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
   }
 
@@ -804,11 +804,11 @@ pub(crate) fn vert_dct_add_8x32_8bpc(
 
     let row_off = dst_base.wrapping_add_signed(i.cast_signed() * dst_stride);
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(shifted), dst_u8));
     let result = vqmovun_s16(sum);
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
   }
 }
@@ -870,11 +870,11 @@ pub(crate) fn vert_dct_add_8x32_16bpc(
       *arr_element = ::core::primitive::u16::cast_signed(dst[row_off + j]);
     }
 
-    let d = safe_simd::vld1q_s16(&arr);
+    let d = aarch64::vld1q_s16(&arr);
     let sum = vqaddq_s16(d, shifted);
     let clamped = vminq_s16(vmaxq_s16(sum, zero), bd_max);
     let mut out = [0i16; 8];
-    safe_simd::vst1q_s16(&mut out, clamped);
+    aarch64::vst1q_s16(&mut out, clamped);
 
     for (j, out_element) in <[_]>::iter(&out).enumerate() {
       dst[row_off + j] = ::core::primitive::i16::cast_unsigned(*out_element);
@@ -896,11 +896,11 @@ pub(crate) fn vert_dct_add_8x32_16bpc(
       *arr_element = ::core::primitive::u16::cast_signed(dst[row_off + k]);
     }
 
-    let d = safe_simd::vld1q_s16(&arr);
+    let d = aarch64::vld1q_s16(&arr);
     let sum = vqaddq_s16(d, shifted);
     let clamped = vminq_s16(vmaxq_s16(sum, zero), bd_max);
     let mut out = [0i16; 8];
-    safe_simd::vst1q_s16(&mut out, clamped);
+    aarch64::vst1q_s16(&mut out, clamped);
 
     for (k, out_element) in <[_]>::iter(&out).enumerate() {
       dst[row_off + k] = ::core::primitive::i16::cast_unsigned(*out_element);
@@ -938,11 +938,11 @@ fn dc_only_32x32_8bpc(dst: &mut [u8], dst_base: usize, dst_stride: isize, coeff:
     for half in 0..4 {
       let off = row_off + ::core::primitive::usize::wrapping_mul(half, 8);
       let dst_bytes: [u8; 8] = dst[off..off + 8].try_into().unwrap();
-      let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+      let dst_u8 = aarch64::vld1_u8(&dst_bytes);
       let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v), dst_u8));
       let result = vqmovun_s16(sum);
       let mut out = [0u8; 8];
-      safe_simd::vst1_u8(&mut out, result);
+      aarch64::vst1_u8(&mut out, result);
       dst[off..off + 8].copy_from_slice(&out);
     }
   }
@@ -1017,11 +1017,11 @@ fn dc_only_32x32_16bpc(
         *arr_element = ::core::primitive::u16::cast_signed(dst[off + j]);
       }
 
-      let d = safe_simd::vld1q_s16(&arr);
+      let d = aarch64::vld1q_s16(&arr);
       let sum = vqaddq_s16(d, dc_vec);
       let clamped = vminq_s16(vmaxq_s16(sum, zero), bd_max);
       let mut out = [0i16; 8];
-      safe_simd::vst1q_s16(&mut out, clamped);
+      aarch64::vst1q_s16(&mut out, clamped);
 
       for (j, out_element) in <[_]>::iter(&out).enumerate() {
         dst[off + j] = ::core::primitive::i16::cast_unsigned(*out_element);
@@ -1084,7 +1084,7 @@ fn identity_32x32_8bpc_impl(
         let col = col_start.wrapping_add(c);
         let base = col.wrapping_mul(32) + row_start;
         let arr: [i16; 8] = coeff[base..base.wrapping_add(8)].try_into().unwrap();
-        *v_element = safe_simd::vld1q_s16(&arr);
+        *v_element = aarch64::vld1q_s16(&arr);
         coeff[base..base.wrapping_add(8)].fill(0);
       }
 
@@ -1124,11 +1124,11 @@ fn identity_32x32_8bpc_impl(
           + col_start;
 
         let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-        let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+        let dst_u8 = aarch64::vld1_u8(&dst_bytes);
         let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(shifted), dst_u8));
         let result = vqmovun_s16(sum);
         let mut out = [0u8; 8];
-        safe_simd::vst1_u8(&mut out, result);
+        aarch64::vst1_u8(&mut out, result);
         dst[row_off..row_off + 8].copy_from_slice(&out);
       }
     }

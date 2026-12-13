@@ -22,17 +22,11 @@ pub fn approx_powf(
 
   let x = sample.get();
 
-  match ::core::primitive::bool::then_some(
-    ::core::matches!(
-      ::core::primitive::f32::classify(x),
-      ::core::num::FpCategory::Zero
-    ) || ::core::primitive::f32::to_bits(x) == ::core::primitive::f32::to_bits(1.0),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(x);
-    }
-    ::core::option::Option::None => {}
+  const ONE: u32 = 1.0_f32.to_bits();
+
+  match (x.classify(), x.to_bits()) {
+    (core::num::FpCategory::Zero, _) | (_, ONE) => return Ok(x),
+    _ => {}
   }
 
   let e = (match ::console_core_number_conversion::nearest_f32_from_u64(
@@ -67,25 +61,27 @@ pub fn approx_powf(
   };
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      a < match ::console_core_number_conversion::nearest_f32_from_u64(
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(a),
+      &(match ::console_core_number_conversion::nearest_f32_from_u64(
         <::core::primitive::u64 as ::core::convert::From<::core::primitive::u32>>::from(
           f32::INFINITY.to_bits(),
         ),
       ) {
         ::core::result::Result::Ok(_converted_number) => _converted_number,
-      },
-      (),
+      }),
     ) {
-      ::core::option::Option::Some(()) => match ::core::primitive::bool::then_some(a > 0.0, ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(round) = console_core_number_conversion::toward_zero_u32(f64::from(a.round()));
+      Some(::core::cmp::Ordering::Less) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(a), &(0.0)) {
+          Some(::core::cmp::Ordering::Greater) => {
+            let Ok(round) = console_core_number_conversion::toward_zero_u32(f64::from(a.round()));
 
-          f32::from_bits(round)
+            f32::from_bits(round)
+          }
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0.0,
         }
-        ::core::option::Option::None => 0.0,
-      },
-      ::core::option::Option::None => f32::INFINITY,
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => f32::INFINITY,
     },
   )
 }

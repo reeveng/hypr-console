@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Gdef<'a> {
@@ -24,15 +22,18 @@ impl TopLevelTable for Gdef<'_> {
 }
 
 impl<'a> FontRead<'a> for Gdef<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_1) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_1) = data.len();
 
-        match ::core::primitive::bool::then_some(value_1 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_1), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -345,15 +346,18 @@ impl<'a> MinByteRange<'a> for AttachList<'a> {
 }
 
 impl<'a> FontRead<'a> for AttachList<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_8) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_8) = data.len();
 
-        match ::core::primitive::bool::then_some(value_8 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_8), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -474,15 +478,18 @@ impl<'a> MinByteRange<'a> for AttachPoint<'a> {
 }
 
 impl<'a> FontRead<'a> for AttachPoint<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_11) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_11) = data.len();
 
-        match ::core::primitive::bool::then_some(value_11 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_11), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -575,15 +582,18 @@ impl<'a> MinByteRange<'a> for LigCaretList<'a> {
 }
 
 impl<'a> FontRead<'a> for LigCaretList<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_14) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_14) = data.len();
 
-        match ::core::primitive::bool::then_some(value_14 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_14), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -704,15 +714,18 @@ impl<'a> MinByteRange<'a> for LigGlyph<'a> {
 }
 
 impl<'a> FontRead<'a> for LigGlyph<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_17) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_17) = data.len();
 
-        match ::core::primitive::bool::then_some(value_17 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_17), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -923,15 +936,18 @@ impl<'a> MinByteRange<'a> for CaretValueFormat1<'a> {
 }
 
 impl<'a> FontRead<'a> for CaretValueFormat1<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_23) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_23) = data.len();
 
-        match ::core::primitive::bool::then_some(value_23 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_23), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1027,15 +1043,18 @@ impl<'a> MinByteRange<'a> for CaretValueFormat2<'a> {
 }
 
 impl<'a> FontRead<'a> for CaretValueFormat2<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_25) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_25) = data.len();
 
-        match ::core::primitive::bool::then_some(value_25 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_25), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1117,15 +1136,18 @@ impl<'a> MinByteRange<'a> for CaretValueFormat3<'a> {
 }
 
 impl<'a> FontRead<'a> for CaretValueFormat3<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_26) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_26) = data.len();
 
-        match ::core::primitive::bool::then_some(value_26 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_26), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1228,15 +1250,18 @@ impl<'a> MinByteRange<'a> for MarkGlyphSets<'a> {
 }
 
 impl<'a> FontRead<'a> for MarkGlyphSets<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_27) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_27) = data.len();
 
-        match ::core::primitive::bool::then_some(value_27 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_27), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

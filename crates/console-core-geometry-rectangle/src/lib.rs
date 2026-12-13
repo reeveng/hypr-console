@@ -42,6 +42,15 @@ pub enum Containment {
   Outside,
 }
 
+impl From<bool> for Containment {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
   Top,
@@ -192,15 +201,9 @@ impl<T: Copy> Bounds<T> {
 
 impl<T: PartialOrd> Bounds<T> {
   pub fn contains(&self, point: Point<T>) -> Result<Containment, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        point.x >= self.x0 && point.x < self.x1 && point.y >= self.y0 && point.y < self.y1,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Containment::Inside,
-        ::core::option::Option::None => Containment::Outside,
-      },
-    )
+    Ok(Containment::from(
+      point.x >= self.x0 && point.x < self.x1 && point.y >= self.y0 && point.y < self.y1,
+    ))
   }
 }
 

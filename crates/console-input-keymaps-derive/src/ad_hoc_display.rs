@@ -10,14 +10,28 @@ use syn::parse::Parse;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 
+enum MessageFormat {
+  Literal,
+  Interpolated,
+}
+
+impl From<bool> for MessageFormat {
+  fn from(arguments_empty: bool) -> Self {
+    match arguments_empty {
+      true => Self::Literal,
+      false => Self::Interpolated,
+    }
+  }
+}
+
 pub(crate) fn expand(input: proc_macro::TokenStream) -> Result<TokenStream, Error> {
   let asked = syn::parse::<Input>(input)?;
   let msg = &asked.msg;
   let types = asked.arguments.iter().map(|argument| &argument.ty);
   let values = asked.arguments.iter().map(|argument| &argument.value);
 
-  let (derive, fmt) = match asked.arguments.first() {
-    None => (
+  let (derive, fmt) = match MessageFormat::from(asked.arguments.is_empty()) {
+    MessageFormat::Literal => (
       quote! {
           #[derive(Copy, Clone)]
       },
@@ -25,7 +39,7 @@ pub(crate) fn expand(input: proc_macro::TokenStream) -> Result<TokenStream, Erro
           f.write_str(#msg)
       },
     ),
-    Some(_) => {
+    MessageFormat::Interpolated => {
       let indices = (0u32..).zip(&asked.arguments).map(|(position, _)| Index {
         index: position,
         span: Span::call_site(),

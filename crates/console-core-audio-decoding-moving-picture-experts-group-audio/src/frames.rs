@@ -16,6 +16,7 @@ use console_core_moving_picture_experts_group_audio_frames::header::{
   MPEG_HEADER_LEN, parse_candidate, parse_frame_header, synced,
 };
 use console_core_number_conversion::{Float, index, toward_zero_u64};
+use core::cmp::Ordering;
 
 use crate::common::{FrameHeader, Infallible, Protection, Version, finished};
 use crate::header::{MAX_MPEG_FRAME_SIZE, read_frame_header_word_no_sync, sync_frame};
@@ -27,6 +28,15 @@ const MAX_LEN: u64 = 16 * 1024;
 enum Following {
   Similar,
   Foreign,
+}
+
+impl From<bool> for Following {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Similar,
+      false => Self::Foreign,
+    }
+  }
 }
 
 #[derive(Copy, Clone, Default)]
@@ -53,13 +63,12 @@ pub fn read_mpeg_frame(reader: &mut MediaSourceStream) -> Result<(FrameHeader, V
 
   let (header, word) = finished(found)?;
 
-  match ::core::primitive::bool::then_some(
-    u64::from(header.frame_size).saturating_add(u64::from(MPEG_HEADER_LEN))
-      <= MAX_MPEG_FRAME_SIZE,
-    (),
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &(u64::from(header.frame_size).saturating_add(u64::from(MPEG_HEADER_LEN))),
+    &(MAX_MPEG_FRAME_SIZE),
   ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
       return decode_error("mpa: frame exceeds the maximum MPEG audio packet size");
     }
   }
@@ -98,10 +107,7 @@ fn following(header: &FrameHeader, word: u32) -> Result<Following> {
         && header.sample_rate == candidate_2.sample_rate
         && header.channels == candidate_2.channels;
 
-      match ::core::primitive::bool::then_some(similar, ()) {
-        ::core::option::Option::Some(()) => Following::Similar,
-        ::core::option::Option::None => Following::Foreign,
-      }
+      Following::from(similar)
     }
     None => Following::Foreign,
   })
@@ -188,12 +194,11 @@ pub fn estimate_num_mpeg_frames(reader: &mut MediaSourceStream) -> Infallible<Op
           frames: tally.frames.saturating_add(1),
         };
 
-        match ::core::primitive::bool::then_some(
-          tally_2.frames > MAX_FRAMES || tally_2.len > MAX_LEN,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Step::Halt(Some(tally_2)),
-          ::core::option::Option::None => Step::Again((reader_2, tally_2)),
+        match (tally_2.frames.cmp(&MAX_FRAMES), tally_2.len.cmp(&MAX_LEN)) {
+          (Ordering::Greater, _) | (_, Ordering::Greater) => Step::Halt(Some(tally_2)),
+          (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
+            Step::Again((reader_2, tally_2))
+          }
         }
       }
     })

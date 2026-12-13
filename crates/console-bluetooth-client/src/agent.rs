@@ -164,9 +164,11 @@ impl PinCode {
 
     Ok(match length {
       Ok(0) => None,
-      Ok(bytes) => match ::core::primitive::bool::then_some(bytes > LONGEST_PIN, ()) {
-        ::core::option::Option::None => Some(PinCode(written.to_string())),
-        ::core::option::Option::Some(()) => None,
+      Ok(bytes) => match ::core::cmp::PartialOrd::partial_cmp(&(bytes), &(LONGEST_PIN)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          Some(PinCode(written.to_string()))
+        }
+        Some(::core::cmp::Ordering::Greater) => None,
       },
       Err(_longer_than_any_pin) => None,
     })
@@ -232,12 +234,9 @@ pub fn request(asked: &Message) -> Result<Request, RequestError> {
     None => "",
   };
 
-  match ::core::primitive::bool::then_some(interface == INTERFACE, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
-      return Err(RequestError::UnknownInterface(interface.to_string()));
-    }
-  }
+  (interface == INTERFACE)
+    .then_some(())
+    .ok_or_else(|| RequestError::UnknownInterface(interface.to_string()))?;
 
   let Ok(named) = Method::from_name(member);
 

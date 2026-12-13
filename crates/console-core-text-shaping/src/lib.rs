@@ -38,13 +38,15 @@ pub mod font {
   pub(crate) use read_fonts::model::*;
 }
 
-pub use hb::buffer::{GlyphBuffer, GlyphFlags, GlyphInfo, GlyphPosition, UnicodeBuffer};
+pub use hb::buffer::{
+  BufferLimit, BufferState, GlyphBuffer, GlyphFlags, GlyphInfo, GlyphPosition, UnicodeBuffer,
+};
 pub use hb::common::{Direction, Feature, Language, Script, Variation, script};
 pub use hb::face::{
   GlyphExtents, ShapeOptions, ShaperBuilder, ShaperData, ShaperInstance, hb_font_t as Shaper,
 };
 
-pub use hb::ot_shape_plan::{ShapePlanKey, hb_ot_shape_plan_t as ShapePlan};
+pub use hb::ot_shape_plan::{ShapePlan, ShapePlanKey};
 
 /// Type alias for a normalized variation coordinate.
 pub type NormalizedCoord = read_fonts::types::F2Dot14;

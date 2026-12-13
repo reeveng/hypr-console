@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for MajorMinorVersion<'a> {
@@ -20,15 +18,18 @@ impl<'a> MinByteRange<'a> for MajorMinorVersion<'a> {
 }
 
 impl<'a> FontRead<'a> for MajorMinorVersion<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_1) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_1) = data.len();
 
-        match ::core::primitive::bool::then_some(value_1 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_1), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -366,26 +367,25 @@ impl std::fmt::Debug for GotFlags {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let members: &[(&str, Self)] =
             &[("FOO", Self::FOO), ("BAR", Self::BAR), ("BAZ", Self::BAZ)];
-        let mut first = true;
+        let mut separator = "";
 
         for (name, value) in members {
-            let Ok(containing) = self.contains(*value);
+            let Ok(presence) = self.contains(*value);
 
-            match containing { Presence::Present => {
-                match ::core::primitive::bool::then_some(!first, ()) { ::core::option::Option::Some(()) => {
-                    f.write_str(" | ")?;
-                }, ::core::option::Option::None => {} }
-
-                first = false;
-                f.write_str(name)?;
-            }, Presence::Absent => {} }
+            match presence {
+                Presence::Present => {
+                    f.write_str(separator)?;
+                    f.write_str(name)?;
+                    separator = " | ";
+                }
+                Presence::Absent => {}
+            }
         }
 
-        match ::core::primitive::bool::then_some(first, ()) { ::core::option::Option::Some(()) => {
-            f.write_str("(empty)")?;
-        }, ::core::option::Option::None => {} }
-
-        Ok(())
+        match separator.len() {
+            0 => f.write_str("(empty)"),
+            1.. => Ok(()),
+        }
     }
 }
 
@@ -452,15 +452,18 @@ impl<'a> MinByteRange<'a> for FlagDay<'a> {
 }
 
 impl<'a> FontRead<'a> for FlagDay<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_8) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_8) = data.len();
 
-        match ::core::primitive::bool::then_some(value_8 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_8), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

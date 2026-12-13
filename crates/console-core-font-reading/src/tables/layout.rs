@@ -7,6 +7,7 @@ mod feature;
 mod lookup_flag;
 mod script;
 
+use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 
 pub use lookup_flag::LookupFlag;
@@ -173,9 +174,9 @@ impl<'a> FontReadWithArgs<'a> for FeatureParams<'a> {
   fn read_with_args(bytes: FontData<'a>, tag: &Tag) -> Result<FeatureParams<'a>, ReadError> {
     let Ok(size) = Tag::new(b"size");
 
-    match ::core::primitive::bool::then_some(*tag == size, ()) {
-      ::core::option::Option::Some(()) => SizeParams::read(bytes).map(Self::Size),
-      ::core::option::Option::None => {
+    match Equality::from(*tag == size) {
+      Equality::Equal => SizeParams::read(bytes).map(Self::Size),
+      Equality::Unequal => {
         let Ok(raw) = tag.to_be_bytes();
 
         match raw.get(..2) {
@@ -425,23 +426,22 @@ impl CoverageFormat1<'_> {
     };
     let Ok(value_43) = glyphs.len();
 
-    let intersects = match ::core::primitive::bool::then_some(
-      glyph_count
-        > ::core::primitive::u32::wrapping_mul(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_43);
-            migrated_value
-          },
-          self.cost(),
-        ),
-      (),
+    let intersects = match ::core::cmp::PartialOrd::partial_cmp(
+      &(glyph_count),
+      &(::core::primitive::u32::wrapping_mul(
+        {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_43);
+          migrated_value
+        },
+        self.cost(),
+      )),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(mut value_66) = glyphs.iter();
 
         value_66.any(|g| self.get(g).is_some())
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(glyph_array) = self.glyph_array();
 
         glyph_array.iter().any(|g| {
@@ -470,24 +470,22 @@ impl CoverageFormat1<'_> {
     let Ok(value_80) = glyphs.len();
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        glyph_count
-          > ::core::primitive::u32::wrapping_mul(
-            {
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(value_80);
-              migrated_value
-            },
-            self.cost(),
-          ),
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(glyph_count),
+        &(::core::primitive::u32::wrapping_mul(
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_80);
+            migrated_value
+          },
+          self.cost(),
+        )),
       ) {
-        ::core::option::Option::Some(()) => {
+        Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_5) = glyphs.iter();
 
           value_5.filter_map(|g| self.get(g).map(|_| g)).collect()
         }
-        ::core::option::Option::None => {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(glyph_array) = self.glyph_array();
 
           glyph_array
@@ -567,14 +565,16 @@ impl CoverageFormat2<'_> {
     match range_records.binary_search_by(|rec| {
       let Ok(end_glyph_id) = rec.end_glyph_id();
 
-      match ::core::primitive::bool::then_some(end_glyph_id < gid_2, ()) {
-        ::core::option::Option::Some(()) => Ordering::Less,
-        ::core::option::Option::None => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(end_glyph_id), &(gid_2)) {
+        Some(::core::cmp::Ordering::Less) => Ordering::Less,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
           let Ok(start_glyph_id) = rec.start_glyph_id();
 
-          match ::core::primitive::bool::then_some(start_glyph_id > gid_2, ()) {
-            ::core::option::Option::Some(()) => Ordering::Greater,
-            ::core::option::Option::None => Ordering::Equal,
+          match ::core::cmp::PartialOrd::partial_cmp(&(start_glyph_id), &(gid_2)) {
+            Some(::core::cmp::Ordering::Greater) => Ordering::Greater,
+            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+              Ordering::Equal
+            }
           }
         }
       }
@@ -605,23 +605,22 @@ impl CoverageFormat2<'_> {
     };
     let Ok(value_81) = glyphs.len();
 
-    let intersects = match ::core::primitive::bool::then_some(
-      range_count
-        > ::core::primitive::u32::wrapping_mul(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_81);
-            migrated_value
-          },
-          self.cost(),
-        ),
-      (),
+    let intersects = match ::core::cmp::PartialOrd::partial_cmp(
+      &(range_count),
+      &(::core::primitive::u32::wrapping_mul(
+        {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_81);
+          migrated_value
+        },
+        self.cost(),
+      )),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(mut value_82) = glyphs.iter();
 
         value_82.any(|g| self.get(g).is_some())
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(range_records) = self.range_records();
 
         range_records.iter().any(|record| record.intersects(glyphs))
@@ -644,24 +643,22 @@ impl CoverageFormat2<'_> {
     let Ok(value_83) = glyphs.len();
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        range_count
-          > ::core::primitive::u32::wrapping_mul(
-            {
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(value_83);
-              migrated_value
-            },
-            self.cost(),
-          ),
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(range_count),
+        &(::core::primitive::u32::wrapping_mul(
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_83);
+            migrated_value
+          },
+          self.cost(),
+        )),
       ) {
-        ::core::option::Option::Some(()) => {
+        Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_9) = glyphs.iter();
 
           value_9.filter_map(|g| self.get(g).map(|_| g)).collect()
         }
-        ::core::option::Option::None => {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(mut out) = IntSet::empty();
           let mut last = GlyphId16::from(0);
 
@@ -975,24 +972,18 @@ impl<'a> ClassDefFormat1<'a> {
       1,
     );
 
-    match ::core::primitive::bool::then_some(
-      first_glyph < start_glyph || last_glyph > end_glyph,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (first_glyph.cmp(&start_glyph), last_glyph.cmp(&end_glyph)) {
+      (Ordering::Less, _) | (_, Ordering::Greater) => {
         let Ok(_previous_presence) = out.insert(0);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(class_values) = self.class_value_array();
     let Ok(value_20) = glyphs.contains(GlyphId::from(start_glyph));
 
-    match ::core::primitive::bool::then_some(
-      value_20 == console_core_integer_sets::Presence::Present,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(value_20 == console_core_integer_sets::Presence::Present) {
+      Equality::Equal => {
         let start_glyph_class = match class_values.first() {
           Some(start_glyph_class) => start_glyph_class,
           None => {
@@ -1003,7 +994,7 @@ impl<'a> ClassDefFormat1<'a> {
 
         let Ok(_previous_presence) = out.insert(value_21);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let Ok(value_93) = glyphs.iter_after(GlyphId::from(start_glyph));
@@ -1053,14 +1044,11 @@ impl<'a> ClassDefFormat1<'a> {
     let Ok(mut out) = IntSet::empty();
     let Ok(value_22) = glyphs.is_empty();
 
-    match ::core::primitive::bool::then_some(
-      value_22 == console_core_integer_sets::Emptiness::Empty,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_22 {
+      console_core_integer_sets::Emptiness::Empty => {
         return Ok(out);
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Emptiness::NonEmpty => {}
     }
 
     let Ok(start_glyph_id) = self.start_glyph_id();
@@ -1135,11 +1123,11 @@ impl<'a> ClassDefFormat1<'a> {
       };
       let Ok(value_77) = c.get();
 
-      match ::core::primitive::bool::then_some(value_77 == class, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(value_77 == class) {
+        Equality::Equal => {
           let Ok(_previous_presence) = out.insert(g);
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 
@@ -1183,12 +1171,12 @@ impl<'a> ClassDefFormat2<'a> {
 
         let value_24 = value_56..=value_57;
 
-        match ::core::primitive::bool::then_some(value_24.contains(&gid_2), ()) {
-          ::core::option::Option::Some(()) => {
+        match Membership::from(value_24.contains(&gid_2)) {
+          Membership::Included => {
             let Ok(class) = record.class();
             return class;
           }
-          ::core::option::Option::None => {}
+          Membership::Excluded => {}
         }
       }
       None => {}
@@ -1287,11 +1275,11 @@ impl<'a> ClassDefFormat2<'a> {
     };
     let Ok(first_class_glyph) = first_record.start_glyph_id();
 
-    match ::core::primitive::bool::then_some(first_glyph_2 < first_class_glyph, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(first_glyph_2), &(first_class_glyph)) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok(_previous_presence) = out.insert(0);
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let Ok(end_glyph_id) = first_record.end_glyph_id();
         let mut glyph = GlyphId::from(end_glyph_id);
 
@@ -1307,25 +1295,26 @@ impl<'a> ClassDefFormat2<'a> {
 
           let Ok(start_glyph_id) = record.start_glyph_id();
 
-          match ::core::primitive::bool::then_some(g < start_glyph_id, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(g), &(start_glyph_id)) {
+            Some(::core::cmp::Ordering::Less) => {
               let Ok(_previous_presence) = out.insert(0);
               break;
             }
-            ::core::option::Option::None => {}
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
           }
 
           let Ok(record_end_glyph_id) = record.end_glyph_id();
           glyph = GlyphId::from(record_end_glyph_id);
         }
 
-        let Ok(mut value_28) = glyphs.iter_after(glyph);
+        let Ok(mut following) = glyphs.iter_after(glyph);
+        let default_class = following.next().map(|_| 0);
 
-        match ::core::primitive::bool::then_some(value_28.next().is_some(), ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(_previous_presence) = out.insert(0);
+        match default_class {
+          Some(class) => {
+            let Ok(_previous_presence) = out.insert(class);
           }
-          ::core::option::Option::None => {}
+          None => {}
         }
       }
     }
@@ -1333,17 +1322,17 @@ impl<'a> ClassDefFormat2<'a> {
     let Ok(num_ranges) = self.class_range_count();
     let Ok(value_29) = glyphs.len();
 
-    match ::core::primitive::bool::then_some(
-      ({
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_ranges);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_29, {
+      }),
+      &(::core::primitive::u64::wrapping_mul(value_29, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.cost());
         migrated_value
-      }),
-      (),
+      })),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(value_106) = glyphs.iter();
 
         for g in value_106 {
@@ -1357,7 +1346,7 @@ impl<'a> ClassDefFormat2<'a> {
           }
         }
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         for record in range_records {
           let Ok(start_glyph_id) = record.start_glyph_id();
           let Ok(value_30) = glyphs.intersects_range(
@@ -1367,15 +1356,12 @@ impl<'a> ClassDefFormat2<'a> {
             }),
           );
 
-          match ::core::primitive::bool::then_some(
-            value_30 == console_core_integer_sets::Overlap::Intersecting,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match value_30 {
+            console_core_integer_sets::Overlap::Intersecting => {
               let Ok(record_class) = record.class();
               let Ok(_previous_presence) = out.insert(record_class);
             }
-            ::core::option::Option::None => {}
+            console_core_integer_sets::Overlap::Disjoint => {}
           }
         }
       }
@@ -1460,31 +1446,31 @@ impl<'a> ClassDefFormat2<'a> {
     let Ok(num_ranges) = self.class_range_count();
     let Ok(value_32) = glyphs.len();
 
-    match ::core::primitive::bool::then_some(
-      ({
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(num_ranges);
         migrated_value
-      }) > ::core::primitive::u64::wrapping_mul(value_32, {
+      }),
+      &(::core::primitive::u64::wrapping_mul(value_32, {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.cost());
         migrated_value
-      }),
-      (),
+      })),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(value_113) = glyphs.iter();
 
         for g in value_113 {
           let c = self.get(g);
 
-          match ::core::primitive::bool::then_some(c == class, ()) {
-            ::core::option::Option::Some(()) => {
+          match Equality::from(c == class) {
+            Equality::Equal => {
               let Ok(_previous_presence) = out.insert(g);
             }
-            ::core::option::Option::None => {}
+            Equality::Unequal => {}
           }
         }
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(class_range_records) = self.class_range_records();
 
         for range in class_range_records {
@@ -1509,11 +1495,9 @@ impl<'a> ClassDefFormat2<'a> {
 
           let Ok(range_class) = range.class();
 
-          match (range_class != class || range_end < first).then_some(()) {
-            ::core::option::Option::Some(()) => {
-              continue;
-            }
-            ::core::option::Option::None => {}
+          match (range_class.cmp(&class), range_end.cmp(&first)) {
+            (Ordering::Equal, Ordering::Equal | Ordering::Greater) => {}
+            _ => continue,
           }
 
           let Ok(value_115) = glyphs.range(GlyphId::from(range_start)..=GlyphId::from(range_end));
@@ -1771,18 +1755,15 @@ fn iter_packed_values(
     let Ok(shift_count) = console_core_number_conversion::fitted::<_, u32>(shift);
     let mask_2 = u16::wrapping_shl(mask, shift_count);
     let val = (raw & mask_2).wrapping_shr(shift_count);
-    let sign = val & sign_mask != 0;
-
-    let val_2 = match ::core::primitive::bool::then_some(sign, ()) {
-      ::core::option::Option::Some(()) => ::core::primitive::i8::wrapping_neg({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i8>(
-          ::core::primitive::u16::wrapping_add((!val) & mask_2, 1),
-        );
-        migrated_value
-      }),
-      ::core::option::Option::None => {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i8>(val);
-        migrated_value
+    let val_2 = match val & sign_mask {
+      0 => {
+        let Ok(nonnegative) = console_core_number_conversion::wrapped::<_, i8>(val);
+        nonnegative
+      }
+      1.. => {
+        let magnitude = ((!val) & mask_2).wrapping_add(1);
+        let Ok(positive) = console_core_number_conversion::wrapped::<_, i8>(magnitude);
+        positive.wrapping_neg()
       }
     };
     *delta = Some(val_2);
@@ -2155,5 +2136,19 @@ mod tests {
     let classdef = ClassDef::default();
     assert_eq!(classdef.population(), 0);
     assert_eq!(classdef.iter().count(), 0);
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

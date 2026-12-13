@@ -1,13 +1,13 @@
 use super::*;
 
+use console_core_time::Duration;
 use std::collections::VecDeque;
 use std::future::pending;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
-use std::os::unix::net::UnixListener;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::Duration;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_effect::async_effect::TestClock;
 use console_core_effect::{Fiber, StopReason};
 use console_core_tracing::{Descriptor, Observation, Phase, SpanId};
@@ -19,7 +19,7 @@ use crate::ipc::Trace;
 use crate::serving;
 use crate::socket_effect::FRAME_TIME;
 use crate::sources::{Origin, Subscribed, Workers};
-use console_operating_system_linux::latch;
+use console_operating_system_linux::{latch, unix_stream};
 
 const LIMIT: Duration = Duration::from_secs(2);
 type Relay = Fiber<std::fs::File, (), Unserved>;
@@ -51,7 +51,7 @@ fn relay(
             let _recorded = record.try_send(observation);
           },
         )),
-        &mut serving::LocalSocket,
+        &mut serving::LocalRelay::default(),
       );
       let _recorded = done.try_send(());
 
@@ -66,13 +66,17 @@ fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
   let Ok(schedule) = Schedule::asking_every(LIMIT, Duration::from_millis(5));
   let Ok(mut clock) = LiveClock::started();
   let connected = console_waiting::Effect::run(
-    until_some_handed_result(schedule, &mut (), |_| match UnixStream::connect(socket) {
-      Ok(stream) => Ok(Some(stream)),
-      Err(fault) => {
-        let kind = fault.kind();
-        let retry = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::ConnectionRefused;
+    until_some_handed_result(schedule, &mut (), |_| {
+      match console_operating_system_linux::unix_stream::LocalSocket::run(
+        console_operating_system_linux::unix_stream::connect((socket).as_ref()),
+      ) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(fault) => {
+          let kind = fault.kind();
+          let retry = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::ConnectionRefused;
 
-        retry.then_some(None).ok_or(fault)
+          retry.then_some(None).ok_or(fault)
+        }
       }
     }),
     &mut clock,
@@ -84,7 +88,7 @@ fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
 }
 
 fn assert_socket_removed(socket: &std::path::Path) -> Result<(), Failure> {
-  let entry = std::fs::symlink_metadata(socket);
+  let entry = LocalFiles::run(filesystem::link_metadata(socket));
   assert!(matches!(entry, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
 
   Ok(())
@@ -97,7 +101,9 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
   )?;
   let socket = directory.join("relay");
   let compositor = directory.join("compositor");
-  let upstream = UnixListener::bind(&compositor)?;
+  let upstream = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::bind(&compositor),
+  )?;
   let Ok(clock) = LiveClock::started();
   let (mut relay, joined, traced) = relay(socket.clone(), move |_, publisher| {
     let path = compositor.clone();
@@ -107,7 +113,7 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
   let mut watched = [PollFd::new(&upstream, PollFlags::IN)];
   let timeout = Timespec::try_from(LIMIT).map_err(io::Error::other)?;
   assert_eq!(poll(&mut watched, Some(&timeout)), Ok(1));
-  let (mut peer, _address) = upstream.accept()?;
+  let (mut peer, _address) = LocalSocket::run(unix_stream::accept(&upstream))?;
   peer.set_read_timeout(Some(LIMIT))?;
   let started = traced.recv_timeout(LIMIT)?;
   assert_eq!(started.phase, Phase::Started);
@@ -233,16 +239,19 @@ fn assert_readable(fd: impl AsFd) -> Result<(), Failure> {
 }
 
 fn send_bytes(peer: &UnixStream, bytes: &[u8]) -> io::Result<()> {
-  let complete = rustix::io::write(peer, bytes).map(|sent| sent == bytes.len())?;
-  assert!(complete);
+  let Ok(written) =
+    rustix::io::write(peer, bytes).map(console_core_number_conversion::fixed_index)?;
+  let Ok(expected) = console_core_number_conversion::fixed_index(bytes.len());
+  assert_eq!(written, expected);
 
   Ok(())
 }
 
 fn assert_peer_closed(peer: &UnixStream) -> Result<(), Failure> {
   assert_readable(peer)?;
-  let eof = rustix::io::read(peer, &mut [0]).map(|read| read == 0)?;
-  assert!(eof);
+  let Ok(read) =
+    rustix::io::read(peer, &mut [0]).map(console_core_number_conversion::fixed_index)?;
+  assert_eq!(read, 0);
   Ok(())
 }
 

@@ -1,4 +1,4 @@
-use super::{common::TagExt, hb_tag_t};
+use super::{Tag, common::TagExt};
 
 pub struct TextParser<'a> {
   pos: usize,
@@ -85,7 +85,7 @@ impl<'a> TextParser<'a> {
     }
   }
 
-  pub fn consume_tag(&mut self) -> Option<hb_tag_t> {
+  pub fn consume_tag(&mut self) -> Option<Tag> {
     let tag = self.consume_bytes(|c| c.is_ascii_alphanumeric() || c == b'_');
     match tag.len() > 4 {
       true => {
@@ -94,7 +94,7 @@ impl<'a> TextParser<'a> {
       false => {}
     }
 
-    Some(hb_tag_t::from_bytes_lossy(tag.as_bytes()))
+    Some(Tag::from_bytes_lossy(tag.as_bytes()))
   }
 
   pub fn consume_i32(&mut self) -> Option<i32> {

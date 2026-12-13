@@ -5,6 +5,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use core::cmp::Ordering;
 use core::convert::Infallible;
 
 #[derive(Clone, Debug)]
@@ -71,23 +72,21 @@ impl<T, V> OperationSlot<T, V> {
   }
 
   pub fn get(&self, generation: u64) -> Result<Option<&T>, Infallible> {
-    let matching_generation = (self.generation == generation).then_some(());
-
-    Ok(match (matching_generation, &self.entry) {
-      (Some(()), SlotEntry::Occupied(occupant)) => Some(occupant),
-      (None, _) | (_, SlotEntry::Vacant(_)) => None,
+    Ok(match (generation.cmp(&self.generation), &self.entry) {
+      (Ordering::Equal, SlotEntry::Occupied(occupant)) => Some(occupant),
+      (Ordering::Equal, SlotEntry::Vacant(_)) | (Ordering::Less | Ordering::Greater, _) => None,
     })
   }
 
   pub fn remove(&mut self, generation: u64, vacancy: V) -> Result<Option<T>, Infallible> {
-    let Ok(occupant) = self.get(generation);
-
-    Ok(match occupant {
-      None => None,
-      Some(_) => match core::mem::replace(&mut self.entry, SlotEntry::Vacant(vacancy)) {
-        SlotEntry::Occupied(removed) => Some(removed),
-        SlotEntry::Vacant(_) => None,
-      },
+    Ok(match (generation.cmp(&self.generation), &self.entry) {
+      (Ordering::Equal, SlotEntry::Occupied(_)) => {
+        match core::mem::replace(&mut self.entry, SlotEntry::Vacant(vacancy)) {
+          SlotEntry::Occupied(removed) => Some(removed),
+          SlotEntry::Vacant(_) => None,
+        }
+      }
+      (Ordering::Equal, SlotEntry::Vacant(_)) | (Ordering::Less | Ordering::Greater, _) => None,
     })
   }
 }

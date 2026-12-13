@@ -28,7 +28,9 @@
 //! that does not exist -- so a lone argument carrying spaces is read back as the
 //! words it used to be.
 
+use console_core_atomic_writes::LocalFiles;
 use console_core_places::session::LocalSessions;
+use console_operating_system_linux::processes::{CommandLine, ProcessId};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -36,26 +38,21 @@ use console_compositor::Window;
 
 use crate::Unresumed;
 use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Installed, installed};
+use console_core_external_programs::{Effect, Installed, Programs, installed};
 use console_core_never::Never;
 
 pub fn on_path(command: &str) -> Result<Installed, Never> {
+  on_path_with(command, &mut LocalPrograms)
+}
+
+fn on_path_with(command: &str, programs: &mut impl Programs) -> Result<Installed, Never> {
   match command.split_whitespace().next() {
-    Some(binary) => LocalPrograms::run(installed(binary.trim_matches('\''))),
+    Some(binary) => installed(binary.trim_matches('\'')).run(programs),
     None => Ok(Installed::No),
   }
 }
 
-pub fn quote_word(word: &str) -> Result<String, Never> {
-  let safe = |letter: char| letter.is_ascii_alphanumeric() || "-_./:=@+,".contains(letter);
-
-  Ok(
-    match ::core::primitive::bool::then_some(!word.is_empty() && word.chars().all(safe), ()) {
-      ::core::option::Option::Some(()) => word.to_string(),
-      ::core::option::Option::None => format!("'{}'", word.replace('\'', r"'\''")),
-    },
-  )
-}
+pub use console_core_external_programs::shell::quote_word;
 
 fn renamed_command(command: &str) -> Result<Option<(&'static str, &str)>, Never> {
   let (binary, arguments) = match command
@@ -75,11 +72,14 @@ fn renamed_command(command: &str) -> Result<Option<(&'static str, &str)>, Never>
   Ok(renamed.map(|program| (program, arguments)))
 }
 
-pub(crate) fn launch_command(command: &str) -> Result<Cow<'_, str>, Never> {
+pub(crate) fn launch_command<'command>(
+  command: &'command str,
+  programs: &mut impl Programs,
+) -> Result<Cow<'command, str>, Never> {
   let Ok(renamed) = renamed_command(command);
 
   Ok(match renamed {
-    Some((name, arguments)) => match on_path(name) {
+    Some((name, arguments)) => match on_path_with(name, programs) {
       Ok(Installed::Yes) => Cow::Owned(format!("{name}{arguments}")),
       Ok(Installed::No) => Cow::Borrowed(command),
     },
@@ -89,12 +89,10 @@ pub(crate) fn launch_command(command: &str) -> Result<Cow<'_, str>, Never> {
 
 fn separate_words(arguments: &[String]) -> Result<Vec<String>, Never> {
   Ok(match arguments {
-    [only] => {
-      match ::core::primitive::bool::then_some(only.split_whitespace().nth(1).is_some(), ()) {
-        ::core::option::Option::Some(()) => only.split_whitespace().map(str::to_string).collect(),
-        ::core::option::Option::None => arguments.to_vec(),
-      }
-    }
+    [only] => match only.split_whitespace().nth(1) {
+      Some(_second_word) => only.split_whitespace().map(str::to_string).collect(),
+      None => arguments.to_vec(),
+    },
     every => every.to_vec(),
   })
 }
@@ -126,23 +124,13 @@ fn command_from_argv(arguments: &[String]) -> Result<String, Never> {
 }
 
 fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
-  let at = format!("/proc/{}/cmdline", window.pid);
-
-  let said = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
-  )
-  .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
-
-  let arguments: Vec<String> = said
-    .split('\0')
-    .filter(|argument| !argument.is_empty())
-    .map(str::to_string)
-    .collect();
-
-  match arguments.first() {
-    Some(_it_said_something) => {}
-    None => return Err(Unresumed::SaidNothing(at)),
-  }
+  let source = format!("process {} command line", window.pid);
+  let said = LocalFiles::run(ProcessId::from(window.pid).command_line())
+    .map_err(|fault| Unresumed::Unsaid(source.clone(), fault))?;
+  let arguments = match said {
+    CommandLine::Arguments(words) => words,
+    CommandLine::Empty => return Err(Unresumed::SaidNothing(source)),
+  };
 
   let Ok(pid) = console_core_number_conversion::fitted::<i64, i32>(window.pid);
   let Ok(restored) = crate::terminal::restore_command(&arguments, pid);
@@ -178,12 +166,9 @@ fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
 }
 
 fn from_its_executable(window: &Window) -> Result<String, Unresumed> {
-  let at = format!("/proc/{}/exe", window.pid);
-
-  let target = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_link(&at),
-  )
-  .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
+  let at = format!("process {} executable", window.pid);
+  let target = LocalFiles::run(ProcessId::from(window.pid).executable())
+    .map_err(|fault| Unresumed::Unsaid(at.clone(), fault))?;
 
   match target.file_name() {
     Some(named) => match named.to_str() {

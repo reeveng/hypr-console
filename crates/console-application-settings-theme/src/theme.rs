@@ -1,12 +1,28 @@
 use console_compositor::{DispatchResult, theme_borders};
 use console_core_color::Rgba;
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{self, ColorRole, Overrides, Theme, ThemeSettings};
+use console_core_color::palette::{ColorRole, Overrides, Theme, ThemeSettings};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Initial, NOW, Row, Showing, Subject};
 use console_panel_user_interface::tasks::Task;
+use console_panel_user_interface::ui::theme::{
+  LocalPalette, current_settings, save_settings, spent_with,
+};
 use console_program_contract::Command;
+
+enum Selection {
+  Current,
+  Different,
+}
+
+impl From<bool> for Selection {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Different,
+    }
+  }
+}
 
 fn update(
   showing: &dyn Showing,
@@ -15,18 +31,16 @@ fn update(
   change: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(previous) = LocalPalette::run(ThemeSettings::current());
+    let Ok(previous) = LocalPalette::run(current_settings());
     let mut settings = previous.clone();
     let Ok(()) = change(&mut settings);
 
-    match { ::core::primitive::bool::then_some(settings == previous, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match Selection::from(settings == previous) {
+      Selection::Current => return Ok(()),
+      Selection::Different => {}
     }
 
-    match LocalPalette::run(settings.save()) {
+    match LocalPalette::run(save_settings(&settings)) {
       Ok(()) => {
         let Ok(()) = apply_window_borders(note);
         showing.refresh();
@@ -107,16 +121,10 @@ fn choose_base(
 }
 
 fn color_input(entered: &str) -> Result<Option<Rgba>, console_core_color::ParseError> {
-  let entered_2 = entered.trim();
-
-  match { ::core::primitive::bool::then_some(entered_2.is_empty(), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match entered.trim() {
+    "" => Ok(None),
+    color => Rgba::of(color).map(Some),
   }
-
-  Rgba::of(entered_2).map(Some)
 }
 
 enum ColorSource {
@@ -176,7 +184,7 @@ fn color_row(
 }
 
 pub fn rows() -> Result<Vec<Row>, Never> {
-  let Ok(current) = LocalPalette::run(ThemeSettings::current());
+  let Ok(current) = LocalPalette::run(current_settings());
   let Ok(restart) = Command::external(
     Program::Systemctl,
     &[
@@ -193,9 +201,9 @@ pub fn rows() -> Result<Vec<Row>, Never> {
   let mut rows = vec![heading];
 
   for theme in Theme::EVERY {
-    let aside = match { ::core::primitive::bool::then_some(theme == current.base, ()) } {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
+    let aside = match Selection::from(theme == current.base) {
+      Selection::Current => NOW,
+      Selection::Different => "",
     };
     let restart_3 = restart_2.clone();
     let Ok(choose) = Handler::and_stay(move |showing| {
@@ -209,7 +217,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let base_restart = restart_2.clone();
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let Ok(current_2) = LocalPalette::run(ThemeSettings::current());
+    let Ok(current_2) = LocalPalette::run(current_settings());
     let Ok(custom) = current_2.base.custom_color();
     let color = match custom {
       ::core::option::Option::Some(present) => present,
@@ -244,7 +252,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let Ok(heading_2) = Row::naming("Individual colors", Aside(""));
   rows.push(heading_2);
-  let colors = match LocalPalette::run(palette::spent_with(&current)) {
+  let colors = match LocalPalette::run(spent_with(&current)) {
     Ok(colors) => colors,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: loading theme colors: {fault}");
@@ -256,10 +264,9 @@ pub fn rows() -> Result<Vec<Row>, Never> {
     let Ok(key) = role.key();
     let code = colors.get(key).map(String::as_str);
     let Ok(overridden) = current.color(role);
-    let source = match overridden {
-      Some(_) => ColorSource::Override,
-      None => ColorSource::Base,
-    };
+    let source = overridden
+      .as_ref()
+      .map_or(ColorSource::Base, |_| ColorSource::Override);
     let Ok(row) = color_row(role, code, source, restart_2.clone());
     rows.push(row);
   }

@@ -50,8 +50,8 @@ use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_notifications::Application;
 use console_notifications::saying::LiveNotification;
-use console_operating_system_linux::program_lifetime::ProcessIdentity;
 use console_operating_system_linux::program_runtime::commands::{self, Linux, Timing};
+use console_operating_system_process_supervision_local::ProcessIdentity;
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 use console_program_lifetime::{Insistence, Interruption};
 use console_program_runtime::Effect;
@@ -179,33 +179,18 @@ impl EffectDependencies for TaskEffect {
 
 impl Running {
   pub fn running(&self, command: &Command) -> Result<Progress, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self
-          .started
-          .iter()
-          .any(|started| &started.command == command),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Progress::Running,
-        ::core::option::Option::None => Progress::Idle,
-      },
-    )
+    Ok(Progress::from(
+      self
+        .started
+        .iter()
+        .any(|started| &started.command == command),
+    ))
   }
 
   pub fn stands_for(&self, named: &Command) -> Result<Progress, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self
-          .started
-          .iter()
-          .any(|started| &started.command == named || &started.row == named),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Progress::Running,
-        ::core::option::Option::None => Progress::Idle,
-      },
-    )
+    Ok(Progress::from(self.started.iter().any(|started| {
+      &started.command == named || &started.row == named
+    })))
   }
 
   pub fn answered(&self, answer: Answer) -> Result<Answer, Never> {
@@ -487,7 +472,7 @@ fn carry(
       }
       TaskEffect::Interrupt(identity, insistence) => {
         let Ok(_its_answer_is_on_the_way_either_way) =
-          console_operating_system_linux::program_lifetime::LocalSignals::run(
+          console_operating_system_process_supervision_local::LocalSignals::run(
             identity.interrupt(insistence),
           );
       }
@@ -680,7 +665,7 @@ mod tests {
   use std::process::Stdio;
 
   use console_core_external_programs::Program;
-  use console_operating_system_linux::program_lifetime::forked;
+  use console_operating_system_process_supervision_local::forked;
 
   use crate::page::Aside;
 

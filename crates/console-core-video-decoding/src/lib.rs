@@ -153,10 +153,7 @@ fn h273((matrix, full_range): (u8, bool)) -> Result<Colour, Never> {
     _unsaid_or_rare => Matrix::Unsaid,
   };
 
-  let range = match ::core::primitive::bool::then_some(full_range, ()) {
-    ::core::option::Option::Some(()) => Range::Full,
-    ::core::option::Option::None => Range::Studio,
-  };
+  let range = Range::from(full_range);
 
   Ok(Colour {
     matrix: matrix_2,
@@ -238,10 +235,7 @@ fn from_vp9(picture: console_core_video_decoding_vp9::Picture) -> Result<Decoded
   let Ok(luma) = fitted::<_, u32>(picture.y_stride);
   let Ok(chroma) = fitted::<_, u32>(picture.uv_stride);
 
-  let range = match ::core::primitive::bool::then_some(picture.color.full_range, ()) {
-    ::core::option::Option::Some(()) => Range::Full,
-    ::core::option::Option::None => Range::Studio,
-  };
+  let range = Range::from(picture.color.full_range);
 
   let Ok(planes) = planes_of([picture.y, picture.u, picture.v], picture.bit_depth);
 

@@ -37,28 +37,29 @@ pub mod showing;
 pub mod state;
 pub mod watch;
 
-use std::fs::File;
+use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+use console_operating_system_linux::files::LocalFileDescriptors;
+use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
 fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
-  use rustix::fs::{Mode, OFlags, open};
-
-  let file = match open(
-    at,
-    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-    Mode::empty(),
-  ) {
-    Ok(file) => File::from(file),
-    Err(rustix::io::Errno::NOENT) => return Ok(None),
-    Err(error) => return Err(io::Error::from(error)),
+  let file = match LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow)) {
+    Ok(file) => file,
+    Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(None),
+      Ordering::Less | Ordering::Greater => return Err(error),
+    },
   };
 
-  let metadata = file.metadata()?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  )?;
 
-  match metadata.is_file().then_some(()) {
-    Some(()) => {}
-    None => {
+  match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => {}
+    RegularFile::Other => {
       return Err(io::Error::new(
         io::ErrorKind::InvalidData,
         "expected a regular file",
@@ -69,4 +70,18 @@ fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
   let text = console_core_bounded_reads::run(file, console_core_bounded_reads::text(limit))?;
 
   Ok(Some(text))
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
 }

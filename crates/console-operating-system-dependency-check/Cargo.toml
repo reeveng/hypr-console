@@ -1,0 +1,23 @@
+[package]
+name = "console-operating-system-dependency-check"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "console-dependencies"
+path = "src/main.rs"
+
+[dependencies]
+console-core-external-programs.workspace = true
+console-core-never.workspace = true
+console-core-processes.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+console-core-atomic-writes.workspace = true
+console-core-temporary-directories.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
+
+[lints]
+workspace = true

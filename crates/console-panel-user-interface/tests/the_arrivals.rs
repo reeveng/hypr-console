@@ -4,11 +4,16 @@
 //! Pressed through the real pool on a socket of the test's own, watching a
 //! folder of the test's own: a file is written, and the card's rows are woken.
 
-use console_core_atomic_writes::LocalFiles;
-use std::time::Duration;
+use std::os::fd::AsFd;
+
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_time::Duration;
 
 use console_events::{serving, sources};
+use console_operating_system_linux::latch;
 use console_panel_user_interface::{arrivals, frames};
+use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
+use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until};
 
 const BEFORE_LONG: Duration = Duration::from_secs(5);
 
@@ -25,22 +30,41 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
     console_core_temporary_directories::fresh("panel-arrivals"),
   )?;
 
-  let serving = at.clone();
-  let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-    let _unserved = serving::LocalSocket::run(serving::serve(&serving, |group, say| {
-      sources::LocalSources::run(sources::hold(group, say))
-    }));
-  }));
-  let Ok(patience) = console_waiting::Schedule::of(BEFORE_LONG);
-  let Ok(_up) = console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-    Ok(match std::fs::metadata(&at) {
-      Ok(_socket_is_named) => console_waiting::Ready::Yes,
-      Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
+  let relay_socket = at.clone();
+  let stop = latch::LocalWakeups::run(latch::pipe())?;
+  let relay = LocalThreads::run(Fiber::start(stop.saying, move || {
+    let Ok(clock) = LiveClock::started();
+
+    match serving::LocalRelay::run(serving::serve_until(
+      &relay_socket,
+      |group, say| sources::LocalSources::run(sources::hold(group, say)),
+      console_events::ipc::Trace::Quiet,
+      &clock,
+      stop.waiting.as_fd(),
+    )) {
+      Ok(()) => Exit::Success(()),
+      Err(cause) => Exit::Failure(cause),
+    }
+  }))?;
+  let Ok(patience) = Schedule::of(BEFORE_LONG);
+  let Ok(ready) = LiveClock::run(until(patience, || {
+    Ok(match LocalFiles::run(filesystem::metadata(&at)) {
+      Ok(_socket_is_named) => Ready::Yes,
+      Err(_the_listener_is_starting) => Ready::NotYet,
     })
   }));
 
+  match ready {
+    Outcome::Happened => {}
+    Outcome::RanOut => {
+      return Err(Failure::from(
+        "the test event relay did not open its socket",
+      ));
+    }
+  }
+
   let waking = frames::WakeReceiver::open()?;
-  let Ok(_subscription) = arrivals::follow_at(&at, std::slice::from_ref(&music));
+  let Ok(subscription) = arrivals::follow_at(&at, std::slice::from_ref(&music));
 
   let song = music.join("Africa [x].opus");
   let woken = console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
@@ -64,10 +88,15 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
     "the rows were never asked for again"
   );
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-    &music,
-  ))?;
-  std::fs::remove_file(&at)?;
+  drop(subscription);
+
+  match relay.interrupt() {
+    Exit::Success(()) | Exit::Failure(Cause::Interrupt) => {}
+    Exit::Failure(fault) => return Err(Failure::from(fault.to_string())),
+  }
+
+  LocalFiles::run(filesystem::remove_folder_tree(&music))?;
+  LocalFiles::run(filesystem::remove_folder_tree(&socket))?;
 
   Ok(())
 }

@@ -61,11 +61,11 @@ fn draw_decoration_span<R: Renderer>(
 
     let width = x_max - x_min;
 
-    match ::core::primitive::bool::then_some(width <= 0.0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(width), &(0.0)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Greater) | None => {}
     }
 
     let Ok(w) = console_core_number_conversion::toward_zero_u32(f64::from(width));

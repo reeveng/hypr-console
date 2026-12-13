@@ -28,6 +28,7 @@
 //! call is held to two things at every step: the fault is one the call is
 //! documented to give, and nothing the caller can see has changed.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -408,9 +409,9 @@ fn sorted(
     copies: Vec::new(),
   };
 
-  let kept = match ::core::primitive::bool::then_some(by == world.root, ()) {
-    ::core::option::Option::Some(()) => world.kept.clone(),
-    ::core::option::Option::None => BTreeSet::new(),
+  let kept = match Equality::from(by == world.root) {
+    Equality::Equal => world.kept.clone(),
+    Equality::Unequal => BTreeSet::new(),
   };
 
   for handle in held.into_iter().filter(|handle| !kept.contains(handle)) {
@@ -598,9 +599,9 @@ fn exited(world: &mut World, dice: &mut Dice) -> Result<(), HandleError> {
   let picked = dice.one_of(&world.actors)?;
 
   match picked {
-    Some(leaving) => match ::core::primitive::bool::then_some(leaving == world.root, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => world.kernel.exit(leaving),
+    Some(leaving) => match Equality::from(leaving == world.root) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => world.kernel.exit(leaving),
     },
     None => Ok(()),
   }
@@ -766,9 +767,9 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
   }
 
   for actor in world.actors.clone() {
-    match ::core::primitive::bool::then_some(actor == world.root, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => assert_eq!(
+    match Equality::from(actor == world.root) {
+      Equality::Equal => {}
+      Equality::Unequal => assert_eq!(
         world.kernel.handles(actor),
         Err(HandleError::ProcessNotFound),
         "seed {}: a process outlived its job",
@@ -780,9 +781,9 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
   let held = world.kernel.handles(world.root)?;
 
   for handle in held {
-    match ::core::primitive::bool::then_some(world.home.contains(&handle), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Membership::from(world.home.contains(&handle)) {
+      Membership::Included => {}
+      Membership::Excluded => {
         world.kernel.close(world.root, handle)?;
       }
     }
@@ -1728,4 +1729,18 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
   assert_eq!(books(&mut kernel, root, root_job), Ok(before));
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

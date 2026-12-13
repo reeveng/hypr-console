@@ -7,9 +7,9 @@ use std::process::{Command, ExitStatus};
 use console_core_atomic_writes::{LocalFiles, Reader, Writer, filesystem::FileSystem};
 use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_places::{LocalPlaces, Locations};
-use console_operating_system_linux::program_lifetime::{
-  BoundToParent, LiveClock, LocalPipes, PipeService, alongside,
-};
+use console_core_processes::pipe::{LocalPipes, PipeService};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_waiting::clock::LiveClock;
 
 use super::Effect;
 

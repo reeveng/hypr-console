@@ -5,6 +5,7 @@ include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 #[cfg(feature = "std")]
 use crate::collections::IntSet;
 use crate::{FontRef, TableProvider};
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 const WINDOWS_SYMBOL_ENCODING: u16 = 0;
@@ -71,12 +72,11 @@ impl<'a> Cmap<'a> {
         let Ok(record_platform_id) = record.platform_id();
         let Ok(record_encoding_id) = record.encoding_id();
 
-        match ::core::primitive::bool::then_some(
-          record_platform_id == platform_id && record_encoding_id == encoding_id,
-          (),
+        match Equality::from(
+          (record_platform_id, record_encoding_id) == (platform_id, encoding_id),
         ) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => continue,
+          Equality::Equal => {}
+          Equality::Unequal => continue,
         }
 
         match record.subtable(offset_data) {
@@ -887,8 +887,13 @@ struct GroupMapping {
   reference_glyph: u32,
 }
 
+enum GroupPattern {
+  Constant,
+  Sequential,
+}
+
 trait AnyMapGroup {
-  const IS_CONSTANT: bool;
+  const MAPPING: GroupPattern;
 
   fn start_char_code(&self) -> u32;
 
@@ -903,16 +908,18 @@ trait AnyMapGroup {
       start_code,
       reference_glyph,
     } = mapping;
-    let code = match crate::Presence::from(Self::IS_CONSTANT) {
-      crate::Presence::Present => reference_glyph,
-      crate::Presence::Absent => reference_glyph.wrapping_add(codepoint.wrapping_sub(start_code)),
+    let code = match Self::MAPPING {
+      GroupPattern::Constant => reference_glyph,
+      GroupPattern::Sequential => {
+        reference_glyph.wrapping_add(codepoint.wrapping_sub(start_code))
+      }
     };
     GlyphId::new(code)
   }
 }
 
 impl AnyMapGroup for ConstantMapGroup {
-  const IS_CONSTANT: bool = true;
+  const MAPPING: GroupPattern = GroupPattern::Constant;
 
   fn start_char_code(&self) -> u32 {
     let Ok(start_char_code) = self.start_char_code();
@@ -934,7 +941,7 @@ impl AnyMapGroup for ConstantMapGroup {
 }
 
 impl AnyMapGroup for SequentialMapGroup {
-  const IS_CONSTANT: bool = false;
+  const MAPPING: GroupPattern = GroupPattern::Sequential;
 
   fn start_char_code(&self) -> u32 {
     let Ok(start_char_code) = self.start_char_code();
@@ -1088,13 +1095,13 @@ fn cmap1213_iter_group<T: AnyMapGroup>(
   );
   let start_glyph_id = group.ref_glyph_id();
   let end_code_2 = match limits {
-    Some(limits_2) => match ::core::primitive::bool::then_some(T::IS_CONSTANT, ()) {
-      ::core::option::Option::Some(()) => end_code.min({
+    Some(limits_2) => match T::MAPPING {
+      GroupPattern::Constant => end_code.min({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(limits_2.max_char);
         migrated_value
       }),
-      ::core::option::Option::None => ({
+      GroupPattern::Sequential => ({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(limits_2.glyph_count);
         migrated_value
@@ -1372,9 +1379,9 @@ fn default_range_contains(
       let start = u32::from(unicode_value);
       let end = start.wrapping_add(u32::from(additional));
 
-      match (start..=end).contains(&codepoint).then_some(()) {
-        Some(()) => Ordering::Equal,
-        None => start.cmp(&codepoint),
+      match RangeMembership::from((start..=end).contains(&codepoint)) {
+        RangeMembership::Within => Ordering::Equal,
+        RangeMembership::Outside => start.cmp(&codepoint),
       }
     }) {
       Ok(_containing_range) => crate::Presence::Present,
@@ -1516,14 +1523,11 @@ impl<'a> Cmap14<'a> {
 
       let Ok(value_24) = unicodes.contains(value_20);
 
-      match ::core::primitive::bool::then_some(
-        value_24 == console_core_integer_sets::Presence::Absent,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match value_24 {
+        console_core_integer_sets::Presence::Absent => {
           continue;
         }
-        ::core::option::Option::None => {}
+        console_core_integer_sets::Presence::Present => {}
       }
 
       let Ok(value_21) = self.offset_data();
@@ -2746,5 +2750,19 @@ mod tests {
     let (index, _) = crate::test_support::fixture_value(cmap.uvs_subtable(), "fixture value")?;
     assert_eq!(index, 0);
     ::core::result::Result::Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

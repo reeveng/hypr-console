@@ -12,6 +12,7 @@ mod host;
 #[path = "chromium/reading.rs"]
 mod reading;
 
+use console_core_time::Duration;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
@@ -19,7 +20,7 @@ use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use console_browser_renderer::{Effect, MAX_SIDE, invalid};
 use console_core_atomic_writes::LocalFiles;
@@ -28,16 +29,19 @@ use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_processes::pipe::LocalPipes;
+use console_core_processes::pipe::TimedPipe;
 use console_core_state_machine::SingleEffectMachine;
-use console_core_time::{UnixTime, WallClock, wall_time};
 use console_core_web_engine::{
-  DownloadState, Event, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
+  DownloadState, Event, FindDirection, FrameLayout, READER_SCRIPT, Request, decoded_request,
+  encoded_event,
 };
-use console_operating_system_linux::program_lifetime::LocalPipes;
-use console_operating_system_linux::program_lifetime::{BoundToParent, TimedPipe, alongside};
+use console_operating_system_files::transactions::{descriptor_metadata, open_path_descriptor};
 use console_operating_system_linux::unix_stream::{MonotonicClock, SystemMonotonicClock};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::{FileType, Mode, OFlags, fcntl_setfl, fstat, open};
+use rustix::fs::{FileType, OFlags, fcntl_setfl};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use serde_json::value::{RawValue, to_raw_value};
@@ -155,7 +159,7 @@ impl DebuggingProcess for LocalDebuggingTransport {
   }
 
   fn reap(&mut self, process: &mut BoundToParent) -> io::Result<()> {
-    console_operating_system_linux::program_lifetime::LiveClock::run(process.wait()).map(drop)
+    console_waiting::clock::LiveClock::run(process.wait()).map(drop)
   }
 }
 
@@ -1248,7 +1252,8 @@ impl Chromium {
       }
       Request::Key(key) => self.key(pipe, &key)?,
       Request::Read(id) => self.advance_reader(pipe, reading::Request::Start(id))?,
-      Request::Find { text, backward } => {
+      Request::Find { text, direction } => {
+        let backward = direction == FindDirection::Previous;
         let expression = format!("window.find({}, false, {backward}, true)", json!(text));
         let Ok(result) = self.page_tool(pipe, &expression);
         let found = match result
@@ -1378,14 +1383,14 @@ impl Chromium {
       Some(path) => path,
       None => return Ok(()),
     };
-    let opened = match open(&path, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
+    let opened = match open_path_descriptor(&path) {
       Ok(opened) => opened,
       Err(fault) => {
         console_core_logging::debug!("Chromium upload file could not be opened: {fault}");
         return Ok(());
       }
     };
-    let attributes = match fstat(&opened) {
+    let attributes = match descriptor_metadata(&opened) {
       Ok(attributes) => attributes,
       Err(fault) => {
         console_core_logging::debug!("Chromium upload file could not be inspected: {fault}");
@@ -1393,10 +1398,10 @@ impl Chromium {
       }
     };
 
-    let regular = FileType::from_raw_mode(attributes.st_mode) == FileType::RegularFile;
-    let name = match (regular, path.to_str()) {
-      (true, Some(name)) => name,
-      (false, _) | (true, None) => return Ok(()),
+    let kind = FileType::from_raw_mode(attributes.st_mode);
+    let name = match (kind, path.to_str()) {
+      (FileType::RegularFile, Some(name)) => name,
+      _ => return Ok(()),
     };
 
     self.file_chooser = None;

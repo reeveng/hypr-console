@@ -13,11 +13,40 @@ use std::sync::OnceLock;
 use console_core_external_programs::{Effect, Program};
 use console_core_never::Never;
 use console_core_places::Base;
+use console_repository::RelativePath;
 
 use crate::install::{self, USER, User};
 use crate::laying::{self, Back, Install};
 use crate::modes;
 use crate::unapplied::Unapplied;
+
+enum LoginName {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for LoginName {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
+enum ParentDirectory {
+  AlreadyPresent,
+  Failed,
+}
+
+impl From<bool> for ParentDirectory {
+  fn from(already_present: bool) -> Self {
+    match already_present {
+      true => Self::AlreadyPresent,
+      false => Self::Failed,
+    }
+  }
+}
 
 pub struct Output {
   pub out: String,
@@ -60,23 +89,40 @@ fn read_output(arguments: &[&str], commands: &mut impl Commands) -> Result<Outpu
     None => return Ok(Output { out: String::new() }),
   };
 
-  Ok(match commands.capture(Command::new(program).args(rest)) {
-    Ok(done) => match output_text(&done.stdout) {
-      Ok(out) => Output { out },
-      Err(fault) => {
-        eprintln!("console: {program} returned invalid UTF-8: {fault}");
-
-        Output { out: String::new() }
+  Ok(
+    match commands.capture(
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
       }
+      .args(rest),
+    ) {
+      Ok(done) => match output_text(&done.stdout) {
+        Ok(out) => Output { out },
+        Err(fault) => {
+          eprintln!("console: {program} returned invalid UTF-8: {fault}");
+
+          Output { out: String::new() }
+        }
+      },
+      Err(_would_not_start) => Output { out: String::new() },
     },
-    Err(_would_not_start) => Output { out: String::new() },
-  })
+  )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ran {
   Fine,
   Badly,
+}
+
+impl From<std::process::ExitStatus> for Ran {
+  fn from(status: std::process::ExitStatus) -> Self {
+    match status.code() {
+      Some(0) => Self::Fine,
+      Some(_) | None => Self::Badly,
+    }
+  }
 }
 
 pub struct CommandOutput {
@@ -107,7 +153,14 @@ fn capture_arguments(
     }
   };
 
-  capture(Command::new(program).args(rest)).run(commands)
+  capture(
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
+  )
+  .run(commands)
 }
 
 #[must_use]
@@ -131,10 +184,7 @@ fn capture_command(
           Ok(diagnostic) => diagnostic,
           Err(fault) => format!("{program:?} returned a diagnostic in invalid UTF-8: {fault}"),
         };
-        let ran = match done.status.code() {
-          Some(0) => Ran::Fine,
-          Some(_) | None => Ran::Badly,
-        };
+        let ran = Ran::from(done.status);
 
         CommandOutput { out, said, ran }
       }
@@ -168,7 +218,14 @@ pub fn run_seen<'arguments, Dependency: Commands>(
       None => return Ok(Ran::Badly),
     };
 
-    see(Command::new(program).args(rest)).run(commands)
+    see(
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
+      }
+      .args(rest),
+    )
+    .run(commands)
   }
 }
 
@@ -178,18 +235,13 @@ pub fn see<Dependency: Commands>(command: &mut Command) -> impl Effect<Ran, Neve
 }
 
 fn see_command(command: &mut Command, commands: &mut impl Commands) -> Result<Ran, Never> {
-  let done = match commands.status(command) {
-    Ok(done) => done.success(),
+  Ok(match commands.status(command) {
+    Ok(done) => Ran::from(done),
     Err(fault) => {
       eprintln!("console: starting {:?}: {fault}", command.get_program());
 
-      false
+      Ran::Badly
     }
-  };
-
-  Ok(match ::core::primitive::bool::then_some(done, ()) {
-    ::core::option::Option::Some(()) => Ran::Fine,
-    ::core::option::Option::None => Ran::Badly,
   })
 }
 
@@ -382,24 +434,18 @@ pub fn sizes_under(roots: &[&str]) -> Result<Output, Never> {
   LocalCommands::run(run(&arguments))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the account name is checked to be exactly one normal path component before joining"
-  )
-)]
 pub fn home_path(user: User<'_>) -> Result<PathBuf, Never> {
   let name = std::ffi::OsStr::new(user.0);
   let path = Path::new(name);
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      path.file_name() == Some(name) && !name.as_encoded_bytes().contains(&0),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Path::new("/home").join(path),
-      ::core::option::Option::None => PathBuf::from("/home/@user@"),
+    match LoginName::from(path.file_name() == Some(name) && !name.as_encoded_bytes().contains(&0))
+    {
+      LoginName::Valid => match RelativePath::new(path) {
+        Ok(relative) => Path::new("/home").join(relative),
+        Err(_not_relative) => PathBuf::from("/home/@user@"),
+      },
+      LoginName::Invalid => PathBuf::from("/home/@user@"),
     },
   )
 }
@@ -418,16 +464,15 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
       console_core_atomic_writes::filesystem::create_directory(&holding),
     ) {
       Ok(()) => {}
-      Err(fault) => match ::core::primitive::bool::then_some(
+      Err(fault) => match ParentDirectory::from(
         fault.kind() == std::io::ErrorKind::AlreadyExists
           && console_core_atomic_writes::LocalFiles::run(
             console_core_atomic_writes::filesystem::metadata(&holding),
           )
           .is_ok_and(|metadata| metadata.is_dir()),
-        (),
       ) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => return Err(complain("its directory", fault)),
+        ParentDirectory::AlreadyPresent => continue,
+        ParentDirectory::Failed => return Err(complain("its directory", fault)),
       },
     }
 
@@ -838,12 +883,15 @@ mod tests {
       console_core_temporary_directories::fresh("manifest-stage"),
     )?;
     let at = directory.join("program");
-    let file = std::fs::File::create(&at)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let file = LocalFiles::run(filesystem::open(&at, &options))?;
     let length = console_core_atomic_writes::MAX_TEXT_BYTES.saturating_add(1);
-    file.set_len(u64::from(length))?;
+    filesystem::set_file_length(u64::from(length)).run(&mut &file)?;
     let staged = staging_bytes(&at);
 
-    file.set_len(u64::from(MAX_STAGING_BYTES).saturating_add(1))?;
+    filesystem::set_file_length(u64::from(MAX_STAGING_BYTES).saturating_add(1))
+      .run(&mut &file)?;
     let oversized = staging_bytes(&at);
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       directory,

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
 
+use console_core_font_reading::Presence;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -121,9 +122,9 @@ impl Trie {
       node.offset = encoded_offset;
       let letters = u32::try_from(node.letters.len())?;
       let children = u32::try_from(node.children.len())?;
-      let value = match node.value {
-        Some(_) => 2,
-        None => 0,
+      let value = match Presence::from(node.value.is_some()) {
+        Presence::Present => 2,
+        Presence::Absent => 0,
       };
       offset = offset
         .saturating_add(letters.max(1))
@@ -194,17 +195,9 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
   {
     let (name, points) = line.split_once(';').ok_or("missing glyph-list separator")?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        name.is_empty() || !name.bytes().all(|letter| letter.is_ascii_graphic()),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(Failure::from(format!("invalid glyph name {name:?}")));
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(name.is_empty() || !name.bytes().all(|letter| letter.is_ascii_graphic())))
+      .then_some(())
+      .ok_or_else(|| Failure::from(format!("invalid glyph name {name:?}")))?;
 
     let length = u32::try_from(name.len())?;
     max_length = max_length.max(length);
@@ -270,12 +263,9 @@ fn main() -> Result<(), Failure> {
   let mut args = std::env::args_os().skip(1);
   let source = args.next();
 
-  match { ::core::primitive::bool::then_some(args.next().is_some(), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(Failure::from("usage: generate_agl [glyphlist.txt]"));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(args.next().is_some()))
+    .then_some(())
+    .ok_or_else(|| Failure::from("usage: generate_agl [glyphlist.txt]"))?;
 
   let glyphs = match source {
     Some(path) => console_core_atomic_writes::LocalFiles::run(

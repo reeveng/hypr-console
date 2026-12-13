@@ -41,11 +41,9 @@ impl App {
       Self::Identified(_, _) | Self::Stream(_) => return Ok(None),
     };
 
-    match { ::core::primitive::bool::then_some(name.len() > 512, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match name.len() {
+      ..=512 => {}
+      513.. => return Ok(None),
     }
 
     let mut key = format!("app.{field}.");
@@ -72,10 +70,28 @@ pub(crate) enum TargetMatch {
   Other,
 }
 
+impl From<bool> for TargetMatch {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Selected,
+      false => Self::Other,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioNode {
   Application,
   Internal,
+}
+
+impl From<bool> for AudioNode {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Internal,
+      false => Self::Application,
+    }
+  }
 }
 
 impl VolumeTarget {
@@ -104,10 +120,7 @@ impl VolumeTarget {
       }
     };
 
-    Ok(match selected.then_some(()) {
-      Some(()) => TargetMatch::Selected,
-      None => TargetMatch::Other,
-    })
+    Ok(TargetMatch::from(selected))
   }
 }
 
@@ -126,16 +139,9 @@ pub(crate) fn bypassed_apps(
     None => return Ok(None),
   };
 
-  match {
-    ::core::primitive::bool::then_some(
-      !header.starts_with("Found \"console-balanced-playback\" metadata "),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match header.strip_prefix("Found \"console-balanced-playback\" metadata ") {
+    Some(_source) => {}
+    None => return Ok(None),
   }
 
   Ok(Some(
@@ -225,10 +231,7 @@ impl Thing {
     let internal = self.properties.contains_key("console.balance.output")
       || self.properties.contains_key("console.balance.preview");
 
-    Ok(match internal.then_some(()) {
-      Some(()) => AudioNode::Internal,
-      None => AudioNode::Application,
-    })
+    Ok(AudioNode::from(internal))
   }
 
   #[must_use]
@@ -409,6 +412,15 @@ pub(crate) enum StreamVolume {
   Default,
 }
 
+impl From<bool> for StreamVolume {
+  fn from(adjusted: bool) -> Self {
+    match adjusted {
+      true => Self::Adjusted,
+      false => Self::Default,
+    }
+  }
+}
+
 #[must_use]
 pub(crate) fn adjusted(stream: &Thing) -> Result<StreamVolume, Never> {
   let different = stream
@@ -416,10 +428,7 @@ pub(crate) fn adjusted(stream: &Thing) -> Result<StreamVolume, Never> {
     .values()
     .any(|channel| channel.value_percent != "100%");
 
-  Ok(match different.then_some(()) {
-    Some(()) => StreamVolume::Adjusted,
-    None => StreamVolume::Default,
-  })
+  Ok(StreamVolume::from(different))
 }
 
 pub(crate) struct VolumeStep {

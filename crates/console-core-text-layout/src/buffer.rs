@@ -1,3 +1,5 @@
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use core::fmt;
 
 use unicode_segmentation::{ClusterKind, UnicodeSegmentation};
@@ -135,21 +137,19 @@ impl LayoutRun<'_> {
         .map_or_else(
           || {
             self.glyphs.last().map_or(0.0, |glyph| {
-              match ::core::primitive::bool::then_some(
+              match Equality::from(
                 glyph.level.direction() == Ok(unicode_bidi::Direction::RightToLeft),
-                (),
               ) {
-                ::core::option::Option::Some(()) => glyph.x,
-                ::core::option::Option::None => glyph.x + glyph.w,
+                Equality::Equal => glyph.x,
+                Equality::Unequal => glyph.x + glyph.w,
               }
             })
           },
-          |glyph| match ::core::primitive::bool::then_some(
+          |glyph| match Equality::from(
             glyph.level.direction() == Ok(unicode_bidi::Direction::RightToLeft),
-            (),
           ) {
-            ::core::option::Option::Some(()) => glyph.x + glyph.w - glyph_offset,
-            ::core::option::Option::None => glyph.x + glyph_offset,
+            Equality::Equal => glyph.x + glyph.w - glyph_offset,
+            Equality::Unequal => glyph.x + glyph_offset,
           },
         );
       Ok(Some(x))
@@ -160,9 +160,9 @@ impl LayoutRun<'_> {
     &self,
     cursor: &Cursor,
   ) -> Result<Option<(u32, f32)>, console_core_never::Never> {
-    match (cursor.line == self.line_i).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match Equality::from(cursor.line == self.line_i) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(None),
     }
 
     for (position, glyph) in self.glyphs.iter().enumerate() {
@@ -213,9 +213,10 @@ impl LayoutRun<'_> {
     for (position, _) in graphemes {
       let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(position);
 
-      match (glyph.start.saturating_add(offset) < cursor).then_some(()) {
-        Some(()) => before = before.saturating_add(1),
-        None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(glyph.start.saturating_add(offset)), &(cursor))
+      {
+        Some(::core::cmp::Ordering::Less) => before = before.saturating_add(1),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       total = total.saturating_add(1);
@@ -235,11 +236,14 @@ impl LayoutRun<'_> {
       crate::TextDirection::LeftToRight => x < 0.0,
     });
 
-    for glyph in self.glyphs {
-      match (x >= glyph.x && x <= glyph.x + glyph.w).then_some(()) {
-        Some(()) => return self.hit_glyph(glyph, crate::HorizontalPosition(x)),
-        None => {}
-      }
+    let hit = self
+      .glyphs
+      .iter()
+      .find(|glyph| x >= glyph.x && x <= glyph.x + glyph.w);
+
+    match hit {
+      Some(glyph) => return self.hit_glyph(glyph, crate::HorizontalPosition(x)),
+      None => {}
     }
 
     let (position, affinity) = match first {
@@ -269,37 +273,37 @@ impl LayoutRun<'_> {
     let Ok(total) = console_core_number_conversion::fitted::<_, u32>(graphemes.clone().count());
     let Ok(count) = console_core_number_conversion::narrow_f32(f64::from(total));
     let width = glyph.w / count;
-    let rtl = glyph.level.direction() == Ok(unicode_bidi::Direction::RightToLeft);
+    let Ok(direction) = glyph.level.direction();
     let mut left = glyph.x;
 
     for (position, grapheme) in graphemes {
-      match (x >= left && x <= left + width).then_some(()) {
-        Some(()) => {
+      match (x.partial_cmp(&left), x.partial_cmp(&(left + width))) {
+        (Some(Ordering::Greater | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
           let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(position);
           let Ok(length) = console_core_number_conversion::fitted::<_, u32>(grapheme.len());
-          let edge = (x >= left + width / 2.0) != rtl;
-          let (index, affinity) = match edge.then_some(()) {
-            Some(()) => (
+          let Ok(edge) = cluster_edge(direction, x.partial_cmp(&(left + width / 2.0)));
+          let (index, affinity) = match edge {
+            crate::BoundarySide::After => (
               glyph.start.saturating_add(offset.saturating_add(length)),
               Affinity::Before,
             ),
-            None => (glyph.start.saturating_add(offset), Affinity::After),
+            crate::BoundarySide::Before => (glyph.start.saturating_add(offset), Affinity::After),
           };
           let Ok(cursor) =
             Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity);
           return Ok(Some(cursor));
         }
-        None => left += width,
+        _ => left += width,
       }
     }
 
-    let edge = (x >= glyph.x + glyph.w / 2.0) != rtl;
-    let (index, affinity) = match edge.then_some(()) {
-      Some(()) => {
+    let Ok(edge) = cluster_edge(direction, x.partial_cmp(&(glyph.x + glyph.w / 2.0)));
+    let (index, affinity) = match edge {
+      crate::BoundarySide::After => {
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(cluster.len());
         (glyph.start.saturating_add(length), Affinity::Before)
       }
-      None => (glyph.start, Affinity::After),
+      crate::BoundarySide::Before => (glyph.start, Affinity::After),
     };
     let Ok(cursor) = Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity);
 
@@ -357,6 +361,19 @@ impl LayoutRun<'_> {
   }
 }
 
+fn cluster_edge(
+  direction: unicode_bidi::Direction,
+  comparison: Option<Ordering>,
+) -> Result<crate::BoundarySide, console_core_never::Never> {
+  use unicode_bidi::Direction;
+
+  Ok(match (direction, comparison) {
+    (Direction::LeftToRight, Some(Ordering::Equal | Ordering::Greater))
+    | (Direction::RightToLeft, Some(Ordering::Less) | None) => crate::BoundarySide::After,
+    _ => crate::BoundarySide::Before,
+  })
+}
+
 fn append_highlight(
   results: &mut Vec<(f32, f32)>,
   range: Option<(f32, f32)>,
@@ -365,9 +382,9 @@ fn append_highlight(
     Some((start, end)) => {
       let width = end - start;
 
-      match (width > 0.0).then_some(()) {
-        Some(()) => results.push((start, width)),
-        None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(width), &(0.0)) {
+        Some(::core::cmp::Ordering::Greater) => results.push((start, width)),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
     }
     None => {}
@@ -403,9 +420,9 @@ fn append_rich_segment(
   let Ok(end) = console_core_number_conversion::fitted::<_, u32>(content.len());
   let Ok(defaults) = attrs_list.defaults();
 
-  match (*attrs != defaults).then_some(()) {
-    Some(()) => attrs_list.add_span(start..end, attrs),
-    None => Ok(()),
+  match Equality::from(*attrs == defaults) {
+    Equality::Unequal => attrs_list.add_span(start..end, attrs),
+    Equality::Equal => Ok(()),
   }
 }
 
@@ -511,19 +528,19 @@ impl<'b> Iterator for LayoutRunIter<'b> {
 
         match self
           .height_opt
-          .filter(|height| line_y - layout_line.max_ascent > *height)
+          .and_then(|height| (line_y - layout_line.max_ascent).partial_cmp(&height))
         {
-          Some(_) => return None,
-          None => {}
+          Some(Ordering::Greater) => return None,
+          Some(Ordering::Equal | Ordering::Less) | None => {}
         }
 
         self.line_top.0 += line_height;
 
-        match ::core::primitive::bool::then_some(line_y + layout_line.max_descent < 0.0, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(line_y + layout_line.max_descent), &(0.0)) {
+          Some(::core::cmp::Ordering::Less) => {
             continue 'text_items_13;
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
         }
 
         let Ok(text) = line.text();
@@ -732,21 +749,21 @@ impl Buffer {
   fn resolve_dirty(&mut self) -> Result<crate::Redraw, console_core_never::Never> {
     let dirty = self.dirty;
 
-    match (dirty == DirtyFlags::EMPTY).then_some(()) {
-      Some(()) => {
+    match Equality::from(dirty == DirtyFlags::EMPTY) {
+      Equality::Equal => {
         let needs_shaping = self
           .lines
           .iter()
           .any(|line| line.needs_reshaping() == Ok(crate::Reshaping::Needed));
-        return Ok(match needs_shaping.then_some(()) {
-          Some(()) => {
+        return Ok(match crate::Presence::from(needs_shaping) {
+          crate::Presence::Present => {
             self.redraw = crate::Redraw::Needed;
             crate::Redraw::Needed
           }
-          None => crate::Redraw::Current,
+          crate::Presence::Absent => crate::Redraw::Current,
         });
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     match dirty.contains(DirtyFlags::TEXT_SET) {
@@ -767,15 +784,7 @@ impl Buffer {
     match tab_shape {
       crate::Presence::Present => {
         for line in &mut self.lines {
-          let Ok(shape) = line.shape_opt();
-          let Ok(text) = line.text();
-
-          match (shape.is_some() && text.contains('\t')).then_some(()) {
-            Some(()) => {
-              let Ok(()) = line.reset_shaping();
-            }
-            None => {}
-          }
+          let Ok(()) = line.reset_cached_tabs();
         }
       }
       crate::Presence::Absent => {}
@@ -786,14 +795,7 @@ impl Buffer {
     match relayout {
       crate::Presence::Present => {
         for line in &mut self.lines {
-          let Ok(shape) = line.shape_opt();
-
-          match shape {
-            Some(_) => {
-              let Ok(()) = line.reset_layout();
-            }
-            None => {}
-          }
+          let Ok(()) = line.reset_layout_for_cached_shape();
         }
       }
       crate::Presence::Absent => {}
@@ -821,9 +823,9 @@ impl Buffer {
       Ok(crate::Presence::Absent) => return Ok(()),
     }
 
-    match (old_scroll != self.scroll).then_some(()) {
-      Some(()) => self.dirty |= DirtyFlags::SCROLL,
-      None => {}
+    match Equality::from(old_scroll == self.scroll) {
+      Equality::Unequal => self.dirty |= DirtyFlags::SCROLL,
+      Equality::Equal => {}
     }
 
     let Ok(()) = self.shape_until_scroll(font_system, pruning);
@@ -865,16 +867,17 @@ impl Buffer {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => default_height,
       };
-    let above = self.scroll.line > cursor.line
-      || (self.scroll.line == cursor.line && self.scroll.vertical > top);
 
-    match above.then_some(()) {
-      Some(()) => {
+    match (
+      self.scroll.line.cmp(&cursor.line),
+      self.scroll.vertical.partial_cmp(&top),
+    ) {
+      (Ordering::Greater, _) | (Ordering::Equal, Some(Ordering::Greater)) => {
         self.scroll.line = cursor.line;
         self.scroll.vertical = top;
         return Ok(crate::Presence::Present);
       }
-      None => {}
+      _ => {}
     }
 
     match self.height_opt {
@@ -895,24 +898,24 @@ impl Buffer {
     crate::VerticalPosition(mut bottom): crate::VerticalPosition,
     crate::LineHeight(height): crate::LineHeight,
   ) -> Result<crate::Presence, console_core_never::Never> {
-    match (line <= self.scroll.line).then_some(()) {
-      Some(()) => {
-        match (bottom > height + self.scroll.vertical).then_some(()) {
-          Some(()) => self.scroll.vertical = bottom - height,
-          None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(line), &(self.scroll.line)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(bottom), &(height + self.scroll.vertical)) {
+          Some(::core::cmp::Ordering::Greater) => self.scroll.vertical = bottom - height,
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
 
         return Ok(crate::Presence::Present);
       }
-      None => {}
+      Some(::core::cmp::Ordering::Greater) | None => {}
     }
 
     let default_height = self.metrics.line_height;
 
     for _ in 0..line.saturating_sub(self.scroll.line) {
-      match (line > self.scroll.line).then_some(()) {
-        Some(()) => {}
-        None => break,
+      match ::core::cmp::PartialOrd::partial_cmp(&(line), &(self.scroll.line)) {
+        Some(::core::cmp::Ordering::Greater) => {}
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
       }
 
       line = line.saturating_sub(1);
@@ -929,12 +932,12 @@ impl Buffer {
         };
       }
 
-      match (bottom > height + self.scroll.vertical).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(bottom), &(height + self.scroll.vertical)) {
+        Some(::core::cmp::Ordering::Greater) => {
           self.scroll.line = line;
           self.scroll.vertical = bottom - height;
         }
-        None => {}
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
     }
 
@@ -963,12 +966,12 @@ impl Buffer {
         (start.min(end), start.max(end))
       });
 
-    match (left < self.scroll.horizontal).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(left), &(self.scroll.horizontal)) {
+      Some(::core::cmp::Ordering::Less) => {
         self.scroll.horizontal = left;
         self.redraw = crate::Redraw::Needed;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     match self
@@ -997,12 +1000,12 @@ impl Buffer {
 
     let Ok(line_count) = console_core_number_conversion::fitted::<_, u32>(self.lines.len());
 
-    match (self.scroll.line >= line_count).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.scroll.line), &(line_count)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         self.scroll.line = line_count.saturating_sub(1);
         self.scroll.vertical = 0.0;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let old_scroll = self.scroll;
@@ -1023,15 +1026,15 @@ impl Buffer {
         None => return Ok(()),
       };
 
-      match (total_height < end && self.scroll.line > 0).then_some(()) {
-        Some(()) => self.scroll.vertical -= end - total_height,
-        None => break,
+      match (total_height.partial_cmp(&end), self.scroll.line) {
+        (Some(Ordering::Less), 1..) => self.scroll.vertical -= end - total_height,
+        _ => break,
       }
     }
 
-    match (old_scroll != self.scroll).then_some(()) {
-      Some(()) => self.redraw = crate::Redraw::Needed,
-      None => {}
+    match Equality::from(old_scroll == self.scroll) {
+      Equality::Unequal => self.redraw = crate::Redraw::Needed,
+      Equality::Equal => {}
     }
 
     Ok(())
@@ -1127,12 +1130,15 @@ impl Buffer {
         total_height += height;
       }
 
-      match (line == self.scroll.line && layout_height <= self.scroll.vertical).then_some(()) {
-        Some(()) => {
+      match (
+        line.cmp(&self.scroll.line),
+        layout_height.partial_cmp(&self.scroll.vertical),
+      ) {
+        (Ordering::Equal, Some(Ordering::Less | Ordering::Equal)) => {
           self.scroll.line = self.scroll.line.saturating_add(1);
           self.scroll.vertical -= layout_height;
         }
-        None => {}
+        _ => {}
       }
     }
 
@@ -1251,13 +1257,13 @@ impl Buffer {
         _usable => {}
       }
 
-      match ::core::primitive::bool::then_some(metrics != self.metrics, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(metrics == self.metrics) {
+        Equality::Unequal => {
           self.metrics = metrics;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1270,13 +1276,13 @@ impl Buffer {
 
   pub fn set_hinting(&mut self, hinting: Hinting) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(hinting != self.hinting, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(hinting == self.hinting) {
+        Equality::Unequal => {
           self.hinting = hinting;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1289,13 +1295,13 @@ impl Buffer {
 
   pub fn set_wrap(&mut self, wrap: Wrap) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(wrap != self.wrap, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(wrap == self.wrap) {
+        Equality::Unequal => {
           self.wrap = wrap;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1308,13 +1314,13 @@ impl Buffer {
 
   pub fn set_ellipsize(&mut self, ellipsize: Ellipsize) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(ellipsize != self.ellipsize, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(ellipsize == self.ellipsize) {
+        Equality::Unequal => {
           self.ellipsize = ellipsize;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1330,13 +1336,13 @@ impl Buffer {
     monospace_width: Option<f32>,
   ) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(monospace_width != self.monospace_width, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(monospace_width == self.monospace_width) {
+        Equality::Unequal => {
           self.monospace_width = monospace_width;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1356,13 +1362,13 @@ impl Buffer {
         _ => {}
       }
 
-      match ::core::primitive::bool::then_some(tab_width != self.tab_width, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(tab_width == self.tab_width) {
+        Equality::Unequal => {
           self.tab_width = tab_width;
           self.dirty |= DirtyFlags::TAB_SHAPE | DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1382,22 +1388,22 @@ impl Buffer {
       let width_clamped = width_opt.map(|v| v.max(0.0));
       let height_clamped = height_opt.map(|v| v.max(0.0));
 
-      match ::core::primitive::bool::then_some(width_clamped != self.width_opt, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(width_clamped == self.width_opt) {
+        Equality::Unequal => {
           self.width_opt = width_clamped;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
-      match ::core::primitive::bool::then_some(height_clamped != self.height_opt, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(height_clamped == self.height_opt) {
+        Equality::Unequal => {
           self.height_opt = height_clamped;
           self.dirty |= DirtyFlags::RELAYOUT;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1425,13 +1431,13 @@ impl Buffer {
 
   pub fn set_scroll(&mut self, scroll: Scroll) -> Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(scroll != self.scroll, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(scroll == self.scroll) {
+        Equality::Unequal => {
           self.scroll = scroll;
           self.dirty |= DirtyFlags::SCROLL;
           self.redraw = crate::Redraw::Needed;
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       };
 
       Ok(())
@@ -1590,18 +1596,17 @@ impl Buffer {
         (false, false) => {}
       }
 
-      match (span.end < line.end).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(span.end), &(line.end)) {
+        Some(::core::cmp::Ordering::Less) => {
           next_span = spans_iter.next();
           continue;
         }
-        None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
-      next_line = lines.next();
-
-      match next_line {
-        Some(_) => {
+      match lines.next() {
+        Some(following_line) => {
+          next_line = Some(following_line);
           let Ok((text_buffer, attribute_buffer)) =
             self.reclaim_rich_line(line_count.saturating_add(1), default_attrs);
           let old_text = core::mem::replace(&mut content, text_buffer);
@@ -1884,14 +1889,10 @@ impl BorrowedWithFontSystem<'_, Buffer> {
     let prune = pruning == crate::Pruning::Discard;
 
     {
-      let Ok(()) = self.inner.shape_until_cursor(
-        self.font_system,
-        cursor,
-        match ::core::primitive::bool::then_some(prune, ()) {
-          ::core::option::Option::Some(()) => crate::Pruning::Discard,
-          ::core::option::Option::None => crate::Pruning::Preserve,
-        },
-      );
+      let Ok(()) =
+        self
+          .inner
+          .shape_until_cursor(self.font_system, cursor, crate::Pruning::from(prune));
 
       Ok(())
     }
@@ -2037,13 +2038,9 @@ impl BorrowedWithFontSystem<'_, Buffer> {
     let prune = pruning == crate::Pruning::Discard;
 
     {
-      let Ok(()) = self.inner.shape_until_scroll(
-        self.font_system,
-        match ::core::primitive::bool::then_some(prune, ()) {
-          ::core::option::Option::Some(()) => crate::Pruning::Discard,
-          ::core::option::Option::None => crate::Pruning::Preserve,
-        },
-      );
+      let Ok(()) = self
+        .inner
+        .shape_until_scroll(self.font_system, crate::Pruning::from(prune));
 
       Ok(())
     }

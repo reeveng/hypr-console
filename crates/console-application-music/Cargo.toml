@@ -38,6 +38,10 @@ name = "music-cover"
 path = "src/bin/music-cover.rs"
 
 [dependencies]
+console-operating-system-processor-budget-local.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
+console-core-time.workspace = true
 console-operating-system-linux.workspace = true
 console-core-geometry.workspace = true
 console-notifications.workspace = true
@@ -53,7 +57,7 @@ console-core-iteration.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
 console-core-localization.workspace = true
-console-core-logging.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-walking.workspace = true
 console-core-places.workspace = true
 console-core-words.workspace = true

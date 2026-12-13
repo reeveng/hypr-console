@@ -1,0 +1,24 @@
+[package]
+name = "console-operating-system-unix"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+console-core-atomic-writes.workspace = true
+console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
+console-core-interprocess-communication.workspace = true
+console-core-never.workspace = true
+console-program-contract = { path = "../console-program-contract", default-features = false }
+rustix.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+console-core-internal-programs.workspace = true
+console-core-processes.workspace = true
+console-core-temporary-directories.workspace = true
+console-core-time.workspace = true
+console-program-lifetime.workspace = true
+
+[lints]
+workspace = true

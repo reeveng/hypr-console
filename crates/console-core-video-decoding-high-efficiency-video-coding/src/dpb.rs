@@ -102,6 +102,15 @@ enum BufferLimit {
   Emit,
 }
 
+impl From<bool> for BufferLimit {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Emit,
+      false => Self::Hold,
+    }
+  }
+}
+
 impl Dpb {
   fn bump(&mut self, outs: &mut Vec<Output>) -> core::result::Result<BufferLimit, Never> {
     let entry = match self
@@ -141,9 +150,9 @@ impl Dpb {
         .clone()
         .any(|entry| entry.latency >= self.max_latency);
     Ok(
-      match (latency || count > u64::from(self.max_num_reorder)).then_some(()) {
-        Some(()) => BufferLimit::Emit,
-        None => full_buffer,
+      match (latency, count.cmp(&u64::from(self.max_num_reorder))) {
+        (true, _) | (_, core::cmp::Ordering::Greater) => BufferLimit::Emit,
+        (_, _) => full_buffer,
       },
     )
   }
@@ -179,10 +188,7 @@ impl Dpb {
     for _ in 0..queued_limit {
       let Ok(count) = fixed_index(self.entries.len());
       let full = count >= u64::from(self.max_dec_pic_buffering.max(1));
-      let Ok(limit) = self.limit(match full.then_some(()) {
-        Some(()) => BufferLimit::Emit,
-        None => BufferLimit::Hold,
-      });
+      let Ok(limit) = self.limit(BufferLimit::from(full));
 
       match limit {
         BufferLimit::Hold => break,
@@ -251,22 +257,25 @@ impl Dpb {
     missing: &mut MissingFrames<'_>,
   ) -> core::result::Result<RefPicSet, Never> {
     let mut set = RefPicSet::default();
-    let idr = matches!(sh.nal.kind(), NalKind::RandomAccess(RandomAccess::Idr));
-    let skip_rasl =
-      matches!(sh.nal.kind(), NalKind::RandomAccess(_)) && irap_no_rasl == RaslPolicy::Skip;
+    let nal_kind = sh.nal.kind();
 
-    match (idr || skip_rasl).then_some(()) {
-      Some(()) => {
+    match (nal_kind, irap_no_rasl) {
+      (NalKind::RandomAccess(RandomAccess::Idr), _)
+      | (NalKind::RandomAccess(_), RaslPolicy::Skip) => {
         for entry in &mut self.entries {
           entry.marking = Marking::Unused;
         }
       }
-      None => {}
+      (_, _) => {}
     }
 
-    match idr.then_some(()) {
-      Some(()) => return Ok(set),
-      None => {}
+    match nal_kind {
+      NalKind::RandomAccess(RandomAccess::Idr) => return Ok(set),
+      NalKind::RandomAccess(RandomAccess::Bla | RandomAccess::Cra | RandomAccess::Reserved)
+      | NalKind::Rasl
+      | NalKind::Radl
+      | NalKind::OtherVcl
+      | NalKind::NonVcl => {}
     }
 
     let mask = order.lsb_modulus.wrapping_sub(1);
@@ -397,8 +406,8 @@ impl ReferenceLookup {
 
     for &(lsb, used, msb_present, cycle) in &sh.lt {
       let Ok(lsb_2) = wrapped::<_, i32>(lsb);
-      let (poc, table) = match msb_present.then_some(()) {
-        Some(()) => {
+      let (poc, table) = match crate::params::SyntaxField::from(msb_present) {
+        crate::params::SyntaxField::Present => {
           let Ok(cycle_2) = wrapped::<_, i32>(cycle);
           let msb = order
             .value
@@ -406,7 +415,7 @@ impl ReferenceLookup {
             .wrapping_sub(order.value & mask);
           (lsb_2.wrapping_add(msb), &self.by_poc)
         }
-        None => (lsb_2, &self.by_lsb),
+        crate::params::SyntaxField::Absent => (lsb_2, &self.by_lsb),
       };
       let Ok(reference) = Reference::resolve(table.get(&poc), poc, ReferenceUse::from(used));
       references.push(reference);

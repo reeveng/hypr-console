@@ -1,6 +1,7 @@
 //! Reading bytes and PDF objects from data.
 
 use crate::answers::{ObjectReadMode, ObjectStorage};
+use crate::byte_reader::Advance;
 use crate::object::ObjectIdentifier;
 use crate::sync::Arc;
 use crate::trivia::{Comment, is_eol_character, is_white_space_character};
@@ -61,9 +62,9 @@ impl<'a> ReaderExt<'a> for Reader<'a> {
     let Ok(old_offset) = self.fixed_offset();
     let Ok(start) = index(old_offset);
 
-    match T::skip(self, mode) {
-      Some(()) => self.data.get(start..self.offset),
-      None => {
+    match Advance::from(T::skip(self, mode)) {
+      Advance::Complete => self.data.get(start..self.offset),
+      Advance::Incomplete => {
         let Ok(()) = self.jump(start);
         None
       }
@@ -281,20 +282,17 @@ impl<'a> ReaderContext<'a> {
       None => return Ok(()),
     };
 
-    match ::core::primitive::bool::then_some(data.parent_chain.contains(&id), ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(IndirectReferenceError::Cycle);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(data.parent_chain.contains(&id)))
+      .then_some(())
+      .ok_or_else(|| IndirectReferenceError::Cycle)?;
 
     let Ok(depth) = console_core_number_conversion::fixed_index(data.parent_chain.len());
 
-    match ::core::primitive::bool::then_some(depth >= MAX_INDIRECT_DEPTH, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(depth), &(MAX_INDIRECT_DEPTH)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         return Err(IndirectReferenceError::DepthLimit);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     Arc::make_mut(data).parent_chain.push(id);

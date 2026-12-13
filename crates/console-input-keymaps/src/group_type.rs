@@ -1,5 +1,6 @@
 use crate::GroupType;
 use crate::ModifierMask;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use hashbrown::HashMap;
 
@@ -46,14 +47,14 @@ impl GroupType {
     mods &= self.data.mask;
 
     for case in &self.data.cases {
-      match ::core::primitive::bool::then_some(mods == case.mods, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(mods == case.mods) {
+        Equality::Equal => {
           return Ok(KeyTypeMapping {
             level: case.level,
             consumed: mods & case.consumed,
           });
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 

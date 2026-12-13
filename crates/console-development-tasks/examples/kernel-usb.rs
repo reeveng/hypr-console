@@ -1,23 +1,22 @@
 //! Boots Console with an xHCI keyboard and types through the guest's USB path.
 
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
-use console_operating_system_linux::program_lifetime::LocalPipes;
-use console_operating_system_linux::program_lifetime::{
-  BoundToParent, TimedPipe, TimedReadPipe, alongside,
-};
-use console_waiting::clock::LiveClock;
+use console_core_processes::pipe::LocalPipes;
+use console_core_processes::pipe::{TimedPipe, TimedReadPipe};
+use console_core_time::Duration;
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Schedule, until_some_handed_result};
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::{Error, ErrorKind, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -92,9 +91,12 @@ impl Monitor {
       output,
       received: Vec::new(),
     };
-    let deadline = Instant::now()
-      .checked_add(MONITOR_TIMEOUT)
-      .ok_or("QMP deadline overflowed")?;
+    let deadline = {
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }
+    .checked_add(MONITOR_TIMEOUT)
+    .ok_or("QMP deadline overflowed")?;
 
     let greeting = monitor.read_message(deadline)?;
 
@@ -115,7 +117,10 @@ impl Monitor {
 
     for _ in 0..=MAX_QMP_LINE_BYTES {
       let wait = deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since({
+          let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+          clock_reading
+        })
         .ok_or("QEMU did not answer the monitor")?;
 
       let Ok(start) = index(scanned);
@@ -178,9 +183,12 @@ impl Monitor {
   }
 
   fn execute(&mut self, name: &str, arguments: Value) -> Result<(), Failure> {
-    let deadline = Instant::now()
-      .checked_add(MONITOR_TIMEOUT)
-      .ok_or("QMP deadline overflowed")?;
+    let deadline = {
+      let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+      clock_reading
+    }
+    .checked_add(MONITOR_TIMEOUT)
+    .ok_or("QMP deadline overflowed")?;
     let mut request = serde_json::to_vec(&json!({"execute": name, "arguments": arguments}))?;
     request.push(b'\n');
     self.write_request(&request, deadline)?;
@@ -207,7 +215,10 @@ impl Monitor {
       }
 
       let wait = deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since({
+          let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+          clock_reading
+        })
         .ok_or("QEMU did not read the monitor command")?;
       let written = LocalPipes::run(self.commands.write_some(remaining, wait))?;
 
@@ -254,9 +265,11 @@ fn serial_occurrences(serial: &Path, expected: &[u8]) -> Result<u32, Failure> {
     console_core_atomic_writes::filesystem::read(serial),
   ) {
     Ok(bytes) => bytes,
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(0),
-      None => return Err(Failure::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(0),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Failure::from(fault));
+      }
     },
   };
   let seen = bytes
@@ -287,13 +300,14 @@ fn expect_line(
     until_some_handed_result(patience, guest, |active| {
       let seen = serial_occurrences(serial, expected.as_bytes())?;
 
-      match (seen >= count).then_some(()) {
-        Some(()) => return Ok(Some(())),
-        None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(seen), &(count)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          return Ok(Some(()));
+        }
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
-      let running =
-        console_operating_system_linux::program_lifetime::LocalChildren::run(active.try_wait())?;
+      let running = console_program_lifetime::LocalChildren::run(active.try_wait())?;
 
       match running {
         Some(status) => Err(Failure::from(format!(
@@ -312,7 +326,7 @@ fn wait_for_exit(guest: &mut BoundToParent) -> Result<ExitStatus, Failure> {
   let Ok(mut clock) = LiveClock::started();
   let status = console_waiting::Effect::run(
     until_some_handed_result(patience, guest, |active| {
-      console_operating_system_linux::program_lifetime::LocalChildren::run(active.try_wait())
+      console_program_lifetime::LocalChildren::run(active.try_wait())
     }),
     &mut clock,
   )?;
@@ -369,14 +383,9 @@ fn verify_guest(
 
   let after = monitor.capture(&screen)?;
 
-  match (before == after).then_some(()) {
-    ::core::option::Option::Some(()) => {
-      return Err(Failure::from(
-        "the key events did not change the framebuffer",
-      ));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(before == after))
+    .then_some(())
+    .ok_or_else(|| Failure::from("the key events did not change the framebuffer"))?;
 
   for count in 1..=35 {
     monitor.send_keys(&["b"])?;
@@ -420,14 +429,9 @@ fn verify_guest(
 
   let status = wait_for_exit(guest)?;
 
-  match { ::core::primitive::bool::then_some(status.code() != Some(1), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(Failure::from(format!(
-        "the kernel did not exit successfully ({status})"
-      )));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(status.code() != Some(1)))
+    .then_some(())
+    .ok_or_else(|| Failure::from(format!("the kernel did not exit successfully ({status})")))?;
 
   println!(
     "USB keyboard press and release reached Console, changed the portrait framebuffer, and survived ring wrap."
@@ -502,10 +506,9 @@ fn open_and_scroll(
   )?;
   let opened = monitor.capture(screen)?;
 
-  match (opened == preview).then_some(()) {
-    Some(()) => return Err(Failure::from("the local HTML page did not appear")),
-    None => {}
-  }
+  (!(opened == preview))
+    .then_some(())
+    .ok_or_else(|| Failure::from("the local HTML page did not appear"))?;
 
   monitor.send_keys(&["down"])?;
   expect_line(
@@ -517,10 +520,9 @@ fn open_and_scroll(
   )?;
   let scrolled = monitor.capture(screen)?;
 
-  match (scrolled == opened).then_some(()) {
-    Some(()) => return Err(Failure::from("scrolling did not change the framebuffer")),
-    None => {}
-  }
+  (!(scrolled == opened))
+    .then_some(())
+    .ok_or_else(|| Failure::from("scrolling did not change the framebuffer"))?;
 
   Ok(BrowserFrames { opened, scrolled })
 }
@@ -543,14 +545,9 @@ fn verify_renderer_restart(
     )?;
     let restored = monitor.capture(screen)?;
 
-    match (restored == frames.scrolled).then_some(()) {
-      Some(()) => {}
-      None => {
-        return Err(Failure::from(
-          "the replacement renderer did not restore the scrolled frame",
-        ));
-      }
-    }
+    (restored == frames.scrolled).then_some(()).ok_or_else(|| {
+      Failure::from("the replacement renderer did not restore the scrolled frame")
+    })?;
   }
 
   monitor.send_keys(&["up"])?;
@@ -563,24 +560,17 @@ fn verify_renderer_restart(
   )?;
   let restored = monitor.capture(screen)?;
 
-  match (restored == frames.opened).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Failure::from(
+  match Equality::from(restored == frames.opened) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(Failure::from(
       "the replacement renderer could not scroll back",
     )),
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit021_no_sleeping",
-  expect(
-    explicit021_no_sleeping,
-    reason = "QMP releases a send-key event after its hold interval; the second Escape must follow the first release"
-  )
-)]
+#[doc = "Allow QMP to send the key release after its hold interval."]
 fn wait_for_escape_release() -> Result<(), console_core_never::Never> {
-  thread::sleep(Duration::from_millis(50));
-  Ok(())
+  LiveClock::run(|clock: &mut LiveClock| clock.pause(Duration::from_millis(50)))
 }
 
 fn verify_generation(
@@ -668,14 +658,13 @@ fn verify_generation(
   monitor.send_keys(&["esc"])?;
   let status = wait_for_exit(guest)?;
 
-  match { ::core::primitive::bool::then_some(status.code() != Some(65), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(Failure::from(format!(
+  (!(status.code() != Some(65)))
+    .then_some(())
+    .ok_or_else(|| {
+      Failure::from(format!(
         "the generation did not exit successfully ({status})"
-      )));
-    }
-    ::core::option::Option::None => {}
-  }
+      ))
+    })?;
 
   match check {
     Check::Launcher => {
@@ -683,14 +672,9 @@ fn verify_generation(
         console_core_atomic_writes::filesystem::read_text(serial),
       )?;
 
-      match printed.contains("Calculator").then_some(()) {
-        ::core::option::Option::Some(()) => {
-          return Err(Failure::from(
-            "a disabled Calculator appeared in the session",
-          ));
-        }
-        ::core::option::Option::None => {}
-      }
+      (!(printed.contains("Calculator")))
+        .then_some(())
+        .ok_or_else(|| Failure::from("a disabled Calculator appeared in the session"))?;
     }
     Check::Keyboard(_) | Check::Browser | Check::Calculator { .. } => {}
   }
@@ -721,7 +705,12 @@ fn ovmf(image: FirmwareImage) -> Result<&'static Path, Failure> {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::open_read_only(at),
     )
-    .and_then(|file| file.metadata())
+    .and_then(|file| {
+      console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::file_metadata(),
+        &file,
+      )
+    })
     .is_ok_and(|metadata| metadata.is_file())
   });
 
@@ -832,29 +821,28 @@ fn main() -> Result<(), Failure> {
     )
   };
   let esp_argument = args.next().ok_or_else(usage)?;
-  let esp = fs::canonicalize(esp_argument)?;
+  let esp = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(esp_argument),
+  )?;
   let mode = args.next();
-  let check = match mode.as_deref().and_then(std::ffi::OsStr::to_str) {
-    Some("amd-vi") => Check::Keyboard(Dma::AmdVi),
-    Some("browser") => Check::Browser,
-    Some("calculator") => Check::Calculator {
+  let check = match mode.as_deref().map(std::ffi::OsStr::to_str) {
+    Some(Some("amd-vi")) => Check::Keyboard(Dma::AmdVi),
+    Some(Some("browser")) => Check::Browser,
+    Some(Some("calculator")) => Check::Calculator {
       boot: CalculatorBoot::Save,
       effect: EffectCheck::Skip,
     },
-    Some("calculator-effect") => Check::Calculator {
+    Some(Some("calculator-effect")) => Check::Calculator {
       boot: CalculatorBoot::Save,
       effect: EffectCheck::Verify,
     },
-    Some("launcher") => Check::Launcher,
-    None => match mode {
-      Some(_) => return Err(Failure::from(usage())),
-      None => Check::Keyboard(Dma::Direct),
-    },
-    Some(_) => return Err(Failure::from(usage())),
+    Some(Some("launcher")) => Check::Launcher,
+    None => Check::Keyboard(Dma::Direct),
+    Some(_invalid_mode) => return Err(Failure::from(usage())),
   };
 
   match args.next() {
-    Some(_) => return Err(Failure::from(usage())),
+    Some(_extra_argument) => return Err(Failure::from(usage())),
     None => {}
   }
 
@@ -865,7 +853,9 @@ fn main() -> Result<(), Failure> {
     Some(path) => path,
     None => PathBuf::from("target/kernel"),
   };
-  let canonical_root = fs::canonicalize(scratch_root)?;
+  let canonical_root = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(scratch_root),
+  )?;
   let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::private_under(&canonical_root, "usb"),
   )?;

@@ -23,6 +23,15 @@ pub(crate) enum Decoding {
   Skipped,
 }
 
+impl From<bool> for Decoding {
+  fn from(needed: bool) -> Self {
+    match needed {
+      true => Self::Needed,
+      false => Self::Skipped,
+    }
+  }
+}
+
 enum CoefficientSign {
   Positive,
   NonPositive,

@@ -1,10 +1,11 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_operating_system_files::transactions;
 use console_operating_system_linux::Effect;
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat, openat2};
+use rustix::fs::FileType;
 use rustix::io::Errno;
 
 use crate::system::LoginResources;
@@ -74,26 +75,9 @@ impl PamService {
 
 impl AuthenticationFiles for LocalAuthenticationFiles {
   fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType> {
-    let rules = open(
-      PAM_DIRECTORY,
-      OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-      Mode::empty(),
-    )?;
-    let flags = OFlags::PATH | OFlags::CLOEXEC;
-    let opened = openat2(
-      &rules,
-      name,
-      flags,
-      Mode::empty(),
-      ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
-    );
-    let config = match opened {
-      Ok(file) => Ok(file),
-      Err(Errno::NOSYS) => openat(&rules, name, flags | OFlags::NOFOLLOW, Mode::empty()),
-      Err(fault) => Err(fault),
-    };
-    let file = config?;
-    let metadata = fstat(&file)?;
+    let rules = transactions::open_path_directory(Path::new(PAM_DIRECTORY))?;
+    let file = transactions::open_path_child(&rules, Path::new(name))?;
+    let metadata = transactions::descriptor_metadata(&file)?;
     Ok(FileType::from_raw_mode(metadata.st_mode))
   }
 }

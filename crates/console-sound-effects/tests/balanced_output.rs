@@ -1,16 +1,16 @@
 //! Exercise the installed playback graph against a private, virtual output.
 
-#![cfg(target_os = "linux")]
-
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_external_programs::command_for;
+use console_core_time::Duration;
+use console_program_lifetime::{Detached, LocalChildren, let_go};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
-use std::time::Duration;
+use std::process::{Command, Output, Stdio};
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32};
@@ -95,7 +95,7 @@ type StereoFrame = (f64, f64);
 struct Session {
   path: PathBuf,
   files: PathBuf,
-  children: Vec<Child>,
+  children: Vec<Detached>,
 }
 
 #[derive(Clone, Copy)]
@@ -123,8 +123,10 @@ impl Log {
 
 impl Session {
   fn new(test: &str) -> io::Result<Self> {
-    let _ = fs::metadata("/etc/console-test-vm")
-      .map_err(|_| io::Error::other("run the playback tests with just test e2e-media"))?;
+    let _ = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+    )
+    .map_err(|_| io::Error::other("run the playback tests with just test e2e-media"))?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
       .parent()
       .and_then(Path::parent)
@@ -148,7 +150,7 @@ impl Session {
   }
 
   fn command(&self, name: &str) -> Result<Command, Never> {
-    let mut command = Command::new(name);
+    let Ok(mut command) = command_for(name);
     command
       .env("XDG_CONFIG_HOME", &self.path)
       .env("XDG_STATE_HOME", &self.path)
@@ -194,7 +196,7 @@ impl Session {
   fn start(&mut self, process: Log, mut command: Command) -> io::Result<()> {
     let Ok(path) = self.log_file(process);
     let log = fresh_stream(&path)?;
-    let child = command.stderr(log).spawn()?;
+    let child = console_program_lifetime::Effect::run(let_go(), command.stderr(log))?;
     self.children.push(child);
 
     Ok(())
@@ -211,12 +213,10 @@ impl Session {
     };
 
     match std::str::from_utf8(&output.stdout) {
-      Ok(list) => Ok(
-        match (output.status.code(), list.find(name)) {
-          (Some(0), Some(0..)) => Ready::Yes,
-          (Some(_), None) | (None, _) | (Some(1.. | ..0), Some(_)) => Ready::NotYet,
-        },
-      ),
+      Ok(list) => Ok(match (output.status.code(), list.find(name)) {
+        (Some(0), Some(0..)) => Ready::Yes,
+        (Some(_), None) | (None, _) | (Some(1.. | ..0), Some(_)) => Ready::NotYet,
+      }),
       Err(_not_pipewire_text) => Ok(Ready::NotYet),
     }
   }
@@ -255,20 +255,22 @@ impl Session {
   )
 )]
 fn fresh_stream(path: &Path) -> io::Result<File> {
-  File::create_new(path)
+  let mut options = OpenOptions::new();
+  options.read(true).write(true).create_new(true);
+
+  LocalFiles::run(filesystem::open(path, &options))
 }
 
 impl Drop for Session {
   fn drop(&mut self) {
     for child in self.children.iter_mut().rev() {
-      drop(child.kill());
-      drop(console_program_lifetime::Children::wait(
-        &mut console_program_lifetime::LocalChildren,
-        child,
-      ));
+      let _already_stopped_if_kill_failed = LocalChildren::run(child.kill());
+      let _reaped = LocalChildren::run(child.wait());
     }
 
-    drop(fs::remove_dir_all(&self.path));
+    drop(console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.path),
+    ));
   }
 }
 
@@ -384,10 +386,14 @@ fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   session.start(Log::Pipewire, pipewire)?;
   let socket = session.path.join("pipewire-0");
   wait_for("private PipeWire socket", || {
-    Ok(match fs::metadata(&socket) {
-      Ok(_) => Ready::Yes,
-      Err(_not_listening_yet) => Ready::NotYet,
-    })
+    Ok(
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&socket),
+      ) {
+        Ok(_) => Ready::Yes,
+        Err(_not_listening_yet) => Ready::NotYet,
+      },
+    )
   })?;
   let Ok(wireplumber) = session.command("wireplumber");
   session.start(Log::Wireplumber, wireplumber)?;
@@ -474,13 +480,17 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
   let duration = Duration::from_secs(u64::from(record_frames.wrapping_div(RATE)))
     .saturating_add(Duration::from_secs(15));
   wait_for_during("complete monitor recording", duration, || {
-    Ok(match fs::metadata(&captured) {
-      Ok(data) => match data.len().cmp(&bytes) {
-        Ordering::Greater | Ordering::Equal => Ready::Yes,
-        Ordering::Less => Ready::NotYet,
+    Ok(
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&captured),
+      ) {
+        Ok(data) => match data.len().cmp(&bytes) {
+          Ordering::Greater | Ordering::Equal => Ready::Yes,
+          Ordering::Less => Ready::NotYet,
+        },
+        Err(_recording_not_ready) => Ready::NotYet,
       },
-      Err(_recording_not_ready) => Ready::NotYet,
-    })
+    )
   })?;
   console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
     captured,
@@ -1117,10 +1127,12 @@ fn pulse_player(session: &mut Session) -> io::Result<Command> {
     .env("PULSE_RUNTIME_PATH", session.path.join("pulse"));
   session.start(Log::Pulse, pulse)?;
   wait_for("private Pulse socket", || {
-    Ok(match socket.metadata() {
-      Ok(_) => Ready::Yes,
-      Err(_not_ready) => Ready::NotYet,
-    })
+    Ok(
+      match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&socket)) {
+        Ok(_) => Ready::Yes,
+        Err(_not_ready) => Ready::NotYet,
+      },
+    )
   })?;
   let Ok(mut player) = session.command("paplay");
   player

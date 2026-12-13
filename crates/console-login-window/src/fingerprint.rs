@@ -1,10 +1,11 @@
 //! Optional fingerprint checks run in a child process so the pattern stays usable.
 
+use console_core_time::Duration;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_bus::connection::Bus;
 use console_bus::connection::{Effect, LocalBus};
@@ -12,7 +13,7 @@ use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_login_session::{Request, Rules, authenticate_without_secret};
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 use crate::authentication::{
@@ -59,7 +60,7 @@ impl Check {
   fn spawn(self, person: &str) -> io::Result<Worker> {
     let executable = crate::system::LocalLoginResources::run(worker_path())?;
     let Ok(operation) = self.argument();
-    let mut command = Command::new(executable);
+    let Ok(mut command) = console_core_external_programs::command_for(executable);
     command
       .args([WORKER, operation, person])
       .env_remove("DBUS_SYSTEM_BUS_ADDRESS")
@@ -93,12 +94,10 @@ impl Worker {
 
   pub(crate) fn result(&mut self) -> Result<Verification, Never> {
     Ok(
-      match console_operating_system_linux::program_lifetime::LocalChildren::run(
-        self.child.try_wait(),
-      ) {
-        Ok(Some(status)) => match status.success().then_some(()) {
-          Some(()) => Verification::Accepted,
-          None => Verification::Refused,
+      match console_program_lifetime::LocalChildren::run(self.child.try_wait()) {
+        Ok(Some(status)) => match status.code() {
+          Some(0) => Verification::Accepted,
+          Some(_) | None => Verification::Refused,
         },
         Ok(None) => Verification::Pending,
         Err(fault) => {
@@ -464,7 +463,8 @@ mod tests {
 
   #[test]
   fn an_interrupted_lookup_can_find_an_enrollment_after_the_daemon_restarts() {
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut deadlines = Vec::new();
     let Ok(result) = retry_enrollment(now, &mut deadlines, |history, deadline| {
       history.push(deadline.duration_since(now));
@@ -481,14 +481,22 @@ mod tests {
   #[test]
   fn a_missing_enrollment_does_not_retry() {
     let mut deadlines = Vec::new();
-    let Ok(result) = retry_enrollment(Instant::now(), &mut deadlines, |history, deadline| {
-      history.push(deadline);
-      enrollment_reply(&Message {
-        kind: Kind::ErrorReply,
-        fault: Some("net.reactivated.Fprint.Error.NoEnrolledPrints".to_owned()),
-        ..Message::default()
-      })
-    });
+    let Ok(result) = retry_enrollment(
+      {
+        let Ok(now) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        now
+      },
+      &mut deadlines,
+      |history, deadline| {
+        history.push(deadline);
+        enrollment_reply(&Message {
+          kind: Kind::ErrorReply,
+          fault: Some("net.reactivated.Fprint.Error.NoEnrolledPrints".to_owned()),
+          ..Message::default()
+        })
+      },
+    );
 
     assert_eq!(result, Enrollment::Absent);
     assert_eq!(deadlines.len(), 1);

@@ -18,11 +18,11 @@ pub enum LibrariesFault {
 pub fn read_metadata(output: &str) -> Result<Metadata, LibrariesFault> {
   let bytes = u64::try_from(output.len()).map_err(|_outside_u64| LibrariesFault::TooLarge)?;
 
-  match ::core::primitive::bool::then_some(bytes <= MAXIMUM_METADATA_BYTES, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(bytes), &(MAXIMUM_METADATA_BYTES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       MetadataCommand::parse(output).map_err(LibrariesFault::ParseMetadata)
     }
-    ::core::option::Option::None => Err(LibrariesFault::TooLarge),
+    Some(::core::cmp::Ordering::Greater) | None => Err(LibrariesFault::TooLarge),
   }
 }
 

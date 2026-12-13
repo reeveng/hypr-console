@@ -13,13 +13,12 @@
 #![forbid(unsafe_code)]
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::error::Error;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::Command;
 use std::sync::mpsc::sync_channel;
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -27,7 +26,7 @@ use console_events::serving;
 use console_operating_system_linux::program_runtime::{Clock, Interpreter, run};
 use console_program_contract::event::Change;
 use console_program_contract::{Effect, Event, EventGroup, Exit, Subscription, Timer};
-use console_program_lifetime::threads::let_go;
+use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
 use console_waiting::{Outcome, Ready, Schedule, until};
 
 const BEFORE_LONG: Duration = Duration::from_secs(5);
@@ -154,13 +153,16 @@ fn a_program_that_asked_to_be_told_hears_the_pool_rather_than_a_line_on_the_jour
   let executable = std::env::current_exe()?;
   let result = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(executable)
-      .args([
-        "--ignored",
-        "--exact",
-        "the_runtime_in_a_private_event_pool",
-      ])
-      .env("XDG_RUNTIME_DIR", &where_),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(executable);
+      prepared_command
+    }
+    .args([
+      "--ignored",
+      "--exact",
+      "the_runtime_in_a_private_event_pool",
+    ])
+    .env("XDG_RUNTIME_DIR", &where_),
   );
   console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::remove_folder_tree(&where_),
@@ -191,8 +193,8 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
   let (handing, handed) = sync_channel(1);
 
   let serving = at.clone();
-  let Ok(()) = let_go(std::thread::spawn(move || {
-    let served = serving::LocalSocket::run(serving::serve(&serving, |event_group, say| {
+  let relay = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
+    let served = serving::LocalRelay::run(serving::serve(&serving, |event_group, say| {
       console_events::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
     }));
 
@@ -200,7 +202,8 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
       Ok(()) => {}
       Err(fault) => eprintln!("the test pool stopped: {fault}"),
     }
-  }));
+  }))?;
+  let Ok(()) = let_go(relay);
 
   assert_eq!(
     up(&at),
@@ -210,7 +213,7 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
 
   let (done, ended) = sync_channel(1);
 
-  let Ok(()) = let_go(std::thread::spawn(move || {
+  let rocker = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
     let mut carrying = Keeping(Vec::new());
     let Ok(code) = console_operating_system_linux::Effect::run(
       run::<Rocker, Keeping>("rocker", &()),
@@ -221,7 +224,8 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
       Ok(()) => {}
       Err(_test_ended) => eprintln!("the test ended before rocker reported its events"),
     }
-  }));
+  }))?;
+  let Ok(()) = let_go(rocker);
 
   let saying = handed.recv_timeout(BEFORE_LONG).map_err(|why| {
     format!(

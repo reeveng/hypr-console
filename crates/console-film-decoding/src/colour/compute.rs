@@ -385,6 +385,7 @@ mod tests {
   use super::*;
   use crate::Seconds;
   use crate::colour::{Range, Strides, Turn};
+  use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
   #[test]
   fn padded_output_matches_playback_at_each_orientation() -> io::Result<()> {
@@ -416,10 +417,7 @@ mod tests {
       width: 7,
       height: 5,
     };
-    let Ok(cores) = console_operating_system_linux::Effect::run(
-      console_operating_system_linux::cpu::cores(),
-      &mut console_operating_system_linux::cpu::LocalTopology,
-    );
+    let Ok(cores) = SystemProcessorBudget::run(cores());
 
     for turn in [
       Turn::Upright,

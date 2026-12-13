@@ -13,7 +13,6 @@
 
 use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, filesystem};
 use console_core_external_programs::{LocalPrograms, Programs};
@@ -335,22 +334,30 @@ fn output_with(arguments: &[&str], programs: &mut impl Programs) -> Result<Strin
     None => return Ok(String::new()),
   };
 
-  Ok(match programs.capture(Command::new(program).args(rest)) {
-    Ok(done) => match std::str::from_utf8(&done.stdout) {
-      Ok(text) => text.trim().to_string(),
-      Err(fault) => {
-        console_core_logging::warn!(
-          "{}: command output is not UTF-8: {fault}",
-          arguments.join(" ")
-        );
+  Ok(
+    match programs.capture(
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
+      }
+      .args(rest),
+    ) {
+      Ok(done) => match std::str::from_utf8(&done.stdout) {
+        Ok(text) => text.trim().to_string(),
+        Err(fault) => {
+          console_core_logging::warn!(
+            "{}: command output is not UTF-8: {fault}",
+            arguments.join(" ")
+          );
 
+          String::new()
+        }
+      },
+
+      Err(fault) => {
+        console_core_logging::warn!("{}: {fault}", arguments.join(" "));
         String::new()
       }
     },
-
-    Err(fault) => {
-      console_core_logging::warn!("{}: {fault}", arguments.join(" "));
-      String::new()
-    }
-  })
+  )
 }

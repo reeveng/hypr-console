@@ -34,7 +34,7 @@ impl Plug<'_> {
 }
 
 impl Plugged for Plug<'_> {
-  fn every(&self) -> Vec<DeviceInfo> {
+  fn every(&mut self) -> Vec<DeviceInfo> {
     let Ok(plugged) = self.devices.sink.plugged();
 
     plugged
@@ -64,10 +64,7 @@ impl Plugged for Plug<'_> {
   fn open(&mut self, path: &str) -> Took {
     let Ok(role) = self.devices.sink.role_at(path);
 
-    match role {
-      ::core::option::Option::Some(_) => Took::Acquired,
-      ::core::option::Option::None => Took::Denied,
-    }
+    role.as_ref().map_or(Took::Denied, |_| Took::Acquired)
   }
 
   fn ranges(&self, path: &str) -> Ranges {

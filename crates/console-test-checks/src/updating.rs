@@ -124,10 +124,7 @@ fn fills(stage: &mut Desktop) -> CheckResult {
       [left, nearly, past, right] => {
         let painted = *left == fill && *nearly == fill && *past == ground && *right == ground;
 
-        match ::core::primitive::bool::then_some(painted, ()) {
-          ::core::option::Option::Some(()) => filled = Ready::Yes,
-          ::core::option::Option::None => {}
-        }
+        filled = Ready::from(painted || filled == Ready::Yes);
 
         format!("{row}: {left} {nearly} {past} {right}")
       }

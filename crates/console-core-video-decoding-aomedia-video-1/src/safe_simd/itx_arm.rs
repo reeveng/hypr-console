@@ -2827,7 +2827,7 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
 #[cfg(all(test, target_arch = "aarch64"))]
 mod bench_autoversion_vs_neon {
   use archmage::SimdToken as _;
-  use std::time::Instant;
+  use console_waiting::clock::SystemMonotonicClock;
 
   #[must_use]
   fn bench_fn(name: &str, iters: u32, mut f: impl FnMut()) -> u64 {
@@ -2842,11 +2842,12 @@ mod bench_autoversion_vs_neon {
     );
 
     for _ in 0..iters {
-      let start = Instant::now();
+      let Ok(start) = SystemMonotonicClock::observe();
       f();
+      let Ok(elapsed) = SystemMonotonicClock::elapsed_since(start);
       times.push(
         match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u64>(
-          start.elapsed().as_nanos(),
+          elapsed.as_nanos(),
         ) {
           ::core::result::Result::Ok(converted_position) => converted_position,
         },

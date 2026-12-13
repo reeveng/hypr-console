@@ -49,6 +49,7 @@ use console_core_state_machine::{Machine, Transition};
 use console_input_bindings::bound::{Binding, EVERY, Input};
 use console_input_controller::actions::{MappedAction, Table};
 use console_input_controller::mode::{Focused, Mode, WakeState};
+use console_operating_system_unix::file_paths;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Answer, Aside, Handler, Initial, Page, Row, Rows, Showing, Subject,
@@ -145,8 +146,10 @@ fn carry(
     }
 
     Effect::Write(writing) => {
+      let Ok(path) = file_paths::decode(&writing.path);
+
       match console_core_atomic_writes::LocalFiles::run(table::write_contents(
-        writing.path.as_ref(),
+        path,
         &writing.contents,
       )) {
         Ok(()) => {}
@@ -179,8 +182,10 @@ fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
   use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::Unwritten;
 
+  let Ok(path) = file_paths::decode(&writing.path);
+
   match LocalFiles::run(console_core_atomic_writes::whole_in_new_file_with_folders(
-    writing.path.as_ref(),
+    path,
     writing.contents.as_ref(),
   )) {
     Ok(()) => Ok(()),
@@ -197,10 +202,14 @@ fn wrote_initial(writing: &FileWrite) -> Result<(), Unmapped> {
 }
 
 fn putting_back() -> Result<Setting, Never> {
-  let Ok(at) = console_core_places::LocalPlaces::run(table::at());
+  let Ok(path) = console_core_places::LocalPlaces::run(table::at());
 
-  Ok(match at {
-    Some(at_2) => Setting::Set { at: at_2 },
+  Ok(match path {
+    Some(file) => {
+      let Ok(at) = file_paths::encode(&file);
+
+      Setting::Set { at }
+    }
     None => Setting::Nowhere,
   })
 }
@@ -351,7 +360,7 @@ fn first_time(argv: &[String]) -> Result<Presence, Never> {
   match read(&COMMAND, argv) {
     Ok(line) => line.presence(FIRST_TIME),
     Err(refusal) => {
-      eprintln!("{refusal}, so it opens the way it usually does");
+      console_core_logging::warn!("{refusal}, so it opens the way it usually does");
 
       Ok(Presence::Absent)
     }
@@ -359,14 +368,15 @@ fn first_time(argv: &[String]) -> Result<Presence, Never> {
 }
 
 fn opening(argv: &[String]) -> Result<Setting, Never> {
-  let Ok(at) = console_core_places::LocalPlaces::run(table::at());
+  let Ok(path) = console_core_places::LocalPlaces::run(table::at());
   let Ok(first) = first_time(argv);
 
-  Ok(match at {
-    Some(at_2) => {
+  Ok(match path {
+    Some(file) => {
       let Ok(empty) = Empty::of(first);
+      let Ok(at) = file_paths::encode(&file);
 
-      Setting::Initial { at: at_2, empty }
+      Setting::Initial { at, empty }
     }
     None => Setting::Nowhere,
   })
@@ -406,7 +416,7 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
   for writing in writings {
     match wrote_initial(writing) {
       Ok(()) => {}
-      Err(fault) => eprintln!("mapping-panel: {fault}"),
+      Err(fault) => console_core_logging::warn!("mapping-panel: {fault}"),
     }
   }
 
@@ -442,7 +452,7 @@ fn front() -> Result<Mode, Never> {
   let screens = match LocalCompositor::run(console_onscreen::screens()) {
     Ok(screens) => screens,
     Err(fault) => {
-      eprintln!("mapping-panel: {fault}");
+      console_core_logging::warn!("mapping-panel: {fault}");
 
       return Ok(Mode::Desktop);
     }

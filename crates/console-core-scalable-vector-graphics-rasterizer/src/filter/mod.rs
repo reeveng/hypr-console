@@ -1,6 +1,7 @@
 //! Copyright 2018 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
@@ -13,10 +14,11 @@ use console_core_scalable_vector_graphics::console_core_paths::{StrictNormalized
 use console_core_scalable_vector_graphics::filter::{
   ColorInterpolation, Filter, Input, Kind, Primitive,
 };
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use console_core_path_rasterizer::IntRect;
-use console_core_scalable_vector_graphics::{ApproxEqUlps, ApproxZeroUlps, ZeroProximity};
+use console_core_scalable_vector_graphics::{ApproxZeroUlps, ZeroProximity};
 
 #[cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
@@ -119,13 +121,13 @@ impl<'a> ImageRef<'a> {
   }
 
   fn sample(&self, position: PixelPosition) -> Result<Option<Rgba8>, console_core_never::Never> {
-    match (position.x < self.width && position.y < self.height).then_some(()) {
-      Some(()) => {
+    match (position.x.cmp(&self.width), position.y.cmp(&self.height)) {
+      (Ordering::Less, Ordering::Less) => {
         let Ok(offset) = pixel_offset(position, self.width);
         let Ok(location) = index(offset);
         Ok(self.data.get(location).copied())
       }
-      None => Ok(None),
+      _ => Ok(None),
     }
   }
 }
@@ -171,9 +173,9 @@ fn checked_dimensions(size: Size<u32>, pixels: &[Rgba8]) -> Result<Size<u32>, Er
   let Ok(length) = console_core_number_conversion::fixed_index(pixels.len());
   let Ok(area) = size.area();
 
-  match (area == length).then_some(()) {
-    Some(()) => Ok(size),
-    None => Err(Error::InvalidRegion),
+  match Equality::from(area == length) {
+    Equality::Equal => Ok(size),
+    Equality::Unequal => Err(Error::InvalidRegion),
   }
 }
 
@@ -408,9 +410,9 @@ impl Image {
   }
 
   fn into_color_space(self, color_space: ColorInterpolation) -> Result<Self, Error> {
-    match (color_space == self.color_space).then_some(()) {
-      Some(()) => return Ok(self),
-      None => {}
+    match Equality::from(color_space == self.color_space) {
+      Equality::Equal => return Ok(self),
+      Equality::Unequal => {}
     }
 
     let region = self.region;
@@ -654,9 +656,9 @@ impl FilterStage<'_> {
       }
     }?;
 
-    match (self.region == subregion).then_some(()) {
-      Some(()) => Ok(image),
-      None => clip_image(image, self.region, subregion, clip_origin),
+    match Equality::from(self.region == subregion) {
+      Equality::Equal => Ok(image),
+      Equality::Unequal => clip_image(image, self.region, subregion, clip_origin),
     }
   }
 }
@@ -1266,14 +1268,11 @@ fn apply_convolve_matrix(
 
   let Ok(alpha_mode) = fe.preserve_alpha();
 
-  match ::core::primitive::bool::then_some(
-    alpha_mode == console_core_scalable_vector_graphics::PreserveAlphaAnswer::Yes,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match alpha_mode {
+    console_core_scalable_vector_graphics::PreserveAlphaAnswer::Yes => {
       let Ok(()) = demultiply_alpha(pixmap.as_image_ref_mut().data);
     }
-    ::core::option::Option::None => {}
+    console_core_scalable_vector_graphics::PreserveAlphaAnswer::No => {}
   }
 
   convolve(fe, pixmap.as_image_ref_mut())?;
@@ -1300,12 +1299,12 @@ fn apply_morphology(
     ts,
   );
 
-  match ::core::primitive::bool::then_some(!(rx > 0.0 && ry > 0.0), ()) {
-    ::core::option::Option::Some(()) => {
+  match (rx.partial_cmp(&0.0), ry.partial_cmp(&0.0)) {
+    (Some(Ordering::Greater), Some(Ordering::Greater)) => {}
+    _ => {
       let Ok(()) = pixmap.fill(console_core_path_rasterizer::Color::TRANSPARENT);
       return Image::from_image(pixmap, cs);
     }
-    ::core::option::Option::None => {}
   }
 
   let Ok(operator) = fe.operator();
@@ -1368,22 +1367,11 @@ fn apply_turbulence(
 
   let Ok((sx, sy)) = ts.get_scale();
 
-  match ::core::primitive::bool::then_some(
-    {
-      matches!(
-        sx.zero_proximity(4),
-        console_core_scalable_vector_graphics::ZeroProximity::NearZero
-      ) || matches!(
-        sy.zero_proximity(4),
-        console_core_scalable_vector_graphics::ZeroProximity::NearZero
-      )
-    },
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (sx.zero_proximity(4), sy.zero_proximity(4)) {
+    (ZeroProximity::NearZero, _) | (ZeroProximity::Nonzero, ZeroProximity::NearZero) => {
       return Image::from_image(pixmap, cs);
     }
-    ::core::option::Option::None => {}
+    (ZeroProximity::Nonzero, ZeroProximity::Nonzero) => {}
   }
 
   let Ok(x) = region.x();
@@ -1548,6 +1536,15 @@ enum BlurAlgorithm {
   Iir,
 }
 
+impl From<bool> for BlurAlgorithm {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Box,
+      false => Self::Iir,
+    }
+  }
+}
+
 struct Blur {
   algorithm: BlurAlgorithm,
   deviation: BlurDeviation,
@@ -1564,28 +1561,24 @@ fn blur_image(blur: Blur, image: &mut Pixmap) -> Result<(), Error> {
 fn resolve_std_dev(deviation: Point, transform: Transform) -> Result<Option<Blur>, Never> {
   let Ok(scaled) = scale_coordinates(deviation, transform);
 
-  match (scaled.x.approx_eq_ulps(&0.0, 4) && scaled.y.approx_eq_ulps(&0.0, 4)).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match (scaled.x.zero_proximity(4), scaled.y.zero_proximity(4)) {
+    (ZeroProximity::NearZero, ZeroProximity::NearZero) => return Ok(None),
+    _ => {}
   }
 
-  let horizontal = match (scaled.x < 0.05).then_some(()) {
-    Some(()) => 0.0,
-    None => scaled.x,
+  let horizontal = match ::core::cmp::PartialOrd::partial_cmp(&(scaled.x), &(0.05)) {
+    Some(::core::cmp::Ordering::Less) => 0.0,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => scaled.x,
   };
-  let vertical = match (scaled.y < 0.05).then_some(()) {
-    Some(()) => 0.0,
-    None => scaled.y,
+  let vertical = match ::core::cmp::PartialOrd::partial_cmp(&(scaled.y), &(0.05)) {
+    Some(::core::cmp::Ordering::Less) => 0.0,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => scaled.y,
   };
 
   const BOX_BLUR_THRESHOLD_IN_PIXELS: f32 = 2.0;
-  let algorithm = match (horizontal >= BOX_BLUR_THRESHOLD_IN_PIXELS
-    || vertical >= BOX_BLUR_THRESHOLD_IN_PIXELS)
-    .then_some(())
-  {
-    Some(()) => BlurAlgorithm::Box,
-    None => BlurAlgorithm::Iir,
-  };
+  let algorithm = BlurAlgorithm::from(
+    horizontal >= BOX_BLUR_THRESHOLD_IN_PIXELS || vertical >= BOX_BLUR_THRESHOLD_IN_PIXELS,
+  );
 
   Ok(Some(Blur {
     algorithm,

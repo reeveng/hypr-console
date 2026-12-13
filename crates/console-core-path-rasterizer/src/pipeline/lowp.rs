@@ -1,5 +1,3 @@
-
-
 /*!
 A low precision raster pipeline implementation.
 
@@ -11,8 +9,9 @@ The sixteen-lane operations use Rust's portable SIMD API when enabled. The
 compiler lowers them to the instructions available on the configured target.
 */
 
-use console_core_paths::{NormalizedF32, StrictNum};
 use crate::PremultipliedColorU8;
+use console_core_computer_concepts::Equality;
+use console_core_paths::{NormalizedF32, StrictNum};
 
 use crate::pixmap::SubPixmapMut;
 use crate::wide::{f32x8, u16x16, f32x16};
@@ -362,9 +361,12 @@ fn mask_u8(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Nev
     let Ok(data) = p.mask_ctx.from_position(p.position);
     let Ok(c) = mask_lanes(data, p.tail);
 
-    match ::core::primitive::bool::then_some(c == u16x16::default(), ()) { ::core::option::Option::Some(()) => {
-        return Ok(());
-    }, ::core::option::Option::None => {} }
+  match Equality::from(c == u16x16::default()) {
+    Equality::Equal => {
+      return Ok(());
+    }
+    Equality::Unequal => {}
+  }
 
     p.r = { let Ok(explicit_value) = div255(p.r * c); explicit_value };
     p.g = { let Ok(explicit_value) = div255(p.g * c); explicit_value };
@@ -557,9 +559,9 @@ pub fn source_over_rgba(p: &mut Pipeline) -> core::result::Result<(), console_co
         None => return Ok(()),
     };
 
-    #[cfg(feature = "simd")]
-    match p.functions.is_empty().then_some(()) {
-        Some(()) => {
+  #[cfg(feature = "simd")]
+  match crate::Emptiness::from(p.functions.is_empty()) {
+    crate::Emptiness::Empty => {
             let Ok(compositing) = p.simd.source_over_rgba16(
             [&p.r.0, &p.g.0, &p.b.0, &p.a.0],
             bytemuck::cast_mut(pixels),
@@ -569,9 +571,9 @@ pub fn source_over_rgba(p: &mut Pipeline) -> core::result::Result<(), console_co
                 console_core_single_instruction_multiple_data::RgbaCompositing::Applied => return Ok(()),
                 console_core_single_instruction_multiple_data::RgbaCompositing::Unavailable => {}
             }
-        }
-        None => {}
     }
+    crate::Emptiness::NonEmpty => {}
+  }
 
     let Ok(()) = load_8888(pixels, &mut p.dr, &mut p.dg, &mut p.db, &mut p.da);
     p.r = p.r + ({ let Ok(explicit_value) = div255(p.dr * ({ let Ok(explicit_value) = inv(p.a); explicit_value })); explicit_value });

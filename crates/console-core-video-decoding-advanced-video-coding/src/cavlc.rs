@@ -2,9 +2,11 @@
 
 use crate::cavlc_tables::*;
 use crate::error::{Error, Result, ensure};
+use console_core_computer_concepts::Bit;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_video_decoding_bitstream::{BitReader, FlagBit};
+use console_core_video_decoding_bitstream::BitReader;
 use std::sync::OnceLock;
 
 struct VlcTable {
@@ -245,8 +247,8 @@ fn read_levels(reader: &mut BitReader, token: CoeffToken) -> Result<[i32; 16]> {
       core::cmp::Ordering::Less => {
         let sign = reader.read_flag()?;
         *level = match sign {
-          FlagBit::One => -1,
-          FlagBit::Zero => 1,
+          Bit::One => -1,
+          Bit::Zero => 1,
         };
         continue;
       }
@@ -326,11 +328,11 @@ fn write_levels(
     })?;
 
     *coefficient = level;
-    match ::core::primitive::bool::then_some(ordinal.wrapping_add(1) == token.total, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(ordinal.wrapping_add(1) == token.total) {
+      Equality::Equal => {
         break;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let run = match zeros {
@@ -406,20 +408,14 @@ mod tests {
 
   #[must_use]
   fn prefix_table(codes: &[&str]) -> core::result::Result<PrefixTable, Never> {
-    let c: Vec<&&str> = codes.iter().filter(|c| !c.is_empty()).collect();
+    let prefix = (0_u64..).zip(codes).find(|&(i, a)| {
+      !a.is_empty()
+        && (0_u64..)
+          .zip(codes)
+          .any(|(j, b)| i != j && b.starts_with(*a))
+    });
 
-    for (i, a) in c.iter().enumerate() {
-      for (j, b) in c.iter().enumerate() {
-        match ::core::primitive::bool::then_some(i != j && b.starts_with(**a), ()) {
-          ::core::option::Option::Some(()) => {
-            return Ok(PrefixTable::ContainsPrefix);
-          }
-          ::core::option::Option::None => {}
-        }
-      }
-    }
-
-    Ok(PrefixTable::PrefixFree)
+    Ok(prefix.map_or(PrefixTable::PrefixFree, |_| PrefixTable::ContainsPrefix))
   }
 
   #[test]

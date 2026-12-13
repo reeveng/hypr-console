@@ -4,26 +4,13 @@
 //! recordings can be finished from another invocation by process descriptor.
 
 mod cue;
-mod pipewire;
 
+pub use console_core_audio_stream_contract::{AudioRecorder, Pcm, Sample, record_wav};
 pub use console_core_state_machine::portable::{Effect, run_shared};
+pub use console_operating_system_audio::LocalAudio;
+#[allow(
+  unused_imports,
+  reason = "only hosts with media stream support export these operations"
+)]
+pub use console_operating_system_audio::streams::*;
 pub use cue::{CueError, CuePlayback, VolumePreview, play_cue};
-pub use pipewire::{AudioRecorder, LocalAudio, record_wav};
-
-#[cfg(target_os = "linux")]
-pub use pipewire::{
-  AttachedAudio, Media, PlaybackApp, PlaybackStream, Recording, finish_recording, play_stream,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sample {
-  I16,
-  F32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pcm {
-  pub rate_hz: u32,
-  pub channels: u32,
-  pub sample: Sample,
-}

@@ -1,9 +1,9 @@
+use console_core_time::Duration;
 use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 
 use console_core_effect::async_effect::TestClock;
 use console_core_effect::{AsyncLayer, Cause, Effect, Exit, Runtime};

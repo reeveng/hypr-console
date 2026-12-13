@@ -67,10 +67,7 @@ impl Shader<'_> {
       }
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsOpaqueAnswer::Yes,
-      ::core::option::Option::None => crate::IsOpaqueAnswer::No,
-    })
+    Ok(crate::IsOpaqueAnswer::from(decided))
   }
 
   #[must_use]
@@ -110,10 +107,7 @@ impl Shader<'_> {
       }
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::PushStagesAnswer::Yes,
-      ::core::option::Option::None => crate::PushStagesAnswer::No,
-    })
+    Ok(crate::PushStagesAnswer::from(decided))
   }
 
   pub fn transform(

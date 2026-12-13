@@ -9,6 +9,7 @@
 //! at all while still holding its strip on the screen, which looks exactly
 //! like one that is fine to everything that is not a finger.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, failed, happened};
 use console_test_stages::device::{Device, PATIENCE, Ready};
@@ -41,23 +42,16 @@ fn height(seen: &mut Device) -> Result<Option<u32>, Never> {
 fn opened(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(now) = height(seen);
 
-  Ok(
-    match ::core::primitive::bool::then_some(now.is_some_and(|height| height > EDGE), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(Ready::from(now.is_some_and(|height| height > EDGE)))
 }
 
 fn put_away(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(now) = height(seen);
 
-  Ok(
-    match ::core::primitive::bool::then_some(now == Some(EDGE), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(match Equality::from(now == Some(EDGE)) {
+    Equality::Equal => Ready::Yes,
+    Equality::Unequal => Ready::NotYet,
+  })
 }
 
 fn pulled(stage: &mut Device) -> CheckResult {

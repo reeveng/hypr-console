@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use console_browser_renderer::{Effect, LocalRenderer, Packet, RendererChannel};
 use console_core_never::Never;
 use console_core_web_engine::{Request, encoded_request};
-use console_operating_system_linux::program_lifetime::{Forked, forked};
+use console_operating_system_process_supervision_local::{Forked, forked};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
@@ -135,7 +135,9 @@ struct TemporaryProfile(PathBuf);
 impl Drop for TemporaryProfile {
   fn drop(&mut self) {
     {
-      match std::fs::remove_dir_all(&self.0) {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::remove_folder_tree(&self.0),
+      ) {
         Err(fault) => {
           console_core_logging::warn!(
             "removing temporary Chromium directory {}: {fault}",
@@ -173,7 +175,7 @@ impl Pool {
     let temporary_profile = services.temporary_profile()?;
     let profile = TemporaryProfile(temporary_profile);
     let (control, peer) = services.channel()?;
-    let mut command = Command::new(executable);
+    let Ok(mut command) = console_core_external_programs::command_for(executable);
     command
       .arg("--chromium-pool")
       .arg(&profile.0)
@@ -300,7 +302,7 @@ impl Worker {
   ) -> impl Effect<Self, io::Error, Services> {
     move |services: &mut Services| {
       let (channel, peer) = services.channel()?;
-      let mut command = Command::new(executable);
+      let Ok(mut command) = console_core_external_programs::command_for(executable);
       command.env("TZ", "UTC").stdin(Stdio::from(peer));
       let process = services.spawn(&mut command)?;
 

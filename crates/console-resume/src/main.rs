@@ -48,22 +48,26 @@
 //! flag, `--save-interval 30`, and the fork's `--save-interval=30` is one of the
 //! words it does not know.
 
-use console_core_places::LocalPlaces;
+use console_core_places::{LocalPlaces, Locations};
+use console_core_time::Duration;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_applications::terminal::Terminal;
 use console_core_arguments::{
   Command, CommandLine, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError,
   read_with,
 };
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Writer};
 use console_core_never::Never;
 use console_core_words::Words;
 use console_resume::already::Already;
-use console_resume::ending::{self, Action};
-use console_resume::session::{Duplicates, LocalWatch, Really, Restore, Restoring, Sessions};
+use console_resume::ending::{self, Action, LocalEnding};
+use console_resume::session::{
+  Duplicates, LocalWatch, Really, Restore, RestoreServices, Restoring, Sessions, WatchServices,
+};
 use console_resume::{SAVE_EVERY, Unresumed};
 
 const UNLESS_NAMED: &str = "default";
@@ -234,8 +238,8 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
   let Ok(adjust) = line.presence(ADJUST_CLIENTS_ONLY);
   let Ok(progress) = line.presence(SHOW_PROGRESS);
 
-  match ::core::primitive::bool::then_some(save_interval.is_zero(), ()) {
-    ::core::option::Option::Some(()) => {
+  match save_interval.cmp(&Duration::ZERO) {
+    std::cmp::Ordering::Equal => {
       let Ok(refusal) = line.refusal(Reason::InvalidValue {
         of: SAVE_EVERY.spelling,
         value: "0".to_string(),
@@ -243,7 +247,7 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
 
       return Err(refusal);
     }
-    ::core::option::Option::None => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   let ending = match said {
@@ -306,20 +310,21 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_RESUME_PATH is where a session is remembered, and the const beside it is the only spelling of the name"
-  )
-)]
-fn where_sessions_live() -> Result<PathBuf, Unstarted> {
-  match env::var_os(WHERE) {
+#[must_use]
+fn where_sessions_live<Dependency: Locations>()
+-> impl console_core_state_machine::portable::Effect<PathBuf, Unstarted, Dependency> {
+  |locations: &mut Dependency| session_directory(locations)
+}
+
+fn session_directory(locations: &mut impl Locations) -> Result<PathBuf, Unstarted> {
+  let Ok(configured) = locations.variable(WHERE);
+
+  match configured {
     Some(said) => return Ok(PathBuf::from(said)),
     None => {}
   }
 
-  let Ok(ours) = LocalPlaces::run(console_core_places::Base::Share.ours());
+  let Ok(ours) = console_core_places::Base::Share.ours().run(locations);
 
   match ours {
     Some(ours_2) => Ok(ours_2.join(console_resume::APPLICATION)),
@@ -327,8 +332,18 @@ fn where_sessions_live() -> Result<PathBuf, Unstarted> {
   }
 }
 
-fn putting_back(sessions: &Sessions, name: &str) -> Result<(), Unstarted> {
-  let Ok(already) = console_resume::already::check();
+fn putting_back(
+  sessions: &Sessions,
+  name: &str,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Writer),
+  desktop: &mut impl RestoreServices,
+) -> Result<(), Unstarted> {
+  let Ok(mark) = console_resume::already::mark().run(places);
+  let Ok(already) = match &mark {
+    Some(at) => console_resume::already::check(at).run(files),
+    None => Ok(Already::CannotTell),
+  };
 
   match already {
     Already::Restore => {
@@ -347,9 +362,12 @@ fn putting_back(sessions: &Sessions, name: &str) -> Result<(), Unstarted> {
     Already::NotYet => {}
   }
 
-  console_resume::already::mark_resumed()?;
+  let put_back = sessions.loading_at_login(name).run(desktop)?;
 
-  let put_back = sessions.load(name)?;
+  match mark {
+    Some(at) => console_resume::already::mark_resumed(&at).run(files)?,
+    None => {}
+  }
 
   match put_back {
     Restore::Windows => {}
@@ -364,17 +382,43 @@ fn putting_back(sessions: &Sessions, name: &str) -> Result<(), Unstarted> {
   Ok(())
 }
 
-fn run(asked: Arguments) -> Result<(), Unstarted> {
-  let at = where_sessions_live()?;
+struct Host<Places, Files, Watch, Ending> {
+  places: Places,
+  files: Files,
+  watch: Watch,
+  ending: Ending,
+}
 
-  match { ::core::primitive::bool::then_some(asked.ending.is_none(), ()) } {
-    ::core::option::Option::Some(()) => {
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_folders(&at),
-      )
-      .map_err(|fault| Unstarted::Making(at.clone(), fault))?;
+#[must_use]
+fn run<
+  Places: Locations,
+  Files: FileSystem + Writer,
+  Watch: WatchServices + RestoreServices,
+  Ending: ending::Services,
+>(
+  asked: Arguments,
+) -> impl Effect<(), Unstarted, Host<Places, Files, Watch, Ending>> {
+  move |host: &mut Host<Places, Files, Watch, Ending>| run_with(&asked, host)
+}
+
+fn run_with(
+  asked: &Arguments,
+  host: &mut Host<
+    impl Locations,
+    impl FileSystem + Writer,
+    impl WatchServices + RestoreServices,
+    impl ending::Services,
+  >,
+) -> Result<(), Unstarted> {
+  let at = where_sessions_live().run(&mut host.places)?;
+
+  match asked.ending {
+    None => {
+      filesystem::create_folders(&at)
+        .run(&mut host.files)
+        .map_err(|fault| Unstarted::Making(at.clone(), fault))?;
     }
-    ::core::option::Option::None => {}
+    Some(Action::Checkpoint | Action::Logout | Action::Reboot | Action::Poweroff) => {}
   }
 
   let sessions = Sessions {
@@ -388,6 +432,7 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
   match asked.ending {
     Some(action) => {
       return ending::run(&sessions, &asked.name, action, asked.progress)
+        .run(&mut host.ending)
         .map_err(Unstarted::Resuming);
     }
     ::core::option::Option::None => {}
@@ -395,10 +440,16 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
 
   match asked.mode {
     Mode::Checkpoint | Mode::Finish => {}
-    Mode::Clear => sessions.clear()?,
-    Mode::Default => putting_back(&sessions, &asked.name)?,
+    Mode::Clear => sessions.clearing().run(&mut host.watch)?,
+    Mode::Default => putting_back(
+      &sessions,
+      &asked.name,
+      &mut host.places,
+      &mut host.files,
+      &mut host.watch,
+    )?,
     Mode::Load => {
-      let put_back = sessions.load(&asked.name)?;
+      let put_back = sessions.loading(&asked.name).run(&mut host.watch)?;
 
       match put_back {
         Restore::Windows => {}
@@ -406,11 +457,11 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
       }
     }
     Mode::Watch => {}
-    Mode::Save => sessions.save(&asked.name)?,
-    Mode::Recall => sessions.recall(&asked.name)?,
-    Mode::Delete => sessions.delete(&asked.name)?,
+    Mode::Save => sessions.saving(&asked.name).run(&mut host.watch)?,
+    Mode::Recall => sessions.recalling(&asked.name).run(&mut host.watch)?,
+    Mode::Delete => sessions.deleting(&asked.name).run(&mut host.files)?,
     Mode::List => {
-      let Ok(saved) = sessions.list();
+      let Ok(saved) = sessions.listing().run(&mut host.files);
 
       match saved.first() {
         Some(_there_are_some) => {
@@ -424,9 +475,13 @@ fn run(asked: Arguments) -> Result<(), Unstarted> {
   }
 
   match asked.mode {
-    Mode::Default => LocalWatch::run(sessions.watch_and_recall(&asked.name, asked.save_interval))
+    Mode::Default => sessions
+      .watch_and_recall(&asked.name, asked.save_interval)
+      .run(&mut host.watch)
       .map_err(Unstarted::Resuming),
-    Mode::Watch => LocalWatch::run(sessions.watch(&asked.name, asked.save_interval))
+    Mode::Watch => sessions
+      .watch(&asked.name, asked.save_interval)
+      .run(&mut host.watch)
       .map_err(Unstarted::Resuming),
     Mode::Save
     | Mode::List
@@ -445,7 +500,7 @@ fn main() -> ExitCode {
 
   match first.as_deref().and_then(std::ffi::OsStr::to_str) {
     Some(ending::CAPTURE_WORKER) => {
-      return match ending::capture_worker(&arguments.collect::<Vec<_>>()) {
+      return match LocalWatch::run(ending::capture_worker(&arguments.collect::<Vec<_>>())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
           console_core_logging::warn!("console-resume: {fault}");
@@ -460,8 +515,10 @@ fn main() -> ExitCode {
 
           status
         }
-        Some(_) => {
-          console_core_logging::warn!("usage: console-resume {OPEN_TERMINAL}");
+        Some(argument) => {
+          console_core_logging::warn!(
+            "unexpected argument {argument:?}; usage: console-resume {OPEN_TERMINAL}"
+          );
           ExitCode::from(2)
         }
       };
@@ -489,7 +546,12 @@ fn main() -> ExitCode {
     }
   };
 
-  match run(asked) {
+  match run(asked).run(&mut Host {
+    places: LocalPlaces,
+    files: LocalFiles,
+    watch: LocalWatch::default(),
+    ending: LocalEnding::default(),
+  }) {
     Ok(()) => ExitCode::SUCCESS,
     Err(why) => {
       eprintln!("console-resume: {why}");

@@ -1,4 +1,4 @@
-use crate::byte_reader::Reader;
+use crate::byte_reader::{Advance, Reader};
 use core::str::FromStr;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -26,12 +26,12 @@ impl DateTime {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(mut reader) = Reader::new(bytes);
 
-    let Ok(explicit_value) = reader.forward_tag(b"D:");
+    let Ok(opened) = reader.advance_tag(b"D:");
 
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    match opened {
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(None),
+    }
 
     let read_num = |reader_2: &mut Reader<'_>, bytes_2: u8, min: u16, max: u16| -> Option<u16> {
       let Ok(peek_byte) = reader_2.peek_byte();
@@ -57,14 +57,7 @@ impl DateTime {
         ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
       }?;
 
-      match ::core::primitive::bool::then_some(num < min || num > max, ()) {
-        ::core::option::Option::Some(()) => {
-          return None;
-        }
-        ::core::option::Option::None => {}
-      }
-
-      Some(num)
+      Some(num).filter(|number| (min..=max).contains(number))
     };
 
     let year = match read_num(&mut reader, 4, 0, 9999) {
@@ -108,41 +101,40 @@ impl DateTime {
     };
 
     let Ok(at_end) = reader.at_end();
-    let (utc_offset_hour, utc_offset_minute) =
-      match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(byte) = reader.read_byte();
-          let multiplier = match match byte {
-            Some(value) => value,
-            None => return Ok(None),
-          } {
-            b'-' => -1,
-            _ => 1,
-          };
+    let (utc_offset_hour, utc_offset_minute) = match at_end {
+      crate::End::Pending => {
+        let Ok(byte) = reader.read_byte();
+        let multiplier = match match byte {
+          Some(value) => value,
+          None => return Ok(None),
+        } {
+          b'-' => -1,
+          _ => 1,
+        };
 
-          let hour_2 = i8::wrapping_mul(
-            multiplier,
-            match read_num(&mut reader, 2, 0, 23).map(|n| {
-              let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i8>(n);
-              numeric_value
-            }) {
-              ::core::option::Option::Some(present) => present,
-              ::core::option::Option::None => 0,
-            },
-          );
-          let Ok(_) = reader.forward_tag(b"\'");
-          let minute_2 = match read_num(&mut reader, 2, 0, 59).map(|n| {
-            let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(n);
+        let hour_2 = i8::wrapping_mul(
+          multiplier,
+          match read_num(&mut reader, 2, 0, 23).map(|n| {
+            let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i8>(n);
             numeric_value
           }) {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
-          };
+          },
+        );
+        let Ok(_) = reader.forward_tag(b"\'");
+        let minute_2 = match read_num(&mut reader, 2, 0, 59).map(|n| {
+          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(n);
+          numeric_value
+        }) {
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => 0,
+        };
 
-          (hour_2, minute_2)
-        }
-        ::core::option::Option::None => (0, 0),
-      };
+        (hour_2, minute_2)
+      }
+      crate::End::Reached => (0, 0),
+    };
 
     Ok(Some(Self {
       year,

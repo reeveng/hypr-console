@@ -183,7 +183,7 @@ enum PendingElement {
 /// memory allocation errors.
 pub(super) struct UnscaledPenAdapter<'a, T> {
   sink: &'a mut T,
-  failed: bool,
+  drawing: Result<(), DrawError>,
   last_start: Option<(f32, f32)>,
   pending: Option<PendingElement>,
 }
@@ -192,7 +192,7 @@ impl<'a, T> UnscaledPenAdapter<'a, T> {
   pub fn new(sink: &'a mut T) -> Self {
     Self {
       sink,
-      failed: false,
+      drawing: Ok(()),
       last_start: None,
       pending: None,
     }
@@ -204,26 +204,18 @@ where
   T: UnscaledOutlineSink,
 {
   fn push(&mut self, x: f32, y: f32, flags: PointFlags, is_contour_start: bool) {
-    match self
-      .sink
-      .push(UnscaledPoint {
-        x: ({
-          let Ok(migrated_value) = console_core_number_conversion::toward_zero_i16(f64::from(x));
-          migrated_value
-        }),
-        y: ({
-          let Ok(migrated_value) = console_core_number_conversion::toward_zero_i16(f64::from(y));
-          migrated_value
-        }),
-        flags,
-        is_contour_start,
-      })
-      .is_err()
-    {
-      true => {
-        self.failed = true;
-      }
-      false => {}
+    let Ok(x) = console_core_number_conversion::toward_zero_i16(f64::from(x));
+    let Ok(y) = console_core_number_conversion::toward_zero_i16(f64::from(y));
+    let drawn = self.sink.push(UnscaledPoint {
+      x,
+      y,
+      flags,
+      is_contour_start,
+    });
+
+    match (&self.drawing, drawn) {
+      (Ok(()), Err(fault)) => self.drawing = Err(fault),
+      (Err(_), _) | (Ok(()), Ok(())) => {}
     }
   }
 
@@ -251,10 +243,7 @@ where
 
   pub fn finish(mut self) -> Result<(), DrawError> {
     self.flush_pending(true);
-    match self.failed {
-      true => Err(DrawError::InsufficientMemory),
-      false => Ok(()),
-    }
+    self.drawing
   }
 }
 

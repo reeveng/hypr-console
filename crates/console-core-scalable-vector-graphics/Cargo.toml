@@ -165,3 +165,6 @@ workspace = true
 
 [dependencies.console-core-number-conversion]
 workspace = true
+
+[dependencies]
+console-core-computer-concepts.workspace = true

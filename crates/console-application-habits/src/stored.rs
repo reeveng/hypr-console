@@ -35,9 +35,11 @@ pub(crate) fn read<Value: de::DeserializeOwned, Dependency: FileSystem>(
   move |files: &mut Dependency| {
     let file = match open_read_only(path).run(files) {
       Ok(file) => file,
-      Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => return Ok(None),
-        None => return Err(Box::from(fault)),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => return Ok(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(Box::from(fault));
+        }
       },
     };
     let bytes = console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(limit))?;

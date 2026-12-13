@@ -158,9 +158,9 @@ fn isolated_group(
     None => return Ok(()),
   };
   let Ok(filters) = group.filters();
-  let kind = match filters.is_empty().then_some(()) {
-    Some(()) => LayerKind::Paint,
-    None => LayerKind::Filter,
+  let kind = match Emptiness::from(filters.is_empty()) {
+    Emptiness::Empty => LayerKind::Paint,
+    Emptiness::Nonempty => LayerKind::Filter,
   };
   let Ok(geometry) = pixel_bounds(placed_layer, kind);
   let rectangle = match geometry {
@@ -347,5 +347,19 @@ mod tests {
     );
 
     Ok(())
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

@@ -88,7 +88,9 @@ pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
       Some(part) => {
         let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(part.len());
 
-        match ReleaseIdPart::from(bytes == length && part.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+        match ReleaseIdPart::from(
+          bytes == length && part.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        ) {
           ReleaseIdPart::Valid => {}
           ReleaseIdPart::Invalid => return Ok(None),
         }

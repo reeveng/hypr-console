@@ -22,6 +22,7 @@
 //! and the room is the surface. While the pad is on the bar the ring wears no
 //! cursor.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
 use console_core_color::palette::Wearing;
@@ -63,12 +64,10 @@ enum Cursor {
 }
 
 fn cursor(on: Option<Target>, here: Target) -> Result<Cursor, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(on == Some(here), ()) {
-      ::core::option::Option::Some(()) => Cursor::On,
-      ::core::option::Option::None => Cursor::Off,
-    },
-  )
+  Ok(match Equality::from(on == Some(here)) {
+    Equality::Equal => Cursor::On,
+    Equality::Unequal => Cursor::Off,
+  })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -397,6 +396,20 @@ fn trace_pattern(
   Ok(())
 }
 
+enum DotFill {
+  Visited,
+  Bare,
+}
+
+impl From<bool> for DotFill {
+  fn from(visited: bool) -> Self {
+    match visited {
+      true => Self::Visited,
+      false => Self::Bare,
+    }
+  }
+}
+
 fn ring(
   greeting: &Greeting,
   wearing: &Wearing,
@@ -426,10 +439,9 @@ fn ring(
   let walked: BTreeSet<u32> = greeting.pattern.path.iter().copied().collect();
 
   for (number, dot) in (0..).zip(DOTS.iter()) {
-    let drawn = walked.contains(&number);
-    let fill = match ::core::primitive::bool::then_some(drawn, ()) {
-      ::core::option::Option::Some(()) => wearing.coral,
-      ::core::option::Option::None => wearing.panel,
+    let fill = match DotFill::from(walked.contains(&number)) {
+      DotFill::Visited => wearing.coral,
+      DotFill::Bare => wearing.panel,
     };
     let Ok(on) = cursor(at, Target::Dot(number));
     let Ok(edge) = edge(on, wearing, &placed);

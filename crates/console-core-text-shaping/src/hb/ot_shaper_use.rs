@@ -5,12 +5,12 @@ use super::ot_layout::*;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::ot_shaper_arabic::arabic_shape_plan_t;
 use super::ot_shaper_syllabic::*;
 use super::unicode::{CharExt, Codepoint};
-use super::{GlyphInfo, Script, hb_mask_t, hb_tag_t, script};
+use super::{GlyphInfo, Script, Tag, hb_mask_t, script};
 use alloc::boxed::Box;
 
 pub const UNIVERSAL_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
@@ -107,52 +107,52 @@ pub mod category {
   pub const RK: u8 = 56;
 }
 
-static BASIC_FEATURES: &[hb_tag_t] = &[
+static BASIC_FEATURES: &[Tag] = &[
   ({
-    let Ok(value) = hb_tag_t::new(b"rkrf");
+    let Ok(value) = Tag::new(b"rkrf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"abvf");
+    let Ok(value) = Tag::new(b"abvf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"blwf");
+    let Ok(value) = Tag::new(b"blwf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"half");
+    let Ok(value) = Tag::new(b"half");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"pstf");
+    let Ok(value) = Tag::new(b"pstf");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"vatu");
+    let Ok(value) = Tag::new(b"vatu");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"cjct");
+    let Ok(value) = Tag::new(b"cjct");
     value
   }),
 ];
 
-static TOPOGRAPHICAL_FEATURES: &[hb_tag_t] = &[
+static TOPOGRAPHICAL_FEATURES: &[Tag] = &[
   ({
-    let Ok(value) = hb_tag_t::new(b"isol");
+    let Ok(value) = Tag::new(b"isol");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"init");
+    let Ok(value) = Tag::new(b"init");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"medi");
+    let Ok(value) = Tag::new(b"medi");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"fina");
+    let Ok(value) = Tag::new(b"fina");
     value
   }),
 ];
@@ -165,25 +165,25 @@ enum JoiningForm {
   Terminal,
 }
 
-static OTHER_FEATURES: &[hb_tag_t] = &[
+static OTHER_FEATURES: &[Tag] = &[
   ({
-    let Ok(value) = hb_tag_t::new(b"abvs");
+    let Ok(value) = Tag::new(b"abvs");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"blws");
+    let Ok(value) = Tag::new(b"blws");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"haln");
+    let Ok(value) = Tag::new(b"haln");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"pres");
+    let Ok(value) = Tag::new(b"pres");
     value
   }),
   ({
-    let Ok(value) = hb_tag_t::new(b"psts");
+    let Ok(value) = Tag::new(b"psts");
     value
   }),
 ];
@@ -194,7 +194,7 @@ struct UniversalShapePlan {
 }
 
 impl UniversalShapePlan {
-  fn new(plan: &hb_ot_shape_plan_t) -> UniversalShapePlan {
+  fn new(plan: &ShapePlan) -> UniversalShapePlan {
     let mut arabic_plan = None;
 
     match plan.script.is_some_and(has_arabic_joining) {
@@ -206,7 +206,7 @@ impl UniversalShapePlan {
 
     UniversalShapePlan {
       rphf_mask: plan.ot_map.get_1_mask({
-        let Ok(value) = hb_tag_t::new(b"rphf");
+        let Ok(value) = Tag::new(b"rphf");
         value
       }),
       arabic_plan,
@@ -219,7 +219,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"locl");
+      let Ok(value) = Tag::new(b"locl");
       value
     },
     F_PER_SYLLABLE,
@@ -227,7 +227,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ccmp");
+      let Ok(value) = Tag::new(b"ccmp");
       value
     },
     F_PER_SYLLABLE,
@@ -235,7 +235,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"nukt");
+      let Ok(value) = Tag::new(b"nukt");
       value
     },
     F_PER_SYLLABLE,
@@ -243,7 +243,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"akhn");
+      let Ok(value) = Tag::new(b"akhn");
       value
     },
     F_MANUAL_ZWJ | F_PER_SYLLABLE,
@@ -255,7 +255,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
     .add_gsub_pause(Some(_hb_clear_substitution_flags));
   planner.ot_map.add_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"rphf");
+      let Ok(value) = Tag::new(b"rphf");
       value
     },
     F_MANUAL_ZWJ | F_PER_SYLLABLE,
@@ -267,7 +267,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
     .add_gsub_pause(Some(_hb_clear_substitution_flags));
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"pref");
+      let Ok(value) = Tag::new(b"pref");
       value
     },
     F_MANUAL_ZWJ | F_PER_SYLLABLE,
@@ -295,7 +295,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 }
 
 fn setup_syllables(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -313,7 +313,7 @@ fn setup_syllables(
   false
 }
 
-fn setup_rphf_mask(plan: &hb_ot_shape_plan_t, buffer: &mut hb_buffer_t) -> bool {
+fn setup_rphf_mask(plan: &ShapePlan, buffer: &mut hb_buffer_t) -> bool {
   let universal_plan = plan.data::<UniversalShapePlan>();
 
   let mask = universal_plan.rphf_mask;
@@ -343,7 +343,7 @@ fn setup_rphf_mask(plan: &hb_ot_shape_plan_t, buffer: &mut hb_buffer_t) -> bool 
   false
 }
 
-fn setup_topographical_masks(plan: &hb_ot_shape_plan_t, buffer: &mut hb_buffer_t) {
+fn setup_topographical_masks(plan: &ShapePlan, buffer: &mut hb_buffer_t) {
   use super::ot_shaper_use_machine::SyllableType;
 
   match plan.data::<UniversalShapePlan>().arabic_plan.is_some() {
@@ -423,11 +423,7 @@ fn setup_topographical_masks(plan: &hb_ot_shape_plan_t, buffer: &mut hb_buffer_t
   }
 }
 
-fn record_rphf(
-  plan: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn record_rphf(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   let universal_plan = plan.data::<UniversalShapePlan>();
 
   let mask = universal_plan.rphf_mask;
@@ -465,11 +461,7 @@ fn record_rphf(
   false
 }
 
-fn reorder_use(
-  _: &hb_ot_shape_plan_t,
-  font: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn reorder_use(_: &ShapePlan, font: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   use super::ot_shaper_use_machine::SyllableType;
 
   let mut ret = false;
@@ -623,11 +615,7 @@ fn reorder_syllable_use(start: usize, end: usize, buffer: &mut hb_buffer_t) {
   }
 }
 
-fn record_pref(
-  _: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn record_pref(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   let mut start = 0;
   let mut end = buffer.next_syllable(0);
   while start < buffer.len {
@@ -667,7 +655,7 @@ fn has_arabic_joining(script: Script) -> bool {
   )
 }
 
-fn preprocess_text(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn preprocess_text(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   super::ot_shaper_vowel_constraints::preprocess_text_vowel_constraints(buffer);
 }
 
@@ -682,7 +670,7 @@ fn compose(_: &hb_ot_shape_normalize_context_t, a: Codepoint, b: Codepoint) -> O
   crate::hb::unicode::compose(a, b)
 }
 
-fn setup_masks(plan: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn setup_masks(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   let universal_plan = plan.data::<UniversalShapePlan>();
 
   if let Some(ref arabic_plan) = universal_plan.arabic_plan {

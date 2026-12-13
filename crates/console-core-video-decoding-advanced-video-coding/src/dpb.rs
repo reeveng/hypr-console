@@ -1,11 +1,13 @@
 //! Decoded picture buffer: reference marking (8.2.5), reference lists (8.2.4) and output (C.4).
 
 use crate::error::{Error, Result, ensure};
-use crate::picture::{FrameRef, RefPic, retain_frame};
+use crate::params::SyntaxField;
+use crate::picture::{FrameRef, RefPic, ReferenceLifetime, retain_frame};
 use crate::slice::{
   Mmco, PictureRefresh, PriorPictures, RefPicListMod, ReferenceReset, SliceHeader, SliceType,
 };
 use crate::{ColorInfo, DecodeQuality};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use core::cmp::{Ordering, Reverse};
@@ -261,11 +263,11 @@ impl Dpb {
 
   fn remove_long(&mut self, index: u32) -> core::result::Result<(), Never> {
     for entry in &mut self.entries {
-      match ::core::primitive::bool::then_some(entry.mark == RefMark::Long(index), ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(entry.mark == RefMark::Long(index)) {
+        Equality::Equal => {
           entry.mark = RefMark::Unused;
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 
@@ -327,16 +329,10 @@ impl Dpb {
     target: i32,
     mark: RefMark,
   ) -> core::result::Result<(), Never> {
-    for entry in &mut self.entries {
-      match ::core::primitive::bool::then_some(
-        entry.mark == RefMark::Short && numbers.wrapped(entry.frame_num) == Ok(target),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          entry.mark = mark;
-        }
-        ::core::option::Option::None => {}
-      }
+    for entry in self.entries.iter_mut().filter(|entry| {
+      entry.mark == RefMark::Short && numbers.wrapped(entry.frame_num) == Ok(target)
+    }) {
+      entry.mark = mark;
     }
 
     Ok(())
@@ -345,12 +341,10 @@ impl Dpb {
   fn restrict_long_references(&mut self, limit: Option<u32>) -> core::result::Result<(), Never> {
     for entry in &mut self.entries {
       match entry.mark {
-        RefMark::Long(index) => {
-          match ::core::primitive::bool::then_some(limit.is_none_or(|last| index > last), ()) {
-            ::core::option::Option::Some(()) => entry.mark = RefMark::Unused,
-            ::core::option::Option::None => {}
-          }
-        }
+        RefMark::Long(index) => match limit.map(|last| index.cmp(&last)) {
+          None | Some(Ordering::Greater) => entry.mark = RefMark::Unused,
+          Some(Ordering::Less | Ordering::Equal) => {}
+        },
         RefMark::Short | RefMark::Unused => {}
       }
     }
@@ -367,12 +361,12 @@ impl Dpb {
     match (header.nal_ref_idc, header.refresh) {
       (0, _) => return Ok((RefMark::Unused, ReferenceReset::Retain)),
       (_, PictureRefresh::Idr) => {
-        let mark = match header.long_term_reference.then_some(()) {
-          Some(()) => {
+        let mark = match SyntaxField::from(header.long_term_reference) {
+          SyntaxField::Present => {
             self.max_long_term_frame_idx = Some(0);
             RefMark::Long(0)
           }
-          None => {
+          SyntaxField::Absent => {
             self.max_long_term_frame_idx = None;
             RefMark::Short
           }
@@ -386,9 +380,9 @@ impl Dpb {
       current: header.frame_num,
       modulus: limits.modulus,
     };
-    let reference = match header.adaptive_ref_pic_marking.then_some(()) {
-      Some(()) => self.apply_mmcos(&header.mmcos, numbers),
-      None => Ok((RefMark::Short, ReferenceReset::Retain)),
+    let reference = match SyntaxField::from(header.adaptive_ref_pic_marking) {
+      SyntaxField::Present => self.apply_mmcos(&header.mmcos, numbers),
+      SyntaxField::Absent => Ok((RefMark::Short, ReferenceReset::Retain)),
     };
     let Ok((mark, reset)) = reference;
 
@@ -422,15 +416,15 @@ impl Dpb {
     for _ in 0..=entry_count {
       let Ok(current_count) = fixed_index(self.entries.len());
 
-      match ::core::primitive::bool::then_some(current_count < u64::from(self.capacity), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(current_count), &(u64::from(self.capacity))) {
+        Some(::core::cmp::Ordering::Less) => {
           break;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
-      match ::core::primitive::bool::then_some(mark == RefMark::Unused, ()) {
-        ::core::option::Option::Some(()) => {
+      match mark {
+        RefMark::Unused => {
           let min_poc = self
             .entries
             .iter()
@@ -438,16 +432,15 @@ impl Dpb {
             .map(|entry| entry.poc)
             .min();
 
-          match ::core::primitive::bool::then_some(min_poc.is_none_or(|poc| output.poc < poc), ())
-          {
-            ::core::option::Option::Some(()) => {
+          match min_poc.map(|poc| output.poc.cmp(&poc)) {
+            None | Some(Ordering::Less) => {
               out.push(output);
               return Ok(());
             }
-            ::core::option::Option::None => {}
+            Some(Ordering::Equal | Ordering::Greater) => {}
           }
         }
-        ::core::option::Option::None => {}
+        RefMark::Short | RefMark::Long(_) => {}
       }
 
       match self.bump(out) {
@@ -472,11 +465,11 @@ impl Dpb {
         .filter(|entry| entry.output == PictureOutput::Waiting);
       let Ok(count) = fixed_index(waiting.count());
 
-      match ::core::primitive::bool::then_some(count <= u64::from(self.max_reorder), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(count), &(u64::from(self.max_reorder))) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
           break;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Greater) | None => {}
       }
 
       match self.bump(out) {
@@ -545,19 +538,17 @@ impl<'a> ReferencePictures<'a> {
         let forward: Vec<_> = before.iter().chain(&after).chain(&long).copied().collect();
         let mut backward: Vec<_> = after.iter().chain(&before).chain(&long).copied().collect();
 
-        match ::core::primitive::bool::then_some(
+        let same_order = Equality::from(
           forward.len() == backward.len()
             && forward
               .iter()
               .zip(&backward)
               .all(|(a, b)| core::ptr::eq(*a, *b)),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => match backward.as_mut_slice() {
-            [first, second, ..] => core::mem::swap(first, second),
-            [] | [_] => {}
-          },
-          ::core::option::Option::None => {}
+        );
+
+        match (same_order, backward.as_mut_slice()) {
+          (Equality::Equal, [first, second, ..]) => core::mem::swap(first, second),
+          (Equality::Equal, [] | [_]) | (Equality::Unequal, _) => {}
         }
 
         Ok([forward, backward])
@@ -584,7 +575,10 @@ impl<'a> ReferencePictures<'a> {
           let Ok(frame) = retain_frame(&entry.frame);
           RefPic {
             frame,
-            long_term: matches!(entry.mark, RefMark::Long(_)),
+            lifetime: match entry.mark {
+              RefMark::Long(_) => ReferenceLifetime::LongTerm,
+              RefMark::Short | RefMark::Unused => ReferenceLifetime::ShortTerm,
+            },
           }
         })
         .collect(),

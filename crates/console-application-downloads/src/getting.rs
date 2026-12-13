@@ -25,12 +25,12 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, filesystem};
+use console_core_atomic_writes::Effect;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_external_programs::Program;
 use console_core_file_names::Stored;
 use console_core_never::Never;
-use console_core_places::Folder;
-use console_core_places::LocalPlaces;
+use console_core_places::{Folder, Locations};
 use console_repository::RelativePath;
 
 use crate::store::Kind;
@@ -47,30 +47,37 @@ pub const NAMED: &str = "%(title)s [%(id)s].%(ext)s";
 
 pub const LONGEST_TITLE: u32 = 120;
 
-pub fn into(kind: Kind) -> Result<PathBuf, Never> {
-  let films = LocalPlaces::run(Folder::Videos.user())?;
-  let home = LocalPlaces::run(console_core_places::home())?;
+#[must_use]
+pub fn into<Places: Locations, Files: FileSystem>(
+  kind: Kind,
+) -> impl Effect<PathBuf, Never, (Places, Files)> {
+  move |services: &mut (Places, Files)| match kind {
+    Kind::Sound => console_music_service::library::folder().run(services),
+    Kind::Film => {
+      let Ok(films) = Folder::Videos.user().run(&mut services.0);
 
-  Ok(match kind {
-    Kind::Sound => console_music_service::library::folder()?,
-    Kind::Film => match films {
-      Some(into) => into,
+      Ok(match films {
+        Some(into) => into,
+        None => {
+          console_core_logging::warn!("console-downloads: no HOME; a film is fetched into here");
 
-      None => {
-        console_core_logging::warn!("console-downloads: no HOME; a film is fetched into here");
+          PathBuf::new()
+        }
+      })
+    }
+    Kind::Book => {
+      let Ok(location) = console_core_places::home().run(&mut services.0);
 
-        PathBuf::new()
+      match location {
+        Some(home) => console_core_places::books_under(&home),
+        None => {
+          console_core_logging::warn!("console-downloads: no HOME; a book is fetched into here");
+
+          Ok(PathBuf::new())
+        }
       }
-    },
-    Kind::Book => match home {
-      Some(home_2) => console_core_places::books_under(&home_2)?,
-      None => {
-        console_core_logging::warn!("console-downloads: no HOME; a book is fetched into here");
-
-        PathBuf::new()
-      }
-    },
-  })
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,10 +203,12 @@ pub fn file_name(title: &str) -> Result<String, Never> {
 
   let plain: String = title
     .chars()
-    .map(|letter| match (letter != '/' && !letter.is_control()).then_some(letter) {
-      Some(kept) => kept,
-      None => ' ',
-    })
+    .map(
+      |letter| match (letter != '/' && !letter.is_control()).then_some(letter) {
+        Some(kept) => kept,
+        None => ' ',
+      },
+    )
     .take(longest)
     .collect();
 

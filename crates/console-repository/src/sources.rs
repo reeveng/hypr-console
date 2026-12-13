@@ -8,7 +8,7 @@
 //! same look either side of a word to find it. The walk is here once.
 //!
 //! What a file is taken to be is the compiler's answer, not a guess: a file
-//! ending `.rs`, in any of the directories cargo compiles a crate from. What
+//! ending `.rs` in a Cargo source directory, or the crate's build script. What
 //! is left out is the caller's question: the test asking, and the one file or
 //! crate that is allowed to say the word. A rule about a long-running program
 //! reads `src` alone and walks it with `under`.
@@ -25,12 +25,21 @@ use crate::RelativePath;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Word<'a>(pub &'a str);
 
-pub const COMPILED: [&str; 3] = ["src", "tests", "examples"];
+pub const COMPILED: [&str; 4] = ["src", "tests", "examples", "benches"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spelled {
   Yes,
   No,
+}
+
+impl From<bool> for Spelled {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub struct LocalSources;
@@ -105,6 +114,13 @@ fn collect_crates(
   };
 
   for crate_ in crates.flatten().map(|entry| entry.path()) {
+    let build_script = crate_.join("build.rs");
+    let script = match filesystem::metadata(&build_script).run(files) {
+      Ok(metadata) => metadata.is_file().then_some(build_script),
+      Err(_unavailable_script) => None,
+    };
+    found.extend(script);
+
     'directories: for directory in COMPILED {
       let relative = match RelativePath::new(Path::new(directory)) {
         Ok(relative) => relative,
@@ -140,10 +156,7 @@ pub fn spells(said: &str, word: Word<'_>) -> Result<Spelled, Never> {
     !before.is_some_and(is_a_name_letter) && !after.is_some_and(is_a_name_letter)
   });
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Spelled::Yes,
-    ::core::option::Option::None => Spelled::No,
-  })
+  Ok(Spelled::from(found))
 }
 
 #[cfg(test)]

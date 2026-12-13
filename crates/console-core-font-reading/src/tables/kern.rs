@@ -41,25 +41,40 @@ impl<'a> Kern<'a> {
   pub fn subtables(
     &self,
   ) -> impl Iterator<Item = Result<Subtable<'a>, ReadError>> + 'a + Clone + use<'a> {
-    let (data, is_aat, n_tables) = match self {
+    let (data, format, n_tables) = match self {
       Self::Ot(table) => {
         let Ok(data) = table.subtable_data();
         let Ok(n_tables) = table.n_tables();
 
-        (data, false, u32::from(n_tables))
+        (data, KerningFormat::OpenType, u32::from(n_tables))
       }
       Self::Aat(table) => {
         let Ok(data) = table.subtable_data();
         let Ok(n_tables) = table.n_tables();
 
-        (data, true, n_tables)
+        (data, KerningFormat::Aat, n_tables)
       }
     };
     let Ok(data_2) = FontData::new(data);
     Subtables {
       data: data_2,
-      is_aat,
+      format,
       n_tables,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum KerningFormat {
+  OpenType,
+  Aat,
+}
+
+impl From<bool> for KerningFormat {
+  fn from(is_aat: bool) -> Self {
+    match is_aat {
+      true => Self::Aat,
+      false => Self::OpenType,
     }
   }
 }
@@ -67,7 +82,7 @@ impl<'a> Kern<'a> {
 #[derive(Clone)]
 struct Subtables<'a> {
   data: FontData<'a>,
-  is_aat: bool,
+  format: KerningFormat,
   n_tables: u32,
 }
 
@@ -91,8 +106,8 @@ impl<'a> Iterator for Subtables<'a> {
       }
     };
 
-    let len = match ::core::primitive::bool::then_some(self.is_aat, ()) {
-      ::core::option::Option::Some(()) => {
+    let len = match self.format {
+      KerningFormat::Aat => {
         let at = match self.data.read_at::<u32>(0) {
           ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
           ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
@@ -100,7 +115,7 @@ impl<'a> Iterator for Subtables<'a> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
         migrated_value
       }
-      ::core::option::Option::None => match self.n_tables {
+      KerningFormat::OpenType => match self.n_tables {
         0 => {
           let Ok(value_17) = self.data.len();
 
@@ -126,7 +141,7 @@ impl<'a> Iterator for Subtables<'a> {
 
     let Ok(data) = self.data.take_up_to(len);
     let data_2 = data?;
-    Some(Subtable::read_with_args(data_2, &self.is_aat))
+    Some(Subtable::read_format(data_2, self.format))
   }
 }
 
@@ -150,24 +165,18 @@ impl ReadArgs for Subtable<'_> {
 
 impl<'a> FontReadWithArgs<'a> for Subtable<'a> {
   fn read_with_args(data: FontData<'a>, args: &Self::Arguments) -> Result<Self, ReadError> {
-    let is_aat = *args;
-
-    match ::core::primitive::bool::then_some(is_aat, ()) {
-      ::core::option::Option::Some(()) => {
-        let read = AatSubtable::read(data)?;
-
-        Ok(Self::Aat(read))
-      }
-      ::core::option::Option::None => {
-        let read = OtSubtable::read(data)?;
-
-        Ok(Self::Ot(read))
-      }
-    }
+    Self::read_format(data, KerningFormat::from(*args))
   }
 }
 
 impl<'a> Subtable<'a> {
+  fn read_format(data: FontData<'a>, format: KerningFormat) -> Result<Self, ReadError> {
+    match format {
+      KerningFormat::Aat => AatSubtable::read(data).map(Self::Aat),
+      KerningFormat::OpenType => OtSubtable::read(data).map(Self::Ot),
+    }
+  }
+
   #[inline]
   #[must_use]
   #[cfg_attr(
@@ -301,10 +310,13 @@ impl<'a> Subtable<'a> {
 
   pub fn kind(&self) -> Result<SubtableKind<'a>, ReadError> {
     let Ok((data, format)) = self.data_and_format();
-    let is_aat = matches!(self, Self::Aat(_));
-    let Ok(value_2) = FontData::new(data);
+    let kerning = match self {
+      Self::Aat(_) => KerningFormat::Aat,
+      Self::Ot(_) => KerningFormat::OpenType,
+    };
+    let Ok(table_data) = FontData::new(data);
 
-    SubtableKind::read_with_args(value_2, &(format, is_aat))
+    SubtableKind::read_format(table_data, format, kerning)
   }
 
   #[must_use]
@@ -356,6 +368,16 @@ impl<'a> FontReadWithArgs<'a> for SubtableKind<'a> {
   fn read_with_args(data: FontData<'a>, args: &Self::Arguments) -> Result<Self, ReadError> {
     let (format, is_aat) = *args;
 
+    Self::read_format(data, format, KerningFormat::from(is_aat))
+  }
+}
+
+impl<'a> SubtableKind<'a> {
+  fn read_format(
+    data: FontData<'a>,
+    format: u8,
+    kerning: KerningFormat,
+  ) -> Result<Self, ReadError> {
     match format {
       0 => {
         let read = Subtable0::read(data)?;
@@ -368,9 +390,9 @@ impl<'a> FontReadWithArgs<'a> for SubtableKind<'a> {
         Ok(Self::Format1(read))
       }
       2 => {
-        let header_len = match ::core::primitive::bool::then_some(is_aat, ()) {
-          ::core::option::Option::Some(()) => AatSubtable::HEADER_LEN,
-          ::core::option::Option::None => OtSubtable::HEADER_LEN,
+        let header_len = match kerning {
+          KerningFormat::Aat => AatSubtable::HEADER_LEN,
+          KerningFormat::OpenType => OtSubtable::HEADER_LEN,
         };
         let with_args = Subtable2::read_with_args(data, &header_len)?;
 
@@ -507,11 +529,11 @@ impl Subtable2<'_> {
 
     let left_offset_2 = left_offset.checked_sub(self.header_len)?;
 
-    match ::core::primitive::bool::then_some(left_offset_2 < self.array_offset, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(left_offset_2), &(self.array_offset)) {
+      Some(::core::cmp::Ordering::Less) => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let offset = left_offset_2.checked_add(right_offset)?;

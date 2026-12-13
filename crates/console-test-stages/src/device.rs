@@ -53,6 +53,7 @@
 //! link is printed on its own line whenever ssh says one.
 
 use console_compositor::{Query, Request};
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::{Program, shell};
 use console_core_internal_programs::InternalProgram;
 use console_core_number_conversion::fitted;
@@ -62,9 +63,9 @@ pub fn shell_quote(word: &str) -> Result<String, console_core_never::Never> {
   shell::quote(word)
 }
 
+use console_core_time::Duration;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -74,11 +75,11 @@ use console_input_gamepad::profile::{Kind, Profile};
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::vocabulary;
 use console_session::reaching::{self, Whom};
-use console_waiting::clock::SystemMonotonicClock;
+use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 
 use crate::Error;
 use crate::checking::{CheckResult, cannot, failed, less_than, more_than};
-use crate::picture::{Picture, where_};
+use crate::picture::{Capture, Picture, where_};
 
 const EMPTY_WORKSPACE: &str = "empty";
 
@@ -190,7 +191,7 @@ pub struct Device<'watch> {
   dry_run: DryRun,
   done: Vec<String>,
   profiles: BTreeMap<String, Profile>,
-  taken: Option<Picture>,
+  capture: Capture,
   kept: Option<PathBuf>,
   opened: Vec<String>,
   pushed: Pushed,
@@ -227,9 +228,9 @@ impl From<f64> for Wait {
   fn from(seconds: f64) -> Self {
     match Duration::try_from_secs_f64(seconds) {
       Ok(span) => Self::For(span),
-      Err(_out_of_range) => match bool::then_some(seconds > 0.0, ()) {
-        Some(()) => Self::TooLong,
-        None => Self::Invalid,
+      Err(_out_of_range) => match ::core::cmp::PartialOrd::partial_cmp(&(seconds), &(0.0)) {
+        Some(::core::cmp::Ordering::Greater) => Self::TooLong,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Self::Invalid,
       },
     }
   }
@@ -354,7 +355,7 @@ impl<'watch> Device<'watch> {
       dry_run,
       done: Vec::new(),
       profiles,
-      taken: None,
+      capture: Capture::Pending,
       kept: None,
       opened: Vec::new(),
       whom: None,
@@ -511,7 +512,7 @@ impl<'watch> Device<'watch> {
     let Ok(links) = logins(complained);
 
     for link in links {
-      eprintln!(
+      console_core_logging::warn!(
         "\nconsole-test-stages: {} will not answer until this is approved in a browser:\n\n    {link}\n",
         self.host
       );
@@ -709,7 +710,7 @@ impl<'watch> Device<'watch> {
   }
 
   fn chorded(&mut self, capabilities: &[String]) -> Result<String, Never> {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     let Ok(words) = calling(capabilities);
     let Ok(asked) = shell::join(&words);
@@ -731,7 +732,7 @@ impl<'watch> Device<'watch> {
   }
 
   pub fn presses(&mut self, button: &str, times: u32) -> Result<(), Error> {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     let Ok(found) = self.capability(button);
 
@@ -767,9 +768,9 @@ impl<'watch> Device<'watch> {
       }
     };
 
-    match ::core::primitive::bool::then_some((0.0..=1.0).contains(&amount), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match RangeMembership::from((0.0..=1.0).contains(&amount)) {
+      RangeMembership::Within => {}
+      RangeMembership::Outside => {
         return failed(format!("a trigger is pulled between 0 and 1, not {amount}"));
       }
     }
@@ -795,9 +796,9 @@ impl<'watch> Device<'watch> {
     };
 
     for amount in [to.x, to.y] {
-      match ::core::primitive::bool::then_some((-1.0..=1.0).contains(&amount), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match RangeMembership::from((-1.0..=1.0).contains(&amount)) {
+        RangeMembership::Within => {}
+        RangeMembership::Outside => {
           return failed(format!("push a thumbstick between -1 and 1, not {amount}"));
         }
       }
@@ -828,7 +829,7 @@ impl<'watch> Device<'watch> {
   }
 
   fn pushed(&mut self, outcome: Pushed) -> Result<(), Never> {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     match outcome {
       Pushed::None => {}
@@ -845,11 +846,9 @@ impl<'watch> Device<'watch> {
     let asked = format!("{call} {quoted} {} 2>&1", value.0);
     let Ok(said) = self.ssh(&asked);
 
-    match ::core::primitive::bool::then_some(said.contains("Call failed"), ()) {
-      ::core::option::Option::Some(()) => {
-        failed(format!("{capability} was not sent: {}", said.trim()))
-      }
-      ::core::option::Option::None => Ok(()),
+    match Membership::from(said.contains("Call failed")) {
+      Membership::Included => failed(format!("{capability} was not sent: {}", said.trim())),
+      Membership::Excluded => Ok(()),
     }
   }
 
@@ -865,7 +864,7 @@ impl<'watch> Device<'watch> {
   }
 
   fn tapped(&mut self, arguments: &[&str]) -> CheckResult {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     let Ok(whom) = self.whoever();
     let Ok(tap) = InternalProgram::Tap.name();
@@ -912,7 +911,7 @@ impl<'watch> Device<'watch> {
   }
 
   fn pointing(&mut self, inside: Option<&str>, at: (u32, u32), doing: &[&str]) -> CheckResult {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     let x = at.0.to_string();
     let y = at.1.to_string();
@@ -940,24 +939,20 @@ impl<'watch> Device<'watch> {
   pub fn home_awake(&mut self) -> Result<Ready, Never> {
     let Ok(said) = self.user("test -e \"$XDG_RUNTIME_DIR/console/home-awake\" && echo awake");
 
-    Ok(
-      match ::core::primitive::bool::then_some(said.contains("awake"), ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match Membership::from(said.contains("awake")) {
+      Membership::Included => Ready::Yes,
+      Membership::Excluded => Ready::NotYet,
+    })
   }
 
   pub fn home_carrying(&mut self) -> Result<Ready, Never> {
     let Ok(said) =
       self.user("test -e \"$XDG_RUNTIME_DIR/console/home-carrying\" && echo carrying");
 
-    Ok(
-      match ::core::primitive::bool::then_some(said.contains("carrying"), ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match Membership::from(said.contains("carrying")) {
+      Membership::Included => Ready::Yes,
+      Membership::Excluded => Ready::NotYet,
+    })
   }
 
   pub fn layer(&mut self, namespace: &str) -> Result<Option<(u32, u32, u32, u32)>, Never> {
@@ -970,9 +965,9 @@ impl<'watch> Device<'watch> {
     };
 
     for layer in &surfaces {
-      match ::core::primitive::bool::then_some(layer.namespace == namespace, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue,
+      match Equality::from(layer.namespace == namespace) {
+        Equality::Equal => {}
+        Equality::Unequal => continue,
       }
 
       let Ok(said_where) = layer.corner();
@@ -1048,12 +1043,10 @@ impl<'watch> Device<'watch> {
       |seen| {
         let Ok(open) = seen.addresses();
 
-        Ok(
-          match ::core::primitive::bool::then_some(open.contains(&going), ()) {
-            ::core::option::Option::Some(()) => Ready::NotYet,
-            ::core::option::Option::None => Ready::Yes,
-          },
-        )
+        Ok(match Membership::from(open.contains(&going)) {
+          Membership::Included => Ready::NotYet,
+          Membership::Excluded => Ready::Yes,
+        })
       },
       seconds,
     )
@@ -1106,12 +1099,10 @@ impl<'watch> Device<'watch> {
       |seen| {
         let Ok(now) = seen.workspace();
 
-        Ok(
-          match ::core::primitive::bool::then_some(now == wanted, ()) {
-            ::core::option::Option::Some(()) => Ready::Yes,
-            ::core::option::Option::None => Ready::NotYet,
-          },
-        )
+        Ok(match Equality::from(now == wanted) {
+          Equality::Equal => Ready::Yes,
+          Equality::Unequal => Ready::NotYet,
+        })
       },
       A_MOMENT,
     )
@@ -1137,10 +1128,11 @@ impl<'watch> Device<'watch> {
   pub fn open(&mut self, command: &str, seconds: impl Into<Wait>) -> Result<Outcome, Never> {
     let Ok(which) = self.opening(command, seconds);
 
-    Ok(match which {
-      Some(_) => Outcome::Happened,
-      None => Outcome::RanOut,
-    })
+    Ok(
+      which
+        .as_ref()
+        .map_or(Outcome::RanOut, |_| Outcome::Happened),
+    )
   }
 
   pub fn opening(
@@ -1163,7 +1155,7 @@ impl<'watch> Device<'watch> {
     let Ok(arrived) = self.until_handed::<Came, Never>(
       &mut came,
       |came_2, seen| {
-        seen.taken = None;
+        seen.capture = Capture::Pending;
 
         let Ok(now) = seen.clients();
         let new = now.iter().find(|client| {
@@ -1227,14 +1219,7 @@ impl<'watch> Device<'watch> {
           }
         };
 
-        #[cfg_attr(
-          dylint_lib = "explicit021_no_sleeping",
-          allow(
-            explicit021_no_sleeping,
-            reason = "this is the gap `until` asks between two questions to the handheld, and a check that calls it directly is waiting on a number rather than on the thing -- which is what EXPLICIT022 denies, at the call, where the decision is"
-          )
-        )]
-        std::thread::sleep(span);
+        let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(span));
       }
     }
 
@@ -1339,11 +1324,9 @@ impl<'watch> Device<'watch> {
 
     let Ok(said) = self.chorded(&chord);
 
-    match ::core::primitive::bool::then_some(said.contains("Call failed"), ()) {
-      ::core::option::Option::Some(()) => {
-        failed(format!("{chord:?} was not sent: {}", said.trim()))
-      }
-      ::core::option::Option::None => Ok(()),
+    match Membership::from(said.contains("Call failed")) {
+      Membership::Included => failed(format!("{chord:?} was not sent: {}", said.trim())),
+      Membership::Excluded => Ok(()),
     }
   }
 
@@ -1367,12 +1350,10 @@ impl<'watch> Device<'watch> {
   pub fn keyboard(&mut self) -> Result<Ready, Never> {
     let Ok(said) = self.compositor_text(Query::Layers);
 
-    Ok(
-      match ::core::primitive::bool::then_some(said.contains("console-keyboard"), ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match Membership::from(said.contains("console-keyboard")) {
+      Membership::Included => Ready::Yes,
+      Membership::Excluded => Ready::NotYet,
+    })
   }
 
   pub fn profile(&mut self) -> Result<String, Never> {
@@ -1491,13 +1472,12 @@ impl<'watch> Device<'watch> {
     for layer in &surfaces {
       let namespace = layer.namespace.as_str();
 
-      match ::core::primitive::bool::then_some(
-        console_input_controller::mode::SYSTEM_SURFACES.contains(&namespace)
-          || namespace == WALLPAPER_SURFACE,
-        (),
+      match (
+        namespace,
+        console_input_controller::mode::SYSTEM_SURFACES.contains(&namespace),
       ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => named.push(namespace.to_string()),
+        (WALLPAPER_SURFACE, _) | (_, true) => {}
+        (_, false) => named.push(namespace.to_string()),
       }
     }
 
@@ -1574,9 +1554,9 @@ impl<'watch> Device<'watch> {
       |reading_2, seen| {
         let now = reading_2(seen)?;
 
-        Ok(match ::core::primitive::bool::then_some(now == *from, ()) {
-          ::core::option::Option::Some(()) => Ready::NotYet,
-          ::core::option::Option::None => Ready::Yes,
+        Ok(match Equality::from(now == *from) {
+          Equality::Equal => Ready::NotYet,
+          Equality::Unequal => Ready::Yes,
         })
       },
       seconds,
@@ -1615,9 +1595,9 @@ impl<'watch> Device<'watch> {
     let Ok(_) = self.ssh("rm -f /tmp/console-check.png");
 
     match fetched {
-      Ok(status) => match bool::then_some(status.success(), ()) {
-        Some(()) => {}
-        None => {
+      Ok(status) => match status.code() {
+        Some(0) => {}
+        Some(_) | None => {
           console_core_logging::warn!("console-test-stages: scp {}: {status}", self.host);
         }
       },
@@ -1630,20 +1610,18 @@ impl<'watch> Device<'watch> {
   }
 
   fn picture(&mut self) -> Result<&Picture, Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.capture {
+      Capture::Pending => {
         let Ok(_) = self.exec_cmd("grim /tmp/console-check.png");
         let Ok(written) = self.until::<Never>(
           |seen| {
             let Ok(said) =
               seen.ssh("test -s /tmp/console-check.png && echo written || echo not-yet");
 
-            Ok(
-              match ::core::primitive::bool::then_some(said.trim() == "written", ()) {
-                ::core::option::Option::Some(()) => Ready::Yes,
-                ::core::option::Option::None => Ready::NotYet,
-              },
-            )
+            Ok(match Equality::from(said.trim() == "written") {
+              Equality::Equal => Ready::Yes,
+              Equality::Unequal => Ready::NotYet,
+            })
           },
           A_PICTURE,
         );
@@ -1669,13 +1647,16 @@ impl<'watch> Device<'watch> {
           }
         };
 
-        self.taken = Some(picture);
+        self.capture = Capture::Taken(picture);
         self.kept = Some(here);
       }
-      ::core::option::Option::None => {}
+      Capture::Taken(_) => {}
     }
 
-    self.taken.as_ref().ok_or(Error::DevicePictureGone)
+    match &self.capture {
+      Capture::Taken(picture) => Ok(picture),
+      Capture::Pending => Err(Error::DevicePictureGone),
+    }
   }
 
   pub fn background(&mut self) -> Result<String, Error> {
@@ -1746,13 +1727,13 @@ impl<'watch> Device<'watch> {
   }
 
   pub fn again(&mut self) -> Result<(), Never> {
-    self.taken = None;
+    self.capture = Capture::Pending;
 
     Ok(())
   }
 
   pub fn fresh(&mut self) -> Result<(), Never> {
-    self.taken = None;
+    self.capture = Capture::Pending;
     self.screen = None;
 
     match self.dry_run {
@@ -1765,7 +1746,7 @@ impl<'watch> Device<'watch> {
       Pushed::Some => match self.let_go() {
         Ok(()) => {}
         Err(why) => {
-          eprintln!("console-test-stages: the pad would not let go: {why:?}");
+          console_core_logging::warn!("console-test-stages: the pad would not let go: {why:?}");
         }
       },
     }
@@ -1784,20 +1765,18 @@ impl<'watch> Device<'watch> {
 
     let Ok(profile) = self.profile();
 
-    match ::core::primitive::bool::then_some(profile == "Router", ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Equality::from(profile == "Router") {
+      Equality::Equal => {}
+      Equality::Unequal => {
         let Ok(()) = self.load_profile(console_input_gamepad::router::NAME);
         let Ok(loaded) = self.until::<Never>(
           |seen| {
             let Ok(now) = seen.profile();
 
-            Ok(
-              match ::core::primitive::bool::then_some(now == "Router", ()) {
-                ::core::option::Option::Some(()) => Ready::Yes,
-                ::core::option::Option::None => Ready::NotYet,
-              },
-            )
+            Ok(match Equality::from(now == "Router") {
+              Equality::Equal => Ready::Yes,
+              Equality::Unequal => Ready::NotYet,
+            })
           },
           A_MOMENT,
         );
@@ -1805,7 +1784,7 @@ impl<'watch> Device<'watch> {
         match loaded {
           Outcome::Happened => {}
           Outcome::RanOut => {
-            eprintln!("console-test-stages: the router profile would not load");
+            console_core_logging::warn!("console-test-stages: the router profile would not load");
           }
         }
       }
@@ -1874,7 +1853,7 @@ fn parse_answer<Q: console_compositor::Question>(
   Ok(match console_compositor::read(question, said) {
     Ok(answer) => Some(answer),
     Err(why) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-test-stages: the device answered with something the compositor did not: {why}"
       );
 
@@ -1887,7 +1866,7 @@ fn read(said: &str) -> Result<Option<serde_json::Value>, Never> {
   Ok(match console_compositor::read_value(said) {
     Ok(parsed) => Some(parsed),
     Err(why) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-test-stages: the device answered with something the compositor did not: {why}"
       );
 
@@ -2144,5 +2123,33 @@ mod tests {
       logins("ssh: connect to host the-handheld port 22: Connection timed out"),
       Ok(Vec::new())
     );
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

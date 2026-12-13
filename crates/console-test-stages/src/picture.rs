@@ -37,6 +37,11 @@ pub const PATCH: PatchWidth = PatchWidth(0.02);
 )]
 pub struct PatchWidth(pub f64);
 
+pub(crate) enum Capture {
+  Pending,
+  Taken(Picture),
+}
+
 pub struct Picture {
   pub width: u32,
   pub height: u32,
@@ -96,12 +101,14 @@ impl Picture {
     let Ok(across) = toward_zero_i64(spot.x);
     let Ok(down) = toward_zero_i64(spot.y);
 
-    let inside =
-      (0..i64::from(self.width)).contains(&across) && (0..i64::from(self.height)).contains(&down);
-
-    match ::core::primitive::bool::then_some(inside, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match (
+      across,
+      down,
+      across.cmp(&i64::from(self.width)),
+      down.cmp(&i64::from(self.height)),
+    ) {
+      (0.., 0.., core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+      _ => {
         return Err(Error::OffTheEdge(
           Point { x: across, y: down },
           Size {
@@ -294,9 +301,9 @@ mod tests {
         width: 100,
         height: 100,
       },
-      |point| match ::core::primitive::bool::then_some(point.x < 50, ()) {
-        ::core::option::Option::Some(()) => [255, 255, 255],
-        ::core::option::Option::None => [0, 0, 0],
+      |point| match ::core::cmp::PartialOrd::partial_cmp(&(point.x), &(50)) {
+        Some(::core::cmp::Ordering::Less) => [255, 255, 255],
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => [0, 0, 0],
       },
     )?;
 
@@ -320,9 +327,9 @@ mod tests {
         width: 100,
         height: 100,
       },
-      |point| match ::core::primitive::bool::then_some(point.x < 20 && point.y < 20, ()) {
-        ::core::option::Option::Some(()) => [255, 255, 255],
-        ::core::option::Option::None => [25, 25, 25],
+      |point| match (point.x, point.y) {
+        (..20, ..20) => [255, 255, 255],
+        _ => [25, 25, 25],
       },
     )?;
 

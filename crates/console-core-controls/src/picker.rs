@@ -32,6 +32,7 @@
 //! drawn in the face and weight they were measured in, which is the rule the
 //! panel learnt from a tab measured plain and drawn bold.
 
+use console_core_computer_concepts::Equality;
 use std::num::NonZeroU32;
 
 use console_core_fonts::{Font, Weight};
@@ -132,9 +133,9 @@ impl Picker<'_> {
 
     Ok(match (shared, segment_width) {
       (Some(share), Some(segment)) => {
-        match ::core::primitive::bool::then_some(segment <= share, ()) {
-          ::core::option::Option::Some(()) => Form::Segmented,
-          ::core::option::Option::None => Form::Wheel,
+        match ::core::cmp::PartialOrd::partial_cmp(&(segment), &(share)) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Form::Segmented,
+          Some(::core::cmp::Ordering::Greater) | None => Form::Wheel,
         }
       }
       (None, _) | (_, None) => Form::Wheel,
@@ -161,9 +162,9 @@ impl Picker<'_> {
           let Ok(steps) = whole(at);
           let left = edges.left.saturating_add(steps.saturating_mul(each_across));
 
-          let right = match ::core::primitive::bool::then_some(at == last, ()) {
-            ::core::option::Option::Some(()) => edges.right,
-            ::core::option::Option::None => left.saturating_add(each_across),
+          let right = match Equality::from(at == last) {
+            Equality::Equal => edges.right,
+            Equality::Unequal => left.saturating_add(each_across),
           };
 
           Rectangle {
@@ -344,9 +345,9 @@ impl Picker<'_> {
       0 => inks.quiet,
       _ => inks.said,
     };
-    let after = match ::core::primitive::bool::then_some(standing >= last, ()) {
-      ::core::option::Option::Some(()) => inks.quiet,
-      ::core::option::Option::None => inks.said,
+    let after = match ::core::cmp::PartialOrd::partial_cmp(&(standing), &(last)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => inks.quiet,
+      Some(::core::cmp::Ordering::Less) | None => inks.said,
     };
 
     let Ok(tall) = whole(edges.tall);

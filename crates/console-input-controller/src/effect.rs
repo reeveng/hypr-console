@@ -65,7 +65,7 @@ impl EffectDependencies for Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reconnected {
   pub device: crate::reading::From,
-  pub gone: std::time::Duration,
+  pub gone: console_core_time::Duration,
 }
 
 pub use console_compositor::{Direction, WorkspaceTarget};

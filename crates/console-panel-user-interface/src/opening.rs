@@ -21,8 +21,8 @@
 //! an opening that is never written down, which is what every hosted panel was
 //! from the day the toolkit went until the first frame was timed again.
 
+use console_core_time::Duration;
 use std::cell::Cell;
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_response_times::{LocalTiming, Note, Wait, Waiting};
@@ -96,10 +96,7 @@ pub fn add_note(note: Note<'_>) -> Result<(), Never> {
 pub fn running() -> Result<Running, Never> {
   OPENING.with(|held| {
     let waiting = held.take();
-    let mode = match waiting.as_ref() {
-      Some(_) => Running::Yes,
-      None => Running::No,
-    };
+    let mode = Running::from(waiting.is_some());
     held.set(waiting);
 
     Ok(mode)
@@ -110,6 +107,15 @@ pub fn running() -> Result<Running, Never> {
 pub enum Running {
   Yes,
   No,
+}
+
+impl From<bool> for Running {
+  fn from(running: bool) -> Self {
+    match running {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub fn finish() -> Result<(), Never> {

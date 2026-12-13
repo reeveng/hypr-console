@@ -79,7 +79,7 @@
 //! a minute of one core for each of them -- and are given a small weight on the
 //! same argument.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_u16};
@@ -355,9 +355,9 @@ impl Going {
 
     let Ok(()) = self.bar.set_progress(into, now.0);
 
-    match ::core::primitive::bool::then_some(reached <= self.done, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match reached.cmp(&self.done) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(()),
+      std::cmp::Ordering::Greater => {}
     }
 
     self.done = reached;
@@ -365,11 +365,12 @@ impl Going {
     let Ok(far_3) = self.far();
     let Ok(said) = console_terminal_progress::caption(label, now);
 
-    match ::core::primitive::bool::then_some(self.told == Audience::Bar, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.told {
+      Audience::Bar => {
         let Ok(()) = tell(far_3, &said);
       }
-      ::core::option::Option::None => {}
+      #[cfg(test)]
+      Audience::NoOne => {}
     }
 
     Ok(())
@@ -383,11 +384,12 @@ impl Going {
     let Ok(()) = self.bar.stays(label);
     let Ok(far) = self.far();
 
-    match ::core::primitive::bool::then_some(self.told == Audience::Bar, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.told {
+      Audience::Bar => {
         let Ok(()) = tell(far, label);
       }
-      ::core::option::Option::None => {}
+      #[cfg(test)]
+      Audience::NoOne => {}
     }
 
     Ok(())
@@ -406,11 +408,12 @@ impl Going {
 
     let Ok(()) = self.bar.wiped();
 
-    match ::core::primitive::bool::then_some(self.told == Audience::Bar, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.told {
+      Audience::Bar => {
         let Ok(()) = console_notifications::LocalNotifications::run(updating::clear());
       }
-      ::core::option::Option::None => {}
+      #[cfg(test)]
+      Audience::NoOne => {}
     }
 
     Ok(self.took)
@@ -596,10 +599,7 @@ mod tests {
     let mut twice: Vec<&str> = Vec::new();
 
     for stage in STAGES {
-      match ::core::primitive::bool::then_some(seen.insert(stage.label), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => twice.push(stage.label),
-      }
+      twice.extend((!seen.insert(stage.label)).then_some(stage.label));
     }
 
     assert!(twice.is_empty(), "{twice:?} is in the table more than once");

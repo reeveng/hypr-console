@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 #[path = "../../../generated/console-input-key-symbols/tables.rs"]
 #[rustfmt::skip]
@@ -42,6 +43,15 @@ pub enum Lettercase {
 pub enum Region {
   Keypad,
   Main,
+}
+
+impl From<bool> for Region {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Keypad,
+      false => Self::Main,
+    }
+  }
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -149,12 +159,9 @@ impl Keysym {
 
     Ok(match data {
       None => None,
-      Some(found) => match ::core::primitive::bool::then_some(
-        found.flags & (HAS_CHAR | IS_DEPRECATED) == HAS_CHAR,
-        (),
-      ) {
-        ::core::option::Option::None => None,
-        ::core::option::Option::Some(()) => {
+      Some(found) => match Equality::from(found.flags & (HAS_CHAR | IS_DEPRECATED) == HAS_CHAR) {
+        Equality::Unequal => None,
+        Equality::Equal => {
           let Ok(spelled) = Self::spelled_by(found, char);
 
           spelled
@@ -165,33 +172,34 @@ impl Keysym {
 
   fn spelled_by(found: &KeysymData, char: char) -> Result<Option<Self>, Never> {
     let sym = Self(found.keysym_or_definitive_idx);
-    let is_the_char = found.flags & KEYSYM_IS_CHAR != 0 && sym.0 == u32::from(char);
 
-    Ok(match ::core::primitive::bool::then_some(is_the_char, ()) {
-      ::core::option::Option::Some(()) => Some(sym),
-      ::core::option::Option::None => {
-        let Ok(charted) = sym.charted();
+    Ok(
+      match (
+        found.flags & KEYSYM_IS_CHAR,
+        Equality::from(sym.0 == u32::from(char)),
+      ) {
+        (KEYSYM_IS_CHAR, Equality::Equal) => Some(sym),
+        (_flags, Equality::Equal | Equality::Unequal) => {
+          let Ok(charted) = sym.charted();
 
-        match ::core::primitive::bool::then_some(charted == Some(char), ()) {
-          ::core::option::Option::Some(()) => Some(sym),
-          ::core::option::Option::None => None,
+          (charted == Some(char)).then_some(sym)
         }
-      }
-    })
+      },
+    )
   }
 
   fn charted(self) -> Result<Option<char>, Never> {
     let held = self.0;
 
     Ok(
-      match ::core::primitive::bool::then_some(held > 0xffff, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(held), &(0xffff)) {
+        Some(::core::cmp::Ordering::Greater) => {
           match KEYSYM32_TO_CHAR.binary_search_by(|k| k.keysym.cmp(&held)) {
             Ok(at) => KEYSYM32_TO_CHAR.get(at).map(|k| k.char),
             Err(_not_in_the_table) => None,
           }
         }
-        ::core::option::Option::None => {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(narrow) = fitted::<u32, u16>(held);
 
           match KEYSYM_TO_CHAR.binary_search_by(|k| k.keysym.cmp(&narrow)) {
@@ -274,18 +282,20 @@ impl Keysym {
   pub fn to_uppercase(self) -> Result<Self, Never> {
     let held = self.0;
 
-    match ::core::primitive::bool::then_some(held <= 0xffff, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(held < 0x80, ()) {
-          ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(held), &(0xffff)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(held), &(0x80)) {
+          Some(::core::cmp::Ordering::Less) => {
             let Ok(byte) = fitted::<u32, u8>(held);
 
             Ok(Keysym(u32::from(byte.to_ascii_uppercase())))
           }
-          ::core::option::Option::None => self.legacy_uppercase(),
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            self.legacy_uppercase()
+          }
         }
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Greater) | None => {
         let Ok(encoding) = self.encoding();
 
         match encoding {
@@ -309,24 +319,19 @@ impl Keysym {
   #[cold]
   fn unicode_uppercase(self) -> Result<Self, Never> {
     let Ok(unicode_char) = self.unicode_char();
+    let source = match unicode_char {
+      Some(source) => source,
+      None => return Ok(self),
+    };
+    let mut cased = source.to_uppercase();
+    let upper = match (cased.next(), cased.next()) {
+      (Some(only), None) => u32::from(only),
+      (None, _) | (Some(_), Some(_)) => return Ok(self),
+    };
 
-    Ok(match unicode_char {
-      None => self,
-      Some(c) => {
-        let mut cased = c.to_uppercase();
-
-        match (cased.next(), cased.next()) {
-          (Some(only), None) => {
-            let code = u32::from(only);
-
-            match ::core::primitive::bool::then_some(code < 0x100, ()) {
-              ::core::option::Option::Some(()) => Keysym(code),
-              ::core::option::Option::None => Keysym(0x01_00_00_00 | code),
-            }
-          }
-          (None, _) | (Some(_), Some(_)) => self,
-        }
-      }
+    Ok(match upper {
+      0..=0xff => Self(upper),
+      0x100.. => Self(0x01_00_00_00 | upper),
     })
   }
 
@@ -371,26 +376,20 @@ impl Keysym {
   }
 
   pub fn region(self) -> Result<Region, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self >= syms::KP_Space && self <= syms::KP_Equal,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Region::Keypad,
-        ::core::option::Option::None => Region::Main,
-      },
-    )
+    Ok(Region::from(
+      self >= syms::KP_Space && self <= syms::KP_Equal,
+    ))
   }
 }
 
 fn from_str<const CASE_INSENSITIVE: bool>(s: &[u8]) -> Result<Option<Keysym>, Never> {
   let Ok(length) = fitted::<_, u32>(s.len());
 
-  match ::core::primitive::bool::then_some(length > LONGEST_SPELLING, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(LONGEST_SPELLING)) {
+    Some(::core::cmp::Ordering::Greater) => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(named) = by_name::<CASE_INSENSITIVE>(s);
@@ -433,12 +432,12 @@ fn from_str<const CASE_INSENSITIVE: bool>(s: &[u8]) -> Result<Option<Keysym>, Ne
 
 fn by_name<const CASE_INSENSITIVE: bool>(spelled: &[u8]) -> Result<Option<Keysym>, Never> {
   let lowered;
-  let (asked, map) = match ::core::primitive::bool::then_some(CASE_INSENSITIVE, ()) {
-    ::core::option::Option::Some(()) => {
+  let (asked, map) = match CaseSensitivity::from(CASE_INSENSITIVE) {
+    CaseSensitivity::Insensitive => {
       lowered = spelled.to_ascii_lowercase();
       (lowered.as_slice(), &LOWER_NAME_TO_IDX)
     }
-    ::core::option::Option::None => (spelled, &NAME_TO_IDX),
+    CaseSensitivity::Sensitive => (spelled, &NAME_TO_IDX),
   };
   let Ok(data) = looked_up(map, asked);
 
@@ -450,15 +449,12 @@ fn by_name<const CASE_INSENSITIVE: bool>(spelled: &[u8]) -> Result<Option<Keysym
       match name.map(str::as_bytes) {
         None => None,
         Some(written) => {
-          let good = match ::core::primitive::bool::then_some(CASE_INSENSITIVE, ()) {
-            ::core::option::Option::Some(()) => written.eq_ignore_ascii_case(spelled),
-            ::core::option::Option::None => written == spelled,
+          let good = match CaseSensitivity::from(CASE_INSENSITIVE) {
+            CaseSensitivity::Insensitive => written.eq_ignore_ascii_case(spelled),
+            CaseSensitivity::Sensitive => written == spelled,
           };
 
-          match ::core::primitive::bool::then_some(good, ()) {
-            ::core::option::Option::Some(()) => Some(found),
-            ::core::option::Option::None => None,
-          }
+          good.then_some(found)
         }
       }
     }
@@ -483,15 +479,12 @@ fn after<'a, const CASE_INSENSITIVE: bool>(
   Ok(match spelled.split_at_checked(written.len()) {
     None => None,
     Some((head, rest)) => {
-      let starts = match ::core::primitive::bool::then_some(CASE_INSENSITIVE, ()) {
-        ::core::option::Option::Some(()) => head.eq_ignore_ascii_case(written),
-        ::core::option::Option::None => head == written,
+      let starts = match CaseSensitivity::from(CASE_INSENSITIVE) {
+        CaseSensitivity::Insensitive => head.eq_ignore_ascii_case(written),
+        CaseSensitivity::Sensitive => head == written,
       };
 
-      match ::core::primitive::bool::then_some(starts, ()) {
-        ::core::option::Option::Some(()) => Some(rest),
-        ::core::option::Option::None => None,
-      }
+      starts.then_some(rest)
     }
   })
 }
@@ -566,16 +559,30 @@ impl Display for Keysym {
         let d = self.0 & 0xff_ff_ff;
         let Ok(from_cp) = keysym_from_cp(d);
 
-        match ::core::primitive::bool::then_some(from_cp == Some(*self), ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(from_cp == Some(*self)) {
+          Equality::Equal => {
             return write!(f, "U{d:x}");
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
       }
       Encoding::Legacy => {}
     }
 
     write!(f, "0x{:08x}", self.0)
+  }
+}
+
+enum CaseSensitivity {
+  Insensitive,
+  Sensitive,
+}
+
+impl ::core::convert::From<bool> for CaseSensitivity {
+  fn from(insensitive: bool) -> Self {
+    match insensitive {
+      true => Self::Insensitive,
+      false => Self::Sensitive,
+    }
   }
 }

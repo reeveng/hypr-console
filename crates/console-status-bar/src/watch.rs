@@ -60,8 +60,8 @@
 //! which is what `again`'s head says a subscriber that disagrees should write
 //! rather than widening the one the wallpaper is also standing on.
 
+use console_core_time::Duration;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::Duration;
 
 use console_compositor::events::CompositorEvent;
 use console_core_never::Never;

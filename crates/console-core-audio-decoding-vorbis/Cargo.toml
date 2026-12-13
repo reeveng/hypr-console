@@ -11,6 +11,7 @@ name = "console_core_audio_decoding_vorbis"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-frequency-transforms.workspace = true
 console-core-audio-windows.workspace = true

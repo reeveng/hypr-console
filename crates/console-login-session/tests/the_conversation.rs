@@ -23,7 +23,9 @@ fn rules(name: &str) -> Result<PathBuf, Box<dyn Error>> {
   let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
   let check = folder.join("check");
 
-  fs::create_dir_all(&folder)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(&folder),
+  )?;
 
   let script = "#!/bin/sh\nIFS= read -r secret\n[ \"$secret\" = tat ]\n";
   let stack = format!(
@@ -125,7 +127,9 @@ fn a_secretless_check_cannot_answer_a_password_prompt() -> Result<(), Box<dyn Er
 #[test]
 fn console_pam_denies_missing_and_incomplete_services() -> Result<(), Box<dyn Error>> {
   let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("console-pam-fallback");
-  fs::create_dir_all(&folder)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(&folder),
+  )?;
   LocalFiles::run(console_core_atomic_writes::whole(
     &folder.join("other"),
     include_bytes!("../../../files/etc/console-auth/other"),
@@ -197,7 +201,9 @@ fn greeter_rules() -> Result<PathBuf, Box<dyn Error>> {
                  password required pam_deny.so\n\
                  session required pam_permit.so\n";
 
-  fs::create_dir_all(&folder)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(&folder),
+  )?;
   LocalFiles::run(console_core_atomic_writes::whole(
     &folder.join(SERVICE),
     stack.as_bytes(),

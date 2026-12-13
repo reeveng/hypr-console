@@ -1,6 +1,3 @@
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use crate::NoStdFloat;
-
 #[allow(
   non_camel_case_types,
   reason = "the name is the lane type and count, as core::simd and the rasterizer's own lanes spell them"

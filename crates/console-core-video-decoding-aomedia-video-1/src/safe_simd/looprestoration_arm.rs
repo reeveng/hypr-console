@@ -98,7 +98,7 @@
 use core::arch::aarch64::*;
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 #[cfg(target_arch = "aarch64")]
 use archmage::{Arm64, arcane, rite};
 
@@ -334,7 +334,7 @@ fn wiener_horizontal<BD: BitDepth>(
         load_pixel_lanes::<BD>(token, window)
       });
       let filtered = apply_wiener_taps(token, taps, request.pass)?;
-      safe_simd::vst1q_u16(block, filtered);
+      aarch64::vst1q_u16(block, filtered);
     }
 
     let Ok(tail_len) = fixed_index(tail.len());
@@ -362,11 +362,11 @@ fn load_pixel_lanes<BD: BitDepth>(
   let widened = match BD::BPC {
     BPC::BPC8 => {
       let pixels = FromBytes::ref_from_bytes(source.as_bytes()).map_err(|_shape| EINVAL)?;
-      vmovl_u8(safe_simd::vld1_u8(pixels))
+      vmovl_u8(aarch64::vld1_u8(pixels))
     }
     BPC::BPC16 => {
       let pixels = FromBytes::ref_from_bytes(source.as_bytes()).map_err(|_shape| EINVAL)?;
-      safe_simd::vld1q_u16(pixels)
+      aarch64::vld1q_u16(pixels)
     }
   };
 
@@ -392,11 +392,11 @@ fn store_pixel_lanes<BD: BitDepth>(
   match BD::BPC {
     BPC::BPC8 => {
       let output = FromBytes::mut_from_bytes(target.as_mut_bytes()).map_err(|_shape| EINVAL)?;
-      safe_simd::vst1_u8(output, vmovn_u16(values));
+      aarch64::vst1_u8(output, vmovn_u16(values));
     }
     BPC::BPC16 => {
       let output = FromBytes::mut_from_bytes(target.as_mut_bytes()).map_err(|_shape| EINVAL)?;
-      safe_simd::vst1q_u16(output, values);
+      aarch64::vst1q_u16(output, values);
     }
   }
 
@@ -420,7 +420,7 @@ fn wiener_vertical<BD: BitDepth>(token: Arm64, request: WienerOutput<'_>) -> Rav
       let column = number.wrapping_mul(8);
       let taps = neighbors.iter().map(|samples| {
         let input = moment_window(samples, column)?;
-        Ok(vreinterpretq_s16_u16(safe_simd::vld1q_u16(input)))
+        Ok(vreinterpretq_s16_u16(aarch64::vld1q_u16(input)))
       });
       let result = apply_wiener_taps(token, taps, request.pass)?;
       store_pixel_lanes::<BD>(token, target, result)?;
@@ -626,7 +626,7 @@ fn box_vertical_8<const N: usize>(
 
     for row in source {
       let samples = moment_window(row, x)?;
-      let bytes = safe_simd::vld1_u8(samples);
+      let bytes = aarch64::vld1_u8(samples);
       let lanes = vmovl_u8(bytes);
       value = vaddq_u16(value, lanes);
       let first = vget_low_u16(lanes);
@@ -637,9 +637,9 @@ fn box_vertical_8<const N: usize>(
     let sum = moment_window_mut(scratch.sums, x)?;
     let squared = moment_window_mut::<_, 8>(scratch.squares, x)?;
     let [first, second]: &mut [[u32; 4]; 2] = zerocopy::transmute_mut!(squared);
-    safe_simd::vst1q_u16(sum, value);
-    safe_simd::vst1q_u32(first, low);
-    safe_simd::vst1q_u32(second, high);
+    aarch64::vst1q_u16(sum, value);
+    aarch64::vst1q_u32(first, low);
+    aarch64::vst1q_u32(second, high);
   }
 
   vertical_moments_tail(source, scratch, blocks.wrapping_mul(8)..width)
@@ -663,7 +663,7 @@ fn box_vertical_16<const N: usize>(
 
     for row in source {
       let samples = moment_window(row, x)?;
-      let lanes = safe_simd::vld1q_u16(samples);
+      let lanes = aarch64::vld1q_u16(samples);
       let first = vget_low_u16(lanes);
       sum_low = vaddw_u16(sum_low, first);
       sum_high = vaddw_high_u16(sum_high, lanes);
@@ -675,10 +675,10 @@ fn box_vertical_16<const N: usize>(
     let squared = moment_window_mut::<_, 8>(scratch.squares, x)?;
     let [sum_left, sum_right]: &mut [[u32; 4]; 2] = zerocopy::transmute_mut!(sum);
     let [square_left, square_right]: &mut [[u32; 4]; 2] = zerocopy::transmute_mut!(squared);
-    safe_simd::vst1q_u32(sum_left, sum_low);
-    safe_simd::vst1q_u32(sum_right, sum_high);
-    safe_simd::vst1q_u32(square_left, square_low);
-    safe_simd::vst1q_u32(square_right, square_high);
+    aarch64::vst1q_u32(sum_left, sum_low);
+    aarch64::vst1q_u32(sum_right, sum_high);
+    aarch64::vst1q_u32(square_left, square_low);
+    aarch64::vst1q_u32(square_right, square_high);
   }
 
   vertical_moments_tail(source, scratch, blocks.wrapping_mul(8)..width)
@@ -707,17 +707,17 @@ fn box_horizontal_8<const N: usize>(
       let sums = moment_window(scratch.sums, first)?;
       let squares = moment_window::<_, 8>(scratch.squares, first)?;
       let [left, right]: &[[u32; 4]; 2] = zerocopy::transmute_ref!(squares);
-      value = vaddq_u16(value, safe_simd::vld1q_u16(sums));
-      low = vaddq_u32(low, safe_simd::vld1q_u32(left));
-      high = vaddq_u32(high, safe_simd::vld1q_u32(right));
+      value = vaddq_u16(value, aarch64::vld1q_u16(sums));
+      low = vaddq_u32(low, aarch64::vld1q_u32(left));
+      high = vaddq_u32(high, aarch64::vld1q_u32(right));
     }
 
     let sum = moment_window_mut(output.sums, x)?;
     let squares = moment_window_mut::<_, 8>(output.squares, x)?;
     let [left, right]: &mut [[i32; 4]; 2] = zerocopy::transmute_mut!(squares);
-    safe_simd::vst1q_s16(sum, vreinterpretq_s16_u16(value));
-    safe_simd::vst1q_s32(left, vreinterpretq_s32_u32(low));
-    safe_simd::vst1q_s32(right, vreinterpretq_s32_u32(high));
+    aarch64::vst1q_s16(sum, vreinterpretq_s16_u16(value));
+    aarch64::vst1q_s32(left, vreinterpretq_s32_u32(low));
+    aarch64::vst1q_s32(right, vreinterpretq_s32_u32(high));
   }
 
   let tail = 2_u64.wrapping_add(chunks.wrapping_mul(8));
@@ -745,14 +745,14 @@ fn box_horizontal_16<const N: usize>(
       let first = x.wrapping_add(tap).wrapping_sub(half);
       let sums = moment_window(scratch.sums, first)?;
       let squares = moment_window(scratch.squares, first)?;
-      sum = vaddq_u32(sum, safe_simd::vld1q_u32(sums));
-      squared = vaddq_u32(squared, safe_simd::vld1q_u32(squares));
+      sum = vaddq_u32(sum, aarch64::vld1q_u32(sums));
+      squared = vaddq_u32(squared, aarch64::vld1q_u32(squares));
     }
 
     let output_sum = moment_window_mut(output.sums, x)?;
     let output_squares = moment_window_mut(output.squares, x)?;
-    safe_simd::vst1q_s32(output_sum, vreinterpretq_s32_u32(sum));
-    safe_simd::vst1q_s32(output_squares, vreinterpretq_s32_u32(squared));
+    aarch64::vst1q_s32(output_sum, vreinterpretq_s32_u32(sum));
+    aarch64::vst1q_s32(output_squares, vreinterpretq_s32_u32(squared));
   }
 
   let tail = 2_u64.wrapping_add(chunks.wrapping_mul(4));
@@ -860,10 +860,10 @@ fn sgr_lut_block(
 ) -> Result<uint8x16_t, Never> {
   let [a, b, c, d] = table;
   let block = uint8x16x4_t(
-    safe_simd::vld1q_u8(a),
-    safe_simd::vld1q_u8(b),
-    safe_simd::vld1q_u8(c),
-    safe_simd::vld1q_u8(d),
+    aarch64::vld1q_u8(a),
+    aarch64::vld1q_u8(b),
+    aarch64::vld1q_u8(c),
+    aarch64::vld1q_u8(d),
   );
 
   Ok(vqtbl4q_u8(block, vsubq_u8(lanes, vdupq_n_u8(start))))
@@ -981,11 +981,11 @@ fn model_sum_lanes<BD: BitDepth>(_token: Arm64, sums: &[BD::Coef; 4]) -> Rav1dRe
   Ok(match BD::BPC {
     BPC::BPC8 => {
       let pixels = FromBytes::ref_from_bytes(sums.as_bytes()).map_err(|_layout| EINVAL)?;
-      vmovl_s16(safe_simd::vld1_s16(pixels))
+      vmovl_s16(aarch64::vld1_s16(pixels))
     }
     BPC::BPC16 => {
       let pixels = FromBytes::ref_from_bytes(sums.as_bytes()).map_err(|_layout| EINVAL)?;
-      safe_simd::vld1q_s32(pixels)
+      aarch64::vld1q_s32(pixels)
     }
   })
 }
@@ -1002,11 +1002,11 @@ fn store_model_weights<BD: BitDepth>(
   match BD::BPC {
     BPC::BPC8 => {
       let pixels = FromBytes::mut_from_bytes(sums.as_mut_bytes()).map_err(|_layout| EINVAL)?;
-      safe_simd::vst1_s16(pixels, vmovn_s32(vreinterpretq_s32_u32(weights)));
+      aarch64::vst1_s16(pixels, vmovn_s32(vreinterpretq_s32_u32(weights)));
     }
     BPC::BPC16 => {
       let pixels = FromBytes::mut_from_bytes(sums.as_mut_bytes()).map_err(|_layout| EINVAL)?;
-      safe_simd::vst1q_s32(pixels, vreinterpretq_s32_u32(weights));
+      aarch64::vst1q_s32(pixels, vreinterpretq_s32_u32(weights));
     }
   }
 
@@ -1035,7 +1035,7 @@ fn sgr_model_group<BD: BitDepth>(
     .zip(&*sums)
     .zip(raw_sums.iter_mut().zip(&mut indices))
   {
-    let square = safe_simd::vld1q_s32(squared);
+    let square = aarch64::vld1q_s32(squared);
     let values = model_sum_lanes::<BD>(token, sum)?;
     *raw = values;
     let a = vshlq_s32(vaddq_s32(square, square_round), square_right);
@@ -1054,7 +1054,7 @@ fn sgr_model_group<BD: BitDepth>(
     .zip(raw_sums.into_iter().zip(weights))
   {
     let Ok(intercept) = sgr_aa(token, weight, raw, norm.reciprocal);
-    safe_simd::vst1q_s32(square, intercept);
+    aarch64::vst1q_s32(square, intercept);
     store_model_weights::<BD>(token, sum, weight)?;
   }
 
@@ -1203,12 +1203,12 @@ fn sgr_moment_vector(
     SgrMomentPlane::Narrow(data) => {
       let remaining = data.get(position..).ok_or(EINVAL)?;
       let lanes = remaining.first_chunk::<4>().ok_or(EINVAL)?;
-      Ok(vmovl_s16(safe_simd::vld1_s16(lanes)))
+      Ok(vmovl_s16(aarch64::vld1_s16(lanes)))
     }
     SgrMomentPlane::Wide(data) => {
       let remaining = data.get(position..).ok_or(EINVAL)?;
       let lanes = remaining.first_chunk::<4>().ok_or(EINVAL)?;
-      Ok(safe_simd::vld1q_s32(lanes))
+      Ok(aarch64::vld1q_s32(lanes))
     }
   }
 }
@@ -1304,7 +1304,7 @@ fn sgr_output<BD: BitDepth>(token: Arm64, output: SgrOutput<'_, BD>) -> Rav1dRes
       let position = moment.wrapping_add(block.wrapping_mul(4));
       let intercept = sgr_weighted_vector(token, output.intercepts, position, stencil)?;
       let weight = sgr_weighted_vector(token, output.weights, position, stencil)?;
-      let lanes = safe_simd::vld1q_s32(&samples.map(|sample| sample.as_::<i32>()));
+      let lanes = aarch64::vld1q_s32(&samples.map(|sample| sample.as_::<i32>()));
       let score = vaddq_s32(
         vsubq_s32(intercept, vmulq_s32(weight, lanes)),
         vdupq_n_s32(rounding),
@@ -1314,7 +1314,7 @@ fn sgr_output<BD: BitDepth>(token: Arm64, output: SgrOutput<'_, BD>) -> Rav1dRes
         SgrStencil::Alternate | SgrStencil::Full => vshrq_n_s32::<9>(score),
       };
       let mut values = [0_i32; 4];
-      safe_simd::vst1q_s32(&mut values, shifted);
+      aarch64::vst1q_s32(&mut values, shifted);
       *deltas = values.map(|value| value.as_::<BD::Coef>());
     }
 
@@ -1360,13 +1360,13 @@ fn sgr_residual_lanes<BD: BitDepth>(
     BPC::BPC8 => {
       let narrow_values =
         FromBytes::ref_from_bytes(values.as_bytes()).map_err(|_layout| EINVAL)?;
-      let samples = safe_simd::vld1q_s16(narrow_values);
+      let samples = aarch64::vld1q_s16(narrow_values);
       [vmovl_s16(vget_low_s16(samples)), vmovl_high_s16(samples)]
     }
     BPC::BPC16 => {
       let [first, second]: &[[i32; 4]; 2] =
         FromBytes::ref_from_bytes(values.as_bytes()).map_err(|_layout| EINVAL)?;
-      [safe_simd::vld1q_s32(first), safe_simd::vld1q_s32(second)]
+      [aarch64::vld1q_s32(first), aarch64::vld1q_s32(second)]
     }
   })
 }

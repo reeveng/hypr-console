@@ -4,6 +4,7 @@ mod browsing;
 mod data;
 mod theme;
 
+use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
 use std::num::NonZeroI32;
 
@@ -13,14 +14,14 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_i32};
 use console_core_shapes::{Clip, Shape};
-use console_draw_surface::Keysym;
+use console_draw_surface::{Keysym, PhysicalKeyPress};
 
 use console_panel_user_interface_canvas::canvas::{
   Align, Area, AreaLayout, Canvas, Face, FocusDirection, Interaction, ROW_RADIUS, RowTone, Style,
 };
 use console_panel_user_interface_icons::marks;
 use console_panel_user_interface_list::list::{self, Label};
-use console_panel_user_interface_strip::strip;
+use console_panel_user_interface_strip::{keys, strip};
 
 pub use data::{
   Action, BrowserHistory, Coverage, Day, Kind, Lane, LaneView, Page, Period, Refresh, Scope,
@@ -33,6 +34,7 @@ const ROW: i32 = strip::HEIGHT;
 const FILTER_WIDTH: i32 = 86;
 const FILTER_STRIDE: i32 = FILTER_WIDTH.saturating_add(strip::GAP);
 const SCOPE_WIDTH: i32 = FILTER_STRIDE.saturating_mul(3);
+const TABS: [&str; 3] = ["Overview", "Timeline", "History"];
 
 pub const WINDOW_SIZE: Size<u32> = Size {
   width: 1080,
@@ -49,12 +51,9 @@ pub fn press(frame: &Frame, at: Point<f64>) -> std::result::Result<Press, Never>
   let Ok(action) = frame.targets.action(at);
   Ok(match action {
     Some(requested) => Press::Activate(requested),
-    None => match (0.0..f64::from(strip::CONTENT_TOP))
-      .contains(&at.y)
-      .then_some(())
-    {
-      Some(()) => Press::MoveWindow,
-      None => Press::Ignore,
+    None => match RangeMembership::from((0.0..f64::from(strip::CONTENT_TOP)).contains(&at.y)) {
+      RangeMembership::Within => Press::MoveWindow,
+      RangeMembership::Outside => Press::Ignore,
     },
   })
 }
@@ -67,13 +66,28 @@ pub enum KeyAction {
 }
 
 pub fn keyboard(
-  key: Keysym,
+  press: PhysicalKeyPress,
   page: Page,
   focus: Option<Action>,
 ) -> std::result::Result<KeyAction, Never> {
   use KeyAction::{Activate, Focus, Ignore, Scroll};
 
-  Ok(match (key, page) {
+  let Ok(shortcut) = keys::tab_shortcut(press);
+
+  match shortcut {
+    Some(motion) => {
+      let Ok(selected) = page.tab();
+      let Ok(many) = fitted(TABS.len());
+      let Ok(next) = strip::switched(many, strip::Stop::Tab(selected), motion);
+      return Ok(next.map_or(Ignore, |index| {
+        let Ok(destination) = Page::at_tab(index);
+        Activate(Action::Page(destination))
+      }));
+    }
+    None => {}
+  }
+
+  Ok(match (press.translated.key, page) {
     (Keysym::Escape | Keysym::q, _) => Activate(Action::Close),
     (Keysym::o, _) => Activate(Action::Page(Page::Overview)),
     (Keysym::t, _) => Activate(Action::Page(Page::Timeline)),
@@ -176,8 +190,8 @@ pub fn draw(
   let Ok(chrome) = strip::window_area(width);
   let Ok(()) = header(&mut scene, chrome);
 
-  match bool::then_some(width < 300 || height < 155, ()) {
-    Some(()) => {
+  match (width, height) {
+    (..=299, _) | (_, ..=154) => {
       let below_header = Area {
         origin: Point {
           x: 0,
@@ -197,7 +211,7 @@ pub fn draw(
       );
       return Ok(scene.canvas.frame);
     }
-    None => {}
+    (300.., 155..) => {}
   }
 
   let padding = strip::WINDOW_INSET;
@@ -205,10 +219,7 @@ pub fn draw(
     Page::Overview | Page::Timeline => app.problem,
     Page::BrowserHistory => None,
   };
-  let problem_height = match problem {
-    Some(_) => PROBLEM_HEIGHT,
-    None => 0,
-  };
+  let problem_height = problem.map_or(0, |_| PROBLEM_HEIGHT);
   let content = i32::wrapping_sub(width, i32::wrapping_mul(2, padding)).min(1070);
   let x = i32::wrapping_div(i32::wrapping_sub(width, content), 2);
   let top = strip::CONTENT_TOP;
@@ -300,23 +311,20 @@ fn draw_page(scene: &mut Scene<'_>, page: Area, window: Area) -> std::result::Re
 }
 
 fn header(scene: &mut Scene<'_>, area: Area) -> std::result::Result<(), Never> {
-  let (selected, previous, next) = match scene.app.page {
-    Page::Overview => (0, Page::Overview, Page::Timeline),
-    Page::Timeline => (1, Page::Overview, Page::BrowserHistory),
-    Page::BrowserHistory => (2, Page::Timeline, Page::BrowserHistory),
-  };
+  let Ok(selected) = scene.app.page.tab();
+  let Ok(previous) = Page::at_tab(selected.saturating_sub(1));
+  let Ok(next) = Page::at_tab(selected.saturating_add(1));
 
   strip::header(
     &mut scene.canvas,
     area,
     &strip::Header {
       title: "",
-      tabs: &["Overview", "Timeline", "History"],
+      tabs: &TABS,
       selected,
-      select: |index| match index {
-        0 => Action::Page(Page::Overview),
-        1 => Action::Page(Page::Timeline),
-        _ => Action::Page(Page::BrowserHistory),
+      select: |index| {
+        let Ok(page) = Page::at_tab(index);
+        Action::Page(page)
       },
       previous: Action::PageArrow(previous),
       next: Action::PageArrow(next),
@@ -324,6 +332,24 @@ fn header(scene: &mut Scene<'_>, area: Area) -> std::result::Result<(), Never> {
     },
     &scene.palette.chrome,
   )
+}
+
+impl Page {
+  fn tab(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::Overview => 0,
+      Self::Timeline => 1,
+      Self::BrowserHistory => 2,
+    })
+  }
+
+  fn at_tab(index: u32) -> Result<Self, Never> {
+    Ok(match index {
+      0 => Self::Overview,
+      1 => Self::Timeline,
+      _ => Self::BrowserHistory,
+    })
+  }
 }
 
 fn kind_buttons(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> {
@@ -357,9 +383,9 @@ fn filters(
         height: strip::HEIGHT,
       },
     };
-    let button = match (action == selected).then_some(()) {
-      Some(()) => strip::Button::Primary(action),
-      None => strip::Button::Ready(action),
+    let button = match Equality::from(action == selected) {
+      Equality::Equal => strip::Button::Primary(action),
+      Equality::Unequal => strip::Button::Ready(action),
     };
     let Ok(()) = button.place(&mut scene.canvas, area, label, &scene.palette.chrome);
   }
@@ -401,8 +427,8 @@ fn bars(
     None => return Ok(Vec::new()),
   };
 
-  match bool::then_some(app.scope == Scope::Today, ()) {
-    Some(()) => {
+  match app.scope {
+    Scope::Today => {
       let ticks = app.today_ticks;
       return Ok(
         ticks
@@ -417,10 +443,9 @@ fn bars(
           .enumerate()
           .map(|(index, ((start_2, label), end))| {
             let Ok(position) = fitted::<_, u32>(index);
-            let skip = density == ChartDensity::Compact && position.wrapping_rem(2) == 1;
-            let label_2 = match skip.then_some(()) {
-              Some(()) => String::new(),
-              None => label.clone(),
+            let label_2 = match (density, position.wrapping_rem(2)) {
+              (ChartDensity::Compact, 1) => String::new(),
+              (_, _) => label.clone(),
             };
             let period = Period {
               start: *start_2,
@@ -437,7 +462,7 @@ fn bars(
           .collect(),
       );
     }
-    None => {}
+    Scope::Week | Scope::Month => {}
   }
 
   Ok(
@@ -546,13 +571,16 @@ fn overview_heading(
   days: &OverviewPeriod<'_>,
 ) -> Result<i32, Never> {
   let Ok(right) = column.right();
-  let (title_width, filters_top) = match (column.size.width < 470).then_some(()) {
-    Some(()) => (column.size.width, column.origin.y.saturating_add(54)),
-    None => (
-      column.size.width.saturating_sub(SCOPE_WIDTH),
-      column.origin.y,
-    ),
-  };
+  let (title_width, filters_top) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(column.size.width), &(470)) {
+      Some(::core::cmp::Ordering::Less) => {
+        (column.size.width, column.origin.y.saturating_add(54))
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
+        column.size.width.saturating_sub(SCOPE_WIDTH),
+        column.origin.y,
+      ),
+    };
   let Ok(()) = scope_choices(
     scene,
     Point {
@@ -578,9 +606,9 @@ fn overview_heading(
   );
   let Ok(first) = days.first.short();
   let Ok(last) = days.last.short();
-  let range = match (days.start == scene.app.current_day).then_some(()) {
-    Some(()) => days.last.title.to_owned(),
-    None => format!("{first} – {last}"),
+  let range = match Equality::from(days.start == scene.app.current_day) {
+    Equality::Equal => days.last.title.to_owned(),
+    Equality::Unequal => format!("{first} – {last}"),
   };
   let Ok(()) = scene.text(
     Area {
@@ -669,16 +697,17 @@ fn rank_summary(
 
 fn rank_heading(scene: &mut Scene<'_>, area: Area) -> Result<i32, Never> {
   let Ok(right) = area.right();
-  let (title_width, filters_top) = match (area.size.width < 375).then_some(()) {
-    Some(()) => (area.size.width, area.origin.y.saturating_add(32)),
-    None => (
-      area
-        .size
-        .width
-        .saturating_sub(FILTER_STRIDE.saturating_mul(2)),
-      area.origin.y,
-    ),
-  };
+  let (title_width, filters_top) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(area.size.width), &(375)) {
+      Some(::core::cmp::Ordering::Less) => (area.size.width, area.origin.y.saturating_add(32)),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
+        area
+          .size
+          .width
+          .saturating_sub(FILTER_STRIDE.saturating_mul(2)),
+        area.origin.y,
+      ),
+    };
   let title = match scene.app.kind {
     Kind::Apps => "Most used apps",
     Kind::Websites => "Most time on websites",
@@ -734,9 +763,9 @@ fn ranked_lane(
   let label_width = i32::wrapping_div(
     i32::wrapping_mul(
       i32::wrapping_sub(i32::wrapping_sub(right, left), 72),
-      match (density == ChartDensity::Compact).then_some(()) {
-        Some(()) => 65,
-        None => 45,
+      match density {
+        ChartDensity::Compact => 65,
+        ChartDensity::Comfortable => 45,
       },
     ),
     100,
@@ -852,10 +881,9 @@ fn trend(
     },
     width,
   );
-  let filled = bars.iter().any(|bar| bar.seconds != 0);
 
-  match bool::then_some(!filled, ()) {
-    Some(()) => {
+  match plateau {
+    0 => {
       let Ok(()) = scene.text(
         area,
         "Daily activity will appear as you use your apps",
@@ -864,7 +892,7 @@ fn trend(
         Align::Center,
       );
     }
-    None => {}
+    1.. => {}
   }
 
   let counts = match NonZeroI32::new(bar_count) {
@@ -912,7 +940,7 @@ fn trend_bar(
     slot: number,
   };
   let hover = scene.app.hover == Some(action);
-  let focus = scene.app.focus == Some(action);
+  let focus = Equality::from(scene.app.focus == Some(action));
   let is_today = bar.day == scene.app.current_day && scene.app.scope != Scope::Today;
   let ratio = Proportion {
     value: bar.seconds,
@@ -926,7 +954,10 @@ fn trend_bar(
     hit.origin.x,
     i32::wrapping_div(i32::wrapping_sub(space, bar_width), 2),
   );
-  let ink = match (bar.seconds, hover || focus || is_today) {
+  let ink = match (
+    bar.seconds,
+    hover || matches!(focus, Equality::Equal) || is_today,
+  ) {
     (0, _) => colors.rule,
     (_, true) => colors.accent,
     _ => colors.bars,
@@ -948,8 +979,8 @@ fn trend_bar(
     None,
   );
 
-  match bool::then_some(focus, ()) {
-    Some(()) => {
+  match focus {
+    Equality::Equal => {
       let Ok(area_bottom) = area.bottom();
       let Ok(()) = scene.canvas.panel(
         Area {
@@ -967,14 +998,14 @@ fn trend_bar(
         None,
       );
     }
-    None => {}
+    Equality::Unequal => {}
   }
 
   let Ok(()) = trend_bar_label(scene, chart, hit, &bar.label);
   let Ok(()) = scene.canvas.hit(hit, action);
 
-  match ((hover || focus) && width >= 510).then_some(()) {
-    Some(()) => {
+  match (hover, focus, width) {
+    (true, _, 510..) | (_, Equality::Equal, 510..) => {
       let Ok(time_spent) = duration(bar.seconds);
       let detail = format!("{}  ·  {time_spent}", bar.title);
       let Ok(()) = scene.text(
@@ -991,7 +1022,7 @@ fn trend_bar(
         Align::Right,
       );
     }
-    None => {}
+    (_, _, _) => {}
   }
 
   Ok(())
@@ -1089,8 +1120,8 @@ fn empty(
     Align::Left,
   );
 
-  Ok(match bool::then_some(kind == Kind::Websites, ()) {
-    Some(()) => {
+  Ok(match kind {
+    Kind::Websites => {
       let Ok(()) = scene.text(
         Area {
           origin: Point {
@@ -1108,7 +1139,7 @@ fn empty(
         Align::Left,
       );
     }
-    None => {}
+    Kind::Apps => {}
   })
 }
 
@@ -1145,33 +1176,21 @@ fn timeline_heading(
 ) -> std::result::Result<i32, Never> {
   let app = scene.app;
   let colors = scene.palette;
-  let short = column.size.height < 370;
+  let (heading_offset, heading_height, arrow_offset, panel_gap) = match column.size.height {
+    ..=369 => (1, 35, 1, 27),
+    370.. => (10, 46, 7, 41),
+  };
   let heading = Area {
     origin: Point {
       x: i32::wrapping_add(column.origin.x, 5),
-      y: i32::wrapping_add(
-        column.origin.y,
-        match bool::then_some(short, ()) {
-          Some(()) => 1,
-          None => 10,
-        },
-      ),
+      y: column.origin.y.wrapping_add(heading_offset),
     },
     size: Size {
       width: i32::wrapping_sub(column.size.width, 10),
-      height: match bool::then_some(short, ()) {
-        Some(()) => 35,
-        None => 46,
-      },
+      height: heading_height,
     },
   };
-  let arrow_y = i32::wrapping_add(
-    heading.origin.y,
-    match bool::then_some(short, ()) {
-      Some(()) => 1,
-      None => 7,
-    },
-  );
+  let arrow_y = heading.origin.y.wrapping_add(arrow_offset);
   let area = Area {
     origin: heading.origin,
     size: Size {
@@ -1205,13 +1224,7 @@ fn timeline_heading(
   );
   let Ok(()) = timeline_day_buttons(scene, heading, arrow_y);
 
-  let panel_y = i32::wrapping_add(
-    bottom,
-    match bool::then_some(short, ()) {
-      Some(()) => 27,
-      None => 41,
-    },
-  );
+  let panel_y = bottom.wrapping_add(panel_gap);
   Ok(panel_y)
 }
 
@@ -1252,31 +1265,18 @@ fn timeline_panel(
   let app = scene.app;
   let colors = scene.palette;
   let panel_y = column.origin.y;
-  let short = column.size.height < 370;
+  let (row_offset, row_height, footer_space, header_offset) = match column.size.height {
+    ..=369 => (65, 30, 40, 6),
+    370.. => (86, 37, 51, 14),
+  };
   let left = i32::wrapping_add(column.origin.x, 22);
   let Ok(column_right) = column.right();
   let right = i32::wrapping_sub(column_right, 22);
   let Ok(lanes) = app.source.lanes(range, app.kind, LaneView::Timeline);
-  let row_top = i32::wrapping_add(
-    panel_y,
-    match bool::then_some(short, ()) {
-      Some(()) => 65,
-      None => 86,
-    },
-  );
-  let row_height = match bool::then_some(short, ()) {
-    Some(()) => 30,
-    None => 37,
-  };
+  let row_top = panel_y.wrapping_add(row_offset);
   let Ok(row_count) = fitted::<_, i32>(lanes.len());
   let plot_end = row_top.wrapping_add(row_count.wrapping_mul(row_height).max(38));
-  let end = i32::wrapping_add(
-    plot_end,
-    match bool::then_some(short, ()) {
-      Some(()) => 40,
-      None => 51,
-    },
-  );
+  let end = plot_end.wrapping_add(footer_space);
   let panel = Area {
     origin: Point {
       x: column.origin.x,
@@ -1288,13 +1288,7 @@ fn timeline_panel(
     },
   };
   let Ok(()) = scene.canvas.panel(panel, colors.surface, ROW_RADIUS, None);
-  let panel_header = i32::wrapping_add(
-    panel_y,
-    match bool::then_some(short, ()) {
-      Some(()) => 6,
-      None => 14,
-    },
-  );
+  let panel_header = panel_y.wrapping_add(header_offset);
   let rows = Area {
     origin: Point {
       x: left,
@@ -1313,8 +1307,8 @@ fn timeline_panel(
     },
   );
 
-  match bool::then_some(lanes.is_empty(), ()) {
-    Some(()) => {
+  match Emptiness::from(lanes.is_empty()) {
+    Emptiness::Empty => {
       let Ok(()) = empty(
         scene,
         Area {
@@ -1332,7 +1326,7 @@ fn timeline_panel(
       );
       return Ok(end);
     }
-    None => {}
+    Emptiness::Nonempty => {}
   }
 
   let Ok(()) = timeline_tracks(
@@ -1470,14 +1464,9 @@ fn timeline_ticks(
   for (position, (unix, label)) in scene.app.ticks.iter().enumerate() {
     let Ok(index) = fitted::<_, u32>(position);
 
-    match bool::then_some(
-      density == ChartDensity::Compact && index.wrapping_rem(2) == 1,
-      (),
-    ) {
-      Some(()) => {
-        continue;
-      }
-      None => {}
+    match (density, index.wrapping_rem(2)) {
+      (ChartDensity::Compact, 1) => continue,
+      (_, _) => {}
     }
 
     let Ok(x) = grid.x(*unix);
@@ -1504,8 +1493,8 @@ fn timeline_ticks(
       Align::Left,
     );
 
-    match bool::then_some(index > 0, ()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(index), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(()) = scene.canvas.panel(
           Area {
             origin: Point { x, y: row_top },
@@ -1519,7 +1508,7 @@ fn timeline_ticks(
           None,
         );
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
   }
 
@@ -1582,9 +1571,9 @@ fn timeline_lane(
       },
       size: Size { width, height: 13 },
     };
-    let ink = match bool::then_some(hot || selected.is_some(), ()) {
-      Some(()) => colors.ink,
-      None => pigment,
+    let ink = match (hot, selected) {
+      (true, _) | (_, Some(_)) => colors.ink,
+      (false, None) => pigment,
     };
     let Ok(()) = scene.canvas.panel(chip, ink, 4, None);
     let hit = Area {
@@ -1657,6 +1646,32 @@ fn lane_color(name: &str, colors: Theme) -> std::result::Result<Oklch, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_draw_surface::KeyPress;
+
+  #[test]
+  fn the_tab_shortcut_cycles_dashboard_pages() {
+    const EVDEV_H: u32 = 35;
+    const EVDEV_L: u32 = 38;
+    const SHIFT: u32 = 1;
+
+    for (code, symbol, before, after) in [
+      (EVDEV_L, Keysym::I, Page::Overview, Page::Timeline),
+      (EVDEV_L, Keysym::I, Page::Timeline, Page::BrowserHistory),
+      (EVDEV_L, Keysym::I, Page::BrowserHistory, Page::Overview),
+      (EVDEV_H, Keysym::M, Page::Overview, Page::BrowserHistory),
+    ] {
+      let Ok(translated) = KeyPress::with_modifiers(symbol, SHIFT);
+      let press = PhysicalKeyPress {
+        code,
+        depressed_modifiers: SHIFT,
+        translated,
+      };
+
+      let Ok(action) = keyboard(press, before, None);
+
+      assert!(matches!(action, KeyAction::Activate(Action::Page(page)) if page == after));
+    }
+  }
 
   struct TwelveApps;
 
@@ -1758,5 +1773,33 @@ mod tests {
     );
 
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

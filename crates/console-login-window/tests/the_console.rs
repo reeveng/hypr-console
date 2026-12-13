@@ -16,14 +16,14 @@
 #![forbid(unsafe_code)]
 
 use std::error::Error;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_login_window::system;
+use console_operating_system_files::transactions::open_read_write;
 use rustix::{pty, termios};
 
 const OPENING: &str = "CONSOLE_TEST_OPENING";
@@ -37,18 +37,8 @@ enum Owned {
   ByNobody,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "the multiplexer is a device that hands out terminals, and opening it to read and write is how one is asked for; nothing is written to a file"
-  )
-)]
 fn pseudo() -> Result<(File, PathBuf), io::Error> {
-  let master = OpenOptions::new()
-    .read(true)
-    .write(true)
-    .open("/dev/ptmx")?;
+  let master = open_read_write(Path::new("/dev/ptmx"))?;
   pty::unlockpt(&master)?;
   let name = pty::ptsname(&master, Vec::new())?;
   let name_2 = std::ffi::OsString::from_vec(name.into_bytes());
@@ -68,15 +58,18 @@ fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
   let this_test = std::env::current_exe()?;
   let child = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(this_test)
-      .args([
-        "--exact",
-        "a_session_leader_that_opens_the_console",
-        "--test-threads=1",
-        "--nocapture",
-      ])
-      .env(OPENING, how)
-      .env(TERMINAL, &at),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(this_test);
+      prepared_command
+    }
+    .args([
+      "--exact",
+      "a_session_leader_that_opens_the_console",
+      "--test-threads=1",
+      "--nocapture",
+    ])
+    .env(OPENING, how)
+    .env(TERMINAL, &at),
   )?;
 
   Ok(match child.code() {
@@ -93,13 +86,6 @@ fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
     reason = "this test is its own child, and the environment it is started with is the only thing the parent can hand it"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "the terminal is a device being opened so the kernel can be asked who owns it; nothing is written to it"
-  )
-)]
 fn a_session_leader_that_opens_the_console() -> Result<(), Box<dyn Error>> {
   let how = match std::env::var(OPENING) {
     Ok(how) => how,
@@ -112,7 +98,7 @@ fn a_session_leader_that_opens_the_console() -> Result<(), Box<dyn Error>> {
 
   let terminal_2 = match how.as_str() {
     THE_WINDOW => system::LocalLoginResources::run(system::console(&at))?,
-    _ => OpenOptions::new().read(true).write(true).open(&at)?,
+    _ => open_read_write(&at)?,
   };
   let Ok(owned) = owned(&terminal_2);
 

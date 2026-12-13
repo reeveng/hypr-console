@@ -4,8 +4,8 @@
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
 
+use console_core_time::Duration;
 use core::cmp::Ordering;
-use core::time::Duration;
 
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;

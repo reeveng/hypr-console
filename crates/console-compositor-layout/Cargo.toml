@@ -1,0 +1,19 @@
+[package]
+name = "console-compositor-layout"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+portable = true
+
+[dependencies]
+console-compositor-core.workspace = true
+console-core-finite-numbers.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+
+[lints]
+workspace = true

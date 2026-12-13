@@ -68,20 +68,49 @@ fn total(values: &[u32]) -> Result<u64> {
     .ok_or(OVERFLOW)
 }
 
-fn running(values: Option<&Vec<u32>>, sample_num_rel: u64, default: u32) -> Result<(u64, u32)> {
-  match values {
-    Some(values_2) => {
-      let Ok(at) = index(sample_num_rel);
-      let before = values_2.get(..at).ok_or(NO_SAMPLE)?;
-      let value = values_2.get(at).ok_or(NO_SAMPLE)?;
-      let parsed_value = total(before)?;
-      Ok((parsed_value, *value))
+enum Samples {
+  Inherited,
+  Listed { entries: Vec<u32>, total: u64 },
+}
+
+struct DefaultValue(u32);
+
+impl Samples {
+  fn listed(entries: Vec<u32>) -> Result<Self> {
+    let sum = total(&entries)?;
+
+    Ok(Self::Listed {
+      entries,
+      total: sum,
+    })
+  }
+
+  fn total(&self, count: u32, default: DefaultValue) -> Result<u64> {
+    match self {
+      Self::Listed { total, .. } => Ok(*total),
+      Self::Inherited => u64::from(count)
+        .checked_mul(u64::from(default.0))
+        .ok_or(OVERFLOW),
     }
-    None => {
-      let held = sample_num_rel
-        .checked_mul(u64::from(default))
-        .ok_or(OVERFLOW)?;
-      Ok((held, default))
+  }
+
+  fn running(&self, sample_num_rel: u32, default: DefaultValue) -> Result<(u64, u32)> {
+    match self {
+      Self::Listed { entries, .. } => {
+        let Ok(at) = index(sample_num_rel);
+        let before = entries.get(..at).ok_or(NO_SAMPLE)?;
+        let value = entries.get(at).ok_or(NO_SAMPLE)?;
+        let preceding = total(before)?;
+
+        Ok((preceding, *value))
+      }
+      Self::Inherited => {
+        let preceding = u64::from(sample_num_rel)
+          .checked_mul(u64::from(default.0))
+          .ok_or(OVERFLOW)?;
+
+        Ok((preceding, default.0))
+      }
     }
   }
 }
@@ -121,29 +150,21 @@ impl Atom for TfhdAtom {
 pub struct TrunAtom {
   pub data_offset: Option<i32>,
   pub sample_count: u32,
-  durations: Option<Vec<u32>>,
-  sizes: Option<Vec<u32>>,
-  total_sample_duration: u64,
-  total_sample_size: u64,
+  durations: Samples,
+  sizes: Samples,
 }
 
 impl TrunAtom {
   pub fn total_duration(&self, default_dur: DefaultDuration) -> Result<u64> {
-    match &self.durations {
-      Some(_) => Ok(self.total_sample_duration),
-      None => u64::from(self.sample_count)
-        .checked_mul(u64::from(default_dur.0))
-        .ok_or(OVERFLOW),
-    }
+    self
+      .durations
+      .total(self.sample_count, DefaultValue(default_dur.0))
   }
 
   pub fn total_size(&self, default_size: DefaultSize) -> Result<u64> {
-    match &self.sizes {
-      Some(_) => Ok(self.total_sample_size),
-      None => u64::from(self.sample_count)
-        .checked_mul(u64::from(default_size.0))
-        .ok_or(OVERFLOW),
-    }
+    self
+      .sizes
+      .total(self.sample_count, DefaultValue(default_size.0))
   }
 
   pub fn sample_timing(
@@ -151,21 +172,19 @@ impl TrunAtom {
     sample_num_rel: u32,
     default_dur: DefaultDuration,
   ) -> Result<(u64, u32)> {
-    running(
-      self.durations.as_ref(),
-      u64::from(sample_num_rel),
-      default_dur.0,
-    )
+    self
+      .durations
+      .running(sample_num_rel, DefaultValue(default_dur.0))
   }
 
   pub fn sample_size(&self, sample_num_rel: u32, default_size: DefaultSize) -> Result<u32> {
     match &self.sizes {
-      Some(sizes) => {
+      Samples::Listed { entries, .. } => {
         let Ok(at) = index(sample_num_rel);
 
-        sizes.get(at).copied().ok_or(NO_SAMPLE)
+        entries.get(at).copied().ok_or(NO_SAMPLE)
       }
-      None => Ok(default_size.0),
+      Samples::Inherited => Ok(default_size.0),
     }
   }
 
@@ -174,20 +193,18 @@ impl TrunAtom {
     sample_num_rel: u32,
     default_size: DefaultSize,
   ) -> Result<(u64, u32)> {
-    running(
-      self.sizes.as_ref(),
-      u64::from(sample_num_rel),
-      default_size.0,
-    )
+    self
+      .sizes
+      .running(sample_num_rel, DefaultValue(default_size.0))
   }
 
   pub fn ts_sample(&self, ts_rel: u64, default_dur: DefaultDuration) -> Result<u32> {
     match &self.durations {
-      Some(durations) => {
+      Samples::Listed { entries, .. } => {
         let mut ts_delta = ts_rel;
         let mut sample_num: u32 = 0;
 
-        for dur in durations {
+        for dur in entries {
           match ts_delta.checked_sub(u64::from(*dur)) {
             Some(rest) => {
               ts_delta = rest;
@@ -200,7 +217,7 @@ impl TrunAtom {
 
         Ok(sample_num)
       }
-      None => match ts_rel.checked_div(u64::from(default_dur.0)) {
+      Samples::Inherited => match ts_rel.checked_div(u64::from(default_dur.0)) {
         Some(samples) => u32::try_from(samples).map_err(|_too_many| OVERFLOW),
         None => Ok(0),
       },
@@ -230,7 +247,17 @@ impl Atom for TrunAtom {
     let mut duration_values = Vec::new();
     let mut size_values = Vec::new();
 
-    for _ in 0..sample_count {
+    let listed_count = match flags
+      & (SAMPLE_DURATION_PRESENT
+        | SAMPLE_SIZE_PRESENT
+        | SAMPLE_FLAGS_PRESENT
+        | SAMPLE_COMPOSITION_TIME_OFFSETS_PRESENT)
+    {
+      0 => 0,
+      _ => sample_count,
+    };
+
+    for _ in 0..listed_count {
       match flags & SAMPLE_DURATION_PRESENT {
         0 => {}
         _ => {
@@ -261,34 +288,55 @@ impl Atom for TrunAtom {
     };
     let durations = match flags & SAMPLE_DURATION_PRESENT {
       0 => match (sample_count, first_flagged & FIRST_SAMPLE_FLAGS_PRESENT) {
-        (0, _) | (_, 0) => None,
+        (0, _) | (_, 0) => Samples::Inherited,
         _ => return Err(FIRST_SAMPLE_UNSAID),
       },
-      _ => Some(duration_values),
+      _ => Samples::listed(duration_values)?,
     };
     let sizes = match flags & SAMPLE_SIZE_PRESENT {
       0 => match (sample_count, first_flagged & SAMPLE_SIZE_PRESENT) {
-        (0, _) | (_, 0) => None,
+        (0, _) | (_, 0) => Samples::Inherited,
         _ => return Err(FIRST_SAMPLE_UNSAID),
       },
-      _ => Some(size_values),
+      _ => Samples::listed(size_values)?,
     };
-    let total_sample_duration = match &durations {
-      Some(entries) => total(entries)?,
-      None => 0,
-    };
-    let total_sample_size = match &sizes {
-      Some(entries) => total(entries)?,
-      None => 0,
-    };
+
     Ok(TrunAtom {
       data_offset,
       sample_count,
       durations,
       sizes,
-      total_sample_duration,
-      total_sample_size,
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_byte_streams::BufReader;
+
+  #[test]
+  fn a_run_can_list_durations_and_inherit_sample_sizes() -> Result<()> {
+    let mut bytes = 24_u32.to_be_bytes().to_vec();
+    bytes.extend(b"trun");
+    bytes.extend(SAMPLE_DURATION_PRESENT.to_be_bytes());
+    bytes.extend(2_u32.to_be_bytes());
+    bytes.extend(100_u32.to_be_bytes());
+    bytes.extend(120_u32.to_be_bytes());
+    let Ok(mut reader) = BufReader::new(&bytes);
+    let header = AtomHeader::read(&mut reader)?;
+    let run = TrunAtom::read(&mut reader, header)?;
+
+    let duration = run.total_duration(DefaultDuration(80))?;
+    let timing = run.sample_timing(1, DefaultDuration(80))?;
+    let size = run.total_size(DefaultSize(30))?;
+    let offset = run.sample_offset(1, DefaultSize(30))?;
+
+    assert_eq!(duration, 220);
+    assert_eq!(timing, (100, 120));
+    assert_eq!(size, 60);
+    assert_eq!(offset, (30, 30));
+    Ok(())
   }
 }
 

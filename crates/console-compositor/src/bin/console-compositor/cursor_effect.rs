@@ -8,12 +8,12 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
-use std::time::Duration;
 
 use console_concurrency::LatestValue;
 use console_core_effect::{Cause, Clock, Exit, LiveClock, acquire_release};

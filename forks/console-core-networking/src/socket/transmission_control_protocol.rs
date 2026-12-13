@@ -1709,11 +1709,11 @@ impl<'a> Socket<'a> {
         && ip_repr.src_addr() == tuple.remote.addr
         && repr.src_port == tuple.remote.port
     } else {
-      let addr_ok = match self.listen_endpoint.addr {
+      let destination_matches = match self.listen_endpoint.addr {
         Some(addr) => ip_repr.dst_addr() == addr,
         None => true,
       };
-      addr_ok && repr.dst_port != 0 && repr.dst_port == self.listen_endpoint.port
+      destination_matches && repr.dst_port != 0 && repr.dst_port == self.listen_endpoint.port
     }
   }
 

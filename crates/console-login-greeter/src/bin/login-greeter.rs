@@ -13,13 +13,15 @@
 //! anything or not. A finger put down on the bar is the bar's, and it is asked
 //! of the bar that is on the screen, which is the one drawn last.
 
+use console_core_computer_concepts::Equality;
+use console_operating_system_palette::LocalPalette;
+use console_palette::spent;
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Operands, Presence, read};
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{self, Wearing, WearingError};
+use console_core_color::palette::{Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -74,6 +76,7 @@ enum GreeterError {
   Receiving(io::Error),
   Sending(io::Error),
   Drawing(Cannot),
+  DisplayLayout(console_core_pixel_buffers::RowLayoutError),
   Stopped(String),
 }
 
@@ -88,6 +91,9 @@ impl std::fmt::Display for GreeterError {
       GreeterError::Receiving(why) => write!(to, "cannot hear the login window: {why}"),
       GreeterError::Sending(why) => write!(to, "the login window did not hear: {why}"),
       GreeterError::Drawing(why) => write!(to, "{why}"),
+      GreeterError::DisplayLayout(why) => {
+        write!(to, "cannot copy the login frame to the panel ({why:?})")
+      }
       GreeterError::Stopped(why) => write!(to, "{why}"),
     }
   }
@@ -130,7 +136,7 @@ fn main() -> ExitCode {
 }
 
 fn worn() -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = LocalPalette::run(palette::spent())?;
+  let spent = LocalPalette::run(spent())?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
@@ -224,7 +230,7 @@ fn advance<'a>(
   let Ok(patience) = clock::LocalClock::run(clock::until_the_minute_turns());
   let Ok(buffered) = from_window.buffered();
   let wait = match buffered {
-    Buffered::Ready => std::time::Duration::ZERO,
+    Buffered::Ready => console_core_time::Duration::ZERO,
     Buffered::Empty => patience,
   };
   let woke = match console_operating_system_linux::Effect::run(
@@ -271,9 +277,9 @@ fn advance<'a>(
     Err(why) => return Ok(Step::Halt(Err(why))),
   };
 
-  match ::core::primitive::bool::then_some(next == shown, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => match draw(&mut display, frames, &next, worn) {
+  match Equality::from(next == shown) {
+    Equality::Equal => {}
+    Equality::Unequal => match draw(&mut display, frames, &next, worn) {
       Ok(drawn) => frames = drawn,
       Err(why) => return Ok(Step::Halt(Err(why))),
     },
@@ -396,12 +402,12 @@ fn lines(from_window: &mut Reader<io::StdinLock<'_>>) -> Result<Vec<ToGreeter>, 
       }
       Ok(None) => {}
       Err(fault) => {
-        return Err(
-          match (fault.kind() == io::ErrorKind::UnexpectedEof).then_some(()) {
-            Some(()) => GreeterError::WindowGone,
-            None => GreeterError::Receiving(fault),
-          },
-        );
+        return Err(match fault.kind().cmp(&io::ErrorKind::UnexpectedEof) {
+          ::core::cmp::Ordering::Equal => GreeterError::WindowGone,
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            GreeterError::Receiving(fault)
+          }
+        });
       }
     }
 
@@ -436,7 +442,7 @@ fn draw(
   match band {
     Some(rows) => {
       let Ok(Mapping { bytes, pitch }) = display.mapped();
-      let Ok(()) = laid_into(&pixels, panel, rows, bytes, pitch);
+      laid_into(&pixels, panel, rows, bytes, pitch).map_err(GreeterError::DisplayLayout)?;
     }
     None => {}
   }

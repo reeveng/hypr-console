@@ -4,16 +4,9 @@
 use std::process::ExitCode;
 
 use console_application_calculator::COMMAND;
-#[cfg(not(target_os = "linux"))]
-use console_application_calculator::configuration::Error;
-use console_application_calculator::configuration::{Format, Request};
-#[cfg(target_os = "linux")]
-use console_application_calculator::linux::{card, settings};
+use console_application_calculator::configuration::{Error, Format, Request};
+use console_application_calculator::local::{card, settings};
 use console_core_arguments::{Command, Flag, Takes, read};
-#[cfg(not(target_os = "linux"))]
-use console_core_never::Never;
-#[cfg(not(target_os = "linux"))]
-use console_panel_user_interface::card::Card;
 use console_panel_user_interface::card::{Panel, opened};
 
 const NUMBER_FORMAT: Flag = Flag {
@@ -32,7 +25,9 @@ fn main() -> ExitCode {
 
   match command {
     Ok(Some(format)) => {
-      return match settings(Request::Set(format)) {
+      return match settings(Request::Set(format))
+        .and_then(|saved| saved.ok_or(Error::Unavailable))
+      {
         Ok(_) => ExitCode::SUCCESS,
         Err(fault) => {
           eprintln!("Calculator could not save its number format: {fault}");
@@ -58,14 +53,4 @@ fn main() -> ExitCode {
   );
 
   code
-}
-
-#[cfg(not(target_os = "linux"))]
-fn settings(_request: Request) -> Result<Format, Error> {
-  Err(Error::Unavailable)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn card(_asked: &[String]) -> Result<Card, Never> {
-  console_application_calculator::card_with_format(Format::default())
 }

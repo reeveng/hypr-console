@@ -319,8 +319,8 @@ pub fn run_launch(effect: impl Effect<(), io::Error, Linux>) -> Result<(), Never
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_time::Duration;
   use std::sync::mpsc::sync_channel;
-  use std::time::Duration;
 
   #[test]
   fn a_panel_and_its_arguments_come_back_as_they_went_in() {

@@ -233,13 +233,14 @@ fn tiling_geometry(dict: &Dict<'_>) -> Result<Option<TilingGeometry>, Never> {
     (Some(bounds_2), Some(x_step), Some(y_step)) => (bounds_2.to_kurbo(), x_step, y_step),
     (None, _, _) | (_, None, _) | (_, _, None) => return Ok(None),
   };
-  let degenerate = matches!(x_step.nearly(0.0), Ok(crate::util::Nearly::Equal))
-    || matches!(y_step.nearly(0.0), Ok(crate::util::Nearly::Equal))
-    || bbox.is_zero_area();
+  let Ok(x_step_zero) = x_step.nearly(0.0);
+  let Ok(y_step_zero) = y_step.nearly(0.0);
 
-  match degenerate.then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match (x_step_zero, y_step_zero, bbox.is_zero_area()) {
+    (crate::util::Nearly::Equal, _, _) | (_, crate::util::Nearly::Equal, _) | (_, _, true) => {
+      return Ok(None);
+    }
+    _ => {}
   }
 
   let Ok(transform) = dict.get::<[f64; 6]>(MATRIX);
@@ -372,22 +373,14 @@ impl<'a> TilingPattern<'a> {
     initial_transform: Affine,
     operation: PaintOperation,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      self.nesting_depth > crate::context::MAX_PAINT_NESTING
-        || !matches!(
-          {
-            let Ok(explicit_value) = crate::context::take_nested_paint(self.nesting_depth);
-            explicit_value
-          },
-          crate::PaintBudget::Granted
-        ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(budget) = crate::context::take_glyph_or_pattern_paint(self.nesting_depth);
+
+    match budget {
+      crate::PaintBudget::Spent => {
         warn!("tiling pattern nesting depth or paint budget exceeded");
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      crate::PaintBudget::Granted => {}
     }
 
     let Ok(state) = State::new(initial_transform);

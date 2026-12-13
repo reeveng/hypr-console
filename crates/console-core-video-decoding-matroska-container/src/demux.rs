@@ -353,9 +353,9 @@ impl MkvFile {
       .ok_or_else(|| SourceError::from(SourceErrorKind::UnexpectedEof))?;
     let source_length = src.len()?;
 
-    match ::core::primitive::bool::then_some(end <= source_length, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(end), &(source_length)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Greater) | None => {
         return Err(Error::Io(SourceError::from(SourceErrorKind::UnexpectedEof)));
       }
     }

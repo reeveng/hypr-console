@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_waiting::clock::Clock;

@@ -43,9 +43,9 @@ fn captured<P: Programs>(words: &[&str], programs: &mut P) -> std::io::Result<St
   let Ok(mut asking) = command(words);
   let output = programs.capture(asking.env("LC_ALL", "C"))?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => String::from_utf8(output.stdout).map_err(std::io::Error::other),
-    None => {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(std::io::Error::other),
+    Some(_) | None => {
       let Ok(name) = CLIENT.name();
       let diagnostic = String::from_utf8(output.stderr).map_err(std::io::Error::other)?;
 

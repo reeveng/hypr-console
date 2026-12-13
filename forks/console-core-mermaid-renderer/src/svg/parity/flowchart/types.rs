@@ -179,22 +179,22 @@ impl<'a> FlowchartRenderCtx<'a> {
 #[derive(Debug, Default, Clone)]
 pub(in crate::svg::parity::flowchart) struct FlowchartRenderDetails {
     pub(in crate::svg::parity::flowchart) root_calls: u32,
-    pub(in crate::svg::parity::flowchart) clusters: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) edges_select: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) edge_paths: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) edge_labels: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) dom_order: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) nodes: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) node_style_compile: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) node_roughjs: std::time::Duration,
+    pub(in crate::svg::parity::flowchart) clusters: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) edges_select: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) edge_paths: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) edge_labels: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) dom_order: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) nodes: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) node_style_compile: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) node_roughjs: console_core_time::Duration,
     pub(in crate::svg::parity::flowchart) node_roughjs_calls: u32,
-    pub(in crate::svg::parity::flowchart) node_label_html: std::time::Duration,
+    pub(in crate::svg::parity::flowchart) node_label_html: console_core_time::Duration,
     pub(in crate::svg::parity::flowchart) node_label_html_calls: u32,
-    pub(in crate::svg::parity::flowchart) nested_roots: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) viewbox_edge_root_lookup: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_offsets: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_geom: std::time::Duration,
-    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_bbox_union: std::time::Duration,
+    pub(in crate::svg::parity::flowchart) nested_roots: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) viewbox_edge_root_lookup: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_offsets: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_geom: console_core_time::Duration,
+    pub(in crate::svg::parity::flowchart) viewbox_edge_curve_bbox_union: console_core_time::Duration,
     pub(in crate::svg::parity::flowchart) viewbox_edge_curve_geom_calls: u32,
     pub(in crate::svg::parity::flowchart) viewbox_edge_curve_geom_skipped_bounds: u32,
 }
@@ -246,7 +246,7 @@ pub(in crate::svg::parity) struct FlowchartEdgePathCacheEntry {
 #[inline]
 pub(in crate::svg::parity::flowchart) fn detail_guard<'a>(
     timing: timing::RenderTiming,
-    dst: &'a mut std::time::Duration,
+    dst: &'a mut console_core_time::Duration,
 ) -> Option<timing::TimingGuard<'a>> {
     timing.section(dst)
 }

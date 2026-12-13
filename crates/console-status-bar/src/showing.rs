@@ -62,6 +62,7 @@
 
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, find_color};
+use console_core_computer_concepts::Equality;
 use console_core_fonts::{EM, Font, ICONS, TextStyle};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -211,6 +212,15 @@ pub struct Span {
 pub enum Lit {
   Yes,
   No,
+}
+
+impl From<bool> for Lit {
+  fn from(lit: bool) -> Self {
+    match lit {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,10 +414,12 @@ pub fn needs(bar: &Bar, fitting: Fitting) -> Result<u32, Never> {
 pub fn holds(bar: &Bar, fitting: Fitting, wide: u32) -> Result<Room, Never> {
   let Ok(needs) = needs(bar, fitting);
 
-  Ok(match ::core::primitive::bool::then_some(needs > wide, ()) {
-    ::core::option::Option::Some(()) => Room::Short,
-    ::core::option::Option::None => Room::Enough,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(needs), &(wide)) {
+      Some(::core::cmp::Ordering::Greater) => Room::Short,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Room::Enough,
+    },
+  )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,12 +555,12 @@ pub fn along_with_applets(
   for applet in applets {
     let Ok(width) = advance(applet, fitting);
 
-    match ::core::primitive::bool::then_some(width <= available, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(width), &(available)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
         additions.push(applet.clone());
         available = available.saturating_sub(width);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Greater) | None => {}
     }
   }
 
@@ -681,9 +693,9 @@ pub fn sidebar(
       };
       let Ok(text_width) = content_width(one, fitting);
       let Ok(pad) = fitted::<u32, i32>(width.saturating_sub(text_width).div_ceil(2));
-      let flow = match (one.slot.action == Some(BarAction::Calendar)).then_some(()) {
-        Some(()) => Flow::Down,
-        None => Flow::Across(pad),
+      let flow = match Equality::from(one.slot.action == Some(BarAction::Calendar)) {
+        Equality::Equal => Flow::Down,
+        Equality::Unequal => Flow::Across(pad),
       };
       let Ok(()) = draw_slot(
         one,
@@ -1631,7 +1643,8 @@ mod tests {
     use console_draw_surface::{KeyboardFocus, Keysym, layer_focus::Selection};
     let actions: Vec<_> = drawn.touching.iter().map(|region| region.action).collect();
     let mut selected = Selection::Idle;
-    let now = std::time::Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(()) = selected.enter(&actions, now);
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
     assert_eq!(selected.pressed(Keysym::Right, &actions), Ok(None));

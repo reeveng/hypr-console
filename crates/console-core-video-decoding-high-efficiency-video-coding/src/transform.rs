@@ -248,12 +248,13 @@ mod tests {
 
     for y in 0..=block.bounds.y {
       for x in 0..=block.bounds.x {
-        match (next().wrapping_rem(100) < block.density).then_some(()) {
-          Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(next().wrapping_rem(100)), &(block.density))
+        {
+          Some(::core::cmp::Ordering::Less) => {
             let Ok(value) = coefficient_magnitude(next);
             let Ok(()) = write(&mut c, y.wrapping_mul(block.side).wrapping_add(x), value);
           }
-          None => {}
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
         }
       }
     }

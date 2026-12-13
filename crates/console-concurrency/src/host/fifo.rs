@@ -112,7 +112,7 @@ fn serve(queue: &Mutex<mpsc::Receiver<Task>>) -> Result<(), Endless> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::time::Duration;
+  use console_core_time::Duration;
 
   #[test]
   fn older_jobs_can_run_concurrently_and_queued_jobs_survive_drop()

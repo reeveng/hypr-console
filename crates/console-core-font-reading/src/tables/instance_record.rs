@@ -58,19 +58,17 @@ impl<'a> FontReadWithArgs<'a> for InstanceRecord<'a> {
       ::core::primitive::u64::wrapping_mul(axis_count, Fixed::RAW_BYTE_LEN),
     );
 
-    let has_post_script_name_id =
-      instance_size >= ::core::primitive::u64::wrapping_add(common_byte_len, u16::RAW_BYTE_LEN);
-    let post_script_name_id =
-      match ::core::primitive::bool::then_some(has_post_script_name_id, ()) {
-        ::core::option::Option::Some(()) => {
-          let id: NameId = cursor.read()?;
+    let post_script_name_slot =
+      crate::Presence::from(instance_size >= common_byte_len.wrapping_add(u16::RAW_BYTE_LEN));
+    let post_script_name_id = match post_script_name_slot {
+      crate::Presence::Present => {
+        let id: NameId = cursor.read()?;
+        let Ok(raw_id) = id.to_u16();
 
-          let Ok(value_1) = id.to_u16();
-
-          (value_1 != 0xFFFF).then_some(id)
-        }
-        ::core::option::Option::None => None,
-      };
+        (raw_id != 0xFFFF).then_some(id)
+      }
+      crate::Presence::Absent => None,
+    };
     Ok(InstanceRecord {
       subfamily_name_id,
       flags,

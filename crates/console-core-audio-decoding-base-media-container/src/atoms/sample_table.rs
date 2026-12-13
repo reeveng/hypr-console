@@ -1,6 +1,8 @@
 //! The sample table of a track: how long each sample lasts, which chunk holds it, how big it
 //! is and where the chunk lies in the file.
 
+use std::cmp::Ordering;
+
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::ReadBytes;
 use console_core_never::Never;
@@ -42,16 +44,14 @@ impl SttsAtom {
     for entry in &self.entries {
       let entry_sample_count = u64::from(entry.sample_count);
       let entry_delta = u64::from(entry.sample_delta);
-      let parsed_next_entry_first_sample = next_entry_first_sample
+      let entry_first_sample = next_entry_first_sample;
+      let next_sample = entry_first_sample
         .checked_add(entry_sample_count)
         .ok_or(OVERFLOW)?;
-      next_entry_first_sample = parsed_next_entry_first_sample;
+      next_entry_first_sample = next_sample;
 
-      match u64::from(sample_num).checked_sub(next_entry_first_sample) {
-        None => {
-          let entry_first_sample = next_entry_first_sample
-            .checked_sub(entry_sample_count)
-            .ok_or(OVERFLOW)?;
+      match u64::from(sample_num).cmp(&next_entry_first_sample) {
+        Ordering::Less => {
           let into_entry = u64::from(sample_num)
             .checked_sub(entry_first_sample)
             .ok_or(OVERFLOW)?;
@@ -60,7 +60,7 @@ impl SttsAtom {
           ts = parsed_ts;
           return Ok(Some((ts, entry.sample_delta)));
         }
-        Some(_) => {
+        Ordering::Equal | Ordering::Greater => {
           let whole = entry_sample_count
             .checked_mul(entry_delta)
             .ok_or(OVERFLOW)?;

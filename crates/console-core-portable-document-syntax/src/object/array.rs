@@ -1,6 +1,7 @@
 //! Arrays.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::object::macros::object;
 use crate::object::r#ref::MaybeRef;
 use crate::object::{Object, ObjectIdentifier, ObjectLike};
@@ -90,12 +91,13 @@ impl Skippable for Array<'_> {
     for _byte in remaining {
       r.skip_white_spaces_and_comments();
 
-      let Ok(explicit_value) = r.forward_tag(b"]");
-      match explicit_value {
-        Some(()) => {
+      let Ok(ending) = r.advance_tag(b"]");
+
+      match ending {
+        Advance::Complete => {
           return Some(());
         }
-        None => match mode {
+        Advance::Incomplete => match mode {
           ObjectReadMode::ContentStream => {
             r.skip::<Object<'_>>(mode)?;
           }
@@ -269,16 +271,11 @@ impl<'a, T: ObjectLike<'a> + Copy + Default, const C: usize> TryFrom<Array<'a>> 
       *slot = item;
     }
 
-    match ::core::primitive::bool::then_some(iter.next().is_some(), ()) {
-      ::core::option::Option::Some(()) => {
-        warn!("found excess elements in array");
+    iter.next().map_or(Ok(elements), |_| {
+      warn!("found excess elements in array");
 
-        return Err(());
-      }
-      ::core::option::Option::None => {}
-    }
-
-    Ok(elements)
+      Err(())
+    })
   }
 }
 

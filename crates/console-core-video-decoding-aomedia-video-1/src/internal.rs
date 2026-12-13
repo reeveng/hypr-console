@@ -56,7 +56,6 @@ use crate::src::lr_apply::LrRestorePlanes;
 use crate::src::managed::Strictness;
 use crate::src::mc::Rav1dMCDSPContext;
 use crate::src::msac::MsacContext;
-use crate::src::msac::Rav1dMsacDSPContext;
 use crate::src::pal::Rav1dPalDSPContext;
 use crate::src::picture::PictureFlags;
 use crate::src::picture::Rav1dThreadPicture;
@@ -92,6 +91,7 @@ use atomig::Atom;
 use atomig::Atomic;
 use console_core_aomedia_video_1_digital_signal_processing::{MotionCompensation, MotionScratch};
 use console_core_geometry::{Point, Size};
+use console_core_never::Never;
 use console_core_synchronization::nonpoison::{Mutex, RwLock, RwLockReadGuard};
 use std::ffi::c_int;
 use std::ffi::c_uint;
@@ -99,7 +99,6 @@ use std::mem;
 use std::ops::Deref;
 use std::ops::Range;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::AtomicU32;
@@ -115,7 +114,6 @@ use zerocopy::KnownLayout;
 pub struct Rav1dDSPContext {
   pub pal: Rav1dPalDSPContext,
   pub refmvs: Rav1dRefmvsDSPContext,
-  pub msac: Rav1dMsacDSPContext,
 }
 
 impl Rav1dDSPContext {
@@ -123,9 +121,8 @@ impl Rav1dDSPContext {
     Ok({
       let Ok(pal) = Rav1dPalDSPContext::default();
       let Ok(refmvs) = Rav1dRefmvsDSPContext::default();
-      let Ok(msac) = Rav1dMsacDSPContext::default();
 
-      Self { pal, refmvs, msac }
+      Self { pal, refmvs }
     })
   }
 
@@ -133,9 +130,8 @@ impl Rav1dDSPContext {
     Ok({
       let Ok(pal) = Rav1dPalDSPContext::new(flags);
       let Ok(refmvs) = Rav1dRefmvsDSPContext::new(flags);
-      let Ok(msac) = Rav1dMsacDSPContext::new(flags);
 
-      Self { pal, refmvs, msac }
+      Self { pal, refmvs }
     })
   }
 
@@ -401,23 +397,13 @@ impl Default for Grain {
   }
 }
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-#[repr(u8)]
-pub(crate) enum DelayedGrainStage {
-  #[default]
-  Idle,
-  Prepare,
-  Apply,
-}
-
 #[derive(Default)]
 #[repr(C)]
 pub(crate) struct TaskThreadDataDelayedFg {
   pub in_0: Rav1dPicture,
   pub out: Rav1dPicture,
-  pub stage: DelayedGrainStage,
+  pub(super) stage: crate::src::delayed_grain::State,
   pub grain: Grain,
-  pub row_failed: AtomicBool,
 }
 
 #[derive(Default)]
@@ -435,7 +421,7 @@ pub(crate) struct TaskThreadData {
   pub delayed_fg_progress: [AtomicI32; 2],
   pub delayed_fg: RwLock<TaskThreadDataDelayedFg>,
 
-  pub panicked: AtomicBool,
+  pub worker_health: Atomic<WorkerHealth>,
 }
 
 pub(crate) struct ScratchParallelism {
@@ -462,6 +448,22 @@ pub(crate) struct Rav1dContextTaskThread {
   pub task: Rav1dContextTaskType,
 
   pub thread_data: Rav1dTaskContextTaskThread,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Atom)]
+#[repr(u8)]
+pub(crate) enum WorkerHealth {
+  #[default]
+  Running,
+  Panicked,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Atom)]
+#[repr(u8)]
+pub(crate) enum DecoderFlush {
+  #[default]
+  Idle,
+  Requested,
 }
 
 pub(crate) enum FlushState {
@@ -511,16 +513,22 @@ impl DecoderStopToken {
   }
 
   pub(crate) fn state(&self) -> Result<DecoderStopState, console_core_never::Never> {
-    Ok(match self.retained.should_stop().then_some(()) {
-      Some(()) => DecoderStopState::Requested,
-      None => DecoderStopState::Running,
-    })
+    Ok(DecoderStopState::from(self.retained.should_stop()))
   }
 }
 
 pub(crate) enum DecoderStopState {
   Running,
   Requested,
+}
+
+impl From<bool> for DecoderStopState {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Requested,
+      false => Self::Running,
+    }
+  }
 }
 
 #[derive(Default)]
@@ -591,7 +599,7 @@ pub struct Rav1dContext {
   #[cfg(feature = "c-ffi")]
   pub(crate) c_workers: Mutex<Vec<console_core_parallel_execution::Worker>>,
 
-  pub(crate) flush: AtomicBool,
+  pub(crate) flush: Atomic<DecoderFlush>,
 
   pub(crate) task_thread: TaskThreadData,
 
@@ -960,17 +968,18 @@ impl TxLpfRightEdge {
     let Ok(length) = console_core_number_conversion::fixed_index(self.inner.len());
     let half = length.wrapping_shr(1);
 
-    match (rows.luma.end <= half
-      && rows.chroma.end <= half
-      && rows.luma.start <= rows.luma.end
-      && rows.chroma.start <= rows.chroma.end)
-      .then_some(())
-    {
-      Some(()) => Ok(RightEdgeRows {
+    use core::cmp::Ordering::{Equal, Less};
+
+    match (
+      rows.luma.end.max(rows.chroma.end).cmp(&half),
+      rows.luma.start.cmp(&rows.luma.end),
+      rows.chroma.start.cmp(&rows.chroma.end),
+    ) {
+      (Less | Equal, Less | Equal, Less | Equal) => Ok(RightEdgeRows {
         luma: rows.luma,
         chroma: half.wrapping_add(rows.chroma.start)..half.wrapping_add(rows.chroma.end),
       }),
-      None => Err(Rav1dError::EINVAL),
+      (_, _, _) => Err(Rav1dError::EINVAL),
     }
   }
 
@@ -1062,18 +1071,94 @@ impl Default for Rav1dFrameContextLf {
   }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Atom)]
+#[repr(u8)]
+pub(crate) enum FrameSlotPhase {
+  #[default]
+  InUse,
+  Available,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Atom)]
+#[repr(i32)]
+pub(crate) enum FrameDecodeStatus {
+  #[default]
+  Healthy = 0,
+  Invalid = 0b111,
+  Aborted = -1,
+}
+
+impl From<bool> for FrameDecodeStatus {
+  fn from(invalid: bool) -> Self {
+    match invalid {
+      true => Self::Invalid,
+      false => Self::Healthy,
+    }
+  }
+}
+
+impl FrameDecodeStatus {
+  pub(crate) fn outcome(self) -> Rav1dResult {
+    match self {
+      Self::Healthy => Ok(()),
+      Self::Invalid => Err(Rav1dError::EINVAL),
+      Self::Aborted => Err(Rav1dError::ENOMEM),
+    }
+  }
+}
+
+#[derive(Default)]
+#[repr(transparent)]
+pub(crate) struct FrameDecodeHealth(AtomicI32);
+
+impl FrameDecodeHealth {
+  pub(crate) fn load(&self, order: Ordering) -> Result<FrameDecodeStatus, Never> {
+    Ok(FrameDecodeStatus::unpack(self.0.load(order)))
+  }
+
+  pub(crate) fn store(&self, state: FrameDecodeStatus, order: Ordering) -> Result<(), Never> {
+    self.0.store(state.pack(), order);
+
+    Ok(())
+  }
+
+  #[doc = "Merge an observation with one atomic operation. Aborts dominate invalid tiles."]
+  pub(crate) fn record(&self, observed: FrameDecodeStatus) -> Result<FrameDecodeStatus, Never> {
+    let mask = observed.pack();
+    let previous = self.0.fetch_or(mask, Ordering::SeqCst);
+    Ok(FrameDecodeStatus::unpack(previous | mask))
+  }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Atom)]
+#[repr(i32)]
+pub(crate) enum FrameStageProgress {
+  #[default]
+  Pending,
+  Complete,
+}
+
+impl From<bool> for FrameStageProgress {
+  fn from(complete: bool) -> Self {
+    match complete {
+      true => Self::Complete,
+      false => Self::Pending,
+    }
+  }
+}
+
 #[derive(Default)]
 #[repr(C)]
 pub(crate) struct Rav1dFrameContextTaskThread {
   pub lock: Mutex<()>,
   pub cond: Condvar,
   pub tasks: Rav1dTasks,
-  pub init_done: AtomicI32,
-  pub done: [AtomicI32; 2],
+  pub initialization: Atomic<FrameStageProgress>,
+  pub stage_completion: [Atomic<FrameStageProgress>; 2],
   pub retval: Mutex<Option<Rav1dError>>,
-  pub finished: AtomicBool,
+  pub slot_phase: Atomic<FrameSlotPhase>,
   pub update_set: RelaxedAtomic<bool>,
-  pub error: AtomicI32,
+  pub decode_health: FrameDecodeHealth,
   pub task_counter: AtomicI32,
 }
 
@@ -1334,9 +1419,9 @@ impl Rav1dFrameData {
       .wrapping_add(u64::from(column));
     let Ok(blocks) = console_core_number_conversion::fixed_index(self.frame_thread.b.len());
 
-    match (column < self.b4_stride && offset < blocks).then_some(()) {
-      Some(()) => Ok(offset),
-      None => Err(Rav1dError::EINVAL),
+    match (column.cmp(&self.b4_stride), offset.cmp(&blocks)) {
+      (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => Ok(offset),
+      (_, _) => Err(Rav1dError::EINVAL),
     }
   }
 

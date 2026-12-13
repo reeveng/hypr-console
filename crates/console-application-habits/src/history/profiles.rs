@@ -214,29 +214,42 @@ fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, 
   )
 )]
 fn registered_path(root: &Path, profile: &Path) -> Result<Option<PathBuf>, Never> {
-  Ok(match profile.is_absolute().then_some(()) {
-    Some(()) => Some(profile.to_path_buf()),
-    None => {
-      let accepted = !profile.as_os_str().is_empty()
-        && profile
-          .components()
-          .all(|part| matches!(part, Component::CurDir | Component::Normal(_)));
-
-      accepted.then(|| root.join(profile))
-    }
+  Ok(match PathOrigin::from(profile.is_absolute()) {
+    PathOrigin::Absolute => Some(profile.to_path_buf()),
+    PathOrigin::Relative => (!profile.as_os_str().is_empty()
+      && profile
+        .components()
+        .all(|part| matches!(part, Component::CurDir | Component::Normal(_))))
+    .then(|| root.join(profile)),
   })
 }
 
 fn missing(fault: &std::io::Error) -> Result<(), Never> {
-  let absent = matches!(
-    fault.kind(),
-    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-  );
+  use std::cmp::Ordering;
 
-  match absent.then_some(()) {
-    Some(()) => {}
-    None => console_core_logging::debug!("Habits browser profile discovery: {fault}"),
+  let kind = fault.kind();
+
+  match (
+    kind.cmp(&std::io::ErrorKind::NotFound),
+    kind.cmp(&std::io::ErrorKind::NotADirectory),
+  ) {
+    (Ordering::Equal, _) | (_, Ordering::Equal) => {}
+    _ => console_core_logging::debug!("Habits browser profile discovery: {fault}"),
   }
 
   Ok(())
+}
+
+enum PathOrigin {
+  Absolute,
+  Relative,
+}
+
+impl ::core::convert::From<bool> for PathOrigin {
+  fn from(absolute: bool) -> Self {
+    match absolute {
+      true => Self::Absolute,
+      false => Self::Relative,
+    }
+  }
 }

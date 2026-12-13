@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use std::sync::Arc;
 
 use console_core_scalable_vector_graphics_values::{Length, LengthUnit};
@@ -26,18 +27,11 @@ pub(crate) fn convert(
     None => return Ok(()),
   };
 
-  match ::core::primitive::bool::then_some(
-    state.paint_scope == converter::PaintScope::ClipOutline
-      && ({
-        let Ok(explicit_value) = child.tag_name();
-        explicit_value
-      }) == Some(EId::Symbol),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  let Ok(target_tag) = child.tag_name();
+
+  match (state.paint_scope, target_tag) {
+    (converter::PaintScope::ClipOutline, Some(EId::Symbol)) => return Ok(()),
+    (_, _) => {}
   }
 
   let mut use_state = state.clone();
@@ -66,11 +60,8 @@ pub(crate) fn convert(
     new_ts = pre_translate;
   }
 
-  let Ok(tag_name) = child.tag_name();
-  let linked_to_symbol = tag_name == Some(EId::Symbol);
-
-  match ::core::primitive::bool::then_some(linked_to_symbol, ()) {
-    ::core::option::Option::Some(()) => {
+  match target_tag {
+    Some(EId::Symbol) => {
       use_state.view_box = {
         let Ok(def) = Length::new(100.0, LengthUnit::Percent);
         let Ok(x) = use_state.view_box.x();
@@ -145,14 +136,14 @@ pub(crate) fn convert(
         None => {}
       }
     }
-    ::core::option::Option::None => {}
+    Some(_) | None => {}
   }
 
   let Ok(pre_concat) = orig_ts.pre_concat(new_ts);
   orig_ts = pre_concat;
 
-  match ::core::primitive::bool::then_some(linked_to_symbol, ()) {
-    ::core::option::Option::Some(()) => {
+  match target_tag {
+    Some(EId::Symbol) => {
       let Ok(convert_group) = converter::convert_group(
         node,
         &use_state,
@@ -180,15 +171,15 @@ pub(crate) fn convert(
         None => {}
       }
     }
-    ::core::option::Option::None => {
-      match child.tag_name() {
-        Ok(Some(EId::Svg)) => {
+    Some(_) | None => {
+      match target_tag {
+        Some(EId::Svg) => {
           use_state.use_size = (None, None);
           let Ok(width) = authored_use_size(node, AId::Width, &use_state);
           let Ok(height) = authored_use_size(node, AId::Height, &use_state);
           use_state.use_size = (width, height);
         }
-        Ok(Some(_) | None) => {}
+        Some(_) | None => {}
       }
 
       let Ok(()) = convert_children(
@@ -459,14 +450,11 @@ fn convert_children(
       g.abs_transform = pre_concat;
       g.paint_context = paint_context;
 
-      match ::core::primitive::bool::then_some(
-        state.paint_scope == converter::PaintScope::ClipOutline,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match state.paint_scope {
+        converter::PaintScope::ClipOutline => {
           let Ok(()) = converter::convert_clip_path_elements(node, state, cache_2, g);
         }
-        ::core::option::Option::None => {
+        converter::PaintScope::Normal => {
           let Ok(()) = converter::convert_children(node, state, cache_2, g);
         }
       }
@@ -499,34 +487,17 @@ fn get_clip_rect(
 
   let Ok(tag_name) = use_node.tag_name();
 
-  match ::core::primitive::bool::then_some(tag_name == Some(EId::Svg), ()) {
-    ::core::option::Option::Some(()) => match ::core::primitive::bool::then_some(
-      state.use_size.0.is_none() && state.use_size.1.is_none(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(has_attribute) = use_node.has_attribute(AId::Width);
+  match (tag_name, state.use_size) {
+    (Some(EId::Svg), (None, None)) => {
+      let Ok(width) = use_node.has_attribute(AId::Width);
+      let Ok(height) = use_node.has_attribute(AId::Height);
 
-        match ::core::primitive::bool::then_some(
-          !(matches!(has_attribute, crate::Presence::Present)
-            && matches!(
-              {
-                let Ok(explicit_value) = use_node.has_attribute(AId::Height);
-                explicit_value
-              },
-              crate::Presence::Present
-            )),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            return Ok(None);
-          }
-          ::core::option::Option::None => {}
-        }
+      match (width, height) {
+        (crate::Presence::Present, crate::Presence::Present) => {}
+        (crate::Presence::Absent, _) | (_, crate::Presence::Absent) => return Ok(None),
       }
-      ::core::option::Option::None => {}
-    },
-    ::core::option::Option::None => {}
+    }
+    (_, _) => {}
   }
 
   let (x, y, mut w, mut h) = {
@@ -540,8 +511,8 @@ fn get_clip_rect(
 
   let Ok(use_node_tag_name) = use_node.tag_name();
 
-  match ::core::primitive::bool::then_some(use_node_tag_name == Some(EId::Svg), ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(use_node_tag_name == Some(EId::Svg)) {
+    Equality::Equal => {
       w = match state.use_size.0 {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => w,
@@ -551,18 +522,12 @@ fn get_clip_rect(
         ::core::option::Option::None => h,
       };
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    !matches!(w.length_validity(), crate::LengthValidity::Valid)
-      || !matches!(h.length_validity(), crate::LengthValidity::Valid),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match (w.length_validity(), h.length_validity()) {
+    (crate::LengthValidity::Valid, crate::LengthValidity::Valid) => {}
+    (_, _) => return Ok(None),
   }
 
   let Ok(non_zero_rect) = NonZeroRect::from_xywh(x, y, w, h);
@@ -590,8 +555,8 @@ fn viewbox_transform(
 
   let Ok(tag_name) = node.tag_name();
 
-  match ::core::primitive::bool::then_some(tag_name == Some(EId::Svg), ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(tag_name == Some(EId::Svg)) {
+    Equality::Equal => {
       w = match state.use_size.0 {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => w,
@@ -601,7 +566,7 @@ fn viewbox_transform(
         ::core::option::Option::None => h,
       };
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   let size = match {

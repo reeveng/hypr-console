@@ -1,24 +1,25 @@
 #![forbid(unsafe_code)]
 
+use console_core_time::Duration;
 use std::convert::Infallible;
 use std::error::Error;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use console_core_color::palette::LocalPalette;
 use console_core_color::palette::Wearing;
 use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Step, iterate};
-use console_core_number_conversion::index;
+use console_core_number_conversion::{fitted, index};
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_panel_user_interface::keys::{self, Driving, Meaning};
 use console_panel_user_interface::strip::{self, Stop};
 use console_panel_user_interface::ui::shapes::Pixels;
 use console_panel_user_interface::ui::surface::{
-  Closed, Hover, KeyboardEvent, Keysym, PointerCursor, PointerEvent, RepaintHover, Scale,
-  Surface, SurfaceError, Window,
+  Closed, Hover, Keysym, PointerCursor, PointerEvent, RepaintHover, Scale, Surface, SurfaceError,
+  Window,
 };
+use console_panel_user_interface::ui::theme;
 
 #[path = "console-camera/view.rs"]
 mod view;
@@ -210,7 +211,7 @@ fn main() -> ExitCode {
 }
 
 fn open() -> Result<(), Box<dyn Error>> {
-  let wearing = LocalPalette::run(Wearing::worn())?;
+  let wearing = theme::LocalPalette::run(theme::current())?;
   let mut surface = Surface::run(Surface::connect())?;
   let Ok(name) = InternalProgram::Camera.name();
   surface.perform(Surface::show_window_sized(
@@ -345,7 +346,7 @@ impl WindowState {
     let wait = camera.stream.as_ref().map(|_| Duration::from_millis(33));
     surface.perform(Surface::wait(&[], wait))?;
     let Ok(events) = surface.pointer_events();
-    let Ok(keys) = surface.keyboard_events();
+    let Ok(keys) = surface.physical_key_presses();
 
     for event in events {
       let Ok(change) = self.pointer(camera, event);
@@ -356,14 +357,25 @@ impl WindowState {
       }
     }
 
-    'keypress: for KeyboardEvent::Down { key } in keys {
+    'keypress: for press in keys {
+      let key = press.translated.key;
+      let Ok(motion) = keys::tab_shortcut(press);
       let Ok(meaning) = keys::meaning(key, Driving::Panel);
-      let action = match (meaning, key) {
-        (Meaning::Close, _) | (_, Keysym::q) => return Ok(WindowChange::Close),
-        (Meaning::Tab(-1) | Meaning::Nudge(-1), _) => Action::Previous,
-        (Meaning::Tab(1) | Meaning::Nudge(1), _) => Action::Next,
-        (_, Keysym::r) => Action::Retry,
-        (Meaning::Choose, _) => match view::capture_action(camera) {
+      let action = match (motion, meaning, key) {
+        (Some(tab_motion), _, _) => {
+          let Ok(many) = fitted(camera.sources.len());
+          let Ok(next) = strip::switched(many, Stop::Tab(camera.selected), tab_motion);
+
+          match next {
+            Some(source) => Action::Source(source),
+            None => continue 'keypress,
+          }
+        }
+        (None, Meaning::Close, _) | (None, _, Keysym::q) => return Ok(WindowChange::Close),
+        (None, Meaning::Tab(-1) | Meaning::Nudge(-1), _) => Action::Previous,
+        (None, Meaning::Tab(1) | Meaning::Nudge(1), _) => Action::Next,
+        (None, _, Keysym::r) => Action::Retry,
+        (None, Meaning::Choose, _) => match view::capture_action(camera) {
           Ok(Some(action)) => action,
           Ok(None) => continue 'keypress,
         },
@@ -419,7 +431,9 @@ impl WindowState {
         }
         None => {}
       },
-      PointerEvent::Left | PointerEvent::Pinched { .. } => self.pressed = None,
+      PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
+        self.pressed = None;
+      }
       PointerEvent::Scrolled { .. } => {}
     }
 

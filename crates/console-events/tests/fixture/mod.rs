@@ -1,21 +1,22 @@
 //! A fake compositor and real relay in their own runtime directory.
 
-use std::fs::{self, File};
+use console_core_time::Duration;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Command, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::{Duration, Instant};
+use std::thread::Builder;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_events::ipc::{Client, Reply, Request, Trace, Workspace};
-use console_operating_system_linux::latch;
-use console_program_lifetime::threads;
+use console_operating_system_linux::{latch, unix_stream};
+use console_program_lifetime::{Detached, Effect, LocalChildren, let_go, threads};
 use console_waiting::{Outcome, Ready, Schedule, until};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::json;
@@ -44,21 +45,25 @@ impl Runtime {
 
 impl Drop for Runtime {
   fn drop(&mut self) {
-    let _cleaned = fs::remove_dir_all(&self.directory);
+    let _cleaned = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&self.directory),
+    );
   }
 }
 
 pub struct Process {
-  child: Child,
+  child: Detached,
 }
 
 impl Process {
   pub fn start(command: &mut Command, socket: &Path) -> Result<Self, Failure> {
-    let child = command.spawn()?;
+    let child = let_go().run(command)?;
     let started = Self { child };
     let Ok(schedule) = Schedule::asking_every(TIMEOUT, Duration::from_millis(5));
     let Ok(ready) = console_waiting::clock::LiveClock::run(until(schedule, || {
-      let found = match fs::metadata(socket) {
+      let found = match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(socket),
+      ) {
         Ok(info) => Some(info).filter(|at| at.file_type().is_socket()),
         Err(_not_yet_created) => None,
       };
@@ -76,26 +81,24 @@ impl Process {
   }
 
   pub fn pid(&self) -> Result<u32, Never> {
-    Ok(self.child.id())
+    self.child.id()
   }
 
   pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-    self.child.try_wait()
+    LocalChildren::run(self.child.try_wait())
   }
 }
 
 impl Drop for Process {
   fn drop(&mut self) {
     let child = match self.try_wait() {
-      Ok(Some(_)) => return,
+      Ok(Some(_status)) => return,
       Ok(None) => &mut self.child,
       Err(_exit_could_not_be_confirmed) => &mut self.child,
     };
-    let _already_ended_or_killed = child.kill();
-    let _reaped = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      child,
-    );
+
+    let _already_ended_or_killed = LocalChildren::run(child.kill());
+    let _reaped = LocalChildren::run(child.wait());
   }
 }
 
@@ -128,30 +131,39 @@ impl Fixture {
     let runtime = Runtime::named(name)?;
     let Ok(directory) = runtime.directory();
     let at = directory.join("hypr").join(SIGNATURE);
-    fs::create_dir_all(&at)?;
-    let events = UnixListener::bind(at.join(".socket2.sock"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(&at),
+    )?;
+    let events = console_operating_system_linux::unix_stream::LocalSocket::run(
+      console_operating_system_linux::unix_stream::bind(at.join(".socket2.sock")),
+    )?;
     events.set_nonblocking(true)?;
     let requests = at.join(".socket.sock");
-    let query = UnixListener::bind(&requests)?;
+    let query = console_operating_system_linux::unix_stream::LocalSocket::run(
+      console_operating_system_linux::unix_stream::bind(&requests),
+    )?;
     query.set_nonblocking(true)?;
     let socket = runtime.directory.join("console").join("events.sock");
     let process = Process::start(
-      Command::new(binary)
-        .env("XDG_RUNTIME_DIR", &runtime.directory)
-        .env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE),
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(binary);
+        prepared_command
+      }
+      .env("XDG_RUNTIME_DIR", &runtime.directory)
+      .env("HYPRLAND_INSTANCE_SIGNATURE", SIGNATURE),
       &socket,
     )?;
     let stop = latch::LocalWakeups::run(latch::pipe())?;
     let front = Arc::new(AtomicI64::new(1));
     let shared = Arc::clone(&front);
-    let thread = std::thread::Builder::new().spawn(move || {
+    let thread = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
       let served = serve_queries(&query, &stop.waiting, &shared);
 
       match served {
         Ok(()) => {}
-        Err(fault) => eprintln!("fixture compositor: {fault}"),
+        Err(fault) => console_core_logging::debug!("fixture compositor: {fault}"),
       }
-    })?;
+    }))?;
     let Ok(()) = threads::let_go(thread);
 
     Ok(Self {
@@ -177,7 +189,8 @@ impl Fixture {
     match ready {
       Ok(0) => Err(Failure::from("compositor event socket timed out")),
       Ok(_ready) => {
-        let (stream, _address) = self.events.accept()?;
+        let (stream, _address) =
+          unix_stream::LocalSocket::run(unix_stream::accept(&self.events))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
 
         Ok(stream)
@@ -214,9 +227,13 @@ impl Fixture {
 }
 
 pub fn fresh(client: &mut Client, workspace: i64, previous: u64) -> Result<u64, Failure> {
-  let deadline = Instant::now()
-    .checked_add(TIMEOUT)
-    .ok_or("clock overflow")?;
+  let deadline = {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    now
+  }
+  .checked_add(TIMEOUT)
+  .ok_or("clock overflow")?;
   let update = console_events::ipc::Effect::run(
     console_events::ipc::Client::next_workspace(Some(deadline)),
     client,
@@ -267,7 +284,7 @@ fn query_turn(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> io:
 
   match stopped.revents().bits() {
     0 => {
-      let (mut stream, _address) = listener.accept()?;
+      let (mut stream, _address) = unix_stream::LocalSocket::run(unix_stream::accept(listener))?;
       let id = front.load(Ordering::SeqCst);
       answer(&mut stream, id)?;
 

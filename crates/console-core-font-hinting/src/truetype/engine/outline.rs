@@ -6,11 +6,14 @@
 
 use super::{
   super::{
-    graphics::CoordAxis,
-    zone::{PointDisplacement, PointTouch, ZonePointer},
+    graphics::{CompatibilityPhase, CoordAxis},
+    zone::{PointAccess, PointDisplacement, PointTouch, ZonePointer},
   },
   Engine, F26Dot6, HintErrorKind, OpResult, math,
 };
+use crate::Execution;
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 
 impl Engine<'_> {
   pub(super) fn op_flippt(&mut self) -> OpResult {
@@ -21,27 +24,17 @@ impl Engine<'_> {
     };
     self.graphics.loop_counter = 1;
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        self.graphics.backward_compatibility,
-        crate::BackwardCompatibility::Enabled
-      ) && matches!(
-        self.graphics.did_iup_x,
-        crate::InterpolationProgress::Applied
-      ) && matches!(
-        self.graphics.did_iup_y,
-        crate::InterpolationProgress::Applied
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(phase) = self.graphics.compatibility_phase();
+
+    match phase {
+      CompatibilityPhase::AfterInterpolation => {
         for _ in 0..count {
           self.value_stack.pop()?;
         }
 
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {}
     }
 
     let Ok(zone) = self.graphics.zone_mut(ZonePointer::Glyph);
@@ -55,17 +48,11 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_fliprgon(&mut self) -> OpResult {
-    self.set_on_curve_for_range(match ::core::primitive::bool::then_some(true, ()) {
-      ::core::option::Option::Some(()) => crate::CurveKind::On,
-      ::core::option::Option::None => crate::CurveKind::Off,
-    })
+    self.set_on_curve_for_range(crate::CurveKind::On)
   }
 
   pub(super) fn op_fliprgoff(&mut self) -> OpResult {
-    self.set_on_curve_for_range(match ::core::primitive::bool::then_some(false, ()) {
-      ::core::option::Option::Some(()) => crate::CurveKind::On,
-      ::core::option::Option::None => crate::CurveKind::Off,
-    })
+    self.set_on_curve_for_range(crate::CurveKind::Off)
   }
 
   pub(super) fn op_shp(&mut self, opcode: u8) -> OpResult {
@@ -76,15 +63,7 @@ impl Engine<'_> {
 
     for _ in 0..count {
       let p = self.value_stack.pop_index()?;
-      gs.move_zp2_point(
-        p,
-        dx,
-        dy,
-        match ::core::primitive::bool::then_some(true, ()) {
-          ::core::option::Option::Some(()) => crate::truetype::graphics::Touch::Mark,
-          ::core::option::Option::None => crate::truetype::graphics::Touch::Retain,
-        },
-      )?;
+      gs.move_zp2_point(p, dx, dy, crate::truetype::graphics::Touch::Mark)?;
     }
 
     Ok(())
@@ -94,26 +73,17 @@ impl Engine<'_> {
     let gs = &mut self.graphics;
     let contour_ix = self.value_stack.pop_index()?;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && contour_ix
-          >= ({
-            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-              {
-                let Ok(value) = gs.zp2();
-                value
-              }
-              .contours
-              .len(),
-            );
-            value
-          }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
+    match gs.is_pedantic {
+      crate::Pedantry::Strict => {}
+      crate::Pedantry::Lenient => {
+        let Ok(zone) = gs.zp2();
+        let Ok(contour_count) = console_core_number_conversion::fixed_index(zone.contours.len());
+
+        match contour_ix.cmp(&contour_count) {
+          Ordering::Equal | Ordering::Greater => return Ok(()),
+          Ordering::Less => {}
+        }
       }
-      ::core::option::Option::None => {}
     }
 
     let point_disp = gs.point_displacement(opcode)?;
@@ -164,22 +134,19 @@ impl Engine<'_> {
       let Ok(value) = console_core_number_conversion::fitted::<_, u64>(end);
       value
     }) {
-      match ::core::primitive::bool::then_some(
-        point_disp.zone != gs.zp2 || point_disp.point_ix != i,
-        (),
+      match (
+        Equality::from(point_disp.zone == gs.zp2),
+        i.cmp(&point_disp.point_ix),
       ) {
-        ::core::option::Option::Some(()) => {
+        (Equality::Equal, Ordering::Equal) => {}
+        _ => {
           gs.move_zp2_point(
             i,
             point_disp.dx,
             point_disp.dy,
-            match ::core::primitive::bool::then_some(true, ()) {
-              ::core::option::Option::Some(()) => crate::truetype::graphics::Touch::Mark,
-              ::core::option::Option::None => crate::truetype::graphics::Touch::Retain,
-            },
+            crate::truetype::graphics::Touch::Mark,
           )?;
         }
-        ::core::option::Option::None => {}
       }
     }
 
@@ -203,35 +170,21 @@ impl Engine<'_> {
       },
     };
 
-    for i in 0..end {
-      match ::core::primitive::bool::then_some(
-        point_disp.zone != gs.zp2
-          || i
-            != ({
-              let Ok(value) = console_core_number_conversion::index(point_disp.point_ix);
+    let Ok(native_reference) = console_core_number_conversion::index(point_disp.point_ix);
+    let Ok(reference) = console_core_number_conversion::fixed_index(native_reference);
+    let same_zone = Equality::from(point_disp.zone == gs.zp2);
 
-              {
-                let Ok(value_2) = console_core_number_conversion::fitted::<_, u64>(value);
-                value_2
-              }
-            }),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+    for i in 0..end {
+      match (same_zone, i.cmp(&reference)) {
+        (Equality::Equal, Ordering::Equal) => {}
+        _ => {
           gs.move_zp2_point(
-            {
-              let Ok(value) = console_core_number_conversion::fitted::<_, u64>(i);
-              value
-            },
+            i,
             point_disp.dx,
             point_disp.dy,
-            match ::core::primitive::bool::then_some(false, ()) {
-              ::core::option::Option::Some(()) => crate::truetype::graphics::Touch::Mark,
-              ::core::option::Option::None => crate::truetype::graphics::Touch::Retain,
-            },
+            crate::truetype::graphics::Touch::Retain,
           )?;
         }
-        ::core::option::Option::None => {}
       }
     }
 
@@ -260,35 +213,34 @@ impl Engine<'_> {
     });
     let count = gs.loop_counter;
     gs.loop_counter = 1;
-    let did_iup = matches!(gs.did_iup_x, crate::InterpolationProgress::Applied)
-      && matches!(gs.did_iup_y, crate::InterpolationProgress::Applied);
+    let Ok(phase) = gs.compatibility_phase();
 
     let composite_vertical =
       matches!(gs.glyph_kind, crate::GlyphKind::Composite) && gs.freedom_vector.y != 0;
 
     for _ in 0..count {
       let point = self.value_stack.pop_index()?;
-      let should_move = match (
-        gs.backward_compatibility,
-        in_twilight,
-        did_iup,
-        composite_vertical,
-      ) {
-        (crate::BackwardCompatibility::Disabled, _, _, _) => true,
-        (crate::BackwardCompatibility::Enabled, true, _, _) => true,
-        (crate::BackwardCompatibility::Enabled, false, true, _) => false,
-        (crate::BackwardCompatibility::Enabled, false, false, true) => true,
-        (crate::BackwardCompatibility::Enabled, false, false, false) => {
+      let movement = match (phase, in_twilight, composite_vertical) {
+        (CompatibilityPhase::Disabled, _, _)
+        | (_, true, _)
+        | (CompatibilityPhase::BeforeInterpolation, false, true) => Execution::Enabled,
+        (CompatibilityPhase::AfterInterpolation, false, _) => Execution::Disabled,
+        (CompatibilityPhase::BeforeInterpolation, false, false) => {
           let Ok(zone) = gs.zp2();
           let touch = zone.point_touch(point, CoordAxis::Y)?;
 
-          matches!(touch, PointTouch::Touched)
+          match touch {
+            PointTouch::Touched => Execution::Enabled,
+            PointTouch::Untouched => Execution::Disabled,
+          }
         }
       };
 
-      match should_move.then_some(()) {
-        Some(()) => gs.move_zp2_point(point, dx, dy, crate::truetype::graphics::Touch::Mark)?,
-        None => {}
+      match movement {
+        Execution::Enabled => {
+          gs.move_zp2_point(point, dx, dy, crate::truetype::graphics::Touch::Mark)?
+        }
+        Execution::Disabled => {}
       }
     }
 
@@ -300,16 +252,13 @@ impl Engine<'_> {
     let distance = self.value_stack.pop_f26dot6()?;
     let point_ix = self.value_stack.pop_index()?;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp1, point_ix), (gs.zp0, gs.rp0)])
-          == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp1, point_ix), (gs.zp0, gs.rp0)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
     match gs.zp1 {
@@ -374,11 +323,11 @@ impl Engine<'_> {
     gs.rp1 = gs.rp0;
     gs.rp2 = point_ix;
 
-    match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match opcode & 1 {
+      0 => {}
+      _ => {
         gs.rp0 = point_ix;
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -388,17 +337,15 @@ impl Engine<'_> {
     let gs = &mut self.graphics;
     let p = self.value_stack.pop_index()?;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp0, p)]) == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp0, p)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         gs.rp0 = p;
         gs.rp1 = p;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
     let distance = match opcode & 1 {
@@ -486,31 +433,31 @@ impl Engine<'_> {
       Default::default(),
     );
 
-    match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from((opcode & 1) == 0) {
+      Equality::Unequal => {
         let delta = {
           let Ok(value) = distance.wrapping_sub(original_distance);
           value
         }
         .abs();
 
-        match ::core::primitive::bool::then_some(
-          {
+        match ::core::cmp::PartialOrd::partial_cmp(
+          &({
             let Ok(value) = delta;
             value
-          } > gs.control_value_cutin,
-          (),
+          }),
+          &(gs.control_value_cutin),
         ) {
-          ::core::option::Option::Some(()) => {
+          Some(::core::cmp::Ordering::Greater) => {
             distance = original_distance;
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
 
         let rounded = gs.round(distance)?;
         distance = rounded;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     gs.move_point(gs.zp0, point_ix, {
@@ -526,33 +473,27 @@ impl Engine<'_> {
     let gs = &mut self.graphics;
     let p = self.value_stack.pop_index()?;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp1, p), (gs.zp0, gs.rp0)]) == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp1, p), (gs.zp0, gs.rp0)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         gs.rp1 = gs.rp0;
         gs.rp2 = p;
 
-        match ::core::primitive::bool::then_some((opcode & 16) != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match opcode & 16 {
+          0 => {}
+          _ => {
             gs.rp0 = p;
           }
-          ::core::option::Option::None => {}
         }
 
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
-    let mut original_distance = match ::core::primitive::bool::then_some(
-      matches!(gs.zp0, crate::truetype::zone::ZonePointer::Twilight)
-        || matches!(gs.zp1, crate::truetype::zone::ZonePointer::Twilight),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let mut original_distance = match (gs.zp0, gs.zp1) {
+      (ZonePointer::Twilight, _) | (ZonePointer::Glyph, ZonePointer::Twilight) => {
         let Ok(value) = gs.dual_project(
           {
             let answer = {
@@ -573,7 +514,7 @@ impl Engine<'_> {
         );
         value
       }
-      ::core::option::Option::None => {
+      (ZonePointer::Glyph, ZonePointer::Glyph) => {
         let Ok(v1) = {
           let Ok(value) = gs.zp1();
           value
@@ -604,20 +545,19 @@ impl Engine<'_> {
     let cutin = gs.single_width_cutin;
     let value = gs.single_width;
 
-    match ::core::primitive::bool::then_some(
-      cutin > F26Dot6::ZERO
-        && original_distance < value + cutin
-        && original_distance > value - cutin,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        original_distance =
-          match ::core::primitive::bool::then_some(original_distance >= F26Dot6::ZERO, ()) {
-            ::core::option::Option::Some(()) => value,
-            ::core::option::Option::None => -value,
-          };
+    let snapped = (cutin > F26Dot6::ZERO
+      && original_distance < value + cutin
+      && original_distance > value - cutin)
+      .then_some(value);
+
+    match snapped {
+      Some(width) => {
+        original_distance = match original_distance.cmp(&F26Dot6::ZERO) {
+          Ordering::Greater | Ordering::Equal => width,
+          Ordering::Less => -width,
+        };
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     let rounding = match opcode & 4 {
@@ -630,10 +570,13 @@ impl Engine<'_> {
       0 => {}
       _ => {
         let min_distance = gs.min_distance;
-        distance = match (original_distance >= F26Dot6::ZERO).then_some(()) {
-          Some(()) => distance.max(min_distance),
-          None => distance.min(-min_distance),
-        };
+        distance =
+          match ::core::cmp::PartialOrd::partial_cmp(&(original_distance), &(F26Dot6::ZERO)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+              distance.max(min_distance)
+            }
+            Some(::core::cmp::Ordering::Less) | None => distance.min(-min_distance),
+          };
       }
     }
 
@@ -665,11 +608,11 @@ impl Engine<'_> {
     gs.rp1 = gs.rp0;
     gs.rp2 = p;
 
-    match ::core::primitive::bool::then_some((opcode & 16) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match opcode & 16 {
+      0 => {}
+      _ => {
         gs.rp0 = p;
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -683,27 +626,24 @@ impl Engine<'_> {
 
     let Ok(cvt_len) = self.cvt.len();
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && (!(gs.point_bounds([(gs.zp1, p), (gs.zp0, gs.rp0)])
-          == Ok(crate::PointBounds::Within))
-          || (n > cvt_len)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp1, p), (gs.zp0, gs.rp0)]);
+
+    match (access, gs.is_pedantic, n.cmp(&cvt_len)) {
+      (PointAccess::SkipOutOfBounds, _, _)
+      | (PointAccess::Check, crate::Pedantry::Lenient, Ordering::Greater) => {
         gs.rp1 = gs.rp0;
 
-        match ::core::primitive::bool::then_some((opcode & 16) != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match opcode & 16 {
+          0 => {}
+          _ => {
             gs.rp0 = p;
           }
-          ::core::option::Option::None => {}
         }
 
         gs.rp2 = p;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let mut cvt_distance = match n {
@@ -714,14 +654,14 @@ impl Engine<'_> {
     let Ok(width_difference) = cvt_distance.wrapping_sub(gs.single_width);
     let Ok(abs_difference) = width_difference.abs();
 
-    match (abs_difference < gs.single_width_cutin).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(abs_difference), &(gs.single_width_cutin)) {
+      Some(::core::cmp::Ordering::Less) => {
         cvt_distance = match cvt_distance.cmp(&F26Dot6::ZERO) {
           core::cmp::Ordering::Less => -gs.single_width,
           core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => gs.single_width,
         };
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     match gs.zp1 {
@@ -817,11 +757,11 @@ impl Engine<'_> {
     gs.move_point(gs.zp1, p, displacement)?;
     gs.rp1 = gs.rp0;
 
-    match ::core::primitive::bool::then_some((opcode & 16) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match opcode & 16 {
+      0 => {}
+      _ => {
         gs.rp0 = p;
       }
-      ::core::option::Option::None => {}
     }
 
     gs.rp2 = p;
@@ -915,11 +855,11 @@ impl Engine<'_> {
       },
     );
 
-    match ::core::primitive::bool::then_some(
-      discriminant.wrapping_abs().wrapping_mul(19) > dotproduct.abs(),
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(discriminant.wrapping_abs().wrapping_mul(19)),
+      &(dotproduct.abs()),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         let v = i32::wrapping_add(
           {
             let Ok(intersection_product_5) = math::mul_div(math::ProductRatio {
@@ -962,7 +902,7 @@ impl Engine<'_> {
           value
         };
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let point = {
           let Ok(value) = gs.zp2_mut();
           value
@@ -1041,28 +981,25 @@ impl Engine<'_> {
     let count = gs.loop_counter;
     gs.loop_counter = 1;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp0, gs.rp1), (gs.zp1, gs.rp2)])
-          == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp0, gs.rp1), (gs.zp1, gs.rp2)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
     let in_twilight = matches!(gs.zp0, crate::truetype::zone::ZonePointer::Twilight)
       || matches!(gs.zp1, crate::truetype::zone::ZonePointer::Twilight)
       || matches!(gs.zp2, crate::truetype::zone::ZonePointer::Twilight);
-    let orus_base = match ::core::primitive::bool::then_some(in_twilight, ()) {
-      ::core::option::Option::Some(()) => {
+    let orus_base = match TwilightZone::from(in_twilight) {
+      TwilightZone::Selected => {
         let Ok(value) = gs.zp0();
         value
       }
       .original(gs.rp1)?,
-      ::core::option::Option::None => {
+      TwilightZone::Unselected => {
         let Ok(value) = {
           let Ok(value) = {
             let Ok(value) = gs.zp0();
@@ -1083,8 +1020,8 @@ impl Engine<'_> {
       value
     }
     .point(gs.rp1)?;
-    let old_range = match ::core::primitive::bool::then_some(in_twilight, ()) {
-      ::core::option::Option::Some(()) => {
+    let old_range = match TwilightZone::from(in_twilight) {
+      TwilightZone::Selected => {
         let Ok(value) = gs.dual_project(
           {
             let answer = {
@@ -1098,7 +1035,7 @@ impl Engine<'_> {
         );
         value
       }
-      ::core::option::Option::None => {
+      TwilightZone::Unselected => {
         let Ok(value) = gs.dual_project(
           {
             let Ok(value) = {
@@ -1135,21 +1072,19 @@ impl Engine<'_> {
     for _ in 0..count {
       let point = self.value_stack.pop_index()?;
 
-      match ::core::primitive::bool::then_some(
-        !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-          && !(gs.point_bounds([(gs.zp2, point)]) == Ok(crate::PointBounds::Within)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      let Ok(point_access) = gs.point_access([(gs.zp2, point)]);
+
+      match point_access {
+        PointAccess::SkipOutOfBounds => {
           continue;
         }
-        ::core::option::Option::None => {}
+        PointAccess::Check => {}
       }
 
       let Ok(zone) = gs.zp2();
-      let original_point = match ::core::primitive::bool::then_some(in_twilight, ()) {
-        ::core::option::Option::Some(()) => zone.original(point)?,
-        ::core::option::Option::None => {
+      let original_point = match TwilightZone::from(in_twilight) {
+        TwilightZone::Selected => zone.original(point)?,
+        TwilightZone::Unselected => {
           let Ok(unscaled) = zone.unscaled(point);
           let Ok(fixed) = unscaled.map(|bits| {
             let Ok(coordinate) = F26Dot6::from_bits(bits);
@@ -1196,42 +1131,20 @@ impl Engine<'_> {
       0 => CoordAxis::Y,
       _ => CoordAxis::X,
     };
-    let mut run = true;
+    let Ok(phase) = gs.compatibility_phase();
 
-    match gs.backward_compatibility {
-      crate::BackwardCompatibility::Enabled => {
-        match ::core::primitive::bool::then_some(
-          matches!(gs.did_iup_x, crate::InterpolationProgress::Applied)
-            && matches!(gs.did_iup_y, crate::InterpolationProgress::Applied),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            run = false;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(axis == CoordAxis::X, ()) {
-          ::core::option::Option::Some(()) => {
-            gs.did_iup_x = crate::InterpolationProgress::Applied;
-          }
-          ::core::option::Option::None => {
-            gs.did_iup_y = crate::InterpolationProgress::Applied;
-          }
-        }
-      }
-      crate::BackwardCompatibility::Disabled => {}
+    match (phase, axis) {
+      (CompatibilityPhase::Disabled, _) => {}
+      (_, CoordAxis::X) => gs.did_iup_x = crate::InterpolationProgress::Applied,
+      (_, CoordAxis::Y | CoordAxis::Both) => gs.did_iup_y = crate::InterpolationProgress::Applied,
     }
 
-    match ::core::primitive::bool::then_some(run, ()) {
-      ::core::option::Option::Some(()) => {
-        {
-          let Ok(value) = gs.zone_mut(ZonePointer::Glyph);
-          value
-        }
-        .iup(axis)?;
+    match phase {
+      CompatibilityPhase::AfterInterpolation => {}
+      CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
+        let Ok(glyph) = gs.zone_mut(ZonePointer::Glyph);
+        glyph.iup(axis)?;
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -1271,23 +1184,13 @@ impl Engine<'_> {
       .checked_add(1)
       .ok_or(HintErrorKind::InvalidPointIndex(high_point))?;
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        self.graphics.backward_compatibility,
-        crate::BackwardCompatibility::Enabled
-      ) && matches!(
-        self.graphics.did_iup_x,
-        crate::InterpolationProgress::Applied
-      ) && matches!(
-        self.graphics.did_iup_y,
-        crate::InterpolationProgress::Applied
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(phase) = self.graphics.compatibility_phase();
+
+    match phase {
+      CompatibilityPhase::AfterInterpolation => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {}
     }
 
     {
@@ -2556,6 +2459,20 @@ mod tests {
         value
       };
       Ok(())
+    }
+  }
+}
+
+enum TwilightZone {
+  Selected,
+  Unselected,
+}
+
+impl ::core::convert::From<bool> for TwilightZone {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Selected,
+      false => Self::Unselected,
     }
   }
 }

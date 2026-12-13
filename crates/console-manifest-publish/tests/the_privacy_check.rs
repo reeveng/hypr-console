@@ -1,6 +1,6 @@
 use console_core_atomic_writes::LocalFiles;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use console_core_external_programs::Program;
 
@@ -84,11 +84,14 @@ fn git(source: &Path, arguments: &[&str]) -> std::io::Result<()> {
 fn publish(source: &Path, export: &Path) -> std::io::Result<Output> {
   let output = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(PUBLISHER)
-      .current_dir(source)
-      .env_remove("CONSOLE_HOST")
-      .arg("--export-only")
-      .arg(export),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(PUBLISHER);
+      prepared_command
+    }
+    .current_dir(source)
+    .env_remove("CONSOLE_HOST")
+    .arg("--export-only")
+    .arg(export),
   );
 
   output

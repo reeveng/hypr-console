@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
+use console_core_time::Duration;
 
 use crate::nonpoison::{Mutex, unpoison};
 
@@ -64,18 +65,18 @@ impl<T> TimedMutex<T> {
     let outcome = iterate(initial_slot, |mut slot| {
       let remaining = deadline.saturating_duration_since(now());
 
-      match remaining.is_zero().then_some(()) {
-        Some(()) => return Ok(Step::Halt(None)),
-        None => {}
+      match remaining {
+        Duration::ZERO => return Ok(Step::Halt(None)),
+        _remaining => {}
       }
 
       match slot.take() {
         Some(value) => Ok(Step::Halt(Some(value))),
         None => {
           let (returned_slot, timeout) = unpoison(self.available.wait_timeout(slot, remaining));
-          Ok(match timeout.timed_out().then_some(()) {
-            Some(()) => Step::Halt(None),
-            None => Step::Again(returned_slot),
+          Ok(match WaitStatus::from(timeout.timed_out()) {
+            WaitStatus::TimedOut => Step::Halt(None),
+            WaitStatus::Woken => Step::Again(returned_slot),
           })
         }
       }
@@ -85,5 +86,19 @@ impl<T> TimedMutex<T> {
       Ok(acquired) => acquired,
       Err(Endless) => None,
     })
+  }
+}
+
+enum WaitStatus {
+  TimedOut,
+  Woken,
+}
+
+impl ::core::convert::From<bool> for WaitStatus {
+  fn from(timed_out: bool) -> Self {
+    match timed_out {
+      true => Self::TimedOut,
+      false => Self::Woken,
+    }
   }
 }

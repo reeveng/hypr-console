@@ -105,14 +105,14 @@ impl Lookup2<'_> {
 
     let value_4 = value_42..=value_43;
 
-    match ::core::primitive::bool::then_some(value_4.contains(&index), ()) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(value_4.contains(&index)) {
+      Membership::Included => {
         let value = segment.value;
         let Ok(value_5) = value.get();
 
         return Ok(value_5);
       }
-      ::core::option::Option::None => {}
+      Membership::Excluded => {}
     }
 
     Err(ReadError::OutOfBounds)
@@ -155,8 +155,8 @@ impl Lookup4<'_> {
 
     let value_8 = value_44..=value_45;
 
-    match ::core::primitive::bool::then_some(value_8.contains(&index), ()) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(value_8.contains(&index)) {
+      Membership::Included => {
         let base_offset = {
           let Ok(value_offset) = segment.value_offset();
           let Ok(migrated_value) =
@@ -182,7 +182,7 @@ impl Lookup4<'_> {
 
         return value_9.read_at(offset);
       }
-      ::core::option::Option::None => {}
+      Membership::Excluded => {}
     }
 
     Err(ReadError::OutOfBounds)
@@ -534,15 +534,15 @@ impl StateTable<'_> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(class_2 >= self.n_classes, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(class_2), &(self.n_classes)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         class_2 = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(class::OUT_OF_BOUNDS);
           migrated_value
         };
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(value_37) =
@@ -710,15 +710,15 @@ where
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(class_2 >= self.n_classes, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(class_2), &(self.n_classes)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         class_2 = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(class::OUT_OF_BOUNDS);
           migrated_value
         };
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let state_ix = ::core::primitive::u64::wrapping_add(
@@ -1210,5 +1210,19 @@ mod tests {
     }
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

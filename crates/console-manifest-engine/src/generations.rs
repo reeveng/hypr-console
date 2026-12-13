@@ -66,12 +66,10 @@ impl State {
   }
 
   fn read(said: &str) -> Result<State, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(said.trim() == FINISHED, ()) {
-        ::core::option::Option::Some(()) => State::Finished,
-        ::core::option::Option::None => State::Started,
-      },
-    )
+    Ok(match said.trim() {
+      FINISHED => State::Finished,
+      _ => State::Started,
+    })
   }
 }
 
@@ -90,12 +88,10 @@ impl Boot {
   }
 
   fn read(said: &str) -> Result<Boot, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(said.trim() == GOOD, ()) {
-        ::core::option::Option::Some(()) => Boot::Good,
-        ::core::option::Option::None => Boot::Pending,
-      },
-    )
+    Ok(match said.trim() {
+      GOOD => Boot::Good,
+      _ => Boot::Pending,
+    })
   }
 }
 
@@ -270,21 +266,17 @@ pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {
   Ok(kept)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the filename is the decimal representation of the generation's u32 number"
-  )
-)]
 pub fn remember(at: &Path, generation: &Generation) -> Result<(), Unapplied> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
     .map_err(|fault| Unapplied::Making(at.to_path_buf(), fault))?;
 
   let Ok(said) = generation.serialize();
+  let number = generation.number.to_string();
+  let filename = console_repository::RelativePath::new(Path::new(&number))
+    .map_err(|fault| Unapplied::Making(at.to_path_buf(), std::io::Error::other(fault)))?;
 
   LocalFiles::run(console_core_atomic_writes::whole(
-    &at.join(generation.number.to_string()),
+    &at.join(filename),
     said.as_bytes(),
   ))
   .map_err(Unapplied::Wrote)

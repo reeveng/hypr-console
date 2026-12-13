@@ -2,10 +2,10 @@
 
 use console_core_places::{LocalPlaces, Locations};
 use std::io;
-use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 
 pub use console_core_atomic_writes::Effect;
+pub use console_core_interprocess_communication::datagram::Delivery;
 use console_core_never::Never;
 
 pub const NAME: &str = "console-keyboard";
@@ -50,12 +50,6 @@ pub fn socket<LocationService: Locations>() -> impl Effect<Option<PathBuf>, Neve
   }
 }
 
-#[derive(Clone, Copy)]
-pub enum Delivery {
-  Blocking,
-  Nonblocking,
-}
-
 pub trait Connection {
   type Places: Locations;
 
@@ -92,14 +86,7 @@ impl Connection for LocalKeyboardSocket {
   }
 
   fn send(&mut self, at: &Path, word: &str, delivery: Delivery) -> io::Result<()> {
-    let sender = UnixDatagram::unbound()?;
-
-    match delivery {
-      Delivery::Nonblocking => sender.set_nonblocking(true)?,
-      Delivery::Blocking => {}
-    }
-
-    sender.send_to(word.as_bytes(), at).map(|_| ())
+    console_operating_system_unix::unix_datagram::send_to(at, word.as_bytes(), delivery)
   }
 }
 

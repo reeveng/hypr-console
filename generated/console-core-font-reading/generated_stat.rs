@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Stat<'a> {
@@ -24,15 +22,18 @@ impl TopLevelTable for Stat<'_> {
 }
 
 impl<'a> FontRead<'a> for Stat<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_1) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_1) = data.len();
 
-        match ::core::primitive::bool::then_some(value_1 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_1), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -543,15 +544,18 @@ impl<'a> MinByteRange<'a> for AxisValueFormat1<'a> {
 }
 
 impl<'a> FontRead<'a> for AxisValueFormat1<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_15) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_15) = data.len();
 
-        match ::core::primitive::bool::then_some(value_15 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_15), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -693,15 +697,18 @@ impl<'a> MinByteRange<'a> for AxisValueFormat2<'a> {
 }
 
 impl<'a> FontRead<'a> for AxisValueFormat2<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_17) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_17) = data.len();
 
-        match ::core::primitive::bool::then_some(value_17 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_17), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -859,15 +866,18 @@ impl<'a> MinByteRange<'a> for AxisValueFormat3<'a> {
 }
 
 impl<'a> FontRead<'a> for AxisValueFormat3<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_18) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_18) = data.len();
 
-        match ::core::primitive::bool::then_some(value_18 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_18), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1010,15 +1020,18 @@ impl<'a> MinByteRange<'a> for AxisValueFormat4<'a> {
 }
 
 impl<'a> FontRead<'a> for AxisValueFormat4<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_19) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_19) = data.len();
 
-        match ::core::primitive::bool::then_some(value_19 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_19), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

@@ -31,6 +31,7 @@
 //! press and written back after the last one, and a machine that had none has
 //! none afterwards.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
 use console_awake::InhibitReason;
@@ -98,29 +99,30 @@ const PROGRAM: &str = "music-player";
 fn answering(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(said) = shuffle(seen);
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.trim().starts_with("b "), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(match PrefixMatch::from(said.trim().starts_with("b ")) {
+    PrefixMatch::Found => Ready::Yes,
+    PrefixMatch::Missing => Ready::NotYet,
+  })
 }
 
 fn shuffling(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(said) = shuffle(seen);
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.trim() == "b true", ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(match Equality::from(said.trim() == "b true") {
+    Equality::Equal => Ready::Yes,
+    Equality::Unequal => Ready::NotYet,
+  })
 }
 
 fn shuffle(seen: &mut Device) -> Result<String, Never> {
   seen.user(&format!(
     "busctl --user get-property {NAME} {OBJECT} {PLAYER} Shuffle"
   ))
+}
+
+enum ShuffleRequest {
+  LeaveAsIs,
+  Press,
 }
 
 fn there(stage: &mut Device) -> CheckResult {
@@ -150,38 +152,38 @@ fn there(stage: &mut Device) -> CheckResult {
   playing_the_library(stage, first)?;
 
   let asked = [
-    ("as the press left it", false),
-    ("with shuffle pressed", true),
-    ("with shuffle pressed back", true),
+    ("as the press left it", ShuffleRequest::LeaveAsIs),
+    ("with shuffle pressed", ShuffleRequest::Press),
+    ("with shuffle pressed back", ShuffleRequest::Press),
   ];
 
   for (when, press) in asked {
-    match ::core::primitive::bool::then_some(press, ()) {
-      ::core::option::Option::Some(()) => {
+    match press {
+      ShuffleRequest::Press => {
         let Ok(_) = stage.user(&format!(
           "busctl --user set-property {NAME} {OBJECT} {PLAYER} Shuffle b true"
         ));
         let Ok(_) = stage.until(shuffling, SWITCH);
       }
-      ::core::option::Option::None => {}
+      ShuffleRequest::LeaveAsIs => {}
     }
 
     let Ok(walked) = walk(stage, far);
     let different: BTreeSet<&String> = walked.iter().collect();
 
-    match ::core::primitive::bool::then_some(walked.iter().any(String::is_empty), ()) {
-      ::core::option::Option::Some(()) => {
+    match Ready::from(!walked.iter().any(String::is_empty)) {
+      Ready::NotYet => {
         let Ok(()) = ended(stage);
         return failed(format!(
           "{when}, the player stopped saying what it was playing"
         ));
       }
-      ::core::option::Option::None => {}
+      Ready::Yes => {}
     }
 
-    match ::core::primitive::bool::then_some(different.len() == walked.len(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(different.len()), &(walked.len())) {
+      Some(::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
         let Ok(()) = ended(stage);
         return failed(format!(
           "{when}, {} presses of next played {} different songs: {walked:?}",
@@ -373,12 +375,10 @@ fn locked(stage: &mut Device) -> Result<Ready, Never> {
     "systemd-inhibit --list --no-legend --no-pager 2>/dev/null | grep -c '{who}' || true"
   ));
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.trim() == "0", ()) {
-      ::core::option::Option::Some(()) => Ready::NotYet,
-      ::core::option::Option::None => Ready::Yes,
-    },
-  )
+  Ok(match Equality::from(said.trim() == "0") {
+    Equality::Equal => Ready::NotYet,
+    Equality::Unequal => Ready::Yes,
+  })
 }
 
 fn unlocked(stage: &mut Device) -> Result<Ready, Never> {
@@ -424,9 +424,9 @@ fn again(stage: &mut Device) -> CheckResult {
   let Ok(()) = ended(stage);
   let Ok(()) = put_back(stage, &note);
 
-  match ::core::primitive::bool::then_some(now == was, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(now == was) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       return failed(format!(
         "the player was left on {was} and came up holding {}, so the panel opens on                  nothing until someone goes and finds a song",
         match now.as_str() {
@@ -461,9 +461,9 @@ fn status_is(stage: &mut Device, status: Status) -> Result<Ready, Never> {
   ));
 
   Ok(
-    match ::core::primitive::bool::then_some(said.trim() == format!("s \"{word}\""), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
+    match Equality::from(said.trim() == format!("s \"{word}\"")) {
+      Equality::Equal => Ready::Yes,
+      Equality::Unequal => Ready::NotYet,
     },
   )
 }
@@ -502,12 +502,10 @@ fn put_back(stage: &mut Device, note: &str) -> Result<(), Never> {
 fn sounding(stage: &mut Device) -> Result<Ready, Never> {
   let Ok(said) = stage.user("pactl list short sinks");
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.contains("RUNNING"), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(match Membership::from(said.contains("RUNNING")) {
+    Membership::Included => Ready::Yes,
+    Membership::Excluded => Ready::NotYet,
+  })
 }
 
 fn at_rest(stage: &mut Device) -> Result<Ready, Never> {
@@ -554,9 +552,9 @@ fn playing_the_library(stage: &mut Device, song: &str) -> CheckResult {
   let Ok(_) = stage.until(answering, PATIENCE);
   let Ok(answered) = shuffle(stage);
 
-  match ::core::primitive::bool::then_some(answered.trim().starts_with("b "), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match PrefixMatch::from(answered.trim().starts_with("b ")) {
+    PrefixMatch::Found => {}
+    PrefixMatch::Missing => {
       return failed(format!(
         "the player did not start: it said {}",
         answered.trim()
@@ -642,5 +640,33 @@ mod tests {
   #[test]
   fn a_name_with_a_quote_in_it_is_still_one_word() {
     assert_eq!(single_quoted("don't"), Ok(r"'don'\''t'".to_string()));
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

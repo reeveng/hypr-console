@@ -196,13 +196,6 @@ type CheckedKernel<P, C> = fn(
 ) -> Rav1dResult;
 
 #[cfg(target_arch = "x86_64")]
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TransformDispatch {
-  Applied,
-  Fallback,
-}
-
-#[cfg(target_arch = "x86_64")]
 fn apply_simd_kernel<P, C>(
   token: Desktop64,
   kernel: CheckedKernel<P, C>,

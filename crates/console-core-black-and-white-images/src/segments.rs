@@ -123,9 +123,11 @@ fn parse_header(reader: &mut Reader<'_>) -> Result<Header, DecodeError> {
   for _referred in 0..count {
     let found = referred(reader, number)?;
 
-    match ::core::primitive::bool::then_some(found >= number, ()) {
-      ::core::option::Option::Some(()) => return Err(DecodeError::InvalidReference),
-      ::core::option::Option::None => refers.push(found),
+    match ::core::cmp::PartialOrd::partial_cmp(&(found), &(number)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        return Err(DecodeError::InvalidReference);
+      }
+      Some(::core::cmp::Ordering::Less) | None => refers.push(found),
     }
   }
 
@@ -190,13 +192,25 @@ pub(crate) fn parse_all<'a>(
       Length::Unknown => unknown_length(&reader)?,
     };
     let body = reader.bytes(length)?;
-    let last = header.kind == Kind::EndOfFile;
+    let kind = header.kind;
 
     segments.push(Segment { header, data: body });
 
-    match ::core::primitive::bool::then_some(last, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match kind {
+      Kind::EndOfFile => break,
+      Kind::SymbolDictionary
+      | Kind::TextRegion(_)
+      | Kind::PatternDictionary
+      | Kind::HalftoneRegion(_)
+      | Kind::GenericRegion(_)
+      | Kind::RefinementRegion(_)
+      | Kind::PageInformation
+      | Kind::EndOfPage
+      | Kind::EndOfStripe
+      | Kind::Profiles
+      | Kind::Tables
+      | Kind::ColourPalette
+      | Kind::Extension => {}
     }
   }
 

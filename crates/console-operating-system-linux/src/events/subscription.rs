@@ -49,6 +49,7 @@
 
 use crate::Effect;
 use crate::unix_stream::LocalSocket;
+use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::io::{BufReader, Write};
 use std::net::Shutdown;
@@ -56,7 +57,6 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_iteration::{Step, iterate};

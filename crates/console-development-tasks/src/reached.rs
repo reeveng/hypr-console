@@ -42,6 +42,7 @@
 //! `.cargo/` and the toolchain, and everything when there is no pass to measure
 //! from.
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::Path;
@@ -192,9 +193,9 @@ pub fn affected_by_lock(lock: Change<&str>) -> Result<Affected, Never> {
   let Ok(was) = fetched(lock.before);
   let Ok(is) = fetched(lock.after);
 
-  match ::core::primitive::bool::then_some(was == is, ()) {
-    ::core::option::Option::Some(()) => Affected::none(),
-    ::core::option::Option::None => Ok(Affected::Everything),
+  match Equality::from(was == is) {
+    Equality::Equal => Affected::none(),
+    Equality::Unequal => Ok(Affected::Everything),
   }
 }
 
@@ -218,11 +219,9 @@ fn tables(said: &str) -> Result<Option<Vec<Table<'_>>>, Never> {
     .map(str::trim)
     .filter(|line| !line.is_empty() && !line.starts_with(COMMENT))
     .map(str::to_string);
-  let accounted = again.eq(every);
-
-  Ok(match ::core::primitive::bool::then_some(accounted, ()) {
-    ::core::option::Option::Some(()) => Some(read),
-    ::core::option::Option::None => None,
+  Ok(match TableCoverage::from(again.eq(every)) {
+    TableCoverage::Complete => Some(read),
+    TableCoverage::Incomplete => None,
   })
 }
 
@@ -351,12 +350,10 @@ fn read_by(path: &str, sources: &BTreeSet<&str>) -> Result<ReadBy, Never> {
   Ok(match (path, folder) {
     (MANIFEST | LOCK, None) => ReadBy::TheBuild,
     (_beside_the_manifest, None) => ReadBy::ThePrograms,
-    (_in_a_folder, Some(top)) => {
-      match ::core::primitive::bool::then_some(sources.contains(top), ()) {
-        ::core::option::Option::Some(()) => ReadBy::TheBuild,
-        ::core::option::Option::None => ReadBy::ThePrograms,
-      }
-    }
+    (_in_a_folder, Some(top)) => match Membership::from(sources.contains(top)) {
+      Membership::Included => ReadBy::TheBuild,
+      Membership::Excluded => ReadBy::ThePrograms,
+    },
   })
 }
 
@@ -443,9 +440,9 @@ fn started(
     .map(str::to_string)
     .chain(seeded.iter().cloned());
 
-  Ok(match ::core::primitive::bool::then_some(outside, ()) {
-    ::core::option::Option::Some(()) => named.chain(readers.iter().cloned()).collect(),
-    ::core::option::Option::None => named.collect(),
+  Ok(match Membership::from(outside) {
+    Membership::Included => named.chain(readers.iter().cloned()).collect(),
+    Membership::Excluded => named.collect(),
   })
 }
 
@@ -533,9 +530,9 @@ fn walked(graph: &Graph, walk: Walk) -> Result<Step<Walk, Walk>, Never> {
     }
   };
 
-  match ::core::primitive::bool::then_some(reached.insert(name.clone()), ()) {
-    ::core::option::Option::None => {}
-    ::core::option::Option::Some(()) => {
+  match Visit::from(reached.insert(name.clone())) {
+    Visit::Repeated => {}
+    Visit::First => {
       let testers = graph.testers.get(&name).into_iter().flatten().cloned();
       let users = graph.users.get(&name).into_iter().flatten().cloned();
 
@@ -998,5 +995,47 @@ debug = \"line-tables-only\"
 
     assert_eq!(some, vec!["-p", "console-bar", "-p", "console-panel"]);
     assert_eq!(all, vec!["--workspace"]);
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+enum TableCoverage {
+  Complete,
+  Incomplete,
+}
+
+impl From<bool> for TableCoverage {
+  fn from(complete: bool) -> Self {
+    match complete {
+      true => Self::Complete,
+      false => Self::Incomplete,
+    }
+  }
+}
+
+enum Visit {
+  First,
+  Repeated,
+}
+
+impl From<bool> for Visit {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::First,
+      false => Self::Repeated,
+    }
+  }
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

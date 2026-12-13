@@ -66,6 +66,15 @@ pub enum Written {
   Once,
 }
 
+impl From<bool> for Written {
+  fn from(once: bool) -> Self {
+    match once {
+      true => Self::Once,
+      false => Self::Always,
+    }
+  }
+}
+
 pub struct LiveFile<'a>(&'a str);
 
 impl<'a> LiveFile<'a> {
@@ -77,15 +86,11 @@ impl<'a> LiveFile<'a> {
       None => return Err(Unapplied::InvalidFilePath(live.to_string())),
     };
 
-    match ::core::primitive::bool::then_some(
-      path
-        .split('/')
-        .all(|name| !matches!(name, "" | "." | "..") && !name.contains('\0')),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self(path)),
-      ::core::option::Option::None => Err(Unapplied::InvalidFilePath(live.to_string())),
-    }
+    (path
+      .split('/')
+      .all(|name| !matches!(name, "" | "." | "..") && !name.contains('\0')))
+    .then(|| Self(path))
+    .ok_or_else(|| Unapplied::InvalidFilePath(live.to_string()))
   }
 }
 
@@ -100,13 +105,9 @@ pub struct BuildName<'a>(&'a str);
 
 impl<'a> BuildName<'a> {
   pub fn parse(name: &'a str) -> Result<Self, Unapplied> {
-    match ::core::primitive::bool::then_some(
-      !matches!(name, "" | "." | "..") && !name.starts_with('-') && !name.contains(['/', '\0']),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self(name)),
-      ::core::option::Option::None => Err(Unapplied::InvalidBuildName(name.to_string())),
-    }
+    (!matches!(name, "" | "." | "..") && !name.starts_with('-') && !name.contains(['/', '\0']))
+      .then(|| Self(name))
+      .ok_or_else(|| Unapplied::InvalidBuildName(name.to_string()))
   }
 
   pub fn as_str(self) -> Result<&'a str, Never> {
@@ -250,12 +251,7 @@ impl Manifest {
   }
 
   pub fn write_policy(&self, path: &str) -> Result<Written, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.written_once.contains(path), ()) {
-        ::core::option::Option::Some(()) => Written::Once,
-        ::core::option::Option::None => Written::Always,
-      },
-    )
+    Ok(Written::from(self.written_once.contains(path)))
   }
 
   pub fn sections(&self) -> Result<impl Iterator<Item = (Section, &[String])>, Never> {

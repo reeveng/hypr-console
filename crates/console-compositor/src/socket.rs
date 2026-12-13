@@ -24,10 +24,10 @@
 //! a hung compositor is a pad that stops reading sticks as well.
 
 use console_core_places::{LocalPlaces, Locations};
+use console_core_time::Duration;
 use console_operating_system_linux::unix_stream::LocalSocket;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_core_words::Words;
 use console_operating_system_linux::unix_stream::{Within, connect};
@@ -60,6 +60,7 @@ impl AsRef<Path> for Socket {
 pub enum Unplaced {
   Sessionless,
   Compositorless,
+  UsesConsoleControl,
 }
 
 impl std::fmt::Display for Unplaced {
@@ -73,6 +74,7 @@ impl std::fmt::Display for Unplaced {
         to,
         "HYPRLAND_INSTANCE_SIGNATURE: nothing says which compositor this is"
       ),
+      Unplaced::UsesConsoleControl => write!(to, "this session uses Console compositor control"),
     }
   }
 }
@@ -124,6 +126,10 @@ pub trait Connection {
   fn locations(&mut self) -> &mut Self::Places;
 
   fn exchange(&mut self, at: &Path, line: &str) -> Result<Vec<u8>, SocketError>;
+
+  fn native_control(&mut self) -> Result<Option<PathBuf>, console_core_never::Never> {
+    Ok(None)
+  }
 }
 
 pub struct LocalCompositor(LocalPlaces);
@@ -152,6 +158,12 @@ impl Connection for LocalCompositor {
   fn exchange(&mut self, at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
     exchange(at, line)
   }
+
+  fn native_control(&mut self) -> Result<Option<PathBuf>, console_core_never::Never> {
+    let Ok(configured) = self.0.variable(crate::native::CONTROL_ENV);
+
+    Ok(configured.map(PathBuf::from))
+  }
 }
 
 #[must_use]
@@ -159,6 +171,13 @@ pub fn socket<CompositorConnection: Connection>(
   which: Socket,
 ) -> impl Effect<PathBuf, Unplaced, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(_endpoint) => return Err(Unplaced::UsesConsoleControl),
+      None => {}
+    }
+
     let locations = connection.locations();
     let Ok(configured_runtime) = console_core_places::runtime().run(locations);
     let Ok(instance) = crate::instance().run(locations);

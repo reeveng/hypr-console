@@ -1,7 +1,7 @@
 //! Mermaid blocks in a Markdown note, rendered through the maintained native
 //! parser and SVG libraries. Previewing never writes back to the source.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_geometry::Size;
 use console_core_markdown::{CodeBlockKind, Event, Parser, Tag, TagEnd};

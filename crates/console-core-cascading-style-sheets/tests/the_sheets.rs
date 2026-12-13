@@ -1,6 +1,6 @@
 use console_core_cascading_style_sheets::{
-  AttributeOperator, Declaration, DeclarationTokenizer, Element, Matching, PseudoClass,
-  StyleSheet,
+  AttributeOperator, Declaration, DeclarationImportance, DeclarationTokenizer, Element, Matching,
+  PseudoClass, StyleSheet,
 };
 use console_core_never::Never;
 
@@ -175,17 +175,21 @@ fn write_declaration(
   declaration: &Declaration<'_>,
   line: &mut String,
 ) -> Result<(), console_core_never::Never> {
-  let importance = match ::core::primitive::bool::then_some(declaration.important, ()) {
-    ::core::option::Option::Some(()) => "!",
-    ::core::option::Option::None => "",
-  };
+  let Ok(mark) = importance_mark(declaration.importance);
 
   line.push_str(&format!(
     " {}={}{}",
-    declaration.name, declaration.value, importance
+    declaration.name, declaration.value, mark
   ));
 
   Ok(())
+}
+
+fn importance_mark(importance: DeclarationImportance) -> Result<&'static str, Never> {
+  Ok(match importance {
+    DeclarationImportance::Important => "!",
+    DeclarationImportance::Normal => "",
+  })
 }
 
 fn tokens(text: &str) -> Result<String, console_core_never::Never> {
@@ -194,7 +198,7 @@ fn tokens(text: &str) -> Result<String, console_core_never::Never> {
   for Declaration {
     name,
     value,
-    important,
+    importance,
   } in DeclarationTokenizer::from(text)
   {
     match out.len() {
@@ -202,12 +206,9 @@ fn tokens(text: &str) -> Result<String, console_core_never::Never> {
       1.. => out.push_str(" ; "),
     }
 
-    let importance = match ::core::primitive::bool::then_some(important, ()) {
-      ::core::option::Option::Some(()) => "!",
-      ::core::option::Option::None => "",
-    };
+    let Ok(mark) = importance_mark(importance);
 
-    out.push_str(&format!("{name}={value}{importance}"));
+    out.push_str(&format!("{name}={value}{mark}"));
   }
 
   Ok(out)

@@ -47,15 +47,15 @@ fn read_allocations(
   let Ok(channels) = index(plan.channels);
 
   for (at, band) in (0u32..).zip(bands.iter_mut()) {
-    match ::core::primitive::bool::then_some(at < plan.bound, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(at), &(plan.bound)) {
+      Some(::core::cmp::Ordering::Less) => {
         for lane in band.bits.iter_mut().take(channels) {
           let bits = allocation(bs)?;
 
           *lane = bits;
         }
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let bits = allocation(bs)?;
 
         band.bits = [bits; 2];
@@ -165,11 +165,13 @@ fn read_samples(
     for (at, (band, (left_2, right_2))) in (0u32..).zip(bands.iter().zip(rows)) {
       let place = [slot, plan.channels];
 
-      let read = match ::core::primitive::bool::then_some(at < plan.bound, ()) {
-        ::core::option::Option::Some(()) => {
+      let read = match ::core::cmp::PartialOrd::partial_cmp(&(at), &(plan.bound)) {
+        Some(::core::cmp::Ordering::Less) => {
           read_slot_per_channel(bs, band, [left_2, right_2], place)
         }
-        ::core::option::Option::None => read_slot(bs, band, [left_2, right_2], place),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          read_slot(bs, band, [left_2, right_2], place)
+        }
       };
 
       read?;

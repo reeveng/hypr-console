@@ -4,9 +4,8 @@ PartOf=console.target
 
 [Service]
 Type=simple
-# No mode at all. The modes are positional, and the one that puts windows back
-# closes every window first -- which under Restart=always is a crash that sweeps
-# the desktop. No mode puts back once for each compositor and watches after that.
+# The default mode restores missing windows once per compositor and watches
+# for changes. The stop hook also checkpoints when the compositor is still up.
 ExecStart=/usr/local/bin/console-resume
 ExecStop=-/usr/local/bin/console-resume checkpoint
 ExecStopPost=-/usr/local/bin/console-report-crash %n

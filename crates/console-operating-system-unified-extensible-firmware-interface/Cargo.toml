@@ -1,0 +1,51 @@
+[package]
+name = "console-operating-system-unified-extensible-firmware-interface"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "console-kernel"
+path = "src/main.rs"
+test = false
+
+[features]
+effect-smoke = ["dep:console-core-effect"]
+native-ipc-benchmark = ["native-task-scheduling"]
+native-task-scheduling = ["dep:console-concurrency", "dep:console-core-effect"]
+virtio-block-smoke = ["dep:console-core-effect", "dep:console-kernel-paravirtual-devices"]
+virtio-block-recovery = ["virtio-block-smoke"]
+
+[dependencies]
+console-core-computer-concepts.workspace = true
+console-kernel = { path = "../console-kernel" }
+
+[target.'cfg(target_os = "uefi")'.dependencies]
+console-application-calculator-configuration.workspace = true
+console-concurrency = { path = "../console-concurrency", default-features = false, optional = true }
+console-core-bitmap-font.workspace = true
+console-core-checksums.workspace = true
+console-core-effect = { workspace = true, optional = true }
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-time.workspace = true
+console-kernel-handles.workspace = true
+console-kernel-paravirtual-devices = { workspace = true, optional = true }
+console-program-runtime = { path = "../console-program-runtime", default-features = false }
+
+[dev-dependencies]
+console-core-never.workspace = true
+console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+
+[build-dependencies]
+console-core-atomic-writes.workspace = true
+console-core-bounded-reads.workspace = true
+console-core-external-programs.workspace = true
+console-operating-system-files.workspace = true
+console-program-lifetime.workspace = true
+
+[lints]
+workspace = true

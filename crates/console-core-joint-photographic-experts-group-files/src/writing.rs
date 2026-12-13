@@ -22,13 +22,13 @@
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_pixel_buffers::Packing;
+use console_core_pixel_buffers::{Packing, Rgba8, rgba_pixels};
 
 use crate::entropy::{self, Table, Tables, Writer};
 use crate::fdct::{self, Matrix};
 use crate::huffman;
 use crate::kept::NATURAL;
-use crate::{JpegError, Picture, Quality};
+use crate::{JpegError, Quality};
 
 const SQUARE: u32 = 16;
 
@@ -71,6 +71,11 @@ struct Planes {
   wide: u32,
 }
 
+struct Image<'pixels> {
+  size: Size<u32>,
+  pixels: &'pixels [Rgba8],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Before {
   luma: i16,
@@ -78,8 +83,12 @@ struct Before {
   red: i16,
 }
 
-pub(crate) fn encoded(picture: &Picture, quality: Quality) -> Result<Vec<u8>, JpegError> {
-  let size = checked(picture)?;
+pub(crate) fn encoded(
+  size: Size<u32>,
+  rgba: &[u8],
+  quality: Quality,
+) -> Result<Vec<u8>, JpegError> {
+  let picture = Image::checked(size, rgba)?;
   let Ok(coding) = coding(quality);
   let Ok(quantization) = quantization(&coding);
   let Ok(frame) = frame(size);
@@ -96,7 +105,7 @@ pub(crate) fn encoded(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Jp
     segment(&mut bytes, (marker, payload))?;
   }
 
-  let Ok(scan) = scan(picture, &coding);
+  let Ok(scan) = scan(&picture, &coding);
 
   bytes.extend_from_slice(&scan);
   bytes.extend_from_slice(&[MARKER, END_OF_IMAGE]);
@@ -104,14 +113,18 @@ pub(crate) fn encoded(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Jp
   Ok(bytes)
 }
 
-fn checked(picture: &Picture) -> Result<Size<u32>, JpegError> {
-  let size = picture.size;
-  let Ok(packing) = picture.packing();
+impl<'pixels> Image<'pixels> {
+  fn checked(size: Size<u32>, rgba: &'pixels [u8]) -> Result<Self, JpegError> {
+    let Ok(packing) = Packing::rgba(size, rgba);
 
-  match (packing, size.width, size.height) {
-    (Packing::Complete, 0..=LARGEST_SIDE, 0..=LARGEST_SIDE) => Ok(size),
-    (Packing::Complete, _, _) => Err(JpegError::TooLarge),
-    (Packing::Mismatched, _, _) => Err(JpegError::Mismatched),
+    match (packing, size.width, size.height) {
+      (Packing::Complete, 0..=LARGEST_SIDE, 0..=LARGEST_SIDE) => {
+        let Ok(pixels) = rgba_pixels(rgba);
+        Ok(Self { size, pixels })
+      }
+      (Packing::Complete, _, _) => Err(JpegError::TooLarge),
+      (Packing::Mismatched, _, _) => Err(JpegError::Mismatched),
+    }
   }
 }
 
@@ -210,7 +223,7 @@ fn huffman() -> Result<Vec<u8>, Never> {
   )
 }
 
-fn scan(picture: &Picture, coding: &Coding) -> Result<Vec<u8>, Never> {
+fn scan(picture: &Image<'_>, coding: &Coding) -> Result<Vec<u8>, Never> {
   let across = picture.size.width.div_ceil(SQUARE);
   let down = picture.size.height.div_ceil(SQUARE);
   let Ok(mut writer) = Writer::new();
@@ -233,14 +246,13 @@ fn scan(picture: &Picture, coding: &Coding) -> Result<Vec<u8>, Never> {
   writer.finished()
 }
 
-fn planes(picture: &Picture, strip: (u32, u32)) -> Result<Planes, Never> {
+fn planes(picture: &Image<'_>, strip: (u32, u32)) -> Result<Planes, Never> {
   let (down, across) = strip;
   let size = picture.size;
   let wide = across.saturating_mul(SQUARE);
   let Ok(width) = index(size.width);
   let Ok(room) = index(wide.saturating_mul(SQUARE));
   let Ok(stretched) = index(wide);
-  let Ok(pixels) = picture.pixels();
   let first = down.saturating_mul(SQUARE);
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
@@ -254,7 +266,7 @@ fn planes(picture: &Picture, strip: (u32, u32)) -> Result<Planes, Never> {
   for row in first..first.saturating_add(SQUARE) {
     let Ok(from) = index(row.min(size.height.saturating_sub(1)));
 
-    let row_3 = match pixels.chunks(width.max(1)).nth(from) {
+    let row_3 = match picture.pixels.chunks(width.max(1)).nth(from) {
       Some(row_2) => row_2,
       None => continue,
     };

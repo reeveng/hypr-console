@@ -1,14 +1,15 @@
 //! Each Linux process adapter retains successful executable lookups for one minute.
 
+use crate::files::require_effective_executable;
+use console_core_time::Duration;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Program, path_entries, provide_with};
 use console_core_never::Never;
-use rustix::fs::{Access, AtFlags, CWD, accessat};
 
 const FRESH_FOR: Duration = Duration::from_secs(60);
 
@@ -30,9 +31,7 @@ impl Search {
 }
 
 fn resolve(name: &str) -> io::Result<PathBuf> {
-  LocalPrograms::run(provide_with(name, |path| {
-    accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).map_err(io::Error::from)
-  }))
+  LocalPrograms::run(provide_with(name, require_effective_executable))
 }
 
 #[derive(Default)]
@@ -131,7 +130,8 @@ mod tests {
     let first = PathBuf::from("/installed/first");
     let next = PathBuf::from("/installed/next");
     let latest = PathBuf::from("/installed/latest");
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let established = cache.provide("tool", now, || Ok(first.clone()))?;
     let reused = cache.provide("tool", now, || Ok(next.clone()))?;
     let expired = now
@@ -156,7 +156,8 @@ mod tests {
   #[test]
   fn installation_can_satisfy_a_previously_missing_dependency_immediately() -> io::Result<()> {
     let mut cache = Cache::default();
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let missing = cache.provide("tool", now, || {
       Err(io::Error::from(io::ErrorKind::NotFound))
     });

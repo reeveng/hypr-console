@@ -3,19 +3,25 @@
 //! A canvas records logical shapes and input targets from the same placement.
 //! `console-draw-painting` rasterizes the shapes, and `console-draw-surface`
 //! presents the pixels on a Wayland surface.
+//! Scroll viewports clip drawing and pointer input while keeping controls in
+//! the keyboard tab order. `Targets::focus_scroll` gives the offset that
+//! brings a keyboard target into its viewport.
 
 use std::cmp::Ordering;
 
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
-use console_core_fonts::{EM, LETTERS, MONOSPACED, SERIF};
+use console_core_fonts::{EM, ICONS, LETTERS, MONOSPACED, SERIF};
 use console_core_geometry::{Bounds, Containment, CropMinimum, Point, Rectangle, Size};
 use console_core_never::Never;
+use console_core_number_conversion::index;
 use console_core_shapes::{
   Clip, Cropped, Edge, Font, Panel, Picture, Pixels, Round, Shape, Text, Weight, hover_indicator,
 };
 use console_draw_painting::{Lines, Run, at_most, measure_text};
-use console_draw_surface::{PointerCursor, Surface, SurfaceError};
+use console_draw_surface::{PointerCursor, Surface, SurfaceError, Visible};
+
+use crate::scrollbar::Viewport;
 
 pub type Area = Rectangle<i32>;
 
@@ -97,7 +103,13 @@ pub enum FocusDirection {
 }
 
 pub struct Targets<A> {
-  entries: Vec<(Area, A)>,
+  entries: Vec<Target<A>>,
+}
+
+struct Target<A> {
+  action: A,
+  visible: Option<Area>,
+  scroll: Option<i32>,
 }
 
 impl<A> Default for Targets<A> {
@@ -110,7 +122,27 @@ impl<A> Default for Targets<A> {
 
 impl<A: Copy + PartialEq> Targets<A> {
   pub fn add(&mut self, area: Area, action: A) -> Result<(), Never> {
-    self.entries.push((area, action));
+    self.entries.push(Target {
+      action,
+      visible: Some(area),
+      scroll: None,
+    });
+    Ok(())
+  }
+
+  fn add_scrolled(&mut self, area: Area, action: A, view: Viewport) -> Result<(), Never> {
+    let Ok(visible) = area.inside(view.area);
+    let Ok(scroll) = view.reveal(area);
+
+    match scroll {
+      Some(offset) => self.entries.push(Target {
+        action,
+        visible,
+        scroll: Some(offset),
+      }),
+      None => {}
+    }
+
     Ok(())
   }
 
@@ -126,13 +158,15 @@ impl<A: Copy + PartialEq> Targets<A> {
   }
 
   pub fn hit(&self, point: Point<f64>) -> Result<Option<(Area, A)>, Never> {
-    Ok(self.entries.iter().rev().find_map(|(area, action)| {
-      let Ok(containment) = area.contains_point(point);
+    Ok(self.entries.iter().rev().find_map(|target| {
+      target.visible.and_then(|area| {
+        let Ok(containment) = area.contains_point(point);
 
-      match containment {
-        Containment::Inside => Some((*area, *action)),
-        Containment::Outside => None,
-      }
+        match containment {
+          Containment::Inside => Some((area, target.action)),
+          Containment::Outside => None,
+        }
+      })
     }))
   }
 
@@ -145,8 +179,40 @@ impl<A: Copy + PartialEq> Targets<A> {
     }
   }
 
+  pub fn area_of(&self, action: A) -> Result<Option<Area>, Never> {
+    Ok(
+      self
+        .entries
+        .iter()
+        .filter(|target| target.action == action)
+        .find_map(|target| target.visible),
+    )
+  }
+
+  pub fn focus_scroll(&self, action: A) -> Result<Option<i32>, Never> {
+    let matching = self.entries.iter().find(|target| target.action == action);
+
+    Ok(matching.and_then(|target| target.scroll))
+  }
+
   pub fn tab(&self, focused: Option<A>, direction: FocusDirection) -> Result<Option<A>, Never> {
-    let mut actions = self.entries.iter().map(|(_, action)| *action);
+    self.tab_where(focused, direction, Some)
+  }
+
+  pub fn tab_where(
+    &self,
+    focused: Option<A>,
+    direction: FocusDirection,
+    include: impl Fn(A) -> Option<A>,
+  ) -> Result<Option<A>, Never> {
+    let candidates = || {
+      self
+        .entries
+        .iter()
+        .map(|target| target.action)
+        .filter_map(&include)
+    };
+    let mut actions = candidates();
     Ok(match direction {
       FocusDirection::Next => {
         match focused {
@@ -156,14 +222,12 @@ impl<A: Copy + PartialEq> Targets<A> {
           None => {}
         }
 
-        actions
-          .next()
-          .or_else(|| self.entries.first().map(|(_, action)| *action))
+        actions.next().or_else(|| candidates().next())
       }
       FocusDirection::Previous => actions
         .take_while(|action| Some(*action) != focused)
         .last()
-        .or_else(|| self.entries.last().map(|(_, action)| *action)),
+        .or_else(|| candidates().last()),
     })
   }
 }
@@ -174,6 +238,7 @@ pub struct Frame<A> {
   pub scrollbar: Option<crate::scrollbar::Scrollbar>,
   pub targets: Targets<A>,
   hover_colors: Option<(Oklch, Oklch)>,
+  background_end: u64,
 }
 
 impl<A> Default for Frame<A> {
@@ -184,11 +249,19 @@ impl<A> Default for Frame<A> {
       scrollbar: None,
       targets: Targets::default(),
       hover_colors: None,
+      background_end: 0,
     }
   }
 }
 
 impl<A> Frame<A> {
+  pub fn cache_background(&mut self) -> Result<(), Never> {
+    let Ok(boundary) = console_core_number_conversion::fixed_index(self.shapes.len());
+    self.background_end = boundary;
+
+    Ok(())
+  }
+
   pub fn add_scrollbar(
     &mut self,
     area: Area,
@@ -217,11 +290,86 @@ impl<A> Frame<A> {
 
 impl<A: Copy + PartialEq> Frame<A> {
   pub fn paint(&self, surface: &mut Surface, room: Size<u32>) -> Result<(), SurfaceError> {
-    let Ok(target) = self.targets.under_pointer(surface);
-    let cursor = match target {
-      Some(_) => PointerCursor::Hand,
-      None => PointerCursor::Default,
+    let Ok(hover) = self.hover(surface);
+    surface.perform(Surface::redraw(|pixels, device, _| {
+      let size = console_draw_painting::Frame {
+        device,
+        points: room,
+      };
+
+      paint_frame(pixels, size, &self.shapes, hover.as_ref())
+    }))
+  }
+
+  pub fn paint_retained(
+    &self,
+    surface: &mut Surface,
+    room: Size<u32>,
+    cache: &mut PaintCache,
+  ) -> Result<Visible, SurfaceError> {
+    let Ok(logical) = surface.logical();
+    let configured = match logical {
+      Some(size) => size,
+      None => return Ok(Visible::NotYet),
     };
+    let Ok(scale) = surface.scale();
+    let Ok(device) = scale.device(configured);
+    let frame = console_draw_painting::Frame {
+      device,
+      points: room,
+    };
+    let mut pixels = self
+      .render_cached(frame, cache)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(hover) = self.hover(surface);
+
+    match hover.as_ref() {
+      Some(indicator) => console_draw_painting::over(&mut pixels, frame, indicator)
+        .map_err(std::io::Error::other)
+        .map_err(SurfaceError::Memory)?,
+      None => {}
+    }
+
+    surface.perform(Surface::draw_retained(move |retained, size| {
+      retained.replace(size, pixels)
+    }))
+  }
+
+  pub fn render_cached(
+    &self,
+    frame: console_draw_painting::Frame,
+    cache: &mut PaintCache,
+  ) -> std::io::Result<Vec<u8>> {
+    let Ok(boundary) = index(self.background_end);
+    let layers = self
+      .shapes
+      .split_at_checked(boundary)
+      .filter(|(backdrop, _)| {
+        !backdrop.is_empty() && !backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_)))
+      });
+    let (background, foreground) = match layers {
+      Some(parts) => parts,
+      None => {
+        let mut pixels = blank_pixels(frame.device)?;
+        console_draw_painting::onto(&mut pixels, frame, &self.shapes)
+          .map_err(std::io::Error::other)?;
+        return Ok(pixels);
+      }
+    };
+    let raster = cache.background(frame, background)?;
+    let mut pixels = Vec::new();
+    pixels
+      .try_reserve_exact(raster.len())
+      .map_err(std::io::Error::other)?;
+    pixels.extend_from_slice(raster);
+    console_draw_painting::over(&mut pixels, frame, foreground).map_err(std::io::Error::other)?;
+
+    Ok(pixels)
+  }
+
+  fn hover(&self, surface: &mut Surface) -> Result<Option<[Shape; 2]>, Never> {
+    let Ok(target) = self.targets.under_pointer(surface);
+    let cursor = target.map_or(PointerCursor::Default, |(_, _)| PointerCursor::Hand);
     let Ok(()) = surface.set_pointer_cursor(cursor);
     let hover = match (target, self.hover_colors) {
       (Some((area, _)), Some(colors)) => {
@@ -233,15 +381,72 @@ impl<A: Copy + PartialEq> Frame<A> {
       (None, _) | (_, None) => None,
     };
 
-    surface.perform(Surface::redraw(|pixels, device, _| {
-      let size = console_draw_painting::Frame {
-        device,
-        points: room,
-      };
-
-      paint_frame(pixels, size, &self.shapes, hover.as_ref())
-    }))
+    Ok(hover)
   }
+}
+
+#[derive(Default)]
+pub struct PaintCache {
+  background: Option<PaintedBackground>,
+}
+
+struct PaintedBackground {
+  frame: console_draw_painting::Frame,
+  shapes: Vec<Shape>,
+  pixels: Vec<u8>,
+}
+
+impl PaintCache {
+  fn background(
+    &mut self,
+    frame: console_draw_painting::Frame,
+    shapes: &[Shape],
+  ) -> std::io::Result<&[u8]> {
+    let matching = self
+      .background
+      .take()
+      .filter(|painted| painted.frame == frame && painted.shapes == shapes);
+    let painting = match matching {
+      Some(painted) => painted,
+      None => {
+        let mut pixels = blank_pixels(frame.device)?;
+        console_draw_painting::onto(&mut pixels, frame, shapes).map_err(std::io::Error::other)?;
+        PaintedBackground {
+          frame,
+          shapes: shapes.to_vec(),
+          pixels,
+        }
+      }
+    };
+    let cached = self.background.insert(painting);
+
+    Ok(&cached.pixels)
+  }
+}
+
+fn blank_pixels(size: Size<u32>) -> std::io::Result<Vec<u8>> {
+  const MAX_WAYLAND_BUFFER_BYTES: u64 = 2_147_483_647;
+  let count = u64::from(size.width)
+    .saturating_mul(u64::from(size.height))
+    .saturating_mul(4);
+
+  match count.cmp(&MAX_WAYLAND_BUFFER_BYTES) {
+    Ordering::Greater => {
+      return Err(std::io::Error::other(
+        "the Wayland frame exceeds the shared buffer size",
+      ));
+    }
+    Ordering::Less | Ordering::Equal => {}
+  }
+
+  let Ok(bytes) = index(count);
+  let mut pixels = Vec::new();
+  pixels
+    .try_reserve_exact(bytes.min(2_147_483_647))
+    .map_err(std::io::Error::other)?;
+  pixels.resize(bytes.min(2_147_483_647), 0);
+
+  Ok(pixels)
 }
 
 fn paint_frame(
@@ -274,19 +479,21 @@ pub enum Face {
   Medium,
   Title,
   Mono,
+  Symbol,
 }
 
 impl Face {
   #[must_use]
-  pub(crate) fn font(self, height: u32) -> Result<(Font, Weight), Never> {
+  pub fn font(self, height: u32) -> Result<(Font, Weight), Never> {
     let family = match self {
       Self::Body | Self::Medium => LETTERS,
       Self::Title => SERIF,
       Self::Mono => MONOSPACED,
+      Self::Symbol => ICONS,
     };
     let weight = match self {
       Self::Medium => Weight::Bold,
-      Self::Body | Self::Title | Self::Mono => Weight::Plain,
+      Self::Body | Self::Title | Self::Mono | Self::Symbol => Weight::Plain,
     };
 
     Ok((
@@ -400,6 +607,7 @@ pub struct ControlStyle {
 pub struct Canvas<A> {
   pub frame: Frame<A>,
   clip: Area,
+  scroll_viewport: Option<Viewport>,
   style: Style,
   #[doc(hidden)]
   pub interaction: Interaction<A>,
@@ -413,6 +621,7 @@ impl<A> Canvas<A> {
         ..Frame::default()
       },
       clip,
+      scroll_viewport: None,
       style,
       interaction,
     })
@@ -428,11 +637,9 @@ impl<A: Copy + PartialEq> Canvas<A> {
     outline: Option<Oklch>,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match bool::then_some(area.size.width <= 0 || area.size.height <= 0, ()) {
-        Some(()) => {
-          return Ok(());
-        }
-        None => {}
+      match (area.size.width, area.size.height) {
+        (1.., 1..) => {}
+        (..=0, _) | (1.., ..=0) => return Ok(()),
       }
 
       let at = area.origin;
@@ -579,20 +786,17 @@ impl<A: Copy + PartialEq> Canvas<A> {
     area: Area,
     action: A,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      {
+    match self.scroll_viewport {
+      Some(view) => self.frame.targets.add_scrolled(area, action, view),
+      None => {
         let Ok(inside) = area.inside(self.clip);
 
         match inside {
-          Some(visible) => {
-            let Ok(()) = self.frame.targets.add(visible, action);
-          }
-          None => {}
-        };
+          Some(visible) => self.frame.targets.add(visible, action),
+          None => Ok(()),
+        }
       }
-    };
-
-    Ok(())
+    }
   }
 
   pub fn button(
@@ -676,7 +880,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
     let Ok(visible) = area.inside(self.clip);
 
     match visible {
-      Some(_) => {}
+      Some(_intersection) => {}
       None => return Ok(()),
     }
 
@@ -698,13 +902,21 @@ impl<A: Copy + PartialEq> Canvas<A> {
 
   pub fn lift_clip(&mut self, whole: Area) -> Result<(), Never> {
     self.clip = whole;
+    self.scroll_viewport = None;
     self.frame.shapes.push(Shape::Clip(Clip::Lifted));
+    Ok(())
+  }
+
+  pub fn scroll_clip(&mut self, view: Viewport) -> Result<(), Never> {
+    let Ok(()) = self.clip(view.area);
+    self.scroll_viewport = Some(view);
     Ok(())
   }
 
   pub fn clip(&mut self, area: Area) -> core::result::Result<(), console_core_never::Never> {
     {
       self.clip = area;
+      self.scroll_viewport = None;
       let at = area.origin;
       let Ok(size) = area.pixel_size();
       self.frame.shapes.push(Shape::Clip(Clip::To { at, size }));
@@ -719,4 +931,49 @@ pub enum Align {
   Left,
   Center,
   Right,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{FocusDirection, Targets, Viewport};
+  use console_core_geometry::{Point, Rectangle, Size};
+
+  #[test]
+  fn tab_reaches_controls_beyond_the_pointer_clip() {
+    let viewport = Viewport {
+      area: Rectangle {
+        origin: Point { x: 0, y: 0 },
+        size: Size {
+          width: 100,
+          height: 100,
+        },
+      },
+      scroll: 0,
+      maximum: 100,
+    };
+    let near = Rectangle {
+      origin: Point { x: 0, y: 20 },
+      size: Size {
+        width: 40,
+        height: 30,
+      },
+    };
+    let far = Rectangle {
+      origin: Point { x: 0, y: 130 },
+      ..near
+    };
+    let mut targets = Targets::default();
+    let Ok(()) = targets.add_scrolled(near, "Title", viewport);
+    let Ok(()) = targets.add_scrolled(far, "Subtodo", viewport);
+
+    let Ok(selected) = targets.tab(Some("Title"), FocusDirection::Next);
+    let Ok(offset) = targets.focus_scroll("Subtodo");
+    let Ok(hit) = targets.action(Point { x: 5.0, y: 140.0 });
+    assert_eq!(selected, Some("Subtodo"));
+    assert_eq!(offset, Some(60));
+    assert_eq!(hit, None);
+
+    let Ok(previous) = targets.tab(Some("Subtodo"), FocusDirection::Previous);
+    assert_eq!(previous, Some("Title"));
+  }
 }

@@ -15,13 +15,6 @@ fn nothing(
   unsupported_error("a test reader")
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit034_no_unclaimed_answer",
-  allow(
-    explicit034_no_unclaimed_answer,
-    reason = "a scorer has the signature a descriptor holds it by"
-  )
-)]
 fn unscored(_context: &[u8]) -> Result<u8, Never> {
   Ok(0)
 }

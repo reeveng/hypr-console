@@ -1,0 +1,16 @@
+[package]
+name = "console-operating-system-wall-clock-linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux realtime clock provider."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-never.workspace = true
+console-core-time.workspace = true
+console-operating-system-wall-clock.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

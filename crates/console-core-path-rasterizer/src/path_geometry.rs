@@ -1,5 +1,6 @@
 use kurbo::bezier;
 
+use core::cmp::Ordering;
 use core::num::FpCategory;
 
 use console_core_never::Never;
@@ -62,13 +63,13 @@ fn chop_quad_at_extrema(
   let b = *coordinate(&mut control);
   let c = *coordinate(&mut last);
   let ab = a - b;
-  let bc = match (ab < 0.0).then_some(()) {
-    Some(()) => -(b - c),
-    None => b - c,
+  let bc = match ::core::cmp::PartialOrd::partial_cmp(&(ab), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => -(b - c),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => b - c,
   };
 
-  match (matches!(ab.classify(), FpCategory::Zero) || bc < 0.0).then_some(()) {
-    Some(()) => {
+  match (ab.classify(), bc.partial_cmp(&0.0)) {
+    (FpCategory::Zero, _) | (_, Some(Ordering::Less)) => {
       let [numerator, denominator] = bezier::quadratic_extremum([a, b, c]);
       let Ok(parameter) = valid_unit_divide(numerator, denominator);
 
@@ -83,14 +84,15 @@ fn chop_quad_at_extrema(
           return Ok(1);
         }
         None => {
-          *coordinate(&mut control) = match ((a - b).abs() < (b - c).abs()).then_some(()) {
-            Some(()) => a,
-            None => c,
-          };
+          *coordinate(&mut control) =
+            match ::core::cmp::PartialOrd::partial_cmp(&((a - b).abs()), &((b - c).abs())) {
+              Some(::core::cmp::Ordering::Less) => a,
+              Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => c,
+            };
         }
       }
     }
-    None => {}
+    _ => {}
   }
 
   let [start, handle, end, ..] = dst;
@@ -240,8 +242,8 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
   for root in candidates {
     let value = root.get();
 
-    match (0.0 < value && value < 1.0).then_some(()) {
-      Some(()) => {
+    match (value.partial_cmp(&0.0), value.partial_cmp(&1.0)) {
+      (Some(Ordering::Greater), Some(Ordering::Less)) => {
         let Ok(parameter) = NormalizedF32Exclusive::new_bounded(value);
 
         match available.next() {
@@ -252,7 +254,7 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
           None => break,
         }
       }
-      None => {}
+      _ => {}
     }
   }
 

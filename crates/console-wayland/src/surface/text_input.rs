@@ -4,6 +4,7 @@
 use crate::protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
   ContentHint, ContentPurpose, ZwpTextInputV3,
 };
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 
@@ -132,9 +133,9 @@ impl Input {
     match serial.wrapping_sub(active.enabled_at) {
       0..=0x7fff_ffff => {
         self.received.push(pending);
-        active.commit = match (serial == self.serial).then_some(()) {
-          Some(()) => CommitStatus::Current,
-          None => CommitStatus::AwaitingLatest,
+        active.commit = match Equality::from(serial == self.serial) {
+          Equality::Equal => CommitStatus::Current,
+          Equality::Unequal => CommitStatus::AwaitingLatest,
         };
       }
       0x8000_0000.. => {}
@@ -241,12 +242,26 @@ fn update_editor(protocol: &ZwpTextInputV3, editor: &TextInputState) -> Result<(
   Ok(())
 }
 
+enum SurroundingText {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for SurroundingText {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 fn surrounding(text: &str, cursor: u32) -> Result<Option<(&str, i32)>, Never> {
   let Ok(cursor_index) = index(cursor);
 
-  match (text.is_char_boundary(cursor_index) && !text.contains('\0')).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match SurroundingText::from(text.is_char_boundary(cursor_index) && !text.contains('\0')) {
+    SurroundingText::Valid => {}
+    SurroundingText::Invalid => return Ok(None),
   }
 
   let Ok(start) = fixed_index(text.ceil_char_boundary(cursor_index.saturating_sub(2_000)));

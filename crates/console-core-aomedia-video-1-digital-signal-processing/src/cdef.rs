@@ -131,9 +131,9 @@ fn score<Line: Into<i32>, const N: usize, const A: usize>(
   let mut best = (0, first);
 
   for (direction, cost) in (0..8_u8).zip(costs) {
-    match (cost > best.1).then_some(()) {
-      Some(()) => best = (direction, cost),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(cost), &(best.1)) {
+      Some(::core::cmp::Ordering::Greater) => best = (direction, cost),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
   }
 

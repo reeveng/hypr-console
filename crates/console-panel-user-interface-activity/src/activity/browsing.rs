@@ -14,14 +14,17 @@ const ROW: i32 = strip::HEIGHT.saturating_add(strip::PAD);
 
 pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
   let Ok(right) = column.right();
-  let (title_width, scope_top, header_height) = match (column.size.width < 500).then_some(()) {
-    Some(()) => (column.size.width, column.origin.y.saturating_add(32), 86),
-    None => (
-      column.size.width.saturating_sub(SCOPE_WIDTH),
-      column.origin.y,
-      strip::HEIGHT.saturating_add(strip::GAP),
-    ),
-  };
+  let (title_width, scope_top, header_height) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(column.size.width), &(500)) {
+      Some(::core::cmp::Ordering::Less) => {
+        (column.size.width, column.origin.y.saturating_add(32), 86)
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (
+        column.size.width.saturating_sub(SCOPE_WIDTH),
+        column.origin.y,
+        strip::HEIGHT.saturating_add(strip::GAP),
+      ),
+    };
   let Ok(()) = scope_choices(
     scene,
     Point {

@@ -36,14 +36,24 @@ use std::{path::Path, process::Command};
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
 
-pub mod shell;
+#[cfg(feature = "std")]
+struct RegisteredName<'a>(&'a std::ffi::OsStr);
 
-#[cfg(all(unix, feature = "std"))]
-pub mod dependencies;
-#[cfg(all(unix, feature = "std"))]
-mod unix;
-#[cfg(all(unix, feature = "std"))]
-pub use unix::{Installed, installed, provide, provide_with};
+#[cfg(feature = "std")]
+impl AsRef<Path> for RegisteredName<'_> {
+  fn as_ref(&self) -> &Path {
+    Path::new(self.0)
+  }
+}
+
+pub mod shell {
+  pub use console_core_shells::*;
+}
+
+#[cfg(feature = "std")]
+mod lookup;
+#[cfg(feature = "std")]
+pub use lookup::{Installed, installed, provide, provide_with};
 
 #[cfg(feature = "std")]
 pub struct LocalPrograms;
@@ -61,10 +71,8 @@ impl LocalPrograms {
 pub trait Programs {
   fn path_setting(&mut self) -> Result<Option<std::ffi::OsString>, Never>;
 
-  #[cfg(unix)]
   fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata>;
 
-  #[cfg(unix)]
   fn absolute(&mut self, at: &Path) -> std::io::Result<std::path::PathBuf>;
 
   fn capture(&mut self, command: &mut Command) -> std::io::Result<std::process::Output>;
@@ -83,12 +91,10 @@ impl Programs for LocalPrograms {
     Ok(std::env::var_os("PATH"))
   }
 
-  #[cfg(unix)]
   fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
-    std::fs::metadata(at)
+    console_operating_system_files::path_metadata(at)
   }
 
-  #[cfg(unix)]
   fn absolute(&mut self, at: &Path) -> std::io::Result<std::path::PathBuf> {
     std::path::absolute(at)
   }
@@ -98,13 +104,8 @@ impl Programs for LocalPrograms {
   }
 }
 
-#[cfg(all(unix, feature = "std"))]
-#[must_use]
-pub fn replace_process() -> impl Effect<Never, std::io::Error, Command> {
-  use std::os::unix::process::CommandExt;
-
-  |command: &mut Command| Err(command.exec())
-}
+#[cfg(feature = "std")]
+pub use console_core_processes::replace_process;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
@@ -161,6 +162,7 @@ programs! {
     Cmake, "cmake", Origin::Package("cmake");
     Cp, "cp", Origin::Arch;
     Curl, "curl", Origin::Package("curl");
+    Cxx, "c++", Origin::Developing;
     Date, "date", Origin::Arch;
     DbusDaemon, "dbus-daemon", Origin::Arch;
     Df, "df", Origin::Arch;
@@ -171,6 +173,7 @@ programs! {
     Ffmpeg, "ffmpeg", Origin::Package("ffmpeg");
     Ffprobe, "ffprobe", Origin::Package("ffmpeg");
     Flatpak, "flatpak", Origin::Optional;
+    Foot, "foot", Origin::Optional;
     FprintdEnroll, "fprintd-enroll", Origin::Optional;
     Gdbus, "gdbus", Origin::Package("glib2");
     Getent, "getent", Origin::Arch;
@@ -182,6 +185,7 @@ programs! {
     Hostnamectl, "hostnamectl", Origin::Arch;
     Hyprctl, "hyprctl", Origin::Package("hyprland");
     Hyprland, "Hyprland", Origin::Package("hyprland");
+    HyprwireScanner, "hyprwire-scanner", Origin::Developing;
     Id, "id", Origin::Arch;
     Iw, "iw", Origin::Package("iw");
     Just, "just", Origin::Developing;
@@ -189,6 +193,7 @@ programs! {
     LocaleGen, "locale-gen", Origin::Arch;
     Localectl, "localectl", Origin::Arch;
     LocalSend, "localsend", Origin::Package("localsend");
+    LlvmObjdump, "llvm-objdump", Origin::Developing;
     Logger, "logger", Origin::Arch;
     Ls, "ls", Origin::Arch;
     Mise, "mise", Origin::Developing;
@@ -199,6 +204,7 @@ programs! {
     Nix, "nix", Origin::Package("nix");
     Nmcli, "nmcli", Origin::Package("networkmanager");
     NotifySend, "notify-send", Origin::Package("libnotify");
+    Osascript, "/usr/bin/osascript", Origin::Optional;
     Pacman, "pacman", Origin::Arch;
     Pactl, "pactl", Origin::Package("libpulse");
     Passwd, "passwd", Origin::Arch;
@@ -249,15 +255,22 @@ programs! {
     Wpctl, "wpctl", Origin::Package("wireplumber");
     Wtype, "wtype", Origin::Package("wtype");
     XdgMime, "xdg-mime", Origin::Package("xdg-utils");
+    WindowsPowerShell, "powershell.exe", Origin::Optional;
     XdgOpen, "xdg-open", Origin::Package("xdg-utils");
     XdgSettings, "xdg-settings", Origin::Package("xdg-utils");
     Yay, "yay", Origin::Optional;
     YtDlp, "yt-dlp", Origin::Package("yt-dlp");
 }
 
+#[cfg(feature = "std")]
+#[doc = "Construct a command from a caller-selected executable, such as a toolchain path or a configured program override."]
+pub fn command_for(selected: impl AsRef<std::ffi::OsStr>) -> Result<Command, Never> {
+  Ok(Command::new(selected))
+}
+
 impl Program {
   #[doc = "Resolve a local executable before constructing its fallible launch command."]
-  #[cfg(all(unix, feature = "std"))]
+  #[cfg(feature = "std")]
   #[must_use]
   pub fn provide<ProgramService: Programs>(
     self,
@@ -278,20 +291,16 @@ impl Program {
   }
 
   #[cfg(feature = "std")]
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "absolute paths in the closed program table are handled separately, and the table test checks that every remaining name is one normal component"
-    )
-  )]
   pub fn command_from(self, directory: &Path) -> Result<Command, Never> {
     let Ok(name) = self.name();
     let path = Path::new(name);
+    let mut parts = path.components();
 
-    Ok(match path.is_absolute().then_some(()) {
-      Some(()) => Command::new(path),
-      None => Command::new(directory.join(path)),
+    Ok(match (parts.next(), parts.next()) {
+      (Some(std::path::Component::Normal(component)), None) => {
+        Command::new(directory.join(RegisteredName(component)))
+      }
+      _ => Command::new(path),
     })
   }
 
@@ -345,6 +354,28 @@ pub fn capture_output<Word: AsRef<str>, ProgramService: Programs>(
 }
 
 #[cfg(feature = "std")]
+#[must_use]
+pub fn capture_text<Dependency: Programs>(
+  mut command: Command,
+) -> impl Effect<String, std::io::Error, Dependency> {
+  move |programs: &mut Dependency| {
+    let output = programs.capture(&mut command)?;
+
+    match (output.status.code(), output) {
+      (Some(0), done) => String::from_utf8(done.stdout).map_err(std::io::Error::other),
+      (Some(_) | None, failed) => {
+        let detail = std::str::from_utf8(&failed.stderr).map_err(std::io::Error::other)?;
+        Err(std::io::Error::other(format!(
+          "{} {}",
+          failed.status,
+          detail.trim()
+        )))
+      }
+    }
+  }
+}
+
+#[cfg(feature = "std")]
 fn capture<Word: AsRef<str>, P: Programs>(
   arguments: &[Word],
   programs: &mut P,
@@ -355,12 +386,13 @@ fn capture<Word: AsRef<str>, P: Programs>(
   };
 
   let name = program.as_ref();
-  #[cfg(unix)]
-  let executable = provide(name)
-    .run(programs)
-    .map_err(|fault| Unprinted::Unran(name.to_string(), fault))?;
-  #[cfg(not(unix))]
-  let executable = name;
+  let Ok(resolution) = console_core_processes::launch_resolution();
+  let executable = match resolution {
+    console_core_processes::LaunchResolution::Search => provide(name)
+      .run(programs)
+      .map_err(|fault| Unprinted::Unran(name.to_string(), fault))?,
+    console_core_processes::LaunchResolution::System => std::path::PathBuf::from(name),
+  };
 
   let mut command = Command::new(executable);
   command.args(rest.iter().map(AsRef::as_ref));
@@ -395,119 +427,9 @@ pub fn path_entries<ProgramService: Programs>()
   }
 }
 
-#[cfg(all(test, unix, feature = "std"))]
+#[cfg(all(test, feature = "std"))]
 mod tests {
   use super::*;
-
-  type Failure = Box<dyn std::error::Error>;
-
-  #[test]
-  fn what_a_program_printed_is_handed_back_and_one_that_cannot_run_says_so() -> Result<(), Failure>
-  {
-    let said = LocalPrograms::run(capture_output(&["sh", "-c", "printf said"]))?;
-
-    assert_eq!(said, "said");
-    assert!(matches!(
-      LocalPrograms::run(capture_output::<&str, _>(&[])),
-      Err(Unprinted::Absent)
-    ));
-    assert!(matches!(
-      LocalPrograms::run(capture_output(&[
-        "definitely-not-a-program-anybody-installed"
-      ])),
-      Err(Unprinted::Unran(..))
-    ));
-
-    Ok(())
-  }
-
-  #[test]
-  fn output_that_is_not_utf8_is_reported_without_replacing_its_bytes() {
-    let Ok(arguments) = Program::Sh.arguments(&["-c", "printf '\\377'"]);
-    let printed = LocalPrograms::run(capture_output(&arguments));
-    let bytes = match &printed {
-      Err(Unprinted::NotText(_, fault)) => Some(fault.as_bytes()),
-      Ok(_) | Err(Unprinted::Absent | Unprinted::Unran(..)) => None,
-    };
-
-    assert_eq!(bytes, Some([0xff].as_slice()), "{printed:?}");
-  }
-
-  #[test]
-  fn a_program_on_the_path_is_installed() {
-    assert_eq!(LocalPrograms::run(installed("sh")), Ok(Installed::Yes));
-    assert_eq!(
-      LocalPrograms::run(installed("definitely-not-a-program-anybody-installed")),
-      Ok(Installed::No)
-    );
-    assert_eq!(LocalPrograms::run(installed("")), Ok(Installed::No));
-  }
-
-  #[test]
-  fn a_program_named_by_where_it_is_is_looked_for_there() {
-    assert_eq!(LocalPrograms::run(installed("/bin/sh")), Ok(Installed::Yes));
-    assert_eq!(
-      LocalPrograms::run(installed("/definitely/not/here")),
-      Ok(Installed::No)
-    );
-  }
-
-  #[test]
-  fn a_folder_on_the_path_is_not_a_program() {
-    assert_eq!(LocalPrograms::run(installed("/")), Ok(Installed::No));
-    assert_eq!(
-      LocalPrograms::run(installed("/usr/bin/")),
-      Ok(Installed::No)
-    );
-  }
-
-  #[test]
-  fn a_file_nobody_can_run_is_not_a_program() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("installed"),
-    )?;
-    let at = folder.join("unrunnable");
-
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
-
-    let spelled = at
-      .to_str()
-      .ok_or(std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-
-    assert_eq!(LocalPrograms::run(installed(spelled)), Ok(Installed::No));
-    assert_eq!(
-      LocalPrograms::run(provide(&at)).map_err(|fault| fault.kind()),
-      Err(std::io::ErrorKind::PermissionDenied)
-    );
-
-    std::fs::remove_dir_all(&folder)?;
-
-    Ok(())
-  }
-
-  #[test]
-  fn providing_a_symlink_keeps_its_name_and_checks_platform_access() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("program-symlink"),
-    )?;
-    let link = folder.join("shell");
-    std::os::unix::fs::symlink("/bin/sh", &link)?;
-
-    let provided = LocalPrograms::run(provide(&link))?;
-    assert_eq!(provided, link);
-    let denied = LocalPrograms::run(provide_with(&link, |at| {
-      assert_eq!(at, link);
-      Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-    }));
-    assert_eq!(
-      denied.map_err(|fault| fault.kind()),
-      Err(std::io::ErrorKind::PermissionDenied)
-    );
-
-    std::fs::remove_dir_all(&folder)?;
-
-    Ok(())
-  }
 
   #[test]
   fn no_two_programs_answer_to_the_same_name() {
@@ -535,9 +457,16 @@ mod tests {
       let Ok(command) = program.command_from(directory);
       let placed = Path::new(command.get_program());
 
-      match path.is_absolute().then_some(()) {
-        Some(()) => assert_eq!(placed, path),
-        None => {
+      match path.components().next() {
+        Some(std::path::Component::RootDir | std::path::Component::Prefix(_)) => {
+          assert_eq!(placed, path)
+        }
+        Some(
+          std::path::Component::Normal(_)
+          | std::path::Component::CurDir
+          | std::path::Component::ParentDir,
+        )
+        | None => {
           assert_eq!(path.file_name(), Some(std::ffi::OsStr::new(name)));
           assert_eq!(placed.parent(), Some(directory));
           assert_eq!(placed.file_name(), path.file_name());

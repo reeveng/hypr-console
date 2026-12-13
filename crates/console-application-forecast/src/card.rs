@@ -41,14 +41,14 @@
 //! The last tab lists every zone's city. Choosing another city clears the
 //! cached forecast for the previous location.
 
+use console_core_time::Duration;
 use core::cmp::Ordering;
-use core::time::Duration;
 use std::path::PathBuf;
 
 use console_core_atomic_writes::LocalFiles;
-use console_core_time::{WallClock, wall_time};
 use console_defaults::{LocalDefaults, Store};
-use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_wall_clock::{WallClock, wall_time};
+use console_operating_system_wall_clock_local::SystemWallClock;
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
@@ -123,7 +123,7 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(argv: &[String]) -> Result<Card, Never> {
-  card_with_clock(argv, LinuxClock)
+  card_with_clock(argv, SystemWallClock)
 }
 
 pub fn card_with_clock(

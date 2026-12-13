@@ -12,11 +12,12 @@ For some reason, we are almost 2x slower. Maybe because Skia uses clang's vector
 and we're using a manual implementation.
 */
 
-use console_core_never::Never;
-use console_core_paths::StrictNum;
-use console_core_number_conversion::{nearest_f32_from_u64, wrapped};
 use super::TileCtx;
-use crate::{PremultipliedColorU8, SpreadMode, PixmapRef};
+use crate::{PixmapRef, PremultipliedColorU8, SpreadMode};
+use console_core_computer_concepts::Equality;
+use console_core_never::Never;
+use console_core_number_conversion::{nearest_f32_from_u64, wrapped};
+use console_core_paths::StrictNum;
 
 use crate::geom::{PixelPosition, ScreenIntRect};
 use crate::math::GammaExponent;
@@ -398,9 +399,12 @@ fn mask_u8(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Nev
 
     let c_2 = f32x8::from(c) / ({ let Ok(explicit_value) = f32x8::splat(255.0); explicit_value });
 
-    match ::core::primitive::bool::then_some(c_2 == f32x8::default(), ()) { ::core::option::Option::Some(()) => {
-        return Ok(());
-    }, ::core::option::Option::None => {} }
+  match Equality::from(c_2 == f32x8::default()) {
+    Equality::Equal => {
+      return Ok(());
+    }
+    Equality::Unequal => {}
+  }
 
     p.r *= c_2;
     p.g *= c_2;
@@ -1420,18 +1424,58 @@ fn gamma_compress_srgb(p: &mut Pipeline) -> core::result::Result<(), console_cor
 
 #[inline(always)]
 fn cond_to_mask(cond: u32x8) -> core::result::Result<u32x8, console_core_never::Never> {
-    let cond_2: [u32; 8] = bytemuck::cast(cond);
+  let cond_2: [u32; 8] = bytemuck::cast(cond);
 
-    Ok(bytemuck::cast([
-        match ::core::primitive::bool::then_some((match cond_2 { [element, ..] => element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, element, ..] => element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, element, ..] => element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, _, element, ..] => element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, _, _, _explicit_element, ..] => _explicit_element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, _, _, _, _explicit_element, ..] => _explicit_element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, _, _, _, _, _explicit_element, ..] => _explicit_element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-        match ::core::primitive::bool::then_some((match cond_2 { [_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element }) != 0, ()) { ::core::option::Option::Some(()) => { !0 }, ::core::option::Option::None => { 0 } },
-    ]))
+  Ok(bytemuck::cast([
+    match match cond_2 {
+      [element, ..] => element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, element, ..] => element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, element, ..] => element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, _, element, ..] => element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, _, _, _explicit_element, ..] => _explicit_element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+    match match cond_2 {
+      [_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
+    } {
+      0 => 0,
+      _ => !0,
+    },
+  ]))
 }
 
 #[inline(always)]

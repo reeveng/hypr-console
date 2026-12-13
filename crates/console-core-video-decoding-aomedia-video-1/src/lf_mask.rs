@@ -163,9 +163,9 @@ fn write_transform_leaf(
   let x_end = x.saturating_add(width);
   let y_end = y.saturating_add(height);
 
-  match (x_end <= 32 && y_end <= 32).then_some(()) {
-    Some(()) => {}
-    None => {
+  match (x_end, y_end) {
+    (..=32, ..=32) => {}
+    (_, _) => {
       console_core_logging::debug!("AV1 transform leaf falls outside the filter-mask map");
       return Ok(());
     }
@@ -254,13 +254,12 @@ impl MaskRegion {
 
 impl MaskSpan {
   fn new(span: core::ops::Range<u32>) -> Result<Self, FilterMaskError> {
-    match ::core::primitive::bool::then_some(span.end <= 32 && span.start < span.end, ()) {
-      ::core::option::Option::Some(()) => {
-        let start = span.start;
-        let length = span.end.wrapping_sub(start);
-        Ok(Self { start, length })
-      }
-      ::core::option::Option::None => Err(FilterMaskError::Region),
+    match (span.end, span.end.checked_sub(span.start)) {
+      (..=32, Some(length @ 1..)) => Ok(Self {
+        start: span.start,
+        length,
+      }),
+      (_, _) => Err(FilterMaskError::Region),
     }
   }
 }
@@ -793,13 +792,9 @@ impl LevelCache<'_> {
       .ok_or(FilterMaskError::Cache)?;
     let full_limit = checked_index(full_end).map_err(|_| FilterMaskError::Cache)?;
 
-    match ::core::primitive::bool::then_some(
-      row_end <= self.cell_stride && full_limit <= self.cells.len(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(FilterMaskError::Cache),
-    }
+    (row_end <= self.cell_stride && full_limit <= self.cells.len())
+      .then_some(())
+      .ok_or_else(|| FilterMaskError::Cache)?;
 
     let start_column = u64::from(origin.x).wrapping_mul(4);
     let end_column = row_end.wrapping_mul(4);
@@ -1101,9 +1096,7 @@ pub(crate) fn rav1d_calc_lf_values(
   header: &Rav1dFrameHeader,
   block_deltas: &[i8; 4],
 ) -> Result<(), Never> {
-  let enabled = header.segmentation.enabled != 0;
   let [vertical, horizontal] = header.loopfilter.level_y;
-  let luma_disabled = vertical == 0 && horizontal == 0;
   let base = [
     BaseFilterLevel::Luma(vertical),
     BaseFilterLevel::Luma(horizontal),
@@ -1123,27 +1116,27 @@ pub(crate) fn rav1d_calc_lf_values(
     .zip(0u8..);
 
   for ((output, segment), ordinal) in segments {
-    match (enabled, ordinal) {
-      (false, 1..) => break,
-      (true, _) | (false, 0) => {}
+    match (header.segmentation.enabled, ordinal) {
+      (0, 1..) => break,
+      (_, _) => {}
     }
 
-    match ::core::primitive::bool::then_some(luma_disabled, ()) {
-      ::core::option::Option::Some(()) => {
+    match (vertical, horizontal) {
+      (0, 0) => {
         **output = Default::default();
         continue;
       }
-      ::core::option::Option::None => {}
+      (_, _) => {}
     }
 
-    let segment_deltas = match ::core::primitive::bool::then_some(enabled, ()) {
-      ::core::option::Option::Some(()) => [
+    let segment_deltas = match header.segmentation.enabled {
+      0 => [0; 4],
+      _ => [
         segment.delta_lf_y_v,
         segment.delta_lf_y_h,
         segment.delta_lf_u,
         segment.delta_lf_v,
       ],
-      ::core::option::Option::None => [0; 4],
     };
 
     for ((plane, base_level), (block, segment_delta)) in output

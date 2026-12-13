@@ -139,18 +139,18 @@ impl LoopBudget {
   fn doing_backward_jump(&mut self) -> Result<(), HintErrorKind> {
     self.backward_jumps = self.backward_jumps.saturating_add(1);
 
-    match ::core::primitive::bool::then_some(self.backward_jumps > self.limit, ()) {
-      ::core::option::Option::Some(()) => Err(HintErrorKind::ExceededExecutionBudget),
-      ::core::option::Option::None => Ok(()),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.backward_jumps), &(self.limit)) {
+      Some(::core::cmp::Ordering::Greater) => Err(HintErrorKind::ExceededExecutionBudget),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(()),
     }
   }
 
   fn doing_loop_call(&mut self, count: u32) -> Result<(), HintErrorKind> {
     self.loop_calls = self.loop_calls.saturating_add(u64::from(count));
 
-    match ::core::primitive::bool::then_some(self.loop_calls > self.limit, ()) {
-      ::core::option::Option::Some(()) => Err(HintErrorKind::ExceededExecutionBudget),
-      ::core::option::Option::None => Ok(()),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.loop_calls), &(self.limit)) {
+      Some(::core::cmp::Ordering::Greater) => Err(HintErrorKind::ExceededExecutionBudget),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(()),
     }
   }
 }

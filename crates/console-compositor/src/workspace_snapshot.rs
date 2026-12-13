@@ -1,7 +1,8 @@
 //! The compositor observations shared by the bar and overview.
 
+use console_core_time::Duration;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_number_conversion::fixed_index;
 use console_core_time::{MonotonicClock, monotonic_time};

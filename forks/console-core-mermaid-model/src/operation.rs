@@ -16,7 +16,7 @@ use crate::resources::ResourceProfile;
     feature = "system-timing",
     test
 ))]
-use std::time::Duration;
+use console_core_time::Duration;
 
 #[cfg(not(all(
     target_arch = "wasm32",

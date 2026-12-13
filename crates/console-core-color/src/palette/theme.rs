@@ -1,16 +1,96 @@
-use std::collections::BTreeMap;
-use std::io;
-use std::path::PathBuf;
-
-use console_core_atomic_writes::Stored;
 use console_core_never::Never;
-
-use super::{Effect, PaletteSources};
+use std::collections::BTreeMap;
 
 use crate::{
   Floor, Hue, Oklch, ParseError, Rgba, Short, darkest_clearing, hexcode, lightest_clearing,
   to_oklch,
 };
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ColorScheme {
+  #[default]
+  Unspecified,
+  Dark,
+  Light,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Appearance {
+  pub scheme: ColorScheme,
+  pub accent: Option<Rgba>,
+}
+
+impl Appearance {
+  pub fn from_report(report: &str) -> Result<Self, Never> {
+    let mut lines = report.lines();
+    let scheme = match lines.next() {
+      Some("dark") => ColorScheme::Dark,
+      Some("light") => ColorScheme::Light,
+      Some(_) | None => ColorScheme::Unspecified,
+    };
+    let color = lines.next().map(Rgba::of);
+    let accent = match color {
+      Some(Ok(accent)) => Some(accent),
+      Some(Err(_invalid_accent)) => None,
+      None => None,
+    };
+
+    Ok(Self { scheme, accent })
+  }
+
+  pub fn colors(self, base: &str) -> Result<BTreeMap<String, String>, Short> {
+    let Ok(mut colors) = super::read(base);
+
+    match self.scheme {
+      ColorScheme::Light => {
+        let Ok(()) = light_palette(&mut colors);
+      }
+      ColorScheme::Dark | ColorScheme::Unspecified => {}
+    }
+
+    match self.accent {
+      Some(accent) => {
+        let Ok(color) = Oklch::of(accent);
+
+        for role in ["pink", "rose", "fill"] {
+          match colors.get_mut(role) {
+            Some(code) => {
+              let Ok(mut adjusted) = to_oklch(code);
+              adjusted.hue = color.hue;
+              adjusted.chroma = adjusted.chroma.min(color.chroma);
+
+              let Ok(updated) = hexcode(adjusted);
+              *code = updated;
+            }
+            None => {}
+          }
+        }
+      }
+      None => {}
+    }
+
+    match (self.scheme, self.accent) {
+      (ColorScheme::Dark | ColorScheme::Unspecified, None) => {}
+      (scheme, _) => fit_contrast(&mut colors, scheme)?,
+    }
+
+    Ok(colors)
+  }
+}
+
+fn light_palette(colors: &mut BTreeMap<String, String>) -> Result<(), Never> {
+  for (role, code) in colors {
+    let Ok(color) = to_oklch(code);
+    let lightness = match role.as_str() {
+      "night" | "ground" | "panel" => 1.0 - color.lightness * 0.15,
+      _other_role => 1.0 - color.lightness,
+    };
+    let Ok(adjusted) = color.at(lightness).and_then(hexcode);
+    *code = adjusted;
+  }
+
+  Ok(())
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
@@ -110,7 +190,7 @@ impl Theme {
       }
     }
 
-    fit_contrast(colors)
+    fit_contrast(colors, ColorScheme::Dark)
   }
 }
 
@@ -207,6 +287,15 @@ pub enum Overrides {
   None,
 }
 
+impl From<bool> for Overrides {
+  fn from(active: bool) -> Self {
+    match active {
+      true => Self::Active,
+      false => Self::None,
+    }
+  }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ThemeSettings {
   pub base: Theme,
@@ -232,10 +321,7 @@ impl ThemeSettings {
   }
 
   pub fn overrides(&self) -> Result<Overrides, Never> {
-    Ok(match self.colors.first_key_value() {
-      Some(_) => Overrides::Active,
-      None => Overrides::None,
-    })
+    Ok(Overrides::from(!self.colors.is_empty()))
   }
 
   pub fn reset_colors(&mut self) -> Result<(), Never> {
@@ -244,52 +330,7 @@ impl ThemeSettings {
     Ok(())
   }
 
-  fn path(sources: &mut impl PaletteSources) -> Result<Option<PathBuf>, Never> {
-    let Ok(at) = sources.configuration();
-
-    Ok(at.map(|at_2| at_2.join("color-theme")))
-  }
-
-  #[must_use]
-  pub fn current<Dependency: PaletteSources>() -> impl Effect<Self, Never, Dependency> {
-    |sources: &mut Dependency| Self::read_with(sources)
-  }
-
-  fn read_with(sources: &mut impl PaletteSources) -> Result<Self, Never> {
-    let Ok(configured) = Self::path(sources);
-
-    let at = match configured {
-      Some(matched_at) => matched_at,
-      ::core::option::Option::None => return Ok(Self::default()),
-    };
-
-    let Ok(stored) = console_core_atomic_writes::read(&at).run(sources.files());
-
-    match stored {
-      Stored::Text(written) => Self::read(&written),
-      Stored::Absent => Ok(Self::default()),
-      Stored::Failed(fault) => {
-        console_core_logging::warn!("reading {}: {fault}", at.display());
-        Ok(Self::default())
-      }
-    }
-  }
-
-  #[must_use]
-  pub fn save<Dependency: PaletteSources>(&self) -> impl Effect<(), io::Error, Dependency> {
-    move |sources: &mut Dependency| {
-      let Ok(at) = Self::path(sources);
-      let at_2 =
-        at.ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
-
-      let Ok(written) = self.serialize();
-      console_core_atomic_writes::whole_with_folders(&at_2, written.as_bytes())
-        .run(sources.files())
-        .map_err(io::Error::other)
-    }
-  }
-
-  fn read(written: &str) -> Result<Self, Never> {
+  pub fn read(written: &str) -> Result<Self, Never> {
     let written_2 = written.trim_start();
     let (choice, overrides) = match written_2.split_once('\n') {
       Some(sections) => sections,
@@ -312,7 +353,7 @@ impl ThemeSettings {
     Ok(Self { base, colors })
   }
 
-  fn serialize(&self) -> Result<String, Never> {
+  pub fn serialize(&self) -> Result<String, Never> {
     let Ok(name) = self.base.name();
     let Ok(custom) = self.base.custom_color();
     let choice = match custom.as_deref() {
@@ -352,7 +393,12 @@ fn digits(color: Rgba) -> Result<String, Never> {
   console_core_bytes::hex::encode(&[red, green, blue], console_core_bytes::hex::Case::Lower)
 }
 
-fn fit_contrast(colors: &mut BTreeMap<String, String>) -> Result<(), Short> {
+fn fit_contrast(colors: &mut BTreeMap<String, String>, scheme: ColorScheme) -> Result<(), Short> {
+  type Fit = fn(Oklch, &[String], Floor) -> Result<f64, Short>;
+  let (ink, fill): (Fit, Fit) = match scheme {
+    ColorScheme::Light => (darkest_clearing, lightest_clearing),
+    ColorScheme::Dark | ColorScheme::Unspecified => (lightest_clearing, darkest_clearing),
+  };
   let ::core::result::Result::Ok(surfaces) = shades(colors, &["panel", "ground", "night"]);
   let ::core::result::Result::Ok(edge_surfaces) = shades(colors, &["panel", "ground"]);
 
@@ -392,7 +438,7 @@ fn fit_contrast(colors: &mut BTreeMap<String, String>) -> Result<(), Short> {
         match colors.get_mut(*role) {
           Some(code) => {
             let Ok(color) = to_oklch(code);
-            let lightness = lightest_clearing(color, against, floor)?;
+            let lightness = ink(color, against, floor)?;
             let Ok(adjusted) = color.at(lightness).and_then(hexcode);
             *code = adjusted;
           }
@@ -407,7 +453,7 @@ fn fit_contrast(colors: &mut BTreeMap<String, String>) -> Result<(), Short> {
   match colors.get_mut("fill") {
     Some(code) => {
       let Ok(color) = to_oklch(code);
-      let lightness = darkest_clearing(
+      let lightness = fill(
         color,
         &text,
         Floor {

@@ -125,9 +125,11 @@ fn fill_hands_each_frame_index_to_the_writer() -> Result<(), Error> {
       .iter_mut()
       .for_each(|plane| plane.iter_mut().for_each(|sample| *sample = 7));
 
-    match ::core::primitive::bool::then_some(frame < 3, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(Error::DecodeError("past the end")),
+    match ::core::cmp::PartialOrd::partial_cmp(&(frame), &(3)) {
+      Some(::core::cmp::Ordering::Less) => Ok(()),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        Err(Error::DecodeError("past the end"))
+      }
     }
   })?;
 

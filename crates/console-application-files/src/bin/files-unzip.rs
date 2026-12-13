@@ -22,7 +22,6 @@
 use console_core_atomic_writes::LocalFiles;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -34,6 +33,7 @@ use console_core_external_programs::LocalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Transition};
+use console_core_temporary_directories::{LocalTemporaryDirectories, create_private};
 use console_notifications::saying::Content;
 
 #[path = "files-unzip/extraction.rs"]
@@ -250,7 +250,7 @@ fn staging_in(holding: &Path) -> io::Result<PathBuf> {
     let child = ChildName::new(&named).map_err(io::Error::other)?;
     let candidate = holding.join(child);
 
-    match std::fs::DirBuilder::new().mode(0o700).create(&candidate) {
+    match LocalTemporaryDirectories::run(create_private(&candidate)) {
       Ok(()) => return Ok(candidate),
       Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
         ::core::cmp::Ordering::Equal => {}
@@ -275,7 +275,9 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
       .flatten()
       .map(|entry| {
         let name = entry.file_name();
-        let is = match entry.path().metadata() {
+        let is = match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(entry.path()),
+        ) {
           Ok(metadata) => Is::from(metadata.is_dir()),
           Err(_unavailable) => Is::AFile,
         };
@@ -304,7 +306,6 @@ fn notify_failure(named: &str, why: Why<'_>) -> Result<(), Never> {
 mod tests {
   use super::*;
   use std::os::unix::ffi::OsStringExt;
-  use std::os::unix::fs::symlink;
 
   #[test]
   fn extraction_keeps_existing_names_and_publishes_native_children() -> io::Result<()> {
@@ -322,7 +323,9 @@ mod tests {
       second,
     ))?;
     let existing = scratch.join("Archive");
-    symlink("does not exist", &existing)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link("does not exist", &existing),
+    )?;
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
     let Ok(code) = unpacked(
       Source {
@@ -349,7 +352,9 @@ mod tests {
       console_core_atomic_writes::filesystem::read_directory(&scratch),
     )?;
     assert_eq!(dir.count(), 2);
-    let existing_link = std::fs::read_link(existing)?;
+    let existing_link = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_link(existing),
+    )?;
     let bytes = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(scratch.join("Archive 2/contents")),
     )?;

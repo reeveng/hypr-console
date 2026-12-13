@@ -174,7 +174,13 @@ struct Report {
 }
 
 impl Report {
-  fn record(&mut self, label: &str, live: bool, ok: bool, detail: impl FnOnce() -> String) {
+  fn record(
+    &mut self,
+    label: &str,
+    live: bool,
+    mismatch: Option<(usize, usize)>,
+    detail: impl FnOnce((usize, usize)) -> String,
+  ) {
     self.cells += 1;
 
     match ::core::primitive::bool::then_some(live, ()) {
@@ -184,10 +190,10 @@ impl Report {
       ::core::option::Option::None => {}
     }
 
-    match { ::core::primitive::bool::then_some(!ok, ()) } {
-      ::core::option::Option::Some(()) => {
+    match mismatch {
+      Some(mismatch) => {
         if self.first.is_none() {
-          self.first = Some(format!("{label}: {}", detail()));
+          self.first = Some(format!("{label}: {}", detail(mismatch)));
         }
         if !self.bad.iter().any(|b| b == label) {
           self.bad.push(label.to_string());
@@ -366,9 +372,8 @@ fn sweep_with(scale: i32, seed: u64, what: &str, every_eob: bool) {
       rep.record(
         &format!("{w}x{h} type={tx_type} eob={eob}"),
         live,
-        bad.is_none(),
-        || {
-          let (x, y) = bad.unwrap();
+        bad,
+        |(x, y)| {
           format!(
             "at ({x},{y}) neon={} scalar={}",
             neon[y * stride + x],
@@ -560,9 +565,8 @@ fn sweep16(scale: i32, seed: u64, bitdepth_max: u16, what: &str, every_eob: bool
       rep.record(
         &format!("{w}x{h} type={tx_type} eob={eob}"),
         live,
-        bad.is_none(),
-        || {
-          let (x, y) = bad.unwrap();
+        bad,
+        |(x, y)| {
           format!(
             "at ({x},{y}) neon={} scalar={}",
             neon[y * stride + x],

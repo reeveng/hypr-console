@@ -223,28 +223,27 @@ impl<'a> LineStart<'a> {
         }
     }
 
-    fn scan_case_insensitive(&mut self, tag: &[u8]) -> bool {
-        match {
-            let _explicit_decision = ::core::primitive::bool::then_some(self.bytes.len() - self.ix < tag.len(), ());
-            _explicit_decision
-        } {
-            ::core::option::Option::Some(()) => {
-                return false;
-            },
-            ::core::option::Option::None => {},
+    fn scan_blockquote_kind(&mut self) -> Option<BlockQuoteKind> {
+        const TAGS: &[(&[u8], BlockQuoteKind)] = &[
+            (b"note", BlockQuoteKind::Note),
+            (b"tip", BlockQuoteKind::Tip),
+            (b"important", BlockQuoteKind::Important),
+            (b"warning", BlockQuoteKind::Warning),
+            (b"caution", BlockQuoteKind::Caution),
+        ];
+
+        let rest = self.bytes.get(self.ix..)?;
+        for &(tag, kind) in TAGS {
+            match rest.get(..tag.len()) {
+                Some(prefix) if prefix.eq_ignore_ascii_case(tag) => {
+                    self.ix = self.ix.saturating_add(tag.len());
+                    return Some(kind);
+                }
+                Some(_) | None => {}
+            }
         }
 
-        let prefix = &self.bytes[self.ix..self.ix + tag.len()];
-        let ok = prefix.eq_ignore_ascii_case(tag);
-
-        match ::core::primitive::bool::then_some(ok, ()) {
-            ::core::option::Option::Some(()) => {
-                self.ix += tag.len();
-            },
-            ::core::option::Option::None => {},
-        }
-
-        ok
+        None
     }
 
     pub(crate) fn scan_blockquote_tag(&mut self) -> Option<BlockQuoteKind> {
@@ -254,49 +253,7 @@ impl<'a> LineStart<'a> {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let tag = match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(self.scan_case_insensitive(b"note"), ());
-                    _explicit_decision
-                } {
-                    ::core::option::Option::Some(()) => {
-                        Some(BlockQuoteKind::Note)
-                    },
-                    ::core::option::Option::None => match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(self.scan_case_insensitive(b"tip"), ());
-                        _explicit_decision
-                    } {
-                        ::core::option::Option::Some(()) => {
-                            Some(BlockQuoteKind::Tip)
-                        },
-                        ::core::option::Option::None => match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(self.scan_case_insensitive(b"important"), ());
-                            _explicit_decision
-                        } {
-                            ::core::option::Option::Some(()) => {
-                                Some(BlockQuoteKind::Important)
-                            },
-                            ::core::option::Option::None => match {
-                                let _explicit_decision = ::core::primitive::bool::then_some(self.scan_case_insensitive(b"warning"), ());
-                                _explicit_decision
-                            } {
-                                ::core::option::Option::Some(()) => {
-                                    Some(BlockQuoteKind::Warning)
-                                },
-                                ::core::option::Option::None => match {
-                                    let _explicit_decision = ::core::primitive::bool::then_some(self.scan_case_insensitive(b"caution"), ());
-                                    _explicit_decision
-                                } {
-                                    ::core::option::Option::Some(()) => {
-                                        Some(BlockQuoteKind::Caution)
-                                    },
-                                    ::core::option::Option::None => {
-                                        None
-                                    },
-                                },
-                            },
-                        },
-                    },
-                };
+                let tag = self.scan_blockquote_kind();
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(tag.is_some() && self.scan_ch(b']'), ());

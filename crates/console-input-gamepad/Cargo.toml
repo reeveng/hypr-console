@@ -22,6 +22,8 @@ required-features = ["read"]
 read = ["dep:console-core-bounded-reads", "dep:serde_yaml_ng"]
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-core-time.workspace = true
 console-program-lifetime.workspace = true
 console-core-atomic-writes.workspace = true
 console-bus.workspace = true
@@ -32,6 +34,7 @@ console-core-initialization-files.workspace = true
 console-core-logging.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
+console-core-places.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-words.workspace = true
 console-program-contract.workspace = true

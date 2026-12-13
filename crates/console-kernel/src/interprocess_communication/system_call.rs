@@ -1,6 +1,7 @@
 //! Decodes the scheduled system call boundary using only register values and
 //! capabilities selected by the kernel for the interrupted context.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 
 use crate::document_store::OperationIdentifier;
@@ -79,24 +80,24 @@ pub fn decode(caller: Caller, arguments: Arguments) -> Result<Command, Never> {
   Ok(match (number, caller) {
     (EXIT, _) => Command::Exit(handle),
     (HEARTBEAT, Caller::Worker) => Command::Heartbeat,
-    (COMMIT, Caller::Server { publication, .. }) => match (handle == publication).then_some(()) {
-      Some(()) => Command::Server(Server::Commit(identifier)),
-      None => Command::Rejected,
+    (COMMIT, Caller::Server { publication, .. }) => match Equality::from(handle == publication) {
+      Equality::Equal => Command::Server(Server::Commit(identifier)),
+      Equality::Unequal => Command::Rejected,
     },
     (CALL | SUBMIT | TAKE | CANCEL, Caller::Client { channel }) => {
       let Ok(command) = decode_client(arguments, channel);
       command
     }
     (RECEIVE | REPLY | REPLY_AND_RECEIVE | REQUEST_LIVE, Caller::Server { channel, .. }) => {
-      match (handle == channel).then_some(()) {
-        Some(()) => match number {
+      match Equality::from(handle == channel) {
+        Equality::Equal => match number {
           RECEIVE => Command::Server(Server::Receive),
           REPLY => Command::Server(Server::Reply { identifier, value }),
           REPLY_AND_RECEIVE => Command::Server(Server::ReplyAndReceive { identifier, value }),
           REQUEST_LIVE => Command::Server(Server::RequestLive(identifier)),
           _ => Command::Rejected,
         },
-        None => Command::Rejected,
+        Equality::Unequal => Command::Rejected,
       }
     }
     _ => Command::Rejected,

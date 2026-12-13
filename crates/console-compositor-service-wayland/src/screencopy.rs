@@ -1,0 +1,590 @@
+//! Shared-memory output captures used by screenshot and screen-sharing clients.
+
+mod frame;
+
+use crate::buffers::{Buffer, MAX_SIDE, PIXEL_BYTES, frame_pixels};
+use crate::desktop::Desktop;
+use crate::desktop::output::OutputBinding;
+use crate::desktop::session_lock::LockStatus;
+use crate::presentation::{Cursor, FrameLayout, paint_scene};
+use crate::protocol::unsupported_request;
+use console_compositor_core::output::{OutputGeometry, OutputId};
+use console_core_computer_concepts::Equality;
+use console_core_geometry::{Point, Rectangle, Size};
+use console_core_never::Never;
+use console_core_number_conversion::{fitted, fixed_index};
+use console_core_screen_orientation::Transform;
+use console_core_state_machine::{SingleEffectMachine, SingleTransition};
+use console_core_time::Duration;
+use console_wayland::protocols_wlr::screencopy::v1::server::{
+  zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
+};
+use console_wayland::server::backend::{ClientId, ObjectId};
+use console_wayland::server::protocol::{wl_buffer, wl_shm};
+use console_wayland::server::{
+  Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+};
+use std::collections::HashMap;
+use std::io;
+use std::sync::Mutex;
+use zwlr_screencopy_frame_v1::{Error, Flags, ZwlrScreencopyFrameV1};
+use zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
+
+use frame::{
+  AdmissionFault, CopyFault, Effect, Frame, Notice, OutputFault, Presentation, Request, State,
+  Work,
+};
+
+const MAX_PENDING: u64 = 16;
+
+#[derive(Default)]
+pub struct Captures {
+  frames: HashMap<ObjectId, State>,
+  pending: Vec<Capture>,
+  revisions: HashMap<OutputId, Revisions>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Damage {
+  Scene,
+  Cursor,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Revisions {
+  scene: u64,
+  with_cursor: u64,
+}
+
+impl Revisions {
+  fn changed(&mut self, damage: Damage) -> Result<(), Never> {
+    self.with_cursor = self.with_cursor.wrapping_add(1);
+
+    match damage {
+      Damage::Scene => self.scene = self.scene.wrapping_add(1),
+      Damage::Cursor => {}
+    }
+
+    Ok(())
+  }
+
+  fn revision(self, cursor: Cursor) -> Result<u64, Never> {
+    Ok(match cursor {
+      Cursor::Hidden => self.scene,
+      Cursor::Visible => self.with_cursor,
+    })
+  }
+}
+
+type Manager = Mutex<HashMap<(OutputId, Cursor), (OutputBinding, u64)>>;
+
+pub struct Spec {
+  manager: ZwlrScreencopyManagerV1,
+  output: OutputBinding,
+  bounds: Rectangle<u32>,
+  geometry: OutputGeometry,
+  transform: Transform,
+  cursor: Cursor,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Timing {
+  NextFrame,
+  Damaged,
+}
+
+struct Capture {
+  wire: ZwlrScreencopyFrameV1,
+  buffer: wl_buffer::WlBuffer,
+  spec: Spec,
+  timing: Timing,
+}
+
+impl Captures {
+  pub fn retire(&mut self, output: OutputId) -> Result<(), Never> {
+    for capture in self
+      .pending
+      .extract_if(.., |capture| capture.spec.output.id == output)
+    {
+      let Ok(()) = capture.finished(&mut self.frames, Err(CopyFault::OutputUnavailable));
+    }
+
+    let _revision = self.revisions.remove(&output);
+
+    Ok(())
+  }
+
+  pub fn revision(&self, output: OutputId, cursor: Cursor) -> Result<u64, Never> {
+    revision(&self.revisions, output, cursor)
+  }
+
+  pub fn changed(&mut self, output: OutputId, damage: Damage) -> Result<(), Never> {
+    self.revisions.entry(output).or_default().changed(damage)
+  }
+
+  pub fn fulfill(
+    &mut self,
+    desktop: &Desktop,
+    now: Duration,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let frames = &mut self.frames;
+    let revisions = &self.revisions;
+    let Ok(lock) = desktop.lock_status();
+
+    for capture in self.pending.extract_if(.., |capture| {
+      let Ok(current) = revision(revisions, capture.spec.output.id, capture.spec.cursor);
+      let Ok(previous) = capture.spec.last_capture();
+
+      matches!(lock, LockStatus::Locked)
+        || matches!(
+          capture.spec.check_output(desktop),
+          Err(OutputFault::Missing | OutputFault::GeometryChanged)
+        )
+        || !capture.buffer.is_alive()
+        || capture.timing == Timing::NextFrame
+        || previous != Some(current)
+    }) {
+      match lock {
+        LockStatus::Locked => {
+          let Ok(()) = capture.finished(frames, Err(CopyFault::OutputUnavailable));
+          continue;
+        }
+        LockStatus::Unlocked => {}
+      }
+
+      match capture.copy(desktop) {
+        Ok(()) => {}
+        Err(fault) => {
+          match &fault {
+            CopyFault::OutputUnavailable => {}
+            CopyFault::Output(output) => {
+              console_core_logging::debug!("could not copy the compositor output: {output:?}");
+            }
+            CopyFault::CopyFailed(error) => {
+              console_core_logging::debug!("could not copy the compositor output: {error}");
+            }
+          }
+
+          let Ok(()) = capture.finished(frames, Err(fault));
+          continue;
+        }
+      }
+
+      let Ok(copied) = revision(revisions, capture.spec.output.id, capture.spec.cursor);
+      let Ok(()) = capture.spec.record_capture(copied);
+      let damage = match capture.timing {
+        Timing::Damaged => Some(capture.spec.bounds.size),
+        Timing::NextFrame => None,
+      };
+      let Ok(()) = capture.finished(frames, Ok(Presentation { time: now, damage }));
+    }
+
+    Ok(())
+  }
+
+  fn forget(&mut self, id: &ObjectId) -> core::result::Result<(), console_core_never::Never> {
+    let _frame = self.frames.remove(id);
+    self.pending.retain(|capture| capture.wire.id() != *id);
+
+    Ok(())
+  }
+}
+
+fn revision(
+  revisions: &HashMap<OutputId, Revisions>,
+  output: OutputId,
+  cursor: Cursor,
+) -> Result<u64, Never> {
+  match revisions.get(&output) {
+    Some(known) => known.revision(cursor),
+    None => Revisions::default().revision(cursor),
+  }
+}
+
+impl Capture {
+  fn finished(
+    self,
+    frames: &mut HashMap<ObjectId, State>,
+    result: Result<Presentation, CopyFault>,
+  ) -> Result<(), Never> {
+    let Ok(effect) = advance(frames, &self.wire, Request::Presented(result));
+    notify(&self.wire, effect)
+  }
+
+  fn copy(&self, desktop: &Desktop) -> Result<(), CopyFault> {
+    let ready = self.spec.check_output(desktop).map_err(CopyFault::Output);
+    ready?;
+
+    copy_output(
+      desktop,
+      self.spec.output,
+      &self.buffer,
+      self.spec.bounds,
+      self.spec.cursor,
+    )
+    .map_err(CopyFault::CopyFailed)
+  }
+}
+
+fn advance(
+  frames: &mut HashMap<ObjectId, State>,
+  wire: &ZwlrScreencopyFrameV1,
+  request: Request,
+) -> Result<Option<Effect>, Never> {
+  let phase = match frames.get_mut(&wire.id()) {
+    Some(phase) => phase,
+    None => {
+      wire.failed();
+      return Ok(None);
+    }
+  };
+  let previous = core::mem::take(phase);
+  let Ok(SingleTransition { state, effect }) = Frame::handle(previous, request);
+  *phase = state;
+
+  Ok(effect)
+}
+
+fn notify(wire: &ZwlrScreencopyFrameV1, effect: Option<Effect>) -> Result<(), Never> {
+  match effect {
+    Some(Effect::Notify(Notice::Ready(presentation))) => {
+      wire.flags(Flags::empty());
+
+      match presentation.damage {
+        Some(size) => wire.damage(0, 0, size.width, size.height),
+        None => {}
+      }
+
+      let seconds = presentation.time.as_secs();
+      let Ok(high) = fitted::<u64, u32>(seconds.wrapping_shr(u32::BITS));
+      let Ok(low) = fitted::<u64, u32>(seconds & u64::from(u32::MAX));
+      wire.ready(high, low, presentation.time.subsec_nanos());
+    }
+    Some(Effect::Notify(Notice::Failed)) => wire.failed(),
+    Some(Effect::Notify(Notice::AlreadyUsed)) => {
+      wire.post_error(Error::AlreadyUsed, "capture already used");
+    }
+    Some(Effect::Notify(Notice::InvalidBuffer)) => {
+      wire.post_error(
+        Error::InvalidBuffer,
+        "capture needs the offered XRGB8888 buffer",
+      );
+    }
+    None => {}
+    Some(Effect::Queue(_)) => wire.failed(),
+  }
+
+  Ok(())
+}
+
+pub fn copy_output(
+  desktop: &Desktop,
+  output: OutputBinding,
+  resource: &wl_buffer::WlBuffer,
+  bounds: Rectangle<u32>,
+  cursor: Cursor,
+) -> io::Result<()> {
+  let Ok(display) = desktop.bound_display(output);
+  let available = display.ok_or_else(|| io::Error::other("capture output disappeared"));
+  let bound = available?;
+  let pixels = bound.geometry.pixels;
+  let Ok(end) = bounds.end();
+  let within_output = (end.x <= pixels.width && end.y <= pixels.height).then_some(());
+  let checked =
+    within_output.ok_or_else(|| io::Error::other("capture exceeds the output bounds"));
+  checked?;
+
+  let pitch = pixels.width.saturating_mul(PIXEL_BYTES);
+  let available_buffer = resource
+    .data::<Buffer>()
+    .filter(|_| resource.is_alive())
+    .ok_or_else(|| io::Error::other("capture buffer disappeared"));
+  let backing = available_buffer?;
+  let allocation = frame_pixels(pixels);
+  let mut scene = allocation?;
+  let Ok(()) = paint_scene(
+    desktop,
+    bound,
+    &mut scene,
+    FrameLayout {
+      extent: pixels,
+      pitch,
+    },
+    cursor,
+  );
+  backing.write_capture(&scene, pitch, bounds.origin)
+}
+
+impl Spec {
+  fn last_capture(&self) -> Result<Option<u64>, Never> {
+    Ok(match self.manager.data::<Manager>() {
+      Some(manager) => match manager.try_lock() {
+        Ok(history) => history
+          .get(&(self.output.id, self.cursor))
+          .filter(|(binding, _)| *binding == self.output)
+          .map(|(_, revision)| *revision),
+        Err(_unavailable_history) => None,
+      },
+      None => None,
+    })
+  }
+
+  fn record_capture(&self, revision: u64) -> Result<(), Never> {
+    match self.manager.data::<Manager>() {
+      Some(manager) => match manager.try_lock() {
+        Ok(mut history) => {
+          let _previous = history.insert((self.output.id, self.cursor), (self.output, revision));
+        }
+        Err(fault) => {
+          console_core_logging::debug!("could not record the last capture revision: {fault}")
+        }
+      },
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn check_output(&self, desktop: &Desktop) -> Result<(), OutputFault> {
+    let Ok(output) = desktop.bound_display(self.output);
+
+    match output {
+      Some(display) => match Equality::from(
+        self.geometry == display.geometry && self.transform == display.transform,
+      ) {
+        Equality::Equal => Ok(()),
+        Equality::Unequal => Err(OutputFault::GeometryChanged),
+      },
+      None => Err(OutputFault::Missing),
+    }
+  }
+
+  #[must_use]
+  fn clip(
+    output: OutputGeometry,
+    region: Option<Rectangle<i32>>,
+  ) -> core::result::Result<Option<Rectangle<u32>>, console_core_never::Never> {
+    match (output.pixels.width, output.pixels.height) {
+      (..=MAX_SIDE, ..=MAX_SIDE) => {}
+      (_, _) => return Ok(None),
+    }
+
+    match region {
+      Some(logical) => output.pixel_region(logical),
+      None => Ok(Some(Rectangle {
+        origin: Point::default(),
+        size: output.pixels,
+      })),
+    }
+  }
+}
+
+pub fn register(display: &DisplayHandle) -> core::result::Result<(), console_core_never::Never> {
+  {
+    let _global = display.create_global::<Desktop, ZwlrScreencopyManagerV1, ()>(3, ());
+  };
+
+  Ok(())
+}
+
+impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Desktop {
+  fn bind(
+    _: &mut Self,
+    _: &DisplayHandle,
+    _: &Client,
+    resource: New<ZwlrScreencopyManagerV1>,
+    _: &(),
+    data: &mut DataInit<'_, Self>,
+  ) {
+    let _bound = data.init(resource, Manager::default());
+  }
+}
+
+impl Dispatch<ZwlrScreencopyManagerV1, Manager> for Desktop {
+  fn request(
+    state: &mut Self,
+    _: &Client,
+    manager: &ZwlrScreencopyManagerV1,
+    request: zwlr_screencopy_manager_v1::Request,
+    _: &Manager,
+    _: &DisplayHandle,
+    data: &mut DataInit<'_, Self>,
+  ) {
+    use zwlr_screencopy_manager_v1::{
+      REQ_CAPTURE_OUTPUT_REGION_SINCE, REQ_CAPTURE_OUTPUT_SINCE, REQ_DESTROY_SINCE, Request,
+    };
+
+    let opcode = request.opcode();
+    let (frame, cursor, output, region) = match (manager.version(), request) {
+      (
+        REQ_CAPTURE_OUTPUT_SINCE..,
+        Request::CaptureOutput {
+          frame,
+          overlay_cursor,
+          output,
+        },
+      ) => (frame, overlay_cursor, output, None),
+      (
+        REQ_CAPTURE_OUTPUT_REGION_SINCE..,
+        Request::CaptureOutputRegion {
+          frame,
+          overlay_cursor,
+          output,
+          x,
+          y,
+          width,
+          height,
+        },
+      ) => (
+        frame,
+        overlay_cursor,
+        output,
+        Some(Rectangle {
+          origin: Point { x, y },
+          size: Size { width, height },
+        }),
+      ),
+      (REQ_DESTROY_SINCE.., Request::Destroy) => return,
+      (_, _) => {
+        let Ok(()) = unsupported_request(manager, opcode);
+        return;
+      }
+    };
+    let Ok(binding) = state.output_binding(&output);
+    let clip = binding.and_then(|binding_2| {
+      let Ok(display) = state.bound_display(binding_2);
+      let display_2 = display?;
+      let Ok(bounds) = Spec::clip(display_2.geometry, region);
+      bounds.map(|area| (binding_2, display_2, area))
+    });
+
+    match clip.filter(|_| matches!(state.lock_status(), Ok(LockStatus::Unlocked))) {
+      Some((output_2, display, bounds)) => {
+        let cursor_2 = match cursor {
+          0 => Cursor::Hidden,
+          _ => Cursor::Visible,
+        };
+        let offered = State::Offered(Spec {
+          manager: manager.clone(),
+          output: output_2,
+          bounds,
+          geometry: display.geometry,
+          transform: display.transform,
+          cursor: cursor_2,
+        });
+        let wire = data.init(frame, ());
+        let _previous = state.captures.frames.insert(wire.id(), offered);
+        let size = bounds.size;
+        wire.buffer(
+          wl_shm::Format::Xrgb8888,
+          size.width,
+          size.height,
+          size.width.saturating_mul(PIXEL_BYTES),
+        );
+
+        match wire.version() {
+          zwlr_screencopy_frame_v1::EVT_BUFFER_DONE_SINCE.. => wire.buffer_done(),
+          _ => {}
+        }
+      }
+      None => {
+        let wire = data.init(frame, ());
+        let _previous = state.captures.frames.insert(wire.id(), State::Failed);
+        wire.failed();
+      }
+    }
+  }
+}
+
+impl Dispatch<ZwlrScreencopyFrameV1, ()> for Desktop {
+  fn request(
+    state: &mut Self,
+    _: &Client,
+    wire: &ZwlrScreencopyFrameV1,
+    request: zwlr_screencopy_frame_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    _: &mut DataInit<'_, Self>,
+  ) {
+    use zwlr_screencopy_frame_v1::{
+      REQ_COPY_SINCE, REQ_COPY_WITH_DAMAGE_SINCE, REQ_DESTROY_SINCE,
+    };
+
+    let opcode = request.opcode();
+    let (buffer, timing) = match (wire.version(), request) {
+      (REQ_COPY_SINCE.., zwlr_screencopy_frame_v1::Request::Copy { buffer }) => {
+        (buffer, Timing::NextFrame)
+      }
+      (
+        REQ_COPY_WITH_DAMAGE_SINCE..,
+        zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer },
+      ) => (buffer, Timing::Damaged),
+      (REQ_DESTROY_SINCE.., zwlr_screencopy_frame_v1::Request::Destroy) => return,
+      (_, _) => {
+        let Ok(()) = unsupported_request(wire, opcode);
+        return;
+      }
+    };
+
+    let Ok(effect) = advance(
+      &mut state.captures.frames,
+      wire,
+      Request::Copy { buffer, timing },
+    );
+
+    match effect {
+      Some(Effect::Queue(work)) => {
+        let queued = queue(state, wire, work);
+        let Ok(next) = advance(&mut state.captures.frames, wire, Request::Admitted(queued));
+        let Ok(()) = notify(wire, next);
+      }
+      notice @ (Some(Effect::Notify(_)) | None) => {
+        let Ok(()) = notify(wire, notice);
+      }
+    }
+  }
+
+  fn destroyed(state: &mut Self, _: ClientId, wire: &ZwlrScreencopyFrameV1, _: &()) {
+    let Ok(()) = state.captures.forget(&wire.id());
+  }
+}
+
+fn queue(
+  desktop: &mut Desktop,
+  wire: &ZwlrScreencopyFrameV1,
+  work: Work,
+) -> Result<(), AdmissionFault> {
+  let Work {
+    buffer,
+    spec,
+    timing,
+  } = work;
+
+  match buffer
+    .data::<Buffer>()
+    .map(|backing| backing.check_packed_capture(spec.bounds.size))
+  {
+    Some(Ok(())) => {}
+    Some(Err(_constraints)) => return Err(AdmissionFault::InvalidBuffer),
+    None => return Err(AdmissionFault::InvalidBuffer),
+  }
+
+  let Ok(count) = fixed_index(desktop.captures.pending.len());
+
+  match (desktop.lock_status(), count) {
+    (Ok(LockStatus::Unlocked), ..MAX_PENDING) => {}
+    (Ok(LockStatus::Locked), _) | (_, MAX_PENDING..) => return Err(AdmissionFault::Unavailable),
+  }
+
+  let output = spec
+    .check_output(desktop)
+    .map_err(|_output| AdmissionFault::Unavailable);
+  output?;
+  desktop.captures.pending.push(Capture {
+    wire: wire.clone(),
+    buffer,
+    spec,
+    timing,
+  });
+  Ok(())
+}

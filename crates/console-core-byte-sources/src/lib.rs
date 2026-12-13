@@ -168,13 +168,11 @@ impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 impl ByteSource for std::fs::File {
   fn len(&self) -> Result<u64, SourceError> {
-    self
-      .metadata()
-      .map(|metadata| metadata.len())
+    console_operating_system_files::metadata(self)
+      .map(|details| details.len())
       .map_err(SourceError::from)
   }
 
-  #[cfg(unix)]
   fn read_at(&self, offset: u64, into: &mut [u8]) -> Result<(), SourceError> {
     end(
       Extent {
@@ -184,45 +182,8 @@ impl ByteSource for std::fs::File {
       into,
     )?;
 
-    std::os::unix::fs::FileExt::read_exact_at(self, into, offset).map_err(SourceError::from)
+    console_operating_system_files::read_exact_at(self, offset, into).map_err(SourceError::from)
   }
-
-  #[cfg(windows)]
-  fn read_at(&self, offset: u64, into: &mut [u8]) -> Result<(), SourceError> {
-    end(
-      Extent {
-        offset,
-        length: u64::MAX,
-      },
-      into,
-    )?;
-
-    Positioned { file: self, offset }
-      .read_exact(into)
-      .map_err(SourceError::from)
-  }
-
-  #[cfg(not(any(unix, windows)))]
-  fn read_at(&self, offset: u64, into: &mut [u8]) -> Result<(), SourceError> {
-    end(
-      Extent {
-        offset,
-        length: u64::MAX,
-      },
-      into,
-    )?;
-
-    let mut file = self;
-
-    file.seek(SeekFrom::Start(offset))?;
-    file.read_exact(into).map_err(SourceError::from)
-  }
-}
-
-#[cfg(all(feature = "std", windows))]
-struct Positioned<'a> {
-  file: &'a std::fs::File,
-  offset: u64,
 }
 
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
@@ -252,26 +213,6 @@ impl ByteSource for FileSource {
 
   fn read_at(&self, offset: u64, into: &mut [u8]) -> Result<(), SourceError> {
     ByteSource::read_at(&self.file, offset, into)
-  }
-}
-
-#[cfg(all(feature = "std", windows))]
-impl Read for Positioned<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "std::io::Read requires a usize byte count; the file offset is held as u64"
-    )
-  )]
-  fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-    let count = std::os::windows::fs::FileExt::seek_read(self.file, into, self.offset)?;
-    let wide =
-      u64::try_from(count).map_err(|_too_wide| io::Error::from(io::ErrorKind::InvalidInput))?;
-
-    self.offset = self.offset.saturating_add(wide);
-
-    Ok(count)
   }
 }
 

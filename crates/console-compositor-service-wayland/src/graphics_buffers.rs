@@ -1,0 +1,611 @@
+//! Wayland import of linear, single-plane graphics buffers.
+
+use crate::buffers::{Frame, MAX_SIDE, PIXEL_BYTES, PixelFormat};
+use crate::desktop::Desktop;
+use crate::protocol::unsupported_request;
+use console_core_computer_concepts::Equality;
+use console_core_geometry::Size;
+use console_core_never::Never;
+use console_core_number_conversion::{fixed_index, index};
+use console_core_pixel_buffers::RowLayout;
+use console_wayland::protocols::wp::linux_dmabuf::zv1::server::{
+  zwp_linux_buffer_params_v1::{self, Error, Flags, ZwpLinuxBufferParamsV1},
+  zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
+};
+use console_wayland::server::backend::{ClientId, ObjectId};
+use console_wayland::server::protocol::wl_buffer::WlBuffer;
+use console_wayland::server::{
+  Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
+};
+use std::os::fd::OwnedFd;
+use std::{
+  cmp::Ordering,
+  collections::{HashMap, HashSet},
+  io,
+};
+
+const LINEAR_MODIFIER: u64 = 0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Format {
+  BlueGreenRedUnused,
+  BlueGreenRedAlpha,
+  RedGreenBlueUnused,
+  RedGreenBlueAlpha,
+}
+
+impl Format {
+  fn from_code(code: u32) -> Result<Option<Self>, Never> {
+    Ok(match &code.to_le_bytes() {
+      b"XR24" => Some(Self::BlueGreenRedUnused),
+      b"AR24" => Some(Self::BlueGreenRedAlpha),
+      b"XB24" => Some(Self::RedGreenBlueUnused),
+      b"AB24" => Some(Self::RedGreenBlueAlpha),
+      _ => None,
+    })
+  }
+
+  fn code(self) -> Result<u32, Never> {
+    Ok(u32::from_le_bytes(match self {
+      Self::BlueGreenRedUnused => *b"XR24",
+      Self::BlueGreenRedAlpha => *b"AR24",
+      Self::RedGreenBlueUnused => *b"XB24",
+      Self::RedGreenBlueAlpha => *b"AB24",
+    }))
+  }
+
+  fn pixel_format(self) -> Result<PixelFormat, Never> {
+    Ok(match self {
+      Self::BlueGreenRedUnused | Self::RedGreenBlueUnused => PixelFormat::Opaque,
+      Self::BlueGreenRedAlpha | Self::RedGreenBlueAlpha => PixelFormat::Premultiplied,
+    })
+  }
+}
+
+#[derive(Clone, Copy)]
+enum RowOrder {
+  TopFirst,
+  BottomFirst,
+}
+
+#[derive(Clone, Copy)]
+pub struct Layout {
+  pub size: Size<u32>,
+  pub format: Format,
+  pub stride: u32,
+  pub offset: u32,
+  order: RowOrder,
+}
+
+pub trait Importer {
+  fn formats(&self) -> &[Format];
+
+  #[doc = "Validate the descriptor and check that all addressed rows can be read before accepting the buffer."]
+  fn import(&mut self, descriptor: OwnedFd, layout: Layout) -> io::Result<Box<dyn Pixels>>;
+}
+
+pub trait Pixels: Send + Sync {
+  #[doc = "Wait for the buffer producer and return an owned, tightly packed snapshot in the source channel and row order. Returning ends access to the client buffer."]
+  fn snapshot(&self) -> io::Result<Vec<u8>>;
+}
+
+struct Imported {
+  layout: Layout,
+  pixels: Box<dyn Pixels>,
+}
+
+enum ResourceBuffer {
+  Imported(Imported),
+  Rejected,
+}
+
+pub fn register(
+  desktop: &mut Desktop,
+  display: &DisplayHandle,
+  importer: Option<Box<dyn Importer>>,
+) -> Result<(), Never> {
+  match importer {
+    Some(adapter) => {
+      let mut seen = HashSet::new();
+      let mut formats = Vec::new();
+
+      for &format in adapter.formats() {
+        match Equality::from(seen.contains(&format)) {
+          Equality::Equal => {}
+          Equality::Unequal => {
+            let _added = seen.insert(format);
+            formats.push(format);
+          }
+        }
+      }
+
+      match formats.as_slice() {
+        [] => {}
+        [_, ..] => {
+          let _global = display.create_global::<Desktop, ZwpLinuxDmabufV1, _>(3, formats);
+          desktop.graphics_buffer_importer = Some(adapter);
+        }
+      }
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+pub fn size(buffer: &WlBuffer) -> Result<Option<Size<u32>>, Never> {
+  Ok(match buffer.data::<ResourceBuffer>() {
+    Some(ResourceBuffer::Imported(imported)) => Some(imported.layout.size),
+    Some(ResourceBuffer::Rejected) | None => None,
+  })
+}
+
+pub enum Snapshot {
+  Frame(Frame),
+  Unavailable,
+  OtherBuffer,
+}
+
+pub fn snapshot(buffer: &WlBuffer) -> Result<Snapshot, Never> {
+  let imported = match buffer.data::<ResourceBuffer>() {
+    Some(ResourceBuffer::Imported(imported)) => imported,
+    Some(ResourceBuffer::Rejected) => return Ok(Snapshot::Unavailable),
+    None => return Ok(Snapshot::OtherBuffer),
+  };
+  let mut pixels = match imported.pixels.snapshot() {
+    Ok(pixels) => pixels,
+    Err(fault) => {
+      console_core_logging::warn!("compositor: could not read graphics buffer: {fault}");
+      return Ok(Snapshot::Unavailable);
+    }
+  };
+  let Ok(length) = fixed_index(pixels.len());
+  let Ok(area) = imported.layout.size.area();
+  let expected = area.saturating_mul(u64::from(PIXEL_BYTES));
+
+  match length.cmp(&expected) {
+    Ordering::Equal => {
+      let Ok(()) = imported.layout.normalize(&mut pixels);
+      let Ok(format) = imported.layout.format.pixel_format();
+
+      Ok(Snapshot::Frame(Frame {
+        size: imported.layout.size,
+        pixels,
+        format,
+      }))
+    }
+    Ordering::Less | Ordering::Greater => {
+      console_core_logging::warn!(
+        "compositor: graphics buffer importer returned an invalid snapshot length"
+      );
+      Ok(Snapshot::Unavailable)
+    }
+  }
+}
+
+impl Layout {
+  fn validate(&self) -> Result<(), CreationFault> {
+    let width = u64::from(self.size.width).saturating_mul(u64::from(PIXEL_BYTES));
+    let size = Size {
+      width,
+      height: u64::from(self.size.height),
+    };
+    let _row_layout = RowLayout::new(size, u64::from(self.offset), i64::from(self.stride))
+      .map_err(|_| {
+        CreationFault::Protocol(
+          Error::OutOfBounds,
+          "plane offset or stride does not describe complete rows",
+        )
+      })?;
+
+    Ok(())
+  }
+
+  fn normalize(self, pixels: &mut [u8]) -> Result<(), Never> {
+    match self.format {
+      Format::BlueGreenRedUnused | Format::BlueGreenRedAlpha => {}
+      Format::RedGreenBlueUnused | Format::RedGreenBlueAlpha => {
+        let (colors, _) = pixels.as_chunks_mut::<4>();
+
+        for color in colors {
+          let [red, green, blue, alpha] = *color;
+          *color = [blue, green, red, alpha];
+        }
+      }
+    }
+
+    match self.order {
+      RowOrder::TopFirst => Ok(()),
+      RowOrder::BottomFirst => self.flip_rows(pixels),
+    }
+  }
+
+  fn flip_rows(self, pixels: &mut [u8]) -> Result<(), Never> {
+    let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
+    let middle = row_bytes.saturating_mul(self.size.height.wrapping_div(2));
+    let Ok(stride) = index(row_bytes);
+    let Ok(split) = index(middle);
+    let (top, bottom) = match pixels.split_at_mut_checked(split) {
+      Some(halves) => halves,
+      None => return Ok(()),
+    };
+
+    for (above, below) in top
+      .chunks_exact_mut(stride.max(1))
+      .zip(bottom.rchunks_exact_mut(stride.max(1)))
+    {
+      let (upper, _) = above.as_chunks_mut::<4>();
+      let (lower, _) = below.as_chunks_mut::<4>();
+
+      for (first, last) in upper.iter_mut().zip(lower) {
+        core::mem::swap(first, last);
+      }
+    }
+
+    Ok(())
+  }
+}
+
+struct Plane {
+  descriptor: OwnedFd,
+  stride: u32,
+  offset: u32,
+  modifier: u64,
+}
+
+enum PlaneSlot {
+  Empty,
+  Described(Plane),
+}
+
+enum Collection {
+  Collecting([PlaneSlot; 4]),
+  Used,
+}
+
+#[derive(Default)]
+pub(crate) struct Parameters(HashMap<ObjectId, Collection>);
+
+enum CreationFault {
+  Protocol(Error, &'static str),
+  Rejected(io::Error),
+}
+
+impl Parameters {
+  fn begin(&mut self, wire: &ZwpLinuxBufferParamsV1) -> Result<(), Never> {
+    let _previous = self.0.insert(
+      wire.id(),
+      Collection::Collecting([const { PlaneSlot::Empty }; 4]),
+    );
+
+    Ok(())
+  }
+
+  fn forget(&mut self, wire: &ZwpLinuxBufferParamsV1) -> Result<(), Never> {
+    let _removed = self.0.remove(&wire.id());
+
+    Ok(())
+  }
+
+  fn collection(
+    &mut self,
+    wire: &ZwpLinuxBufferParamsV1,
+  ) -> Result<&mut Collection, CreationFault> {
+    self.0.get_mut(&wire.id()).ok_or(CreationFault::Protocol(
+      Error::AlreadyUsed,
+      "buffer parameters are no longer available",
+    ))
+  }
+}
+
+impl Collection {
+  fn add(&mut self, index: u32, plane: Plane) -> Result<(), CreationFault> {
+    let planes = match self {
+      Collection::Collecting(planes) => planes,
+      Collection::Used => {
+        return Err(CreationFault::Protocol(
+          Error::AlreadyUsed,
+          "buffer parameters have already been used",
+        ));
+      }
+    };
+    let Ok(position) = console_core_number_conversion::index(index);
+    let slot = planes.get_mut(position).ok_or(CreationFault::Protocol(
+      Error::PlaneIdx,
+      "plane index must be between zero and three",
+    ))?;
+
+    match slot {
+      PlaneSlot::Described(_) => Err(CreationFault::Protocol(
+        Error::PlaneSet,
+        "plane has already been set",
+      )),
+      PlaneSlot::Empty => {
+        *slot = PlaneSlot::Described(plane);
+
+        Ok(())
+      }
+    }
+  }
+
+  fn take(&mut self) -> Result<Plane, CreationFault> {
+    use PlaneSlot::{Described, Empty};
+
+    match core::mem::replace(self, Collection::Used) {
+      Collection::Collecting([Described(plane), Empty, Empty, Empty]) => Ok(plane),
+      Collection::Collecting(_) => Err(CreationFault::Protocol(
+        Error::Incomplete,
+        "one plane with index zero is required",
+      )),
+      Collection::Used => Err(CreationFault::Protocol(
+        Error::AlreadyUsed,
+        "buffer parameters have already been used",
+      )),
+    }
+  }
+
+  fn create(
+    &mut self,
+    available: &mut Option<Box<dyn Importer>>,
+    dimensions: Size<i32>,
+    format: u32,
+    flags: WEnum<Flags>,
+  ) -> Result<Imported, CreationFault> {
+    let plane = self.take()?;
+    let importer = available.as_deref_mut().ok_or_else(|| {
+      CreationFault::Rejected(io::Error::other("graphics buffer import is unavailable"))
+    })?;
+    let size = match (dimensions.width, dimensions.height) {
+      (width @ 1.., height @ 1..) => Size {
+        width: width.cast_unsigned(),
+        height: height.cast_unsigned(),
+      },
+      (_, _) => {
+        return Err(CreationFault::Protocol(
+          Error::InvalidDimensions,
+          "graphics buffer dimensions must be positive",
+        ));
+      }
+    };
+    let Ok(selected) = Format::from_code(format);
+    let supported = selected
+      .filter(|candidate| {
+        importer.formats().contains(candidate)
+          && plane.modifier == LINEAR_MODIFIER
+          && size.width <= MAX_SIDE
+          && size.height <= MAX_SIDE
+      })
+      .ok_or_else(|| {
+        CreationFault::Rejected(io::Error::other(
+          "unsupported graphics buffer format, modifier, or size",
+        ))
+      })?;
+    let order = RowOrder::decode(flags)?;
+    let layout = Layout {
+      size,
+      format: supported,
+      stride: plane.stride,
+      offset: plane.offset,
+      order,
+    };
+    layout.validate()?;
+    let pixels = importer
+      .import(plane.descriptor, layout)
+      .map_err(CreationFault::Rejected)?;
+
+    Ok(Imported { layout, pixels })
+  }
+}
+
+impl RowOrder {
+  fn decode(flags: WEnum<Flags>) -> Result<Self, CreationFault> {
+    let bits = match flags {
+      WEnum::Value(value) => value,
+      WEnum::Unknown(unknown) => {
+        return Err(CreationFault::Rejected(io::Error::other(format!(
+          "unknown graphics buffer flags {unknown:#x}"
+        ))));
+      }
+    };
+
+    match (
+      Equality::from(bits == Flags::empty()),
+      Equality::from(bits == Flags::YInvert),
+    ) {
+      (Equality::Equal, _) => Ok(Self::TopFirst),
+      (Equality::Unequal, Equality::Equal) => Ok(Self::BottomFirst),
+      (Equality::Unequal, Equality::Unequal) => Err(CreationFault::Rejected(io::Error::other(
+        "unsupported graphics buffer flags",
+      ))),
+    }
+  }
+}
+
+impl GlobalDispatch<ZwpLinuxDmabufV1, Vec<Format>> for Desktop {
+  fn bind(
+    _: &mut Self,
+    _: &DisplayHandle,
+    _: &Client,
+    resource: New<ZwpLinuxDmabufV1>,
+    formats: &Vec<Format>,
+    data: &mut DataInit<'_, Self>,
+  ) {
+    let wire = data.init(resource, ());
+
+    match wire.version() {
+      0..=2 => {}
+      3.. => {
+        for &format in formats {
+          let Ok(code) = format.code();
+          wire.modifier(code, 0, 0);
+        }
+      }
+    }
+  }
+}
+
+impl Dispatch<ZwpLinuxDmabufV1, ()> for Desktop {
+  fn request(
+    desktop: &mut Self,
+    _: &Client,
+    wire: &ZwpLinuxDmabufV1,
+    request: zwp_linux_dmabuf_v1::Request,
+    _: &(),
+    _: &DisplayHandle,
+    data: &mut DataInit<'_, Self>,
+  ) {
+    use zwp_linux_dmabuf_v1::{REQ_CREATE_PARAMS_SINCE, REQ_DESTROY_SINCE, Request};
+    let opcode = request.opcode();
+
+    match (wire.version(), request) {
+      (REQ_DESTROY_SINCE.., Request::Destroy) => {}
+      (REQ_CREATE_PARAMS_SINCE.., Request::CreateParams { params_id }) => {
+        let parameters = data.init(params_id, ());
+        let Ok(()) = desktop.graphics_buffer_parameters.begin(&parameters);
+      }
+      (_, _) => {
+        let Ok(()) = unsupported_request(wire, opcode);
+      }
+    }
+  }
+}
+
+fn import_buffer(
+  desktop: &mut Desktop,
+  wire: &ZwpLinuxBufferParamsV1,
+  dimensions: Size<i32>,
+  format: u32,
+  flags: WEnum<Flags>,
+) -> Result<Imported, CreationFault> {
+  let parameters = desktop.graphics_buffer_parameters.collection(wire)?;
+
+  parameters.create(
+    &mut desktop.graphics_buffer_importer,
+    dimensions,
+    format,
+    flags,
+  )
+}
+
+impl Dispatch<ZwpLinuxBufferParamsV1, ()> for Desktop {
+  fn request(
+    desktop: &mut Self,
+    client: &Client,
+    wire: &ZwpLinuxBufferParamsV1,
+    request: zwp_linux_buffer_params_v1::Request,
+    _: &(),
+    display: &DisplayHandle,
+    data: &mut DataInit<'_, Self>,
+  ) {
+    use zwp_linux_buffer_params_v1::{
+      REQ_ADD_SINCE, REQ_CREATE_IMMED_SINCE, REQ_CREATE_SINCE, REQ_DESTROY_SINCE, Request,
+    };
+    let opcode = request.opcode();
+
+    match (wire.version(), request) {
+      (REQ_DESTROY_SINCE.., Request::Destroy) => {}
+      (
+        REQ_ADD_SINCE..,
+        Request::Add {
+          fd,
+          plane_idx,
+          offset,
+          stride,
+          modifier_hi,
+          modifier_lo,
+        },
+      ) => {
+        let modifier = u64::from(modifier_hi).wrapping_shl(32) | u64::from(modifier_lo);
+        let plane = Plane {
+          descriptor: fd,
+          stride,
+          offset,
+          modifier,
+        };
+
+        let added = desktop
+          .graphics_buffer_parameters
+          .collection(wire)
+          .and_then(|parameters| parameters.add(plane_idx, plane));
+
+        match added {
+          Ok(()) => {}
+          Err(CreationFault::Protocol(code, message)) => wire.post_error(code, message),
+          Err(CreationFault::Rejected(fault)) => {
+            wire.post_error(Error::InvalidWlBuffer, fault.to_string())
+          }
+        }
+      }
+      (
+        REQ_CREATE_SINCE..,
+        Request::Create {
+          width,
+          height,
+          format,
+          flags,
+        },
+      ) => match import_buffer(desktop, wire, Size { width, height }, format, flags) {
+        Ok(imported) => match client.create_resource::<WlBuffer, _, Desktop>(
+          display,
+          1,
+          ResourceBuffer::Imported(imported),
+        ) {
+          Ok(buffer) => wire.created(&buffer),
+          Err(_client_gone) => wire.failed(),
+        },
+        Err(CreationFault::Protocol(code, message)) => wire.post_error(code, message),
+        Err(CreationFault::Rejected(fault)) => {
+          console_core_logging::debug!("compositor: graphics buffer import failed: {fault}");
+          wire.failed();
+        }
+      },
+      (
+        REQ_CREATE_IMMED_SINCE..,
+        Request::CreateImmed {
+          buffer_id,
+          width,
+          height,
+          format,
+          flags,
+        },
+      ) => match import_buffer(desktop, wire, Size { width, height }, format, flags) {
+        Ok(imported) => {
+          let _bound = data.init(buffer_id, ResourceBuffer::Imported(imported));
+        }
+        Err(creation_failed) => {
+          let _rejected = data.init(buffer_id, ResourceBuffer::Rejected);
+
+          match creation_failed {
+            CreationFault::Protocol(code, message) => wire.post_error(code, message),
+            CreationFault::Rejected(fault) => {
+              wire.post_error(Error::InvalidWlBuffer, fault.to_string())
+            }
+          }
+        }
+      },
+      (_, _) => {
+        let Ok(()) = unsupported_request(wire, opcode);
+      }
+    }
+  }
+
+  fn destroyed(desktop: &mut Self, _: ClientId, wire: &ZwpLinuxBufferParamsV1, _: &()) {
+    let Ok(()) = desktop.graphics_buffer_parameters.forget(wire);
+  }
+}
+
+impl Dispatch<WlBuffer, ResourceBuffer> for Desktop {
+  fn request(
+    _: &mut Self,
+    _: &Client,
+    _: &WlBuffer,
+    _: console_wayland::server::protocol::wl_buffer::Request,
+    _: &ResourceBuffer,
+    _: &DisplayHandle,
+    _: &mut DataInit<'_, Self>,
+  ) {
+  }
+}
+
+#[cfg(test)]
+mod tests;

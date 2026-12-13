@@ -1,7 +1,7 @@
 //! A bounded FIFO serviced by a fixed set of owned workers.
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +28,49 @@ pub struct WorkQueue<Job> {
 struct Shared<Job> {
   receive: Mutex<Receiver<Job>>,
   perform: Box<dyn Fn(Job) + Send + Sync>,
-  stopped: AtomicBool,
+  state: AtomicU8,
+}
+
+enum QueueState {
+  Running,
+  Draining,
+  Discarding,
+}
+
+impl QueueState {
+  const RUNNING: u8 = 0;
+  const DRAINING: u8 = 1;
+  const DISCARDING: u8 = 2;
+
+  fn load(state: &AtomicU8) -> Result<Self, Never> {
+    Ok(match state.load(Ordering::SeqCst) {
+      Self::RUNNING => Self::Running,
+      Self::DRAINING => Self::Draining,
+      _ => Self::Discarding,
+    })
+  }
+
+  fn store(self, state: &AtomicU8) -> Result<(), Never> {
+    let value = match self {
+      Self::Running => Self::RUNNING,
+      Self::Draining => Self::DRAINING,
+      Self::Discarding => Self::DISCARDING,
+    };
+    state.store(value, Ordering::SeqCst);
+
+    Ok(())
+  }
+}
+
+impl<Job> Shared<Job> {
+  fn begin_draining(&self) -> Result<(), Never> {
+    let Ok(state) = QueueState::load(&self.state);
+
+    match state {
+      QueueState::Running => QueueState::Draining.store(&self.state),
+      QueueState::Draining | QueueState::Discarding => Ok(()),
+    }
+  }
 }
 
 impl<Job: Send + 'static> WorkQueue<Job> {
@@ -55,7 +97,7 @@ impl<Job: Send + 'static> WorkQueue<Job> {
         shared: Arc::new(Shared {
           receive: Mutex::new(receive),
           perform: Box::new(perform),
-          stopped: AtomicBool::new(false),
+          state: AtomicU8::new(QueueState::RUNNING),
         }),
       };
 
@@ -83,7 +125,7 @@ impl<Job: Send + 'static> WorkQueue<Job> {
 impl<Job> WorkQueue<Job> {
   #[doc = "Discard queued jobs and release active workers to finish without waiting."]
   pub fn stop_in_background(mut self) -> Result<(), Never> {
-    self.shared.stopped.store(true, Ordering::SeqCst);
+    let Ok(()) = QueueState::Discarding.store(&self.shared.state);
     drop(self.submit.take());
     self.workers.clear();
 
@@ -95,6 +137,7 @@ impl<Job> WorkQueue<Job> {
   }
 
   fn join(&mut self) -> Result<(), Failed> {
+    let Ok(()) = self.shared.begin_draining();
     drop(self.submit.take());
     let mut result = Ok(());
 
@@ -117,9 +160,11 @@ impl<Job> Shared<Job> {
         Err(RecvError) => return Ok(Step::Halt(())),
       };
 
-      match self.stopped.load(Ordering::SeqCst).then_some(()) {
-        Some(()) => drop(job),
-        None => (self.perform)(job),
+      let Ok(state) = QueueState::load(&self.state);
+
+      match state {
+        QueueState::Discarding => drop(job),
+        QueueState::Running | QueueState::Draining => (self.perform)(job),
       }
 
       Ok(Step::Again(()))
@@ -153,8 +198,48 @@ impl<Job> Drop for WorkQueue<Job> {
 mod tests {
   use super::*;
   use crate::HostWorkers;
+  use console_core_time::Duration;
   use std::sync::mpsc::Receiver;
-  use std::time::Duration;
+
+  #[test]
+  fn stopping_in_background_discards_queued_work_after_the_active_job()
+  -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Debug)]
+    enum Job {
+      Hold(Receiver<()>),
+      Report(SyncSender<()>),
+    }
+
+    let (release, blocked) = sync_channel(0);
+    let (report, active) = sync_channel(0);
+    let (work_ran, observed) = sync_channel(1);
+    let timeout = Duration::from_secs(2);
+    let queue = HostWorkers::run(WorkQueue::start(
+      "discard test",
+      NonZeroU32::MIN,
+      NonZeroU32::MIN,
+      move |job| match job {
+        Job::Hold(wait) => {
+          let _reported = report.send(());
+          let _released = wait.recv_timeout(timeout);
+        }
+        Job::Report(ran) => {
+          let _reported = ran.send(());
+        }
+      },
+    ))?;
+
+    queue.try_submit(Job::Hold(blocked))?;
+    active.recv_timeout(timeout)?;
+    queue.try_submit(Job::Report(work_ran))?;
+    let Ok(()) = queue.stop_in_background();
+    release.send(())?;
+    assert_eq!(
+      observed.recv_timeout(timeout),
+      Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+    );
+    Ok(())
+  }
 
   #[test]
   fn an_active_worker_can_queue_one_job_and_returns_excess_work()

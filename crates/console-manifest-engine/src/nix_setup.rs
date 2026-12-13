@@ -1,20 +1,23 @@
 //! Provision the package's system Nix daemon during Console installation.
 
-use console_core_atomic_writes::LocalFiles;
-use std::fs::{self, Metadata};
+use std::cmp::Ordering;
+use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer};
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_package_manager_nix::NixService;
 
 use crate::machine::{self, Ran};
 use crate::unapplied::Unapplied;
 
 const CONF: &str = "/etc/nix/nix.conf";
 const FEATURES: &str = "extra-experimental-features = nix-command flakes";
-const SOCKET: &str = "nix-daemon.socket";
+pub const SOCKET: &str = "nix-daemon.socket";
 const DAEMON_SETUP: &str = "nix-daemon.conf";
 
 const STATE_DIRECTORIES: &[&str] = &[
@@ -43,43 +46,56 @@ enum StatePath {
   Store,
 }
 
-pub fn run() -> Result<(), Unapplied> {
-  validate_store()?;
-  configure_features(Path::new(CONF))?;
-  checked(Program::SystemdSysusers, &[DAEMON_SETUP])?;
-  checked(Program::SystemdTmpfiles, &["--create", DAEMON_SETUP])?;
-  checked(Program::Systemctl, &["--system", "enable", "--now", SOCKET])?;
-  console_package_manager_nix::LocalNix::run(console_package_manager_nix::check_daemon_store())
-    .map_err(|fault| Unapplied::NixSetup {
-    command: String::from("nix --store daemon store info"),
-    diagnostic: fault.to_string(),
-  })?;
+#[must_use]
+pub fn setup<
+  Files: FileSystem + Reader + Writer,
+  Commands: machine::Commands,
+  Nix: NixService,
+>() -> impl Effect<(), Unapplied, (Files, Commands, Nix)> {
+  |(files, commands, nix): &mut (Files, Commands, Nix)| {
+    validate_store(files)?;
+    configure_features(Path::new(CONF), files)?;
+    checked(Program::SystemdSysusers, &[DAEMON_SETUP], commands)?;
+    checked(
+      Program::SystemdTmpfiles,
+      &["--create", DAEMON_SETUP],
+      commands,
+    )?;
+    checked(
+      Program::Systemctl,
+      &["--system", "enable", "--now", SOCKET],
+      commands,
+    )?;
 
-  println!("  {SOCKET} is ready");
-
-  Ok(())
+    console_package_manager_nix::check_daemon_store()
+      .run(nix)
+      .map_err(|fault| Unapplied::NixSetup {
+        command: String::from("nix --store daemon store info"),
+        diagnostic: fault.to_string(),
+      })
+  }
 }
 
-fn validate_store() -> Result<(), Unapplied> {
+fn validate_store(files: &mut impl FileSystem) -> Result<(), Unapplied> {
   for directory in STATE_DIRECTORIES {
-    check_path(Path::new(directory), StatePath::Directory)?;
+    check_path(Path::new(directory), StatePath::Directory, files)?;
   }
 
-  check_path(Path::new("/nix/store"), StatePath::Store)?;
+  check_path(Path::new("/nix/store"), StatePath::Store, files)?;
 
   for file in DATABASE_FILES {
-    check_path(Path::new(file), StatePath::DatabaseFile)?;
+    check_path(Path::new(file), StatePath::DatabaseFile, files)?;
   }
 
   Ok(())
 }
 
-fn check_path(at: &Path, kind: StatePath) -> Result<(), Unapplied> {
-  let metadata = match fs::symlink_metadata(at) {
+fn check_path(at: &Path, kind: StatePath, files: &mut impl FileSystem) -> Result<(), Unapplied> {
+  let metadata = match filesystem::link_metadata(at).run(files) {
     Ok(metadata) => metadata,
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(()),
-      None => return Err(Unapplied::Read(at.to_path_buf(), fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(()),
+      Ordering::Less | Ordering::Greater => return Err(Unapplied::Read(at.to_path_buf(), fault)),
     },
   };
   let Ok(protected) = protection(&metadata, kind);
@@ -95,6 +111,15 @@ enum Protection {
   Other,
 }
 
+impl From<bool> for Protection {
+  fn from(protected: bool) -> Self {
+    match protected {
+      true => Self::Root,
+      false => Self::Other,
+    }
+  }
+}
+
 fn protection(metadata: &Metadata, kind: StatePath) -> Result<Protection, Never> {
   let mode = metadata.mode();
   let valid = match kind {
@@ -105,19 +130,17 @@ fn protection(metadata: &Metadata, kind: StatePath) -> Result<Protection, Never>
     }
   };
 
-  Ok(match (metadata.uid() == 0 && valid).then_some(()) {
-    Some(()) => Protection::Root,
-    None => Protection::Other,
-  })
+  Ok(Protection::from(metadata.uid() == 0 && valid))
 }
 
-fn configure_features(at: &Path) -> Result<(), Unapplied> {
-  let existing = LocalFiles::run(console_core_atomic_writes::read_text(at));
+fn configure_features(at: &Path, files: &mut (impl Reader + Writer)) -> Result<(), Unapplied> {
+  let existing = console_core_atomic_writes::read_text(at).run(files);
   let text = existing.map_err(|fault| Unapplied::Read(at.to_path_buf(), fault))?;
   let Ok(replacement) = with_features(&text);
 
   match replacement {
-    Some(updated) => LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))
+    Some(updated) => console_core_atomic_writes::whole(at, updated.as_bytes())
+      .run(files)
       .map_err(|fault| Unapplied::Saving(at.display().to_string(), fault)),
     None => Ok(()),
   }
@@ -126,22 +149,23 @@ fn configure_features(at: &Path) -> Result<(), Unapplied> {
 fn with_features(text: &str) -> Result<Option<String>, Never> {
   let configured = text.trim_end().lines().next_back().map(str::trim) == Some(FEATURES);
 
-  Ok(match configured.then_some(()) {
-    Some(()) => None,
-    None => {
-      let separator = match (text.is_empty() || text.ends_with('\n')).then_some(()) {
-        Some(()) => "",
-        None => "\n",
-      };
+  Ok((!configured).then(|| {
+    let separator = match text.as_bytes().last() {
+      Some(b'\n') | None => "",
+      Some(_) => "\n",
+    };
 
-      Some(format!("{text}{separator}{FEATURES}\n"))
-    }
-  })
+    format!("{text}{separator}{FEATURES}\n")
+  }))
 }
 
-fn checked(program: Program, arguments: &[&str]) -> Result<(), Unapplied> {
+fn checked(
+  program: Program,
+  arguments: &[&str],
+  commands: &mut impl machine::Commands,
+) -> Result<(), Unapplied> {
   let Ok(mut command) = program.command();
-  let Ok(output) = machine::LocalCommands::run(machine::capture(command.args(arguments)));
+  let Ok(output) = machine::capture(command.args(arguments)).run(commands);
 
   match output.ran {
     Ran::Fine => Ok(()),
@@ -159,6 +183,9 @@ fn checked(program: Program, arguments: &[&str]) -> Result<(), Unapplied> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_atomic_writes::LocalFiles;
+  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+
   use super::*;
 
   #[test]
@@ -168,5 +195,22 @@ mod tests {
 
     assert_eq!(with_features(before), Ok(Some(after.clone())));
     assert_eq!(with_features(&after), Ok(None));
+  }
+
+  #[test]
+  fn store_validation_rejects_a_symbolic_link_and_allows_an_absent_path()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let directory = LocalTemporaryDirectories::run(private("nix-store-link"))?;
+    let at = directory.join("store");
+    let mut files = LocalFiles;
+    check_path(&at, StatePath::Store, &mut files)?;
+    filesystem::symbolic_link(&directory, &at).run(&mut files)?;
+
+    assert!(matches!(
+      check_path(&at, StatePath::Store, &mut files),
+      Err(Unapplied::NixStoreOwnership(rejected)) if rejected == at
+    ));
+
+    Ok(())
   }
 }

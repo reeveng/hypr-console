@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, SimdToken, arcane};
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -58,12 +58,12 @@ fn cfl_row_8bpc(
   let (pixels, _) = dst.as_chunks_mut::<4>();
 
   for (out, residual) in pixels.iter_mut().zip(residuals) {
-    let acv = vmovl_s16(safe_simd::vld1_s16(residual));
+    let acv = vmovl_s16(aarch64::vld1_s16(residual));
     let Ok(predicted) = cfl_lane4(acv, coeff);
     let narrow = vmovn_u32(vreinterpretq_u32_s32(predicted));
     let bytes = vmovn_u16(vcombine_u16(narrow, narrow));
     let mut lanes = [0_u8; 8];
-    safe_simd::vst1_u8(&mut lanes, bytes);
+    aarch64::vst1_u8(&mut lanes, bytes);
     let [first, second, third, fourth, ..] = lanes;
     *out = [first, second, third, fourth];
   }
@@ -88,10 +88,10 @@ fn cfl_row_16bpc(
   let (pixels, _) = dst.as_chunks_mut::<4>();
 
   for (out, residual) in pixels.iter_mut().zip(residuals) {
-    let acv = vmovl_s16(safe_simd::vld1_s16(residual));
+    let acv = vmovl_s16(aarch64::vld1_s16(residual));
     let Ok(predicted) = cfl_lane4(acv, coeff);
     let narrow = vmovn_u32(vreinterpretq_u32_s32(predicted));
-    safe_simd::vst1_u16(out, narrow);
+    aarch64::vst1_u16(out, narrow);
   }
 
   Ok(())
@@ -349,10 +349,10 @@ fn ac_row_420_8bpc(
   let (below, bottom_rest) = rows.bottom.as_chunks::<16>();
 
   for (output, (top, bottom)) in words.iter_mut().zip(above.iter().zip(below)) {
-    let t = safe_simd::vld1q_u8(top);
-    let b = safe_simd::vld1q_u8(bottom);
+    let t = aarch64::vld1q_u8(top);
+    let b = aarch64::vld1q_u8(bottom);
     let contrast = vaddq_u16(vpaddlq_u8(t), vpaddlq_u8(b));
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<1>(contrast)));
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<1>(contrast)));
   }
 
   let (short, tail) = rest.as_chunks_mut::<4>();
@@ -360,10 +360,10 @@ fn ac_row_420_8bpc(
   let (bottom_short, bottom_tail) = bottom_rest.as_chunks::<8>();
 
   for (output, (top, bottom)) in short.iter_mut().zip(top_short.iter().zip(bottom_short)) {
-    let t = safe_simd::vld1_u8(top);
-    let b = safe_simd::vld1_u8(bottom);
+    let t = aarch64::vld1_u8(top);
+    let b = aarch64::vld1_u8(bottom);
     let contrast = vadd_u16(vpaddl_u8(t), vpaddl_u8(b));
-    safe_simd::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<1>(contrast)));
+    aarch64::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<1>(contrast)));
   }
 
   let top_pairs = top_tail.as_chunks::<2>().0;
@@ -386,16 +386,16 @@ fn ac_row_422_8bpc(_token: Arm64, out: &mut [i16], top: &[u8]) -> Result<(), Nev
   let (above, top_rest) = top.as_chunks::<16>();
 
   for (output, input) in words.iter_mut().zip(above) {
-    let pairs = vpaddlq_u8(safe_simd::vld1q_u8(input));
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<2>(pairs)));
+    let pairs = vpaddlq_u8(aarch64::vld1q_u8(input));
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<2>(pairs)));
   }
 
   let (short, tail) = rest.as_chunks_mut::<4>();
   let (top_short, top_tail) = top_rest.as_chunks::<8>();
 
   for (output, input) in short.iter_mut().zip(top_short) {
-    let pairs = vpaddl_u8(safe_simd::vld1_u8(input));
-    safe_simd::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<2>(pairs)));
+    let pairs = vpaddl_u8(aarch64::vld1_u8(input));
+    aarch64::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<2>(pairs)));
   }
 
   for (output, &[a, b]) in tail.iter_mut().zip(top_tail.as_chunks::<2>().0) {
@@ -414,8 +414,8 @@ fn ac_row_444_8bpc(_token: Arm64, out: &mut [i16], top: &[u8]) -> Result<(), Nev
   let (above, top_tail) = top.as_chunks::<8>();
 
   for (output, input) in words.iter_mut().zip(above) {
-    let values = vmovl_u8(safe_simd::vld1_u8(input));
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<3>(values)));
+    let values = vmovl_u8(aarch64::vld1_u8(input));
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<3>(values)));
   }
 
   for (output, &sample) in tail.iter_mut().zip(top_tail) {
@@ -438,22 +438,22 @@ fn ac_row_420_16bpc(
   let (below, bottom_short) = bottom_vectors.as_chunks::<2>();
 
   for (output, ([top0, top1], [bot0, bot1])) in words.iter_mut().zip(above.iter().zip(below)) {
-    let top_pairs = vpaddq_u16(safe_simd::vld1q_u16(top0), safe_simd::vld1q_u16(top1));
-    let bottom_pairs = vpaddq_u16(safe_simd::vld1q_u16(bot0), safe_simd::vld1q_u16(bot1));
+    let top_pairs = vpaddq_u16(aarch64::vld1q_u16(top0), aarch64::vld1q_u16(top1));
+    let bottom_pairs = vpaddq_u16(aarch64::vld1q_u16(bot0), aarch64::vld1q_u16(bot1));
     let sum = vaddq_u16(top_pairs, bottom_pairs);
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<1>(sum)));
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<1>(sum)));
   }
 
   let (short, tail) = rest.as_chunks_mut::<4>();
 
   for (output, (top, bottom)) in short.iter_mut().zip(top_short.iter().zip(bottom_short)) {
-    let t = safe_simd::vld1q_u16(top);
-    let b = safe_simd::vld1q_u16(bottom);
+    let t = aarch64::vld1q_u16(top);
+    let b = aarch64::vld1q_u16(bottom);
     let sum = vadd_u16(
       vpadd_u16(vget_low_u16(t), vget_high_u16(t)),
       vpadd_u16(vget_low_u16(b), vget_high_u16(b)),
     );
-    safe_simd::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<1>(sum)));
+    aarch64::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<1>(sum)));
   }
 
   let top_pairs = top_tail.as_chunks::<2>().0;
@@ -474,16 +474,16 @@ fn ac_row_422_16bpc(_token: Arm64, out: &mut [i16], top: &[u16]) -> Result<(), N
   let (above, top_short) = top_vectors.as_chunks::<2>();
 
   for (output, [lo, hi]) in words.iter_mut().zip(above) {
-    let pairs = vpaddq_u16(safe_simd::vld1q_u16(lo), safe_simd::vld1q_u16(hi));
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<2>(pairs)));
+    let pairs = vpaddq_u16(aarch64::vld1q_u16(lo), aarch64::vld1q_u16(hi));
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<2>(pairs)));
   }
 
   let (short, tail) = rest.as_chunks_mut::<4>();
 
   for (output, input) in short.iter_mut().zip(top_short) {
-    let t = safe_simd::vld1q_u16(input);
+    let t = aarch64::vld1q_u16(input);
     let pairs = vpadd_u16(vget_low_u16(t), vget_high_u16(t));
-    safe_simd::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<2>(pairs)));
+    aarch64::vst1_s16(output, vreinterpret_s16_u16(vshl_n_u16::<2>(pairs)));
   }
 
   for (output, &[a, b]) in tail.iter_mut().zip(top_tail.as_chunks::<2>().0) {
@@ -499,8 +499,8 @@ fn ac_row_444_16bpc(_token: Arm64, out: &mut [i16], top: &[u16]) -> Result<(), N
   let (above, top_tail) = top.as_chunks::<8>();
 
   for (output, input) in words.iter_mut().zip(above) {
-    let values = safe_simd::vld1q_u16(input);
-    safe_simd::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<3>(values)));
+    let values = aarch64::vld1q_u16(input);
+    aarch64::vst1q_s16(output, vreinterpretq_s16_u16(vshlq_n_u16::<3>(values)));
   }
 
   for (output, &sample) in tail.iter_mut().zip(top_tail) {
@@ -516,7 +516,7 @@ fn ac_remove_dc(_token: Arm64, ac: &mut [i16], base: i32, log2sz: u32) -> Result
   let mut accumulation = vdupq_n_s32(0);
 
   for input in vectors.iter() {
-    accumulation = vpadalq_s16(accumulation, safe_simd::vld1q_s16(input));
+    accumulation = vpadalq_s16(accumulation, aarch64::vld1q_s16(input));
   }
 
   let mut sum = base.wrapping_add(vaddvq_s32(accumulation));
@@ -529,8 +529,8 @@ fn ac_remove_dc(_token: Arm64, ac: &mut [i16], base: i32, log2sz: u32) -> Result
   let offset = vdupq_n_s16(dc);
 
   for input in vectors {
-    let values = safe_simd::vld1q_s16(&*input);
-    safe_simd::vst1q_s16(input, vsubq_s16(values, offset));
+    let values = aarch64::vld1q_s16(&*input);
+    aarch64::vst1q_s16(input, vsubq_s16(values, offset));
   }
 
   for sample in tail {

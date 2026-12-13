@@ -2140,10 +2140,9 @@ impl SilkDecoder {
 
     let Ok(()) = self.stereo_side(dec_2.as_deref_mut());
     let mut buffers = [[0i16; 322]; 2];
-    let reception = match &dec_2 {
-      Some(_) => Reception::Received,
-      None => Reception::Lost,
-    };
+    let reception = dec_2
+      .as_ref()
+      .map_or(Reception::Lost, |_| Reception::Received);
     let Ok(()) = self.frames(dec_2, &mut buffers);
     let Ok(made) = self.emit(&mut buffers, out, side);
     let Ok(count) = self.internal.count();

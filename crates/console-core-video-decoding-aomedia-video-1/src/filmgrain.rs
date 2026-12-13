@@ -242,6 +242,7 @@ where
   Ok((x + (T::from(1) << shift >> 1)) >> shift)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum GrainOverlap {
   Current,
   Previous,
@@ -614,8 +615,8 @@ fn horizontally_blended_grain<BD: BitDepth>(
 ) -> Rav1dResult<i32> {
   let grain = read_grain_sample::<BD>(sampler, location, blocks.current)?;
 
-  match (location.x < sampler.overlap.x).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(location.x), &(sampler.overlap.x)) {
+    Some(::core::cmp::Ordering::Less) => {
       let previous = read_grain_sample::<BD>(sampler, location, blocks.previous)?;
       blend_grain(
         [previous, grain],
@@ -624,7 +625,7 @@ fn horizontally_blended_grain<BD: BitDepth>(
         location.x,
       )
     }
-    None => Ok(grain),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(grain),
   }
 }
 
@@ -641,8 +642,8 @@ fn blended_grain<BD: BitDepth>(
     },
   )?;
 
-  match (location.y < sampler.overlap.y).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(location.y), &(sampler.overlap.y)) {
+    Some(::core::cmp::Ordering::Less) => {
       let upper = horizontally_blended_grain::<BD>(
         sampler,
         location,
@@ -658,7 +659,7 @@ fn blended_grain<BD: BitDepth>(
         location.y,
       )
     }
-    None => Ok(lower),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(lower),
   }
 }
 
@@ -799,16 +800,12 @@ fn render_grain_application<BD: BitDepth>(
       let Ok(luma_origin) =
         grain_picture_offset::<BD>(input.luma, application.row, GrainSampling::Full);
       let Ok(luma) = GrainPicture::rows::<BD>(luma_origin);
-      let scaling = match application
-        .parameters
-        .chroma_scaling_from_luma
-        .then_some(())
-      {
-        Some(()) => ChromaScaling::Luma,
-        None => {
+      let scaling = match (application.parameters.chroma_scaling_from_luma, input.plane) {
+        (true, _) => ChromaScaling::Luma,
+        (false, plane) => {
           let data = application.parameters;
           let [luma_gain, chroma_gain, offset] =
-            [data.uv_luma_mult, data.uv_mult, data.uv_offset].map(|[cb, cr]| match input.plane {
+            [data.uv_luma_mult, data.uv_mult, data.uv_offset].map(|[cb, cr]| match plane {
               GrainChroma::Cb => cb,
               GrainChroma::Cr => cr,
             });
@@ -864,9 +861,9 @@ fn render_grain_application<BD: BitDepth>(
 }
 
 fn grain_output_range<BD: BitDepth>(row: &GrainRow<'_, BD>) -> Result<GrainLimits, Never> {
-  let range = match row.parameters.clip_to_restricted_range.then_some(()) {
-    Some(()) => {
-      let maximum = match row.chroma.as_ref().map(|chroma| chroma.output_matrix) {
+  let range = match (row.parameters.clip_to_restricted_range, row.chroma.as_ref()) {
+    (true, chroma) => {
+      let maximum = match chroma.map(|plane| plane.output_matrix) {
         Some(ClipMatrix::NonIdentity) => 240_i32,
         None | Some(ClipMatrix::Identity) => 235,
       };
@@ -876,7 +873,7 @@ fn grain_output_range<BD: BitDepth>(row: &GrainRow<'_, BD>) -> Result<GrainLimit
         maximum: maximum.wrapping_shl(depth_shift),
       }
     }
-    None => GrainLimits {
+    (false, _) => GrainLimits {
       minimum: 0,
       maximum: row.bitdepth.bitdepth_max().as_::<i32>(),
     },
@@ -1166,9 +1163,9 @@ fn render_grain_avx2<BD: BitDepth>(
 
   let first = line.patch.sampler.overlap.x;
 
-  match (line.y >= line.patch.sampler.overlap.y).then_some(()) {
-    Some(()) => {}
-    None => return Ok(first),
+  match ::core::cmp::PartialOrd::partial_cmp(&(line.y), &(line.patch.sampler.overlap.y)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less) | None => return Ok(first),
   }
 
   match BD::BPC {
@@ -1280,13 +1277,13 @@ fn render_grain_row<BD: BitDepth>(row: GrainRow<'_, BD>) -> Rav1dResult {
     GrainSampling::Full => (row.width.div_ceil(32), 32),
     GrainSampling::Halved => (row.width.div_ceil(16), 16),
   };
-  let row_overlap = row.parameters.overlap_flag && row.row != 0;
-  let top = u8::from(row_overlap)
+  let row_overlap = GrainOverlap::from(row.parameters.overlap_flag && row.row != 0);
+  let top = u8::from(matches!(row_overlap, GrainOverlap::Previous))
     .wrapping_mul(2_u8.wrapping_shr(u32::from(u8::from(row.sampling.y))))
     .min(row.height);
   let Ok(seed_row) = wrapped::<_, u8>(row.row);
   let Ok([mut current_seed, mut top_seed]) =
-    grain_row_seeds(row.parameters, seed_row, GrainOverlap::from(row_overlap));
+    grain_row_seeds(row.parameters, seed_row, row_overlap);
   let mut offsets = GrainOffsets::default();
 
   for block in 0..blocks {
@@ -1302,13 +1299,13 @@ fn render_grain_row<BD: BitDepth>(row: GrainRow<'_, BD>) -> Rav1dResult {
     let Ok(current_offset) = wrapped::<_, u8>(current);
     offsets.current = current_offset;
 
-    match row_overlap.then_some(()) {
-      Some(()) => {
+    match row_overlap {
+      GrainOverlap::Previous => {
         let Ok(top_2) = get_random_number(8, &mut top_seed);
         let Ok(top_offset) = wrapped::<_, u8>(top_2);
         offsets.top = top_offset;
       }
-      None => {}
+      GrainOverlap::Current => {}
     }
 
     let patch = GrainPatch {

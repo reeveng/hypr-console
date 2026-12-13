@@ -59,7 +59,7 @@ impl ToolService for LocalTools {
   }
 
   fn check_configuration(&mut self, at: &Path) -> io::Result<()> {
-    std::fs::metadata(at).map(drop)
+    console_operating_system_files::path_metadata(at).map(drop)
   }
 }
 

@@ -152,11 +152,19 @@ fn source_window<'a>(
   let Ok(height) = wrapped::<_, i32>(block.height);
   let x_end = origin.x.wrapping_add(width).wrapping_add(4);
   let y_end = origin.y.wrapping_add(height).wrapping_add(4);
-  let within =
-    x_start >= 0 && y_start >= 0 && x_end <= reference.last_x && y_end <= reference.last_y;
 
-  match within.then_some(()) {
-    Some(()) => {
+  match (
+    x_start,
+    y_start,
+    x_end.cmp(&reference.last_x),
+    y_end.cmp(&reference.last_y),
+  ) {
+    (
+      0..,
+      0..,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal,
+    ) => {
       let Ok(first) = wrapped::<_, u64>(y_start);
       let Ok(last) = wrapped::<_, u64>(y_end.wrapping_add(1));
       let Ok(band) = reference.frame.span(reference.plane, first..last);
@@ -174,7 +182,7 @@ fn source_window<'a>(
         None => {}
       }
     }
-    None => {}
+    _ => {}
   }
 
   fetch_window(reference, origin, block, buffer)

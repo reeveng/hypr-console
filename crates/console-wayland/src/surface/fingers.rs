@@ -1,98 +1,12 @@
-//! A hand on the glass, read as one finger or as a pinch.
-//!
-//! `wl_touch` numbers every finger and says each one's moves apart, and
-//! everything above this crate was written for one pointer. So the first
-//! finger down is the pointer and the rest are not: a second one down turns
-//! the moves of either into how much further apart the two are than they were,
-//! and nothing is pressed while it lasts. The pointer is lifted when the last
-//! finger is, so a pinch never ends in a tap on whatever was under it.
+//! The surface accepts numbered contacts from `wl_touch`.
 
-use console_core_geometry::Point;
-use console_core_geometry::Vector2;
-use console_core_never::Never;
-
-use super::standing::PointerEvent;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Touch {
-  Down { id: i32, at: (f64, f64) },
-  Moved { id: i32, at: (f64, f64) },
-  Up { id: i32 },
-  Cancelled,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Fingers {
-  pressed: Vec<(i32, (f64, f64))>,
-}
-
-fn apart(down: &[(i32, (f64, f64))]) -> Result<Option<f64>, Never> {
-  Ok(match (down.first(), down.get(1)) {
-    (Some((_, one)), Some((_, other))) => {
-      let Ok(spread) = Vector2::<f64>::between([Point::from(*other), Point::from(*one)]);
-      let Ok(distance) = spread.length();
-      Some(distance)
-    }
-    (Some(_) | None, _) => None,
-  })
-}
-
-impl Fingers {
-  pub fn handle_touch(&mut self, touch: Touch) -> Result<Option<PointerEvent>, Never> {
-    Ok(match touch {
-      Touch::Down { id, at } => {
-        self.pressed.retain(|(which, _)| *which != id);
-        self.pressed.push((id, at));
-
-        match self.pressed.len() {
-          1 => Some(PointerEvent::Down { at }),
-          _ => None,
-        }
-      }
-      Touch::Moved { id, at } => {
-        let Ok(was) = apart(&self.pressed);
-        let first = self.pressed.first().map(|(first, _)| *first);
-
-        for finger in self.pressed.iter_mut().filter(|(which, _)| *which == id) {
-          finger.1 = at;
-        }
-
-        let Ok(now) = apart(&self.pressed);
-
-        match (was, now) {
-          (Some(was_2), Some(now_2)) => match ::core::primitive::bool::then_some(was_2 > 0.0, ())
-          {
-            ::core::option::Option::Some(()) => Some(PointerEvent::Pinched { by: now_2 / was_2 }),
-            ::core::option::Option::None => None,
-          },
-          (None, _) | (Some(_), None) => {
-            match ::core::primitive::bool::then_some(first == Some(id), ()) {
-              ::core::option::Option::Some(()) => Some(PointerEvent::Moved { at }),
-              ::core::option::Option::None => None,
-            }
-          }
-        }
-      }
-      Touch::Up { id } => {
-        self.pressed.retain(|(which, _)| *which != id);
-
-        match self.pressed.len() {
-          0 => Some(PointerEvent::Up),
-          1.. => None,
-        }
-      }
-      Touch::Cancelled => {
-        self.pressed.clear();
-
-        Some(PointerEvent::Left)
-      }
-    })
-  }
-}
+pub use console_core_pointer::{Fingers, Touch};
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_never::Never;
+  use console_core_pointer::PointerEvent;
 
   fn handle_touches(
     fingers: &mut Fingers,
@@ -164,6 +78,7 @@ mod tests {
       ),
       Ok(vec![
         PointerEvent::Down { at: (100.0, 100.0) },
+        PointerEvent::Cancelled,
         PointerEvent::Pinched { by: 2.0 },
         PointerEvent::Pinched { by: 0.5 },
       ]),
@@ -171,7 +86,7 @@ mod tests {
   }
 
   #[test]
-  fn a_pinch_is_lifted_only_with_its_last_finger() {
+  fn a_second_finger_cancels_the_press_until_the_last_finger_lifts() {
     let mut fingers = Fingers::default();
 
     assert_eq!(
@@ -187,12 +102,45 @@ mod tests {
             at: (50.0, 0.0)
           },
           Touch::Up { id: 1 },
+          Touch::Moved {
+            id: 2,
+            at: (120.0, 0.0)
+          },
           Touch::Up { id: 2 },
         ]
       ),
       Ok(vec![
         PointerEvent::Down { at: (0.0, 0.0) },
-        PointerEvent::Up
+        PointerEvent::Cancelled,
+        PointerEvent::Up,
+      ]),
+    );
+  }
+
+  #[test]
+  fn protocol_cancellation_clears_the_contact_without_releasing_it() {
+    let mut fingers = Fingers::default();
+    let down = Touch::Down {
+      id: 4,
+      at: (10.0, 10.0),
+    };
+
+    assert_eq!(
+      handle_touches(
+        &mut fingers,
+        &[
+          down,
+          Touch::Cancelled,
+          Touch::Up { id: 4 },
+          down,
+          Touch::Up { id: 4 }
+        ],
+      ),
+      Ok(vec![
+        PointerEvent::Down { at: (10.0, 10.0) },
+        PointerEvent::Cancelled,
+        PointerEvent::Down { at: (10.0, 10.0) },
+        PointerEvent::Up,
       ]),
     );
   }

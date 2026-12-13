@@ -22,7 +22,7 @@ use console_core_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
-use console_operating_system_linux::cpu::{LocalTopology, cores};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use console_pictures::{LocalPictureSources, PictureError, PictureSources};
 use console_program_lifetime::{Effect, wait_for_exit};
 
@@ -70,7 +70,7 @@ impl CoverServices for LocalCovers {
   }
 
   fn cores(&mut self) -> Result<Cores, Never> {
-    cores().run(&mut LocalTopology)
+    SystemProcessorBudget::run(cores())
   }
 
   fn pictures(&mut self) -> &mut Self::Pictures {

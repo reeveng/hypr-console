@@ -10,6 +10,7 @@ use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
 use crate::xkb::whitespace::Newline;
 use crate::xkb::whitespace::consume_whitespace;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -63,6 +64,11 @@ enum One {
   Token(Spanned<Token>),
 }
 
+enum LineContents {
+  Empty,
+  Tokens,
+}
+
 enum Ahead {
   End,
   Comment,
@@ -108,20 +114,17 @@ impl Lexer {
 
 impl LineLexer<'_> {
   fn lex_line(&mut self, output: &mut Vec<Spanned<Token>>) -> Result<(), Spanned<LexerError>> {
-    let mut lexed_any = false;
+    let mut contents = LineContents::Empty;
     let Ok(steps) = self.steps_left();
 
     for _ in 0..steps {
       let one = self.lex_one()?;
 
-      match one {
-        One::Eof => return Ok(()),
-        One::Eol => match ::core::primitive::bool::then_some(lexed_any, ()) {
-          ::core::option::Option::Some(()) => return Ok(()),
-          ::core::option::Option::None => {}
-        },
-        One::Token(t) => {
-          lexed_any = true;
+      match (one, &contents) {
+        (One::Eof, _) | (One::Eol, LineContents::Tokens) => return Ok(()),
+        (One::Eol, LineContents::Empty) => {}
+        (One::Token(t), _) => {
+          contents = LineContents::Tokens;
           output.push(t);
         }
       }
@@ -218,9 +221,9 @@ impl LineLexer<'_> {
   fn after_slash(&mut self) -> Result<Ahead, Never> {
     let Ok(next) = self.byte_at(self.pos.saturating_add(1));
 
-    match ::core::primitive::bool::then_some(next == Some(b'/'), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Ahead::Byte(b'/')),
+    match Equality::from(next == Some(b'/')) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Ahead::Byte(b'/')),
     }
 
     let comment = self.pos.saturating_add(2);
@@ -238,9 +241,9 @@ impl LineLexer<'_> {
     self.pos = self.pos.saturating_add(1);
     let Ok(here) = self.byte_at(self.pos);
 
-    match ::core::primitive::bool::then_some(here == Some(b'\r'), ()) {
-      ::core::option::Option::Some(()) => self.pos = self.pos.saturating_add(1),
-      ::core::option::Option::None => {}
+    match Equality::from(here == Some(b'\r')) {
+      Equality::Equal => self.pos = self.pos.saturating_add(1),
+      Equality::Unequal => {}
     }
 
     let Ok(after) = self.byte_at(self.pos);

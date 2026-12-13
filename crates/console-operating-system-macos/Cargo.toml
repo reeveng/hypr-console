@@ -1,0 +1,15 @@
+[package]
+name = "console-operating-system-macos"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+console-core-color.workspace = true
+console-core-external-programs.workspace = true
+console-core-logging.workspace = true
+console-core-never.workspace = true
+
+[lints]
+workspace = true

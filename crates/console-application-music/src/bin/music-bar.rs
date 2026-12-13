@@ -22,11 +22,11 @@
 //! cadence, so a machine where the player is not running or the pool is down
 //! redraws now and then instead of never.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::time::Duration;
 
 use console_application_music::player;
 use console_compositor::LocalCompositor;
@@ -35,6 +35,7 @@ use console_core_iteration::Step;
 use console_core_never::Never;
 use console_panel_user_interface::door::{Up, is_open};
 use console_program_contract::EventGroup;
+use console_waiting::clock::{Clock, LiveClock};
 
 const EVERY: Duration = Duration::from_secs(10);
 
@@ -71,9 +72,8 @@ fn main() -> ExitCode {
 
   let Ok((_subscriptions, opening)) = subscribe();
 
-  let ended = console_core_iteration::iterate(
-    String::new(),
-    |last| -> Result<Step<_, _>, Never> {
+  let ended =
+    console_core_iteration::iterate(String::new(), |last| -> Result<Step<_, _>, Never> {
       let Ok(said) = line(&icon);
 
       let written = match said.cmp(&last) {
@@ -110,21 +110,13 @@ fn main() -> ExitCode {
 
       match opening.recv_timeout(EVERY) {
         Ok(()) | Err(RecvTimeoutError::Timeout) => Ok(next),
-        #[cfg_attr(
-          dylint_lib = "explicit021_no_sleeping",
-          allow(
-            explicit021_no_sleeping,
-            reason = "nothing is left to say when the panel opens, so there is no longer a thing to wait for; the bar falls back to redrawing on a cadence rather than spinning on a dead channel"
-          )
-        )]
         Err(RecvTimeoutError::Disconnected) => {
-          std::thread::sleep(EVERY);
+          let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(EVERY));
 
           Ok(next)
         }
       }
-    },
-  );
+    });
 
   match ended {
     Ok(code) => code,

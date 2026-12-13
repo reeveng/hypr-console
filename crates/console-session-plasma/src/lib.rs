@@ -1,8 +1,8 @@
 //! PlasmaLogin's choice of the next desktop session.
 
-use std::fs;
 use std::io;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_session::{DESKTOP_ENTRY, LoginBackend};
@@ -25,12 +25,10 @@ fn parse_session(said: Option<&str>) -> Result<String, Never> {
 
   Ok(match named.map(str::trim) {
     Some("") | None => DESKTOP_ENTRY.to_string(),
-    Some(named_2) => {
-      match ::core::primitive::bool::then_some(named_2.ends_with(".desktop"), ()) {
-        ::core::option::Option::Some(()) => named_2.to_string(),
-        ::core::option::Option::None => format!("{named}.desktop", named = named_2),
-      }
-    }
+    Some(named_2) => match SuffixMatch::from(named_2.ends_with(".desktop")) {
+      SuffixMatch::Found => named_2.to_string(),
+      SuffixMatch::Missing => format!("{named}.desktop", named = named_2),
+    },
   })
 }
 
@@ -38,11 +36,11 @@ pub struct PlasmaLogin;
 
 impl LoginBackend for PlasmaLogin {
   fn next_entry(&mut self) -> Result<String, Never> {
-    match fs::read_to_string(CHOSEN) {
+    match LocalFiles::run(filesystem::read_text(CHOSEN)) {
       Ok(text) => parse_session(Some(&text)),
-      Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        Some(()) => parse_session(None),
-        None => {
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => parse_session(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           console_core_logging::warn!(
             "cannot read {CHOSEN}, so the Console desktop starts: {fault}"
           );
@@ -71,5 +69,19 @@ mod tests {
     let Ok(named) = parse_session(Some("[Autologin]\nSession=gamescope-session-steam\n"));
 
     assert_eq!(named, "gamescope-session-steam.desktop");
+  }
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

@@ -8,7 +8,7 @@ use super::{
   instance::{LocationRef, Size},
   metrics::{GlyphMetrics, Metrics},
   outline::OutlineGlyphCollection,
-  string::{LocalizedStrings, StringId},
+  string::{LocalizedStrings, NameId},
   variation::{AxisCollection, NamedInstanceCollection},
 };
 use crate::bitmap::BitmapStrikes;
@@ -27,7 +27,7 @@ pub trait MetadataProvider<'a>: Sized {
 
   /// Returns an iterator over the collection of localized strings for the
   /// given informational string identifier.
-  fn localized_strings(&self, id: StringId) -> LocalizedStrings<'a>;
+  fn localized_strings(&self, id: NameId) -> LocalizedStrings<'a>;
 
   /// Returns the mapping from glyph identifiers to names.
   fn glyph_names(&self) -> GlyphNames<'a>;
@@ -79,7 +79,7 @@ impl<'a> MetadataProvider<'a> for FontRef<'a> {
 
   /// Returns an iterator over the collection of localized strings for the
   /// given informational string identifier.
-  fn localized_strings(&self, id: StringId) -> LocalizedStrings<'a> {
+  fn localized_strings(&self, id: NameId) -> LocalizedStrings<'a> {
     LocalizedStrings::new(self, id)
   }
 

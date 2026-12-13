@@ -66,11 +66,11 @@ for raw/legacy components whose scheduling context is unknown."###]
   )
 )]
 pub fn set_tile_threading(active: bool) {
-  match ::core::primitive::bool::then_some(active, ()) {
-    ::core::option::Option::Some(()) => {
+  match PictureGuardMode::from(active) {
+    PictureGuardMode::SeparateRows => {
       TILE_THREADING.store(true, Ordering::Relaxed);
     }
-    ::core::option::Option::None => {}
+    PictureGuardMode::WholeHull => {}
   }
 }
 
@@ -762,13 +762,9 @@ impl Rav1dPictureDataComponentInner {
         let Ok(offset) = console_core_number_conversion::index(distance);
         let address = NonNull::new(pointer.as_ptr().wrapping_sub(offset)).ok_or(EINVAL)?;
 
-        match address
-          .cast::<AlignedPixelChunk>()
-          .is_aligned()
-          .then_some(())
-        {
-          Some(()) => address,
-          None => return Err(EINVAL),
+        match BufferAlignment::from(address.cast::<AlignedPixelChunk>().is_aligned()) {
+          BufferAlignment::Aligned => address,
+          BufferAlignment::Misaligned => return Err(EINVAL),
         }
       }
       0.. => pointer,
@@ -900,6 +896,45 @@ pub(crate) enum PictureGuardMode {
   SeparateRows,
 }
 
+#[cfg(feature = "c-ffi")]
+enum BufferAlignment {
+  Aligned,
+  Misaligned,
+}
+
+#[cfg(feature = "c-ffi")]
+impl From<bool> for BufferAlignment {
+  fn from(aligned: bool) -> Self {
+    match aligned {
+      true => Self::Aligned,
+      false => Self::Misaligned,
+    }
+  }
+}
+
+enum DiagnosticBudget {
+  Check,
+  Skip,
+}
+
+impl From<bool> for DiagnosticBudget {
+  fn from(check: bool) -> Self {
+    match check {
+      true => Self::Check,
+      false => Self::Skip,
+    }
+  }
+}
+
+impl From<bool> for PictureGuardMode {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::SeparateRows,
+      false => Self::WholeHull,
+    }
+  }
+}
+
 impl PictureThreading {
   #[must_use]
   pub(crate) fn new(counts: PictureThreadingCounts) -> Result<Self, Never> {
@@ -940,10 +975,7 @@ impl Rav1dPictureDataComponent {
       Some(
         PictureThreading::MultipleWorkersOneTile | PictureThreading::MultipleWorkersMultipleTiles,
       ) => PictureGuardMode::SeparateRows,
-      None => match tile_threading_active().then_some(()) {
-        Some(()) => PictureGuardMode::SeparateRows,
-        None => PictureGuardMode::WholeHull,
-      },
+      None => PictureGuardMode::from(tile_threading_active()),
     })
   }
 
@@ -1364,11 +1396,9 @@ the reservation or read the thread policy at this call site."###]
     )
   )]
   fn note_pic_extent<BD: BitDepth>(&self, index: &impl SliceBounds) -> Result<(), Never> {
-    let check_diagnostic_budget = cfg!(debug_assertions);
-
-    match ::core::primitive::bool::then_some(check_diagnostic_budget, ()) {
-      ::core::option::Option::None => return Ok(()),
-      ::core::option::Option::Some(()) => {}
+    match DiagnosticBudget::from(cfg!(debug_assertions)) {
+      DiagnosticBudget::Skip => return Ok(()),
+      DiagnosticBudget::Check => {}
     }
 
     let Ok(total) = console_core_number_conversion::fixed_index(self.pixel_len::<BD>());
@@ -1817,12 +1847,10 @@ from the picture, because the compact buffer has its own stride."###]
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
     let extent = Size { width, height };
+    let Ok(mode) = self.data.guard_mode();
 
-    match ::core::primitive::bool::then_some(
-      matches!(self.data.guard_mode(), Ok(PictureGuardMode::SeparateRows)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match mode {
+      PictureGuardMode::SeparateRows => {
         let (buf, byte_stride) = self.compact_read_per_row::<BD>(w, h);
         let Ok(pitch) = console_core_number_conversion::fixed_index(byte_stride);
         BlockMut {
@@ -1833,7 +1861,7 @@ from the picture, because the compact buffer has its own stride."###]
           byte_stride: pitch.cast_signed(),
         }
       }
-      ::core::option::Option::None => {
+      PictureGuardMode::WholeHull => {
         use crate::src::strided::Strided;
         let Ok(byte_stride) = console_core_number_conversion::fixed_offset(self.stride());
         let (guard, base) = self.narrow_guard_mut::<BD>(w, h);
@@ -2456,21 +2484,11 @@ threading (compact layout) or the original stride when single-threaded."###]
     w: NativeSize,
     h: NativeSize,
   ) -> (Vec<u8>, NativeSize) {
-    use crate::src::strided::Strided;
+    let Ok(mode) = self.compact_guard_mode::<BD>();
 
-    match ::core::primitive::bool::then_some(
-      {
-        matches!(self.data.guard_mode(), Ok(PictureGuardMode::SeparateRows))
-          || ({
-            match self.data.pixel_stride::<BD>() {
-              ::core::result::Result::Ok(value_) => value_,
-            }
-          }) < 0
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => self.compact_read_per_row::<BD>(w, h),
-      ::core::option::Option::None => {
+    match mode {
+      PictureGuardMode::SeparateRows => self.compact_read_per_row::<BD>(w, h),
+      PictureGuardMode::WholeHull => {
         let Ok(width) = console_core_number_conversion::fixed_index(w);
         let Ok(height) = console_core_number_conversion::fixed_index(h);
         let Ok((bytes, pitch)) = self.compact_read_fast::<BD>(Size { width, height });
@@ -2478,6 +2496,20 @@ threading (compact layout) or the original stride when single-threaded."###]
         (bytes, byte_stride)
       }
     }
+  }
+
+  fn compact_guard_mode<BD: BitDepth>(&self) -> Result<PictureGuardMode, Never> {
+    use crate::src::strided::Strided;
+
+    let Ok(mode) = self.data.guard_mode();
+
+    Ok(match mode {
+      PictureGuardMode::SeparateRows => PictureGuardMode::SeparateRows,
+      PictureGuardMode::WholeHull => match self.data.pixel_stride::<BD>() {
+        Ok(..=-1) => PictureGuardMode::SeparateRows,
+        Ok(0..) => PictureGuardMode::WholeHull,
+      },
+    })
   }
 
   #[doc = r###"order with the original (unsigned) stride — row 0 first only when the
@@ -2568,23 +2600,13 @@ Matches the layout produced by [`compact_read`]."###]
     )
   )]
   pub fn compact_write_back<BD: BitDepth>(&self, w: NativeSize, h: NativeSize, buf: &[u8]) {
-    use crate::src::strided::Strided;
+    let Ok(mode) = self.compact_guard_mode::<BD>();
 
-    match ::core::primitive::bool::then_some(
-      {
-        matches!(self.data.guard_mode(), Ok(PictureGuardMode::SeparateRows))
-          || ({
-            match self.data.pixel_stride::<BD>() {
-              ::core::result::Result::Ok(value_) => value_,
-            }
-          }) < 0
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match mode {
+      PictureGuardMode::SeparateRows => {
         self.compact_write_back_per_row::<BD>(w, h, buf);
       }
-      ::core::option::Option::None => {
+      PictureGuardMode::WholeHull => {
         use zerocopy::IntoBytes;
         let (mut guard, _first) = self.narrow_guard_mut::<BD>(w, h);
 
@@ -2903,13 +2925,10 @@ impl Drop for Rav1dPictureData {
     for component in &mut self.data {
       let Ok(storage) = component.take_buf();
 
-      match storage {
-        Some(buf) => match buf.first() {
-          Some(_) => {
-            let Ok(()) = self.allocator.pool.push(buf);
-          }
-          None => {}
-        },
+      match storage.filter(|buffer| !buffer.is_empty()) {
+        Some(buf) => {
+          let Ok(()) = self.allocator.pool.push(buf);
+        }
         None => {}
       }
     }
@@ -3486,10 +3505,9 @@ fn describe_picture_planes(
 
   let missing_chroma = picture.p.layout != Rav1dPixelLayout::I400 && (u.is_none() || v.is_none());
 
-  match (y.is_none() || missing_chroma).then_some(()) {
-    Some(()) => return Err(EINVAL),
-    None => {}
-  }
+  (!(y.is_none() || missing_chroma))
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
   Ok([
     CPlane {
@@ -3907,6 +3925,7 @@ mod row_guard_policy_tests {
   use console_core_geometry::{Point, Size};
   use console_core_never::Never;
   use console_core_number_conversion::{fixed_index, index, wrapped_offset};
+  use console_program_lifetime::threads::{self, LocalThreads};
   use std::panic::{self, AssertUnwindSafe};
 
   const STRIDE: u64 = 64;
@@ -3992,6 +4011,7 @@ mod row_guard_policy_tests {
   #[derive(Debug)]
   enum FixtureError {
     Process(std::io::Error),
+    StartThread(std::io::Error),
     Layout(RowLayoutError),
     Decode(crate::src::managed::Error),
   }
@@ -4000,6 +4020,7 @@ mod row_guard_policy_tests {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
       match self {
         Self::Process(error) => write!(formatter, "test process: {error}"),
+        Self::StartThread(error) => write!(formatter, "test worker: {error}"),
         Self::Layout(error) => write!(formatter, "test picture: {error:?}"),
         Self::Decode(error) => write!(formatter, "test decoder: {error:?}"),
       }
@@ -4021,10 +4042,11 @@ mod row_guard_policy_tests {
     )
   )]
   fn fixture_execution() -> Result<FixtureExecution, Never> {
-    Ok(match std::env::var_os(CHILD_ENV) {
-      Some(_) => FixtureExecution::Child,
-      None => FixtureExecution::Parent,
-    })
+    Ok(
+      std::env::var_os(CHILD_ENV)
+        .as_ref()
+        .map_or(FixtureExecution::Parent, |_| FixtureExecution::Child),
+    )
   }
 
   struct ChildFixture<'a> {
@@ -4050,9 +4072,10 @@ mod row_guard_policy_tests {
       }
       FixtureExecution::Parent => {
         let exe = std::env::current_exe().map_err(FixtureError::Process)?;
+        let Ok(mut command) = console_core_external_programs::command_for(exe);
         let out = console_core_processes::Effect::run(
           console_core_processes::capture_output(),
-          std::process::Command::new(exe)
+          command
             .args(["--exact", name, "--nocapture"])
             .env(CHILD_ENV, "1"),
         )
@@ -4523,7 +4546,7 @@ mod row_guard_policy_tests {
       &console_concurrency::HostWorkers,
     )
     .map_err(|fault| FixtureError::Decode(fault.decompose().0))?;
-    let single_threaded = std::thread::spawn(|| {
+    let single_threaded = LocalThreads::run(threads::spawn(std::thread::Builder::new(), || {
       for _ in 0..4 {
         let decoder = Decoder::with_settings(Settings {
           threads: 1,
@@ -4535,7 +4558,8 @@ mod row_guard_policy_tests {
       }
 
       Ok(())
-    });
+    }))
+    .map_err(FixtureError::StartThread)?;
     #[cfg_attr(
       dylint_lib = "explicit057_no_unbounded_wait",
       expect(

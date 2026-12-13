@@ -1,0 +1,26 @@
+[package]
+name = "console-operating-system-linux-interprocess-communication"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux local sockets, wakeup descriptors, and shared memory."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-bounded-reads.workspace = true
+console-core-interprocess-communication = { workspace = true, features = ["std"] }
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-time.workspace = true
+console-operating-system-unix.workspace = true
+console-waiting.workspace = true
+rustix = { workspace = true, features = ["net"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+console-program-lifetime.workspace = true
+
+[lints]
+workspace = true

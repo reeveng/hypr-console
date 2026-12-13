@@ -26,13 +26,11 @@ mod dump {
       let entry_2 = entry?;
       let path = entry_2.path();
 
-      match {
-        ::core::primitive::bool::then_some(path.extension() == Some(OsStr::new("conf")), ())
-      } {
-        ::core::option::Option::Some(()) => {
+      match path.extension().cmp(&Some(OsStr::new("conf"))) {
+        core::cmp::Ordering::Equal => {
           paths.push(path);
         }
-        ::core::option::Option::None => {}
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
       }
     }
 

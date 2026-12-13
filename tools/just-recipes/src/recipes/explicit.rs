@@ -153,6 +153,8 @@ fn fix_all(config: Option<&str>, flags: &[String]) -> io::Result<()> {
     &[
       "-p",
       "console-kernel",
+      "-p",
+      "console-operating-system-unified-extensible-firmware-interface",
       "--target",
       "x86_64-unknown-uefi",
       "--lib",

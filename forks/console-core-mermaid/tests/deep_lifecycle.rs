@@ -4,7 +4,8 @@ use merman::{OperationControl, ParseOptions, Renderer};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use console_core_time::Duration;
 
 const CHILD_ENV: &str = "MERMAN_FACADE_DEEP_LIFECYCLE_CHILD";
 const WORKER_STACK_BYTES: usize = 2 * 1024 * 1024;

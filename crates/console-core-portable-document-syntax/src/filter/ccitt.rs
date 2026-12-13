@@ -73,14 +73,11 @@ pub(crate) fn decode(
 
   let Ok(ccitt_size_ok) = super::ccitt_size_ok(settings.columns, settings.rows);
 
-  match ::core::primitive::bool::then_some(
-    !matches!(ccitt_size_ok, crate::CcittSizeOkAnswer::Yes),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match ccitt_size_ok {
+    crate::CcittSizeOkAnswer::No => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    crate::CcittSizeOkAnswer::Yes => {}
   }
 
   let (decoded, bpc) = match image_params.samples {
@@ -123,8 +120,8 @@ pub(crate) fn decode(
         }
 
         fn flush(&mut self) -> core::result::Result<(), console_core_never::Never> {
-          match ::core::primitive::bool::then_some(self.bit_count > 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(self.bit_count), &(0)) {
+            Some(::core::cmp::Ordering::Greater) => {
               let padded = u8::wrapping_shl(self.buffer, {
                 let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
                   u8::wrapping_sub(8, self.bit_count),
@@ -135,7 +132,7 @@ pub(crate) fn decode(
               self.buffer = 0;
               self.bit_count = 0;
             }
-            ::core::option::Option::None => {}
+            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
           }
 
           Ok(())

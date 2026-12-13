@@ -26,6 +26,7 @@
 //! there; standing still does not swap at every scan. The margin between two
 //! networks at the same strength is the same argument, one step earlier.
 
+use console_core_computer_concepts::Equality;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,16 +34,20 @@ use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 
-pub use console_application_settings_navigation::wifi::{Band, Network};
+pub use console_application_settings_navigation::wifi::{Association, Band, Network, Security};
 
 fn band_of(said: &str) -> Result<Band, Never> {
   let megahertz = said.split_whitespace().next().map(str::parse::<u32>);
 
   Ok(match megahertz {
-    Some(Ok(megahertz_2)) => match ::core::primitive::bool::then_some(megahertz_2 < 4000, ()) {
-      ::core::option::Option::Some(()) => Band::TwoPointFourGigahertz,
-      ::core::option::Option::None => Band::FiveGigahertz,
-    },
+    Some(Ok(megahertz_2)) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(megahertz_2), &(4000)) {
+        Some(::core::cmp::Ordering::Less) => Band::TwoPointFourGigahertz,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Band::FiveGigahertz
+        }
+      }
+    }
     None => Band::Unknown,
     Some(Err(_not_a_number)) => Band::Unknown,
   })
@@ -61,12 +66,15 @@ pub fn networks(said: &str) -> Result<Vec<Network>, Never> {
   let mut strongest: BTreeMap<String, Network> = BTreeMap::new();
 
   for line in said.lines() {
-    let parts: Vec<&str> = line.split(':').collect();
+    let mut parts = line.splitn(5, ':');
 
-    let (here, name, signal, frequency, locked) = match parts.as_slice() {
-      [here, name, signal, frequency, locked @ ..] => (here, name, signal, frequency, locked),
-      _ => continue,
-    };
+    let (active, name, signal, frequency) =
+      match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(active), Some(name), Some(signal), Some(frequency)) => {
+          (active, name, signal, frequency)
+        }
+        _ => continue,
+      };
 
     match name.len() {
       0 => continue,
@@ -75,28 +83,41 @@ pub fn networks(said: &str) -> Result<Vec<Network>, Never> {
 
     let signal_2 = signal_of(signal)?;
     let band = band_of(frequency)?;
+    let association = match active {
+      "yes" => Association::Connected,
+      _other => Association::Available,
+    };
+    let security = match parts.next() {
+      Some("") | None => Security::Open,
+      Some(_method) => Security::Secured,
+    };
 
     let found = Network {
-      name: (*name).to_string(),
-      here: *here == "yes",
+      name: name.to_string(),
+      association,
       signal: signal_2,
       band,
-      locked: !locked.join(":").is_empty(),
+      security,
     };
 
     match strongest.entry(found.name.clone()) {
       Entry::Occupied(mut already) => {
-        match ::core::primitive::bool::then_some(already.get().signal < found.signal, ()) {
-          ::core::option::Option::Some(()) => {
-            let here_2 = already.get().here || found.here;
-            let _ = already.insert(Network {
-              here: here_2,
+        let combined = match (already.get().association, found.association) {
+          (Association::Connected, _) | (Association::Available, Association::Connected) => {
+            Association::Connected
+          }
+          (Association::Available, Association::Available) => Association::Available,
+        };
+
+        match ::core::cmp::PartialOrd::partial_cmp(&(already.get().signal), &(found.signal)) {
+          Some(::core::cmp::Ordering::Less) => {
+            let _previous = already.insert(Network {
+              association: combined,
               ..found
             });
           }
-          ::core::option::Option::None => {
-            let here_3 = already.get().here || found.here;
-            already.get_mut().here = here_3;
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            already.get_mut().association = combined;
           }
         }
       }
@@ -149,9 +170,9 @@ pub fn receiving(link: &str) -> Result<Receiving, Never> {
   };
 
   let index = words.windows(2).find_map(|pair| match pair {
-    [named, index] => match ::core::primitive::bool::then_some(named.ends_with("MCS"), ()) {
-      ::core::option::Option::Some(()) => Some(index.parse::<u32>()),
-      ::core::option::Option::None => None,
+    [named, index] => match SuffixMatch::from(named.ends_with("MCS")) {
+      SuffixMatch::Found => Some(index.parse::<u32>()),
+      SuffixMatch::Missing => None,
     },
     _ => None,
   });
@@ -213,7 +234,10 @@ pub fn better(
   link: Receiving,
   left: &Left,
 ) -> Result<Option<Move>, Never> {
-  let here = match networks.iter().find(|network| network.here) {
+  let here = match networks
+    .iter()
+    .find(|network| network.association == Association::Connected)
+  {
     Some(here) => here,
     None => return Ok(None),
   };
@@ -222,7 +246,9 @@ pub fn better(
 
   let others = networks
     .iter()
-    .filter(|network| !network.here && saved_2.contains(&network.name))
+    .filter(|network| {
+      network.association == Association::Available && saved_2.contains(&network.name)
+    })
     .filter(|network| distance(network, left) == Ok(Distance::Closer));
 
   let trouble = match (link, here.signal < WEAK) {
@@ -286,9 +312,9 @@ pub enum Known {
 }
 
 pub fn on(said: &str) -> Result<Radio, Never> {
-  match ::core::primitive::bool::then_some(said.trim() == "enabled", ()) {
-    ::core::option::Option::Some(()) => Ok(Radio::On),
-    ::core::option::Option::None => Ok(Radio::Off),
+  match Equality::from(said.trim() == "enabled") {
+    Equality::Equal => Ok(Radio::On),
+    Equality::Unequal => Ok(Radio::Off),
   }
 }
 
@@ -337,11 +363,10 @@ pub fn joined(name: &str, answer: &Answer) -> Result<Notification, Never> {
         Some(rest) => rest,
         None => said,
       };
-      let body =
-        match ::core::primitive::bool::then_some(said_2.contains("Secrets were required"), ()) {
-          ::core::option::Option::Some(()) => "The password was not accepted.",
-          ::core::option::Option::None => said_2,
-        };
+      let body = match Membership::from(said_2.contains("Secrets were required")) {
+        Membership::Included => "The password was not accepted.",
+        Membership::Excluded => said_2,
+      };
 
       Notification {
         summary: format!("Couldn't connect to {name}"),
@@ -382,7 +407,7 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
     let home = network(&found, "Home")?;
 
     assert_eq!(home.signal, 71);
-    assert!(home.here);
+    assert_eq!(home.association, Association::Connected);
     assert_eq!(
       found
         .iter()
@@ -402,10 +427,10 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
       found,
       vec![Network {
         name: "Home".to_string(),
-        here: true,
+        association: Association::Connected,
         signal: 70,
         band: Band::FiveGigahertz,
-        locked: true,
+        security: Security::Secured,
       }]
     );
   }
@@ -757,8 +782,8 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
     let cafe = network(&found, "Cafe")?;
     let locked = network(&found, "Locked")?;
 
-    assert!(!cafe.locked);
-    assert!(locked.locked);
+    assert_eq!(cafe.security, Security::Open);
+    assert_eq!(locked.security, Security::Secured);
 
     Ok(())
   }
@@ -788,5 +813,33 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
     );
     assert_eq!(password("\n"), Ok(None));
     assert_eq!(password(""), Ok(None));
+  }
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

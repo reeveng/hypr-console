@@ -125,11 +125,11 @@ fn maybe_patch_jpeg_dimensions<'a>(
   let jpeg_area = u32::from(jpeg_width).wrapping_mul(u32::from(jpeg_height));
   let declared_area = image.width.wrapping_mul(image.height);
 
-  match ::core::primitive::bool::then_some(jpeg_area <= declared_area, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(jpeg_area), &(declared_area)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       return Ok(Some(Cow::Borrowed(data)));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
   let mut patched = data.to_vec();

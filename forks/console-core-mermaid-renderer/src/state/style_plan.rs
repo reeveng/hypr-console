@@ -3085,45 +3085,38 @@ fn prepare_node(
             continue;
         }
 
-        let accepted = apply_source_shape_property(
+        // A malformed later declaration must not erase a valid earlier winner.
+        if let Err(reason) = apply_source_shape_property(
             declaration,
             &mut fill_override,
             &mut stroke_override,
             &mut stroke_width_override,
             &mut radius_override,
             &mut padding_override,
-            residuals,
-        );
-
-        if accepted {
-            if let Some(kind) = source_style_theme_property(declaration.property())
-                && shadowed_shape_properties.insert(kind)
-            {
-                if source_shape_property_reaches_primary_surface(node, geometry_support, kind) {
-                    theme_evidence.shadow_source_property(shape_use, kind);
-                }
-
-                if node.shape == "stateEnd" && source_shape_property_reaches_inner_surface(kind) {
-                    theme_evidence.shadow_source_property(special_state_inner_use, kind);
-                }
-            }
-
-            if declaration.property() == "fill" {
-                fill_uses_series_color = false;
-            }
-
-            let emitted = EmittedDeclaration::from_source(declaration);
-            shape_emission.insert(declaration.property().to_string(), emitted.clone());
-            source_shape_emission.insert(declaration.property().to_string(), emitted);
-        }
-
-        /*
-         * Validation and emission intentionally share the same admission decision.  A malformed
-         * later declaration must not erase a valid earlier winner in the SVG attribute.
-         */
-        if !accepted {
+        ) {
+            residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
             continue;
         }
+
+        if let Some(kind) = source_style_theme_property(declaration.property())
+            && shadowed_shape_properties.insert(kind)
+        {
+            if source_shape_property_reaches_primary_surface(node, geometry_support, kind) {
+                theme_evidence.shadow_source_property(shape_use, kind);
+            }
+
+            if node.shape == "stateEnd" && source_shape_property_reaches_inner_surface(kind) {
+                theme_evidence.shadow_source_property(special_state_inner_use, kind);
+            }
+        }
+
+        if declaration.property() == "fill" {
+            fill_uses_series_color = false;
+        }
+
+        let emitted = EmittedDeclaration::from_source(declaration);
+        shape_emission.insert(declaration.property().to_string(), emitted.clone());
+        source_shape_emission.insert(declaration.property().to_string(), emitted);
     }
 
     let semantic_text_style = resolve_semantic_text_style(base_text_style, semantic_label.as_ref());
@@ -3158,16 +3151,10 @@ fn prepare_node(
         .then(|| {
             let mut typography = ResolvedLabelTypography::new(semantic_text_style.clone())
                 .with_config_typography(base_text_style, compatibility);
-            let mut ignored_residuals = Vec::new();
-
             for declaration in &label_declarations {
                 if declaration.provenance().origin() == SourceStyleOrigin::AssignedClass {
-                    apply_source_text_property(
-                        declaration,
-                        base_text_style,
-                        &mut typography,
-                        &mut ignored_residuals,
-                    );
+                    let _recorded_in_label_emission =
+                        apply_source_text_property(declaration, base_text_style, &mut typography);
                 }
             }
 
@@ -3187,43 +3174,39 @@ fn prepare_node(
             continue;
         }
 
-        let accepted = apply_source_text_property(
-            declaration,
-            base_text_style,
-            &mut label_typography,
-            residuals,
-        );
+        if let Err(reason) =
+            apply_source_text_property(declaration, base_text_style, &mut label_typography)
+        {
+            residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
+            continue;
+        }
 
-        if accepted {
-            if target == ThemeTarget::Composite {
-                composite_header_text_emission.insert(
-                    declaration.property().to_string(),
-                    EmittedDeclaration::from_source(declaration),
-                );
-            }
-
-            if let Some(kind) = source_style_theme_property(declaration.property())
-                && shadowed_label_properties.insert(kind)
-            {
-                theme_evidence.shadow_source_property(label_use, kind);
-            }
-
-            if matches!(declaration.property(), "color" | "fill") {
-                label_uses_series_color = false;
-
-
-                label_emission.shift_remove(if declaration.property() == "fill" {
-                    "color"
-                } else {
-                    "fill"
-                });
-            }
-
-            label_emission.insert(
+        if target == ThemeTarget::Composite {
+            composite_header_text_emission.insert(
                 declaration.property().to_string(),
                 EmittedDeclaration::from_source(declaration),
             );
         }
+
+        if let Some(kind) = source_style_theme_property(declaration.property())
+            && shadowed_label_properties.insert(kind)
+        {
+            theme_evidence.shadow_source_property(label_use, kind);
+        }
+
+        if matches!(declaration.property(), "color" | "fill") {
+            label_uses_series_color = false;
+            label_emission.shift_remove(if declaration.property() == "fill" {
+                "color"
+            } else {
+                "fill"
+            });
+        }
+
+        label_emission.insert(
+            declaration.property().to_string(),
+            EmittedDeclaration::from_source(declaration),
+        );
     }
 
     label_typography.canonicalize_emission(&mut label_emission);
@@ -3923,8 +3906,7 @@ fn apply_source_shape_property(
     stroke_width: &mut Option<f64>,
     radius: &mut Option<f64>,
     padding: &mut Option<f64>,
-    residuals: &mut Vec<SourceStyleResidual>,
-) -> bool {
+) -> Result<(), SourceStyleResidualReason> {
     let value = declaration.value().trim();
 
     match declaration.property() {
@@ -3939,58 +3921,36 @@ fn apply_source_shape_property(
                     *stroke = Some(value.to_string());
                 }
 
-                true
+                Ok(())
             } else {
-                residuals.push(SourceStyleResidual::from_declaration(
-                    declaration,
-                    SourceStyleResidualReason::InvalidValue,
-                ));
-                false
+                Err(SourceStyleResidualReason::InvalidValue)
             }
         }
-        "stroke-width" => apply_numeric_source_property(declaration, stroke_width, residuals),
+        "stroke-width" => apply_numeric_source_property(declaration, stroke_width),
         "border-radius" | "rx" | "ry" => {
-            apply_numeric_source_property(declaration, radius, residuals)
+            apply_numeric_source_property(declaration, radius)
         }
-        "padding" => apply_numeric_source_property(declaration, padding, residuals),
+        "padding" => apply_numeric_source_property(declaration, padding),
         "opacity" | "fill-opacity" | "stroke-opacity" | "stroke-dasharray" | "stroke-linecap"
-        | "stroke-linejoin" => true,
-        _ => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::UnsupportedSurface,
-            ));
-            false
-        }
+        | "stroke-linejoin" => Ok(()),
+        _ => Err(SourceStyleResidualReason::UnsupportedSurface),
     }
 }
 
 fn apply_numeric_source_property(
     declaration: &SourceStyleDeclaration,
     slot: &mut Option<f64>,
-    residuals: &mut Vec<SourceStyleResidual>,
-) -> bool {
-    match declaration.svg_number_or_px() {
-        Some(value) => {
-            *slot = Some(value);
-            true
-        }
-        None => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::InvalidValue,
-            ));
-            false
-        }
-    }
+) -> Result<(), SourceStyleResidualReason> {
+    let value = declaration.svg_number_or_px().ok_or(SourceStyleResidualReason::InvalidValue)?;
+    *slot = Some(value);
+    Ok(())
 }
 
 fn apply_source_text_property(
     declaration: &SourceStyleDeclaration,
     inherited: &TextStyle,
     typography: &mut ResolvedLabelTypography,
-    residuals: &mut Vec<SourceStyleResidual>,
-) -> bool {
+) -> Result<(), SourceStyleResidualReason> {
     let value = declaration.value().trim();
     let native_class_fill = declaration.property() == "fill"
         && declaration.provenance().origin() == SourceStyleOrigin::GeneratedClassCss
@@ -4000,13 +3960,9 @@ fn apply_source_text_property(
         "font-family" if is_safe_css_font_family_value(value) && !value.is_empty() => {
             if let Some(stack) = crate::text::parse_css_font_stack(value) {
                 typography.apply_font_family(stack);
-                true
+                Ok(())
             } else {
-                residuals.push(SourceStyleResidual::from_declaration(
-                    declaration,
-                    SourceStyleResidualReason::InvalidValue,
-                ));
-                false
+                Err(SourceStyleResidualReason::InvalidValue)
             }
         }
         "font-size" => match declaration
@@ -4014,22 +3970,16 @@ fn apply_source_text_property(
         {
             Some(value_2) => {
                 typography.text_style.font_size = value_2;
-                true
+                Ok(())
             }
-            None => {
-                residuals.push(SourceStyleResidual::from_declaration(
-                    declaration,
-                    SourceStyleResidualReason::InvalidValue,
-                ));
-                false
-            }
+            None => Err(SourceStyleResidualReason::InvalidValue),
         },
         "font-weight" if is_supported_css_font_weight_value(value) => {
             typography.apply_font_weight(resolve_source_font_weight(
                 value,
                 inherited.font_weight.as_deref(),
             ));
-            true
+            Ok(())
         }
         "font-style" if is_supported_css_font_style_value(value) => {
             let style = match value.to_ascii_lowercase().as_str() {
@@ -4038,7 +3988,7 @@ fn apply_source_text_property(
                 _ => FontStyle::Normal,
             };
             typography.apply_font_style(style);
-            true
+            Ok(())
         }
         "color" | "fill"
             if (declaration.property() == "color" || native_class_fill)
@@ -4047,38 +3997,17 @@ fn apply_source_text_property(
                     || value.eq_ignore_ascii_case("currentcolor")
                     || (native_class_fill && value.eq_ignore_ascii_case("none"))) =>
         {
-            true
+            Ok(())
         }
-        "fill" if native_class_fill => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::InvalidValue,
-            ));
-            false
-        }
-        "font-family" | "font-weight" | "font-style" | "color" => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::InvalidValue,
-            ));
-            false
-        }
+        "fill" if native_class_fill => Err(SourceStyleResidualReason::InvalidValue),
+        "font-family" | "font-weight" | "font-style" | "color" =>
+            Err(SourceStyleResidualReason::InvalidValue),
         "line-height" | "letter-spacing" | "word-spacing" | "text-transform" | "white-space"
         | "word-wrap" | "word-break" | "overflow-wrap" | "text-align" | "text-decoration"
         | "text-shadow" | "text-overflow" | "hyphens" => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::UnsupportedSurface,
-            ));
-            false
+            Err(SourceStyleResidualReason::UnsupportedSurface)
         }
-        _ => {
-            residuals.push(SourceStyleResidual::from_declaration(
-                declaration,
-                SourceStyleResidualReason::UnsupportedProperty,
-            ));
-            false
-        }
+        _ => Err(SourceStyleResidualReason::UnsupportedProperty),
     }
 }
 

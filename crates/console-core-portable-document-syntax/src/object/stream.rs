@@ -1,6 +1,7 @@
 //! Streams.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::crypto::DecryptionTarget;
 use crate::filter::Filter;
 use crate::object;
@@ -161,33 +162,25 @@ impl<'a> Stream<'a> {
     let Ok(xref) = ctx.xref();
     let Ok(needs_decryption) = xref.needs_decryption(ctx);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        matches!(needs_decryption, crate::NeedsDecryptionAnswer::Yes)
-          && match ({
-            let Ok(explicit_value) = self.dict.get::<object::String<'_>>(TYPE);
-            explicit_value
-          })
-          .map(|t| t.as_ref() != b"XRef")
-          {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => true,
-          },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let Ok(ctx_xref) = ctx.xref();
-          let Ok(obj_id) = self.obj_id();
-          let Ok(decrypt) = ctx_xref.decrypt(obj_id, self.data, DecryptionTarget::Stream);
+    match needs_decryption {
+      crate::NeedsDecryptionAnswer::No => return Ok(Cow::Borrowed(self.data)),
+      crate::NeedsDecryptionAnswer::Yes => {}
+    }
 
-          Cow::Owned(match decrypt {
-            ::core::option::Option::Some(option_value) => option_value,
-            ::core::option::Option::None => Vec::new(),
-          })
-        }
-        ::core::option::Option::None => Cow::Borrowed(self.data),
-      },
-    )
+    let Ok(stream_type) = self.dict.get::<object::String<'_>>(TYPE);
+
+    match stream_type.as_ref().map(|kind| kind.as_ref()) {
+      Some(b"XRef") => return Ok(Cow::Borrowed(self.data)),
+      Some(_) | None => {}
+    }
+
+    let Ok(obj_id) = self.obj_id();
+    let Ok(decrypted) = xref.decrypt(obj_id, self.data, DecryptionTarget::Stream);
+
+    Ok(Cow::Owned(match decrypted {
+      Some(bytes) => bytes,
+      None => Vec::new(),
+    }))
   }
 
   pub fn dict(&self) -> core::result::Result<&Dict<'a>, console_core_never::Never> {
@@ -355,25 +348,25 @@ impl FilterResult<'_> {
   }
 }
 
-fn read_stream_start(r: &mut Reader<'_>) -> Result<Option<()>, Never> {
+fn read_stream_start(r: &mut Reader<'_>) -> Result<Advance, Never> {
   r.skip_white_spaces_and_comments();
-  let Ok(marker) = r.forward_tag(b"stream");
+  let Ok(marker) = r.advance_tag(b"stream");
 
   match marker {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(Advance::Incomplete),
   }
 
   for ending in [b"\n".as_slice(), b"\r\n", b"\r"] {
-    let Ok(newline) = r.forward_tag(ending);
+    let Ok(newline) = r.advance_tag(ending);
 
     match newline {
-      Some(()) => return Ok(Some(())),
-      None => {}
+      Advance::Complete => return Ok(Advance::Complete),
+      Advance::Incomplete => {}
     }
   }
 
-  Ok(None)
+  Ok(Advance::Incomplete)
 }
 
 fn parse_proper<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stream<'a>>, Never> {
@@ -385,8 +378,8 @@ fn parse_proper<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stream
   let Ok(opened) = read_stream_start(r);
 
   match opened {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
   }
 
   let Ok(position) = index(length);
@@ -396,14 +389,14 @@ fn parse_proper<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stream
     None => return Ok(None),
   };
   r.skip_white_spaces();
-  let Ok(ended) = r.forward_tag(b"endstream");
+  let Ok(ended) = r.advance_tag(b"endstream");
 
   match ended {
-    Some(()) => {
+    Advance::Complete => {
       let Ok(stream) = Stream::new(data, dict.clone());
       Ok(Some(stream))
     }
-    None => Ok(None),
+    Advance::Incomplete => Ok(None),
   }
 }
 
@@ -411,8 +404,8 @@ fn parse_fallback<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stre
   let Ok(opened) = read_stream_start(r);
 
   match opened {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
   }
 
   let Ok(remaining) = r.tail();
@@ -442,14 +435,14 @@ fn parse_fallback<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stre
     None => &[],
   };
   r.skip_white_spaces();
-  let Ok(ended) = r.forward_tag(b"endstream");
+  let Ok(ended) = r.advance_tag(b"endstream");
 
   match ended {
-    Some(()) => {
+    Advance::Complete => {
       let Ok(stream) = Stream::new(data, dict.clone());
       Ok(Some(stream))
     }
-    None => Ok(None),
+    Advance::Incomplete => Ok(None),
   }
 }
 

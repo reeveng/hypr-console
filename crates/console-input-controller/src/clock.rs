@@ -28,8 +28,9 @@
 //! reads is how far they drew apart, which is the sleeping and nothing else.
 
 use console_core_never::Never;
-use console_core_number_conversion::Float;
-use rustix::time::{ClockId, DynamicClockId, clock_gettime, clock_gettime_dynamic};
+use console_core_time::{Duration, MonotonicClock, monotonic_time};
+use console_operating_system_linux::timer::{LinuxBoottime, LinuxMonotonic};
+use console_operating_system_linux::{Effect, run_shared};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
 #[cfg_attr(
@@ -47,88 +48,88 @@ pub struct Instant {
   pub suspended: Seconds,
 }
 
-pub fn now() -> Result<Instant, Never> {
-  let Ok(Seconds(since_boot)) = since_boot();
-  let Ok(running) = monotonic();
+#[must_use]
+pub fn now<'clock, Dependency: MonotonicClock<Instant = Instant>>()
+-> impl Effect<Instant, Never, &'clock Dependency> {
+  monotonic_time()
+}
+
+pub struct LocalTime;
+
+impl MonotonicClock for LocalTime {
+  type Instant = Instant;
+
+  fn now(&self) -> Result<Instant, Never> {
+    let Ok(booted) = run_shared(monotonic_time(), &LinuxBoottime);
+    let Ok(running) = run_shared(monotonic_time(), &LinuxMonotonic);
+
+    sampled(booted, running)
+  }
+}
+
+fn sampled(booted: Duration, running: Duration) -> Result<Instant, Never> {
+  let since_boot = booted.as_secs_f64();
+  let running_seconds = running.as_secs_f64();
 
   Ok(Instant {
     since_boot: Seconds(since_boot),
-    suspended: Seconds((since_boot - running).max(0.0)),
+    suspended: Seconds((since_boot - running_seconds).max(0.0)),
   })
-}
-
-pub fn since_boot() -> Result<Seconds, Never> {
-  let when = match clock_gettime_dynamic(DynamicClockId::Boottime) {
-    Ok(when) => when,
-    Err(_no_boot_clock) => return monotonic().map(Seconds),
-  };
-
-  let Ok(seconds) = when.tv_sec.float();
-  let Ok(nanoseconds) = when.tv_nsec.float();
-
-  Ok(Seconds(seconds + nanoseconds / 1e9))
-}
-
-fn monotonic() -> Result<f64, Never> {
-  let when = clock_gettime(ClockId::Monotonic);
-
-  let Ok(seconds) = when.tv_sec.float();
-  let Ok(nanoseconds) = when.tv_nsec.float();
-
-  Ok(seconds + nanoseconds / 1e9)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_waiting::clock::{Clock, LiveClock};
+
+  #[test]
+  fn elapsed_suspend_is_the_difference_between_the_two_clocks() {
+    let booted = Duration::from_secs(14);
+    let running = Duration::from_secs(10);
+    let Ok(paused) = sampled(booted, running);
+    let Ok(later_running) = sampled(running, booted);
+
+    assert_eq!(paused.since_boot, Seconds(14.0));
+    assert_eq!(paused.suspended, Seconds(4.0));
+    assert_eq!(later_running.suspended, Seconds(0.0));
+  }
 
   #[test]
   fn it_answers_with_a_time_the_machine_has_been_up() {
-    let Ok(Seconds(up)) = since_boot();
+    let Ok(up) = run_shared(monotonic_time(), &LinuxBoottime);
 
-    assert!(up > 0.0, "a booted machine has been up for some seconds");
+    assert!(
+      up > Duration::ZERO,
+      "a booted machine has been up for some seconds"
+    );
   }
 
   #[test]
   fn it_goes_forwards() {
-    let Ok(first) = since_boot();
+    let Ok(first) = run_shared(monotonic_time(), &LinuxBoottime);
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "time passing is what is asked: there is nothing to wait for but the clock itself moving on"
-      )
-    )]
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(Duration::from_millis(20)));
 
-    let Ok(later) = since_boot();
+    let Ok(later) = run_shared(monotonic_time(), &LinuxBoottime);
 
     assert!(later > first);
   }
 
   #[test]
   fn it_is_never_behind_the_clock_that_stops_for_a_suspend() {
-    let Ok(Seconds(booted)) = since_boot();
-    let Ok(monotonic) = monotonic();
+    let Ok(booted) = run_shared(monotonic_time(), &LinuxBoottime);
+    let Ok(monotonic) = run_shared(monotonic_time(), &LinuxMonotonic);
 
-    assert!(booted >= monotonic - 0.05);
+    assert!(booted >= monotonic.saturating_sub(Duration::from_millis(50)));
   }
 
   #[test]
   fn a_machine_that_has_not_slept_since_the_last_look_has_not_drawn_apart() {
-    let Ok(first) = now();
+    let Ok(first) = run_shared(now(), &LocalTime);
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "time passing is what is asked: there is nothing to wait for but the clock itself moving on"
-      )
-    )]
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let Ok(()) = LiveClock::run(|clock: &mut LiveClock| clock.pause(Duration::from_millis(20)));
 
-    let Ok(later) = now();
+    let Ok(later) = run_shared(now(), &LocalTime);
 
     assert!(later.since_boot > first.since_boot);
     assert!(
@@ -150,7 +151,8 @@ mod tests {
       .next()
       .ok_or("a first word in /proc/uptime")?;
     let uptime: f64 = first.parse()?;
-    let Ok(Seconds(counted)) = since_boot();
+    let Ok(booted) = run_shared(monotonic_time(), &LinuxBoottime);
+    let counted = booted.as_secs_f64();
 
     assert!(
       (counted - uptime).abs() < 2.0,

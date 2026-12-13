@@ -49,7 +49,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, TryLockError};
 
 use console_actor::{Actor, SendError};
 use console_applications::found::{DiscoveryServices, LocalDiscovery};
@@ -64,6 +64,7 @@ use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_default_applications::engines;
+use console_events::again;
 use console_home_screen::shape::Shape;
 use console_home_screen::{Holding, HomeScreen, Spot, Unkept};
 use console_panel_user_interface::card::{Card, Door};
@@ -71,6 +72,7 @@ use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows,
 };
 use console_panel_user_interface::picker::Again;
+use console_program_contract::EventGroup;
 
 pub const WHO: &str = "launcher";
 
@@ -108,7 +110,7 @@ fn command_line(arguments: &[String]) -> Result<Option<CommandLine<NoSubcommand>
   Ok(match read(&COMMAND, arguments) {
     Ok(line) => Some(line),
     Err(refusal) => {
-      eprintln!("{refusal}, so this is the menu as it usually opens");
+      console_core_logging::warn!("{refusal}, so this is the menu as it usually opens");
 
       None
     }
@@ -144,11 +146,13 @@ enum Catalog {
 struct View {
   word: String,
   catalog: Catalog,
+  catalog_revision: u64,
 }
 
 enum Request {
   Typed(String),
   PreviewShown,
+  CatalogChanged,
 }
 
 #[derive(PartialEq, Eq)]
@@ -199,6 +203,7 @@ impl Machine for Menu {
         }
         Catalog::Live => {}
       },
+      Request::CatalogChanged => view.catalog_revision = view.catalog_revision.wrapping_add(1),
     }
 
     Ok(view)
@@ -482,7 +487,7 @@ fn title(going: For) -> Result<&'static str, Never> {
 #[derive(Default)]
 struct Catalogs {
   cached: OnceLock<Everything>,
-  live: OnceLock<Everything>,
+  live: Mutex<Option<(u64, Everything)>>,
 }
 
 impl Catalogs {
@@ -497,12 +502,29 @@ impl Catalogs {
     Ok((!remembered.order.is_empty()).then_some(remembered))
   }
 
-  fn live(&self) -> Result<&Everything, Never> {
-    Ok(self.live.get_or_init(|| {
-      let Ok(all) = everything();
+  fn live_rows(&self, revision: u64, word: &str, going: For) -> Result<Vec<Row>, Never> {
+    let mut live = match self.live.try_lock() {
+      Ok(live) => live,
+      Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+      Err(TryLockError::WouldBlock) => {
+        let Ok(all) = everything();
+        return rows(word, &all, going);
+      }
+    };
 
-      all
-    }))
+    match live.as_ref() {
+      Some((cached_revision, catalog)) => match cached_revision.cmp(&revision) {
+        Ordering::Equal => return rows(word, catalog, going),
+        Ordering::Less | Ordering::Greater => {}
+      },
+      None => {}
+    }
+
+    let Ok(all) = everything();
+    let Ok(listed) = rows(word, &all, going);
+    *live = Some((revision, all));
+
+    Ok(listed)
   }
 }
 
@@ -512,18 +534,22 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
     Err(_closed) => View::default(),
   };
   let cache = match view.catalog {
-    Catalog::Cached => catalogs.cached()?,
+    Catalog::Cached => {
+      let Ok(cached) = catalogs.cached();
+      cached
+    }
     Catalog::Live => None,
   };
-  let (all, source) = match cache {
-    Some(cached) => (cached, Catalog::Cached),
+  let (listed, source) = match cache {
+    Some(cached) => {
+      let Ok(listed) = rows(&view.word, cached, going);
+      (listed, Catalog::Cached)
+    }
     None => {
-      let Ok(live) = catalogs.live();
-
-      (live, Catalog::Live)
+      let Ok(listed) = catalogs.live_rows(view.catalog_revision, &view.word, going);
+      (listed, Catalog::Live)
     }
   };
-  let listed = rows(&view.word, all, going)?;
   let Ok(loaded) = LoadedRows::new(listed);
 
   match source {
@@ -557,6 +583,7 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
 fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   let listing = typed.clone();
   let typing = typed.clone();
+  let changing = typed.clone();
   let catalogs = Catalogs::default();
 
   let Ok(heading) = title(going);
@@ -577,7 +604,17 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
 
     vec![loading]
   });
-  with_preview.searching(ABOUT, move |showing, word| {
+  let Ok(mut watching) = with_preview.on_subscription_refresh(move || {
+    let _refreshed = changing.send(Request::CatalogChanged);
+  });
+  let Ok(folders) = LocalPlaces::run(console_core_places::applications());
+
+  for folder in folders {
+    let Ok(next) = watching.with_subscription(EventGroup::Path(folder), again::always);
+    watching = next;
+  }
+
+  watching.searching(ABOUT, move |showing, word| {
     let narrowed = typing.send(Request::Typed(word.to_string()));
 
     match narrowed {
@@ -607,7 +644,9 @@ fn asked_for(asked: &[String]) -> Result<For, Never> {
   Ok(match read_2 {
     Some(spot) => For::Placing(spot),
     None => {
-      eprintln!("launcher: --place {said:?} is not a square, so this is the menu");
+      console_core_logging::warn!(
+        "launcher: --place {said:?} is not a square, so this is the menu"
+      );
 
       For::Opening
     }
@@ -652,7 +691,7 @@ fn looked_up(said: &str) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  eprintln!("the menu was asked {said:?}: {address}");
+  console_core_logging::warn!("the menu was asked {said:?}: {address}");
   let Ok(opening) = console_default_applications::opening::arguments(&address);
   let Ok(()) = console_panel_user_interface::running::pressed(
     console_panel_user_interface::running::left_running(&opening),
@@ -784,7 +823,12 @@ mod tests {
   #[test]
   fn presenting_the_cache_requests_the_live_catalog_once() {
     let Ok(initial) = Menu::initial_transition(&(), None);
-    let Ok(first) = Menu::transition(initial.state, Request::PreviewShown);
+    let Ok(changed) = Menu::transition(initial.state, Request::CatalogChanged);
+    assert_eq!(changed.state.catalog_revision, 1);
+    assert!(changed.effects.is_empty());
+
+    let Ok(first) = Menu::transition(changed.state, Request::PreviewShown);
+    assert_eq!(first.state.catalog_revision, 1);
     assert!(matches!(
       first.effects.as_slice(),
       [MenuEffect::RefreshRows]

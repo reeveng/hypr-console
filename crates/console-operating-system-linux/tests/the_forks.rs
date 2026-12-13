@@ -9,7 +9,7 @@
 //! a timer the program subscribed to, and an interrupt when it falls due --
 //! asked first, and insisted on when the command will not be asked.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
@@ -20,6 +20,7 @@ use console_program_contract::{
   Command, Effect, Event, Exit, ExitStatus, Fork, JobId, JobOwner, Subscription, Task, Timer,
 };
 use console_program_lifetime::threads;
+use std::io;
 
 const DEADLINE: Timer = Timer {
   name: "deadline",
@@ -170,21 +171,23 @@ struct Keeping {
 impl Interpreter for Keeping {
   type Event = ();
   type Effect = Logged;
-  type Error = Never;
+  type Error = io::Error;
 
-  fn interpret(&mut self, logged: &Logged, _clock: &Clock) -> Result<Vec<Event<()>>, Never> {
+  fn interpret(&mut self, logged: &Logged, _clock: &Clock) -> io::Result<Vec<Event<()>>> {
     self.kept.push(logged.clone());
 
     Ok(Vec::new())
   }
 
-  fn listen(&mut self, tell: Tell<()>) -> Result<Subscribed, Never> {
+  fn listen(&mut self, tell: Tell<()>) -> io::Result<Subscribed> {
     match self.pressing {
       Pressing::Never => Ok(Subscribed::No),
       Pressing::Once => {
-        let Ok(()) = threads::let_go(std::thread::spawn(move || {
-          let Ok(_told) = tell.tell(());
-        }));
+        let listener =
+          threads::LocalThreads::run(threads::spawn(std::thread::Builder::new(), move || {
+            let Ok(_told) = tell.tell(());
+          }))?;
+        let Ok(()) = threads::let_go(listener);
 
         Ok(Subscribed::Yes)
       }

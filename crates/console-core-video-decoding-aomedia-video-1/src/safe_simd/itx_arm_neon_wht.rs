@@ -23,7 +23,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, arcane, rite};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 #[cfg(target_arch = "aarch64")]
 use crate::src::error::{Rav1dError, Rav1dResult};
@@ -66,7 +66,7 @@ pub(crate) fn inv_txfm_add_wht_wht_4x4_8bpc_neon_inner(
   let planes: &[[i16; 4]; 4] = columns.try_into().map_err(|_| Rav1dError::EINVAL)?;
   let shifted = planes
     .each_ref()
-    .map(|column| vshr_n_s16::<2>(safe_simd::vld1_s16(column)));
+    .map(|column| vshr_n_s16::<2>(aarch64::vld1_s16(column)));
   let Ok(first) = iwht4(shifted);
   let Ok(transposed) = transpose_4x4h(first);
   let Ok([row0, row1, row2, row3]) = iwht4(transposed);
@@ -83,13 +83,13 @@ pub(crate) fn inv_txfm_add_wht_wht_4x4_8bpc_neon_inner(
     *row = *samples;
   }
 
-  let [initial_first, initial_last] = packed.each_ref().map(|bytes| safe_simd::vld1_u8(bytes));
+  let [initial_first, initial_last] = packed.each_ref().map(|bytes| aarch64::vld1_u8(bytes));
   let sum_first =
     vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(first_pair), initial_first));
   let sum_last = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(last_pair), initial_last));
   let [packed_first, packed_last] = &mut packed;
-  safe_simd::vst1_u8(packed_first, vqmovun_s16(sum_first));
-  safe_simd::vst1_u8(packed_last, vqmovun_s16(sum_last));
+  aarch64::vst1_u8(packed_first, vqmovun_s16(sum_first));
+  aarch64::vst1_u8(packed_last, vqmovun_s16(sum_last));
   let (result_rows, _) = packed.as_flattened().as_chunks::<4>();
 
   for (ordinal, result) in (0u8..4).zip(result_rows) {

@@ -6,6 +6,15 @@ pub enum Pruning {
   Preserve,
 }
 
+impl From<bool> for Pruning {
+  fn from(discard: bool) -> Self {
+    match discard {
+      true => Self::Discard,
+      false => Self::Preserve,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Redraw {
   Needed,
@@ -48,6 +57,15 @@ pub enum TextDirection {
   LeftToRight,
 }
 
+impl From<bool> for TextDirection {
+  fn from(right_to_left: bool) -> Self {
+    match right_to_left {
+      true => Self::RightToLeft,
+      false => Self::LeftToRight,
+    }
+  }
+}
+
 impl From<unicode_bidi::Direction> for TextDirection {
   fn from(direction: unicode_bidi::Direction) -> Self {
     match direction {
@@ -75,6 +93,15 @@ pub enum Presence {
   Absent,
 }
 
+impl From<bool> for Presence {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoration {
   Decorated,
@@ -92,6 +119,15 @@ pub enum DecorationLine {
 pub enum Compatibility {
   Compatible,
   Incompatible,
+}
+
+impl From<bool> for Compatibility {
+  fn from(compatible: bool) -> Self {
+    match compatible {
+      true => Self::Compatible,
+      false => Self::Incompatible,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

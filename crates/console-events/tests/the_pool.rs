@@ -9,10 +9,15 @@
 
 pub mod pool;
 
-use std::io::Write;
+use console_core_time::Duration;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::path::Path;
+use std::sync::mpsc::Receiver;
+use std::thread::Builder;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_events::serving;
 use console_events::sources;
 use console_events::subscription::{Received, connect_at};
@@ -66,18 +71,13 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
     "the pool opened a second subscription for the second program, which is the fault it exists to stop"
   );
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "what is asked is what the pool hears when a file lands under a watched folder under its own name; a write staged beside it would land a second name first, and the test would hear that one"
-  )
-)]
 #[test]
 fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_speak_for_the_machine()
 -> Result<(), Failure> {
@@ -86,12 +86,13 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
     console_core_temporary_directories::fresh("events-books"),
   )?;
   let serving = at.clone();
-  let Ok(()) = threads::let_go(std::thread::spawn(move || {
+  let relay = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
     let _the_test_reads_whether_it_came_up =
-      serving::LocalSocket::run(serving::serve(&serving, |group, say| {
+      serving::LocalRelay::run(serving::serve(&serving, |group, say| {
         sources::LocalSources::run(sources::hold(group, say))
       }));
-  }));
+  }))?;
+  let Ok(()) = threads::let_go(relay);
 
   up(&at)?;
 
@@ -112,19 +113,71 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
   let _telling = try_speaking_for_the_machine(&at)?;
 
   let knock = books.join("knock");
-  let mut seen: (Option<std::io::Error>, Option<Change>) = (None, None);
+  check_knock(&knock, heard, &watched)?;
+
+  let Ok(_stirred_by_the_knock) = heard_before(heard, Duration::from_millis(300), |_| None::<()>);
+
+  let shelf = books.join("Stoics");
+  let book = shelf.join("Meditations [2680].epub");
+
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(&shelf),
+  )?;
+
+  assert_eq!(
+    before_long(heard).map(|change| change.map(|change_2| change_2.text)),
+    Ok(Some(shelf.display().to_string())),
+    "a new folder went unheard"
+  );
+
+  touch(&book)?;
+
+  assert_eq!(
+    before_long(heard),
+    Ok(Some(Change {
+      event_group: watched.clone(),
+      text: book.display().to_string()
+    })),
+    "a book written into a folder made after the watch began went unheard"
+  );
+
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&book),
+  )?;
+
+  assert_eq!(
+    before_long(heard),
+    Ok(Some(Change {
+      event_group: watched,
+      text: book.display().to_string()
+    })),
+    "a book thrown away went unheard"
+  );
+
+  LocalFiles::run(filesystem::remove_folder_tree(&books))?;
+  LocalFiles::run(filesystem::remove_file(&at))?;
+
+  Ok(())
+}
+
+fn check_knock(
+  at: &Path,
+  heard: &Receiver<Received>,
+  watched: &EventGroup,
+) -> Result<(), Failure> {
+  let mut seen: (Option<io::Error>, Option<Change>) = (None, None);
   let Ok(patience) = Schedule::asking_every(BEFORE_LONG, Duration::from_millis(1));
   let Ok(knocked) = console_waiting::clock::LiveClock::run(until_handed(
     patience,
     &mut seen,
     |(unwritten, spoken_for)| {
-      match std::fs::write(&knock, b"") {
+      match touch(at) {
         Ok(()) => {}
         Err(fault) => *unwritten = Some(fault),
       }
 
       Ok(match heard.recv_timeout(Duration::from_millis(200)) {
-        Ok(Received::Event(change)) => match change.event_group.cmp(&watched) {
+        Ok(Received::Event(change)) => match change.event_group.cmp(watched) {
           std::cmp::Ordering::Equal => Ready::Yes,
           std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
             *spoken_for = Some(change);
@@ -140,61 +193,36 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
   let (unwritten, spoken_for) = seen;
 
   match (unwritten, spoken_for, knocked) {
-    (Some(fault), _, _) => return Err(Failure::from(fault)),
-    (None, Some(change), _) => {
-      return Err(Failure::from(format!(
-        "somebody spoke for the machine: {change:?}"
-      )));
-    }
+    (Some(fault), _, _) => Err(Failure::from(fault)),
+    (None, Some(change), _) => Err(Failure::from(format!(
+      "somebody spoke for the machine: {change:?}"
+    ))),
     (None, None, Outcome::RanOut) => {
-      return Err(Failure::from("a knock on the watched folder went unheard"));
+      Err(Failure::from("a knock on the watched folder went unheard"))
     }
-    (None, None, Outcome::Happened) => {}
+    (None, None, Outcome::Happened) => Ok(()),
   }
+}
 
-  let Ok(_stirred_by_the_knock) = heard_before(heard, Duration::from_millis(300), |_| None::<()>);
-
-  let shelf = books.join("Stoics");
-  let book = shelf.join("Meditations [2680].epub");
-
-  std::fs::create_dir_all(&shelf)?;
-
-  assert_eq!(
-    before_long(heard).map(|change| change.map(|change_2| change_2.text)),
-    Ok(Some(shelf.display().to_string())),
-    "a new folder went unheard"
-  );
-
-  std::fs::write(&book, b"")?;
-
-  assert_eq!(
-    before_long(heard),
-    Ok(Some(Change {
-      event_group: watched.clone(),
-      text: book.display().to_string()
-    })),
-    "a book written into a folder made after the watch began went unheard"
-  );
-
-  std::fs::remove_file(&book)?;
-
-  assert_eq!(
-    before_long(heard),
-    Ok(Some(Change {
-      event_group: watched,
-      text: book.display().to_string()
-    })),
-    "a book thrown away went unheard"
-  );
-
-  std::fs::remove_dir_all(&books)?;
-  std::fs::remove_file(&at)?;
+#[cfg_attr(
+  dylint_lib = "explicit040_no_torn_write",
+  expect(
+    explicit040_no_torn_write,
+    reason = "the watcher fixture creates or empties an empty file under the one name it expects to hear"
+  )
+)]
+fn touch(at: &Path) -> io::Result<()> {
+  let mut options = OpenOptions::new();
+  options.write(true).create(true).truncate(true);
+  let _empty = LocalFiles::run(filesystem::open(at, &options))?;
 
   Ok(())
 }
 
-fn try_speaking_for_the_machine(at: &std::path::Path) -> Result<UnixStream, Failure> {
-  let mut telling = UnixStream::connect(at)?;
+fn try_speaking_for_the_machine(at: &Path) -> Result<UnixStream, Failure> {
+  let mut telling = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+  )?;
   let lying = Change {
     event_group: EventGroup::Units,
     text: "everything stopped".to_string(),

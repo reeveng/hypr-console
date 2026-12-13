@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_paths::{StrictNormalized, StrictNum};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -329,14 +330,11 @@ fn convert_pattern(
 
       let Ok(has_children) = g.has_children();
 
-      match ::core::primitive::bool::then_some(
-        !matches!(has_children, crate::Presence::Present),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match has_children {
+        crate::Presence::Absent => {
           return Ok(None);
         }
-        ::core::option::Option::None => {}
+        crate::Presence::Present => {}
       }
 
       let Ok(_) = g.calculate_bounding_boxes();
@@ -347,14 +345,11 @@ fn convert_pattern(
 
       let Ok(has_children) = patt.root.has_children();
 
-      match ::core::primitive::bool::then_some(
-        !matches!(has_children, crate::Presence::Present),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match has_children {
+        crate::Presence::Absent => {
           return Ok(None);
         }
-        ::core::option::Option::None => {}
+        crate::Presence::Present => {}
       }
     }
   }
@@ -412,9 +407,9 @@ fn find_gradient_with_stops<'a, 'input: 'a>(
     let Ok(mut children) = link.children();
     let has_stop = children.any(|child| child.tag_name() == Ok(Some(EId::Stop)));
 
-    match ::core::primitive::bool::then_some(has_stop, ()) {
-      ::core::option::Option::Some(()) => return Ok(Some(link)),
-      ::core::option::Option::None => {}
+    match Presence::from(has_stop) {
+      Presence::Present => return Ok(Some(link)),
+      Presence::Absent => {}
     }
   }
 
@@ -559,12 +554,12 @@ fn compact_stop_runs(raw: Vec<Stop>) -> Result<Vec<Stop>, Never> {
     let second = middle.offset.get();
     let third = right.offset.get();
 
-    match ::core::primitive::bool::then_some(
-      first.approx_eq_ulps(&second, 4) && second.approx_eq_ulps(&third, 4),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    let left_overlap = Equality::from(first.approx_eq_ulps(&second, 4));
+    let right_overlap = Equality::from(second.approx_eq_ulps(&third, 4));
+
+    match (left_overlap, right_overlap) {
+      (Equality::Equal, Equality::Equal) => {}
+      (Equality::Unequal, _) | (_, Equality::Unequal) => {
         stops.push(left);
         left = middle;
       }
@@ -588,14 +583,11 @@ fn separate_neighbor_stops(stops: &mut [Stop]) -> Result<(), Never> {
     let lower = previous.offset.get();
     let upper = current.offset.get();
 
-    match ::core::primitive::bool::then_some(
-      lower.approx_eq_ulps(&0.0, 4) && upper.approx_eq_ulps(&0.0, 4),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        current.offset = StopOffset::new_clamped(lower + f32::EPSILON)
+    match (lower.zero_proximity(4), upper.zero_proximity(4)) {
+      (ZeroProximity::NearZero, ZeroProximity::NearZero) => {
+        current.offset = StopOffset::new_clamped(lower + f32::EPSILON);
       }
-      ::core::option::Option::None => {}
+      (ZeroProximity::Nonzero, _) | (_, ZeroProximity::Nonzero) => {}
     }
 
     previous = current;
@@ -610,13 +602,14 @@ fn separate_neighbor_stops(stops: &mut [Stop]) -> Result<(), Never> {
     let lower = previous_2.offset.get();
     let upper = current.offset.get();
 
-    match ::core::primitive::bool::then_some(lower > upper || lower.approx_eq_ulps(&upper, 4), ())
-    {
-      ::core::option::Option::Some(()) => {
+    let overlap = Equality::from(lower.approx_eq_ulps(&upper, 4));
+
+    match (lower.partial_cmp(&upper), overlap) {
+      (Some(core::cmp::Ordering::Greater), _) | (_, Equality::Equal) => {
         previous_2.offset = StopOffset::new_clamped(lower - f32::EPSILON);
         current.offset = StopOffset::new_clamped(lower);
       }
-      ::core::option::Option::None => {}
+      (_, Equality::Unequal) => {}
     }
 
     previous_2 = current;
@@ -761,11 +754,11 @@ fn resolve_pattern_attr<'a, 'input: 'a>(
       None => return Ok(node),
     };
 
-    match ::core::primitive::bool::then_some(tag_name != EId::Pattern, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(tag_name == EId::Pattern) {
+      Equality::Unequal => {
         break;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let Ok(has_attribute) = link.has_attribute(name);
@@ -794,11 +787,11 @@ fn resolve_filter_attr<'a, 'input: 'a>(
       None => return Ok(node),
     };
 
-    match ::core::primitive::bool::then_some(tag_name != EId::Filter, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(tag_name == EId::Filter) {
+      Equality::Unequal => {
         break;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let Ok(has_attribute) = link.has_attribute(aid);
@@ -1071,37 +1064,25 @@ fn process_fill(
   bbox: FloatRectangle,
   cache: &mut Cache,
 ) -> core::result::Result<(), console_core_never::Never> {
-  let mut ok = false;
+  let Ok(processed) = match fill.as_mut() {
+    Some(style) => process_paint(
+      &mut style.paint,
+      match style.context_element {
+        Some(ContextElement::UseNode) => PaintCoordinates::Context,
+        Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
+      },
+      context_transform,
+      context_bbox,
+      path_transform,
+      bbox,
+      cache,
+    ),
+    None => Ok(ProcessPaintAnswer::No),
+  };
 
-  match fill.as_mut() {
-    Some(fill_2) => {
-      ok = matches!(
-        {
-          let Ok(explicit_value) = process_paint(
-            &mut fill_2.paint,
-            match fill_2.context_element {
-              Some(ContextElement::UseNode) => PaintCoordinates::Context,
-              Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
-            },
-            context_transform,
-            context_bbox,
-            path_transform,
-            bbox,
-            cache,
-          );
-          explicit_value
-        },
-        crate::ProcessPaintAnswer::Yes
-      );
-    }
-    None => {}
-  }
-
-  match ::core::primitive::bool::then_some(!ok, ()) {
-    ::core::option::Option::Some(()) => {
-      *fill = None;
-    }
-    ::core::option::Option::None => {}
+  match processed {
+    ProcessPaintAnswer::Yes => {}
+    ProcessPaintAnswer::No => *fill = None,
   }
 
   Ok(())
@@ -1122,37 +1103,25 @@ fn process_stroke(
   bbox: FloatRectangle,
   cache: &mut Cache,
 ) -> core::result::Result<(), console_core_never::Never> {
-  let mut ok = false;
+  let Ok(processed) = match stroke.as_mut() {
+    Some(style) => process_paint(
+      &mut style.paint,
+      match style.context_element {
+        Some(ContextElement::UseNode) => PaintCoordinates::Context,
+        Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
+      },
+      context_transform,
+      context_bbox,
+      path_transform,
+      bbox,
+      cache,
+    ),
+    None => Ok(ProcessPaintAnswer::No),
+  };
 
-  match stroke.as_mut() {
-    Some(stroke_2) => {
-      ok = matches!(
-        {
-          let Ok(explicit_value) = process_paint(
-            &mut stroke_2.paint,
-            match stroke_2.context_element {
-              Some(ContextElement::UseNode) => PaintCoordinates::Context,
-              Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
-            },
-            context_transform,
-            context_bbox,
-            path_transform,
-            bbox,
-            cache,
-          );
-          explicit_value
-        },
-        crate::ProcessPaintAnswer::Yes
-      );
-    }
-    None => {}
-  }
-
-  match ::core::primitive::bool::then_some(!ok, ()) {
-    ::core::option::Option::Some(()) => {
-      *stroke = None;
-    }
-    ::core::option::Option::None => {}
+  match processed {
+    ProcessPaintAnswer::Yes => {}
+    ProcessPaintAnswer::No => *stroke = None,
   }
 
   Ok(())
@@ -1301,10 +1270,7 @@ pub(crate) fn process_paint(
     PaintCoordinates::Path => {}
   }
 
-  Ok(match ::core::primitive::bool::then_some(true, ()) {
-    ::core::option::Option::Some(()) => crate::ProcessPaintAnswer::Yes,
-    ::core::option::Option::None => crate::ProcessPaintAnswer::No,
-  })
+  Ok(crate::ProcessPaintAnswer::Yes)
 }
 
 #[cfg_attr(
@@ -1428,18 +1394,17 @@ impl Paint {
         }
       }
       Paint::Pattern(patt) => {
-        let rect =
-          match ::core::primitive::bool::then_some(patt.units == Units::ObjectBoundingBox, ()) {
-            ::core::option::Option::Some(()) => {
-              let Ok(mapped) = patt.rect.bbox_transform(bbox_2);
+        let rect = match patt.units {
+          Units::ObjectBoundingBox => {
+            let Ok(mapped) = patt.rect.bbox_transform(bbox_2);
 
-              match mapped {
-                Some(bounds) => bounds,
-                None => return Ok(None),
-              }
+            match mapped {
+              Some(bounds) => bounds,
+              None => return Ok(None),
             }
-            ::core::option::Option::None => patt.rect,
-          };
+          }
+          Units::UserSpaceOnUse => patt.rect,
+        };
 
         let Ok(content_transform) = pattern_content_transform(patt, rect, bbox_2);
 

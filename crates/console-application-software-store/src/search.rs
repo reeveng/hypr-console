@@ -1,5 +1,6 @@
 //! Debounces queries and keeps one worker outstanding per package manager.
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::Instant;
@@ -24,26 +25,27 @@ pub struct Schedule {
 impl Schedule {
   #[must_use]
   pub fn status(&self) -> Result<super::SearchStatus, Never> {
-    let active = !self.queued.is_empty() || self.running.values().any(|id| *id == self.id);
-    Ok(match active.then_some(()) {
-      Some(()) => super::SearchStatus::Searching,
-      None => super::SearchStatus::Settled,
+    let ended = self.queued.is_empty() && !self.running.values().any(|id| *id == self.id);
+    Ok(match Emptiness::from(ended) {
+      Emptiness::Empty => super::SearchStatus::Settled,
+      Emptiness::Nonempty => super::SearchStatus::Searching,
     })
   }
 
   fn ready(&mut self, now: Instant) -> Result<(), Never> {
-    match (self.deadline.is_none() && !self.queued.is_empty()).then_some(()) {
-      Some(()) => self.deadline = Some(now),
-      None => {}
-    }
+    self.deadline = self
+      .deadline
+      .or_else(|| (!self.queued.is_empty()).then_some(now));
 
     Ok(())
   }
 
   fn poll(&mut self, now: Instant, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match self.deadline.filter(|at| now >= *at) {
-      Some(_) => self.deadline = None,
-      None => return Ok(()),
+    use std::cmp::Ordering::{Equal, Greater, Less};
+
+    match self.deadline.map(|at| now.cmp(&at)) {
+      Some(Equal | Greater) => self.deadline = None,
+      Some(Less) | None => return Ok(()),
     }
 
     for manager in std::mem::take(&mut self.queued) {
@@ -143,12 +145,12 @@ impl Machine for Search {
         state.id = SearchId(state.id.0.wrapping_add(1));
         state.query = query;
         state.queued = managers;
-        state.deadline = match (!state.queued.is_empty()).then_some(()) {
-          Some(()) => match now.checked_add(DEBOUNCE) {
+        state.deadline = match Emptiness::from(state.queued.is_empty()) {
+          Emptiness::Nonempty => match now.checked_add(DEBOUNCE) {
             Some(at) => Some(at),
             None => Some(now),
           },
-          None => None,
+          Emptiness::Empty => None,
         };
         Ok(())
       }
@@ -163,9 +165,9 @@ impl Machine for Search {
         state.ready(now)
       }
       Request::Expedite(now) => {
-        match (!state.queued.is_empty()).then_some(()) {
-          Some(()) => state.deadline = Some(now),
-          None => {}
+        match Emptiness::from(state.queued.is_empty()) {
+          Emptiness::Nonempty => state.deadline = Some(now),
+          Emptiness::Empty => {}
         }
 
         Ok(())
@@ -190,23 +192,23 @@ fn finish(
   result: Result<Matches, Failure>,
   effects: &mut Queue<Effect>,
 ) -> Result<(), Never> {
-  match (state.running.get(&manager) == Some(&id)).then_some(()) {
-    Some(()) => {
+  match Equality::from(state.running.get(&manager) == Some(&id)) {
+    Equality::Equal => {
       let _removed = state.running.remove(&manager);
     }
-    None => return Ok(()),
+    Equality::Unequal => return Ok(()),
   }
 
-  match state.queued.contains(&manager).then_some(()) {
-    Some(()) => {
+  match Membership::from(state.queued.contains(&manager)) {
+    Membership::Included => {
       let Ok(()) = state.ready(now);
     }
-    None => {}
+    Membership::Excluded => {}
   }
 
-  match (state.id == id).then_some(()) {
-    Some(()) => effects.offer(Effect::Present { manager, result }),
-    None => Ok(()),
+  match Equality::from(state.id == id) {
+    Equality::Equal => effects.offer(Effect::Present { manager, result }),
+    Equality::Unequal => Ok(()),
   }
 }
 
@@ -216,7 +218,8 @@ mod tests {
 
   #[test]
   fn an_old_reply_releases_only_its_manager_and_never_presents_results() {
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let previous = SearchId(1);
     let current = SearchId(2);
     let state = Schedule {
@@ -242,5 +245,33 @@ mod tests {
     );
     assert_eq!(next.state.running.get(&Manager::Nix), Some(&current));
     assert_eq!(next.state.running.get(&Manager::Aur), Some(&current));
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

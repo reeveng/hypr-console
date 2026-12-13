@@ -10,7 +10,7 @@
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
-#[cfg(all(feature = "std", target_os = "linux"))]
+#[cfg(feature = "std")]
 pub mod orbit;
 
 use console_core_never::Never;
@@ -58,11 +58,14 @@ pub struct LogDestination {
 impl LogDestination {
   #[must_use]
   pub fn record<'destination>(record: Record<'_>) -> impl Effect<(), Never, &'destination Self> {
-    move |destination: &mut &'destination Self| match (record.severity >= destination.minimum)
-      .then_some(())
-    {
-      Some(()) => emit(record).run(destination),
-      None => Ok(()),
+    move |destination: &mut &'destination Self| match ::core::cmp::PartialOrd::partial_cmp(
+      &(record.severity),
+      &(destination.minimum),
+    ) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        emit(record).run(destination)
+      }
+      Some(::core::cmp::Ordering::Less) | None => Ok(()),
     }
   }
 }
@@ -173,7 +176,7 @@ pub fn emit<'destination>(
   record: Record<'_>,
 ) -> impl Effect<(), Never, &'destination LogDestination> {
   move |destination: &mut &'destination LogDestination| {
-    #[cfg(all(feature = "std", target_os = "linux"))]
+    #[cfg(feature = "std")]
     match record.severity {
       Severity::Error => {
         let Ok(()) = orbit::keep_error(record.module, record.message);

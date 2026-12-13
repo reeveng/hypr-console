@@ -14,6 +14,7 @@
 //! subtracted and wrapped to the same answer, and this says it.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -79,9 +80,9 @@ impl DecoderContext {
 
   pub(crate) fn at_end_of_line(&self) -> Result<Block, Never> {
     Ok(
-      match ::core::primitive::bool::then_some(self.decoded == self.settings.columns, ()) {
-        ::core::option::Option::Some(()) => Block::Ended,
-        ::core::option::Option::None => Block::Continues,
+      match Equality::from(self.decoded == self.settings.columns) {
+        Equality::Equal => Block::Ended,
+        Equality::Unequal => Block::Continues,
       },
     )
   }
@@ -161,16 +162,16 @@ impl DecoderContext {
     for (at, change) in self.above.iter().enumerate().skip(from) {
       let Ok(place) = fitted::<_, u32>(at);
 
-      match ::core::primitive::bool::then_some(change.at < least, ()) {
-        ::core::option::Option::Some(()) => self.walked_from = place.saturating_add(1),
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(change.color == wanted, ()) {
-            ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(change.at), &(least)) {
+        Some(::core::cmp::Ordering::Less) => self.walked_from = place.saturating_add(1),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          match Equality::from(change.color == wanted) {
+            Equality::Equal => {
               self.b1 = Some(place);
 
               return Ok(());
             }
-            ::core::option::Option::None => {}
+            Equality::Unequal => {}
           }
         }
       }
@@ -211,17 +212,14 @@ impl DecoderContext {
   }
 
   fn changed(&mut self, count: u32) -> Result<(), Never> {
-    let turned = match self.here.last() {
-      Some(last) => last.color != self.color,
-      None => self.color == Color::Black,
-    };
+    let previous = self.here.last().map_or(Color::White, |last| last.color);
 
-    match ::core::primitive::bool::then_some(turned, ()) {
-      ::core::option::Option::Some(()) => self.here.push(Change {
+    match Equality::from(previous == self.color) {
+      Equality::Unequal => self.here.push(Change {
         at: self.decoded,
         color: self.color,
       }),
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     self.decoded = self.decoded.saturating_add(count);
@@ -234,10 +232,9 @@ impl DecoderContext {
     reader: &mut BitReader<'_>,
     decoder: &mut impl Decoder,
   ) -> Result<(), DecodeError> {
-    match ::core::primitive::bool::then_some(self.decoded == self.settings.columns, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(DecodeError::LineLengthMismatch),
-    }
+    (self.decoded == self.settings.columns)
+      .then_some(())
+      .ok_or_else(|| DecodeError::LineLengthMismatch)?;
 
     core::mem::swap(&mut self.above, &mut self.here);
     self.here.clear();

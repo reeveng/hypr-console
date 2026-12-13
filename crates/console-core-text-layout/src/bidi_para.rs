@@ -7,18 +7,32 @@ pub struct BidiParagraphs<'text> {
   info: alloc::vec::IntoIter<ParagraphInfo>,
 }
 
+enum ParagraphAnalysis {
+  Ascii,
+  Unicode,
+}
+
+impl From<bool> for ParagraphAnalysis {
+  fn from(ascii: bool) -> Self {
+    match ascii {
+      true => Self::Ascii,
+      false => Self::Unicode,
+    }
+  }
+}
+
 impl<'text> BidiParagraphs<'text> {
   pub fn new(text: &'text str) -> Result<Self, console_core_never::Never> {
     let simple = text.is_ascii()
       && !text
         .chars()
         .any(|c| c.is_ascii_control() && c != '\n' && c != '\r' && c != '\t');
-    let paragraphs = match simple.then_some(()) {
-      Some(()) => {
+    let paragraphs = match ParagraphAnalysis::from(simple) {
+      ParagraphAnalysis::Ascii => {
         let Ok(paragraphs) = ascii_paragraphs(text);
         paragraphs
       }
-      None => {
+      ParagraphAnalysis::Unicode => {
         let Ok(info) = BidiInfo::new(text, None);
         let Ok(paragraphs) = info.into_paragraphs();
         paragraphs
@@ -47,12 +61,12 @@ fn ascii_paragraphs(text: &str) -> Result<Vec<ParagraphInfo>, console_core_never
 
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(text.len());
 
-  match (start < length).then_some(()) {
-    Some(()) => paragraphs.push(ParagraphInfo {
+  match ::core::cmp::PartialOrd::partial_cmp(&(start), &(length)) {
+    Some(::core::cmp::Ordering::Less) => paragraphs.push(ParagraphInfo {
       range: start..length,
       level: unicode_bidi::Level::LEFT_TO_RIGHT,
     }),
-    None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   Ok(paragraphs)

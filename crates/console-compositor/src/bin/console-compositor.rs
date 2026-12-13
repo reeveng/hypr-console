@@ -204,7 +204,7 @@ fn music(library: &OsStr, panel: &OsStr) -> Result<ExitCode, Never> {
     (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {}
   }
 
-  let mut command = std::process::Command::new(panel);
+  let Ok(mut command) = console_core_external_programs::command_for(panel);
   let Err(fault) = console_core_external_programs::Effect::run(
     console_core_external_programs::replace_process(),
     &mut command,

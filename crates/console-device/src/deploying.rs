@@ -91,6 +91,7 @@
 //! room on the device, which are seconds and are the ones that fail halfway
 //! through an apply.
 
+use console_core_computer_concepts::Equality;
 use std::path::{Path, PathBuf};
 
 use console_core_arguments::{CommandLine, Flag, NoSubcommand, Operands, Presence, Takes};
@@ -305,6 +306,15 @@ pub struct Holder {
 pub enum Alive {
   Yes,
   No,
+}
+
+impl From<bool> for Alive {
+  fn from(alive: bool) -> Self {
+    match alive {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub struct Deploy;
@@ -775,8 +785,8 @@ fn at(
     },
 
     (Step::Moved, Event::Replied(answer)) => {
-      match ::core::primitive::bool::then_some(answer.output.trim() == going.was, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(answer.output.trim() == going.was) {
+        Equality::Equal => {
           let Ok(runs) = on(
             going,
             &format!("git -C {TREE} config receive.denyCurrentBranch updateInstead"),
@@ -787,7 +797,7 @@ fn at(
             vec![Effect::Run(runs)],
           )
         }
-        ::core::option::Option::None => {
+        Equality::Unequal => {
           let Ok(runs) = git_log(&going.tree, &format!("{}..HEAD", going.was));
 
           Transition::new(
@@ -961,20 +971,25 @@ fn inviting(
   which: Whether,
   whom: Option<&str>,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  enum Recipient {
+    Named,
+    Unknown,
+  }
+
+  let (name, recipient) = match whom {
+    Some(name) => (name, Recipient::Named),
+    None => ("", Recipient::Unknown),
+  };
   let going_2 = Going {
-    whom: match whom {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    }
-    .to_owned(),
+    whom: name.to_owned(),
     ..going.clone()
   };
-  let effect = match whom {
-    Some(_) => {
+  let effect = match recipient {
+    Recipient::Named => {
       let Ok(runs) = carding(&going_2, which);
       Effect::Run(runs)
     }
-    None => {
+    Recipient::Unknown => {
       let Ok(question) = putting(which, &going_2.host);
       Effect::Prompt(question)
     }
@@ -2219,12 +2234,12 @@ mod tests {
     let asked = said.asks;
     let cards: Vec<u32> = (0..)
       .zip(&asked)
-      .filter_map(|(at, runs)| {
-        match ::core::primitive::bool::then_some(runs.arguments.join(" ").contains(named), ()) {
-          ::core::option::Option::Some(()) => Some(at),
-          ::core::option::Option::None => None,
-        }
-      })
+      .filter_map(
+        |(at, runs)| match Membership::from(runs.arguments.join(" ").contains(named)) {
+          Membership::Included => Some(at),
+          Membership::Excluded => None,
+        },
+      )
       .collect();
     let Ok(applied) = position(&asked, |runs| {
       runs.arguments.last().map(String::as_str) == Some("console apply")
@@ -2303,5 +2318,19 @@ mod tests {
       Toolchain::Enough,
       "a beta of the same release is read as that release"
     );
+  }
+
+  enum Membership {
+    Included,
+    Excluded,
+  }
+
+  impl ::core::convert::From<bool> for Membership {
+    fn from(included: bool) -> Self {
+      match included {
+        true => Self::Included,
+        false => Self::Excluded,
+      }
+    }
   }
 }

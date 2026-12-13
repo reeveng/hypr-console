@@ -12,12 +12,12 @@ pub fn parse_font_families(text: &str) -> Result<Vec<FontFamily>, Error> {
   let Ok(()) = s.skip_spaces();
   let Ok(at_end) = s.at_end();
 
-  match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-    ::core::option::Option::Some(()) => {
+  match at_end {
+    crate::End::Pending => {
       let Ok(calc_char_pos) = s.calc_char_pos();
       return Err(Error::UnexpectedData(calc_char_pos));
     }
-    ::core::option::Option::None => {}
+    crate::End::Reached => {}
   }
 
   Ok(font_families)
@@ -68,18 +68,16 @@ impl Stream<'_> {
       let Ok(()) = self.skip_spaces();
       let family = self.parse_font_family()?;
 
-      let empty = match &family {
-        FontFamily::Named(name) => name.is_empty(),
+      match &family {
+        FontFamily::Named(name) => match name.as_str() {
+          "" => {}
+          _ => families.push(family),
+        },
         FontFamily::Monospace
         | FontFamily::Serif
         | FontFamily::SansSerif
         | FontFamily::Cursive
-        | FontFamily::Fantasy => false,
-      };
-
-      match empty.then_some(()) {
-        Some(()) => {}
-        None => families.push(family),
+        | FontFamily::Fantasy => families.push(family),
       }
 
       match self.curr_byte() {
@@ -203,26 +201,20 @@ impl<'a> FontShorthand<'a> {
       _ => {
         let Ok(size) = stream.consume_ascii_ident();
 
-        match ::core::primitive::bool::then_some(
-          !matches!(
-            size,
-            "xx-small"
-              | "x-small"
-              | "small"
-              | "medium"
-              | "large"
-              | "x-large"
-              | "xx-large"
-              | "larger"
-              | "smaller"
-          ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            return Err(Error::UnexpectedData(prev_pos));
-          }
-          ::core::option::Option::None => {}
-        }
+        (!(!matches!(
+          size,
+          "xx-small"
+            | "x-small"
+            | "small"
+            | "medium"
+            | "large"
+            | "x-large"
+            | "xx-large"
+            | "larger"
+            | "smaller"
+        )))
+        .then_some(())
+        .ok_or_else(|| Error::UnexpectedData(prev_pos))?;
       }
     }
 

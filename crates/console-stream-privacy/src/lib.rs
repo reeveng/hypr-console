@@ -1,6 +1,6 @@
 //! OBS observations drive browser context switches and temporary desktop holds.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 use console_program_contract::{Effect, Event, Subscription, Timer};
@@ -22,6 +22,12 @@ pub enum Output {
 pub struct Obs {
   pub streaming: Output,
   pub recording: Output,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Observation {
+  LogsChanged,
+  State(Obs),
 }
 
 impl Obs {
@@ -91,7 +97,7 @@ pub struct StreamPrivacy;
 impl Machine for StreamPrivacy {
   type Input = ();
   type State = Capture;
-  type Request = Event<Obs>;
+  type Request = Event<Observation>;
   type Effect = Effect<DesktopEffect>;
 
   fn initialize(
@@ -104,7 +110,7 @@ impl Machine for StreamPrivacy {
 
   fn handle(
     capture: Capture,
-    event: Event<Obs>,
+    event: Event<Observation>,
     effects: &mut Queue<Self::Effect>,
   ) -> Result<Capture, Never> {
     match event {
@@ -112,10 +118,10 @@ impl Machine for StreamPrivacy {
         let Ok(()) = effects.offer(Effect::Subscribe(Subscription::Timer(POLL)));
         let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Observe));
       }
-      Event::Tick(POLL, _) => {
+      Event::Tick(POLL, _) | Event::Custom(Observation::LogsChanged) => {
         let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Observe));
       }
-      Event::Custom(obs) => {
+      Event::Custom(Observation::State(obs)) => {
         match obs.streaming {
           Output::Active => {
             let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::HoldNotifications));
@@ -211,10 +217,10 @@ mod tests {
     ] {
       let Ok(turn) = StreamPrivacy::transition(
         capture,
-        Event::Custom(Obs {
+        Event::Custom(Observation::State(Obs {
           streaming,
           recording,
-        }),
+        })),
       );
 
       assert_eq!(turn.state, next);
@@ -224,6 +230,16 @@ mod tests {
       );
       capture = turn.state;
     }
+  }
+
+  #[test]
+  fn an_obs_log_change_requests_an_immediate_observation() {
+    let Ok(updated) =
+      StreamPrivacy::transition(Capture::Idle, Event::Custom(Observation::LogsChanged));
+    assert_eq!(
+      updated.effects,
+      vec![Effect::Custom(DesktopEffect::Observe)]
+    );
   }
 
   #[test]

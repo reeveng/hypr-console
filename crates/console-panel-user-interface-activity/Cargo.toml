@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-color.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true

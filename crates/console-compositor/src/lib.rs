@@ -93,11 +93,37 @@ pub mod events;
 #[cfg(feature = "lock-notify")]
 pub mod lock_notify;
 pub mod lua;
+pub mod native;
 mod operation;
 pub mod quick_workspace;
 pub mod session;
 pub mod setup;
 pub mod socket;
+
+#[cfg(any(
+  feature = "color-transform",
+  feature = "lock-notify",
+  feature = "toplevel-mapping"
+))]
+mod scanner {
+  #[cfg_attr(
+    dylint_lib = "explicit106_no_import_alias",
+    expect(
+      explicit106_no_import_alias,
+      reason = "wayland-scanner generates client code that resolves the name wayland_client"
+    )
+  )]
+  pub(super) use console_wayland::client as wayland_client;
+  #[cfg_attr(
+    dylint_lib = "explicit106_no_import_alias",
+    expect(
+      explicit106_no_import_alias,
+      reason = "wayland-scanner generates interface constants that resolve the name wayland_backend"
+    )
+  )]
+  pub(super) use console_wayland::client::backend as wayland_backend;
+}
+
 pub mod theme_borders;
 #[cfg(feature = "toplevel-mapping")]
 pub mod thumbnails;
@@ -175,6 +201,7 @@ pub enum HyprctlError {
   Parse(Query, serde_json::Error),
   Json(serde_json::Error),
   MissingField(Query, &'static str),
+  Console(Query, native::Error),
 }
 
 impl fmt::Display for HyprctlError {
@@ -205,6 +232,11 @@ impl fmt::Display for HyprctlError {
         let Ok(about) = query.about();
 
         write!(to, "hyprctl's answer about {about} missing field {field}")
+      }
+      HyprctlError::Console(query, fault) => {
+        let Ok(about) = query.about();
+
+        write!(to, "asking Console compositor {about}: {fault}")
       }
     }
   }
@@ -249,6 +281,10 @@ pub trait Question: Copy {
   type Reply;
 
   fn said(value: serde_json::Value) -> Result<Self::Reply, HyprctlError>;
+
+  fn console(_at: &std::path::Path) -> Result<(Self::Reply, String), native::Error> {
+    Err(native::Error::Unsupported)
+  }
 }
 
 #[cfg_attr(
@@ -259,7 +295,7 @@ pub trait Question: Copy {
   )
 )]
 macro_rules! questions {
-    ($($question:ident => $said:ty, $parse:ident;)*) => {
+    ($($question:ident => $said:ty, $parse:ident $(, $console:ident)?;)*) => {
         $(
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
             pub struct $question;
@@ -272,18 +308,24 @@ macro_rules! questions {
                 fn said(value: serde_json::Value) -> Result<$said, HyprctlError> {
                     $parse(value)
                 }
+
+                $(
+                    fn console(at: &std::path::Path) -> Result<($said, String), native::Error> {
+                        native::$console(at)
+                    }
+                )?
             }
         )*
     };
 }
 
 questions! {
-    Layers => Vec<Layer>, parse_layers;
-    ActiveWorkspace => Option<Workspace>, parse_active_workspace;
+    Layers => Vec<Layer>, parse_layers, layers;
+    ActiveWorkspace => Option<Workspace>, parse_active_workspace, active_workspace;
     ActiveWindow => Option<Window>, parse_active_window;
-    Workspaces => Vec<Workspace>, parse_workspaces;
-    Monitors => Vec<Monitor>, parse_monitors;
-    EveryMonitor => Vec<Monitor>, parse_monitors;
+    Workspaces => Vec<Workspace>, parse_workspaces, workspaces;
+    Monitors => Vec<Monitor>, parse_monitors, outputs;
+    EveryMonitor => Vec<Monitor>, parse_monitors, outputs;
     Clients => Vec<Window>, parse_clients;
     Devices => Vec<Keyboard>, parse_devices;
     Binds => Vec<BoundKey>, parse_binds;
@@ -302,6 +344,20 @@ pub fn ask_recorded<RequestedQuestion: Question, CompositorConnection: socket::C
   record: impl FnOnce(&str),
 ) -> impl Effect<RequestedQuestion::Reply, HyprctlError, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(at) => {
+        let answered = RequestedQuestion::console(&at)
+          .map_err(|fault| HyprctlError::Console(RequestedQuestion::ASKED, fault))?;
+        let (reply, text) = answered;
+        record(&text);
+
+        return Ok(reply);
+      }
+      None => {}
+    }
+
     let at = socket::socket(socket::Socket::Requests)
       .run(connection)
       .map_err(|why| {
@@ -996,12 +1052,33 @@ impl DisplayPower {
   pub fn set<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
-    let dispatcher = match self {
-      Self::On => lua::ENABLE_DISPLAY,
-      Self::Off => lua::DISABLE_DISPLAY,
-    };
+    use console_compositor_core::output::Power;
 
-    request(Request::Dispatch, dispatcher)
+    move |connection: &mut CompositorConnection| {
+      let Ok(endpoint) = connection.native_control();
+
+      match endpoint {
+        Some(at) => {
+          let power = match self {
+            Self::On => Power::On,
+            Self::Off => Power::Off,
+          };
+
+          Ok(match native::set_display_power(&at, power) {
+            Ok(()) => DispatchResult::Success,
+            Err(fault) => DispatchResult::Failure(fault.to_string()),
+          })
+        }
+        None => {
+          let dispatcher = match self {
+            Self::On => lua::ENABLE_DISPLAY,
+            Self::Off => lua::DISABLE_DISPLAY,
+          };
+
+          request(Request::Dispatch, dispatcher).run(connection)
+        }
+      }
+    }
   }
 }
 
@@ -1198,23 +1275,37 @@ impl Action {
   pub fn dispatch<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
-    move |connection: &mut CompositorConnection| match self {
-      Action::Tile(TileChange::Place { column, edge }) => {
-        tile_position::place(column, edge, connection)
-      }
-      Action::MoveWorkspace { .. }
-      | Action::Focus(_)
-      | Action::Tile(
-        TileChange::Swap(_)
-        | TileChange::Resize(_)
-        | TileChange::MoveToRoot
-        | TileChange::ToggleSplit,
-      )
-      | Action::CloseWindow
-      | Action::ToggleFullscreen => {
-        let Ok(lua) = self.dispatcher();
+    move |connection: &mut CompositorConnection| {
+      let Ok(endpoint) = connection.native_control();
 
-        request(Request::Dispatch, &lua).run(connection)
+      match endpoint {
+        Some(at) => {
+          return Ok(match native::dispatch(&at, self) {
+            Ok(()) => DispatchResult::Success,
+            Err(fault) => DispatchResult::Failure(fault.to_string()),
+          });
+        }
+        None => {}
+      }
+
+      match self {
+        Action::Tile(TileChange::Place { column, edge }) => {
+          tile_position::place(column, edge, connection)
+        }
+        Action::MoveWorkspace { .. }
+        | Action::Focus(_)
+        | Action::Tile(
+          TileChange::Swap(_)
+          | TileChange::Resize(_)
+          | TileChange::MoveToRoot
+          | TileChange::ToggleSplit,
+        )
+        | Action::CloseWindow
+        | Action::ToggleFullscreen => {
+          let Ok(lua) = self.dispatcher();
+
+          request(Request::Dispatch, &lua).run(connection)
+        }
       }
     }
   }
@@ -1978,6 +2069,7 @@ mod tests {
         | HyprctlError::Socket(_, _)
         | HyprctlError::Failed(_, _)
         | HyprctlError::Parse(_, _)
+        | HyprctlError::Console(_, _)
         | HyprctlError::Json(_),
       ) => "some other fault",
     };
@@ -2221,7 +2313,9 @@ mod tests {
       Err(fault) => return Err(std::io::Error::from(fault)),
     }
 
-    let (mut asking, _) = listener.accept()?;
+    let (mut asking, _) = console_operating_system_linux::unix_stream::LocalSocket::run(
+      console_operating_system_linux::unix_stream::accept(listener),
+    )?;
     asking.set_nonblocking(false)?;
     asking.set_read_timeout(Some(socket::PATIENCE))?;
     asking.set_write_timeout(Some(socket::PATIENCE))?;
@@ -2247,7 +2341,9 @@ mod tests {
       console_core_temporary_directories::private("compositor"),
     )?;
     let at = folder.join("compositor.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&at)?;
+    let listener = console_operating_system_linux::unix_stream::LocalSocket::run(
+      console_operating_system_linux::unix_stream::bind(&at),
+    )?;
     listener.set_nonblocking(true)?;
     let mut heard = None;
     let report = &mut heard;

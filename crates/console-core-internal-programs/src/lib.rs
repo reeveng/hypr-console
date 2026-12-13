@@ -99,6 +99,7 @@ impl UpdateAuthentication {
     })
   }
 }
+
 #[cfg(feature = "std")]
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "std")]
@@ -152,6 +153,7 @@ macro_rules! ours {
 }
 
 ours! {
+    BackgroundJobOutcome, "console-background-job-outcome";
     Bluetooth, "console-bluetooth";
     Bar, "console-bar";
     Battery, "console-battery";
@@ -165,6 +167,7 @@ ours! {
     Camera, "console-application-camera";
     Clipboard, "console-application-clipboard";
     Compositor, "console-compositor";
+    CompositorService, "console-compositor-service";
     Confirm, "console-confirm";
     Console, "console";
     ControlCenter, "console-control-center";
@@ -186,6 +189,7 @@ ours! {
     Launcher, "launcher";
     LoginGreeter, "login-greeter";
     LoginWindow, "login-window";
+    LockScreen, "lock-screen";
     MappingPanel, "mapping-panel";
     Music, "console-application-music";
     MusicIndex, "music-index";
@@ -205,6 +209,7 @@ ours! {
     Screenshot, "console-screenshot";
     SessionDesktop, "session-desktop";
     SessionGame, "session-game";
+    SessionStart, "session-start";
     Resume, "console-resume";
     SettingsLoginPattern, "settings-login-pattern";
     SettingsPanel, "settings-panel";
@@ -277,6 +282,12 @@ pub const OVERVIEW_SHOW: Flag = Flag {
   about: "open the overview that is already running, rather than becoming it",
 };
 
+pub const LOCK_RECOVER: Flag = Flag {
+  spelling: "--recover",
+  takes: Takes::None,
+  about: "restore the lock screen over a lock the compositor is already holding",
+};
+
 pub const SELECT_SCREENSHOT_AREA: Flag = Flag {
   spelling: "--screenshot-area",
   takes: Takes::None,
@@ -337,7 +348,18 @@ impl InternalPrograms for LocalInternalPrograms {
   }
 
   fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
-    std::fs::metadata(at)
+    console_operating_system_files::path_metadata(at)
+  }
+}
+
+#[cfg(feature = "std")]
+#[must_use]
+pub fn current_command<Dependency: InternalPrograms>()
+-> impl Effect<Command, std::io::Error, Dependency> {
+  |programs: &mut Dependency| {
+    let executable = programs.current_executable()?;
+
+    Ok(Command::new(executable))
   }
 }
 
@@ -371,9 +393,9 @@ fn locate(named: &str, programs: &mut impl InternalPrograms) -> Result<PathBuf, 
 
   for at in candidates {
     match programs.metadata(&at) {
-      Ok(entry) => match entry.is_file().then_some(()) {
-        Some(()) => return Ok(at),
-        None => {}
+      Ok(entry) => match RegularFile::from(entry.is_file()) {
+        RegularFile::Regular => return Ok(at),
+        RegularFile::Other => {}
       },
       Err(_candidate_metadata_unavailable) => continue,
     }
@@ -402,5 +424,19 @@ impl<'a> Sibling<'a> {
 impl AsRef<Path> for Sibling<'_> {
   fn as_ref(&self) -> &Path {
     self.0
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

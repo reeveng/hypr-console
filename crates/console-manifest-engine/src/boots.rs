@@ -42,6 +42,20 @@ use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Tr
 use crate::generations::{self, Boot, Generation, SnapshotNumber};
 use crate::unapplied::Unapplied;
 
+enum GenerationMatch {
+  Same,
+  Different,
+}
+
+impl From<bool> for GenerationMatch {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
+}
+
 pub const TRIES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,9 +309,9 @@ pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
   let taken_back: Vec<Generation> = kept
     .iter()
     .map(
-      |one| match ::core::primitive::bool::then_some(one.number == newest_3.number, ()) {
-        ::core::option::Option::Some(()) => pending.clone(),
-        ::core::option::Option::None => one.clone(),
+      |one| match GenerationMatch::from(one.number == newest_3.number) {
+        GenerationMatch::Same => pending.clone(),
+        GenerationMatch::Different => one.clone(),
       },
     )
     .collect();
@@ -313,7 +327,6 @@ pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
 mod tests {
   use std::os::unix::process::ExitStatusExt;
   use std::path::Path;
-  use std::process::Command;
 
   use rustix::io::Errno;
   use rustix::process::{Signal, getpid, kill_process};
@@ -385,6 +398,34 @@ mod tests {
     completed: std::cell::Cell<u8>,
   }
 
+  enum BootWrite {
+    Full,
+    SpaceAvailable,
+  }
+
+  impl From<bool> for BootWrite {
+    fn from(full: bool) -> Self {
+      match full {
+        true => Self::Full,
+        false => Self::SpaceAvailable,
+      }
+    }
+  }
+
+  enum BootWriteInterruption {
+    Killed,
+    Continued,
+  }
+
+  impl From<bool> for BootWriteInterruption {
+    fn from(killed: bool) -> Self {
+      match killed {
+        true => Self::Killed,
+        false => Self::Continued,
+      }
+    }
+  }
+
   impl Writes {
     fn one(
       &self,
@@ -394,8 +435,8 @@ mod tests {
       let now = self.completed.get().saturating_add(1);
       let full = matches!(self.failure, Failure::DiskFullBefore(cut) if cut == now);
 
-      match full.then_some(()) {
-        Some(()) => {
+      match BootWrite::from(full) {
+        BootWrite::Full => {
           let fault = console_core_atomic_writes::Unwritten::Filling(
             at.to_path_buf(),
             std::io::Error::from(Errno::NOSPC),
@@ -403,19 +444,19 @@ mod tests {
 
           return Err(Unapplied::from(fault));
         }
-        None => {}
+        BootWrite::SpaceAvailable => {}
       }
 
       write()?;
       self.completed.set(now);
       let killed = matches!(self.failure, Failure::KillAfter(cut) if cut == now);
 
-      match killed.then_some(()) {
-        Some(()) => {
+      match BootWriteInterruption::from(killed) {
+        BootWriteInterruption::Killed => {
           let _sent = kill_process(getpid(), Signal::KILL);
           Err(Unapplied::BootRecordingStopped)
         }
-        None => Ok(()),
+        BootWriteInterruption::Continued => Ok(()),
       }
     }
   }
@@ -449,21 +490,20 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "this subprocess entry owns CONSOLE_BOOT_RECORDING_PATH, CONSOLE_BOOT_RECORDING_CUT, and CONSOLE_BOOT_RECORDING_EVENT"
-    )
-  )]
   fn boot_recording_killed_writer() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = match std::env::var_os("CONSOLE_BOOT_RECORDING_PATH") {
+    use console_core_places::{LocalPlaces, Locations};
+
+    let mut places = LocalPlaces;
+    let Ok(path) = places.variable("CONSOLE_BOOT_RECORDING_PATH");
+    let folder = match path {
       Some(folder) => folder,
       None => return Ok(()),
     };
-    let checkpoint = std::env::var("CONSOLE_BOOT_RECORDING_CUT")?;
+    let Ok(checkpoint_value) = places.variable_text("CONSOLE_BOOT_RECORDING_CUT");
+    let checkpoint = checkpoint_value.ok_or("missing or invalid boot recording checkpoint")?;
     let cut = checkpoint.parse()?;
-    let requested = std::env::var("CONSOLE_BOOT_RECORDING_EVENT")?;
+    let Ok(event_value) = places.variable_text("CONSOLE_BOOT_RECORDING_EVENT");
+    let requested = event_value.ok_or("missing or invalid boot recording event")?;
     let event = match requested.as_str() {
       "start" => Event::Started,
       "complete" => Event::Complete,
@@ -511,16 +551,20 @@ mod tests {
           Failure::KillAfter(cut) => {
             let status = console_program_lifetime::Effect::run(
               console_program_lifetime::wait_for_exit(),
-              Command::new(&executable)
-                .args([
-                  "--exact",
-                  "boots::tests::boot_recording_killed_writer",
-                  "--quiet",
-                ])
-                .env("CONSOLE_BOOT_RECORDING_PATH", &folder)
-                .env("CONSOLE_BOOT_RECORDING_EVENT", spelling)
-                .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
-                .stdout(std::process::Stdio::null()),
+              {
+                let Ok(prepared_command) =
+                  console_core_external_programs::command_for(&executable);
+                prepared_command
+              }
+              .args([
+                "--exact",
+                "boots::tests::boot_recording_killed_writer",
+                "--quiet",
+              ])
+              .env("CONSOLE_BOOT_RECORDING_PATH", &folder)
+              .env("CONSOLE_BOOT_RECORDING_EVENT", spelling)
+              .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
+              .stdout(std::process::Stdio::null()),
             )?;
             assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
           }
@@ -600,12 +644,12 @@ mod tests {
         let kept_3: Vec<Generation> = match decided.generation {
           Some(counted) => kept_2
             .into_iter()
-            .map(|one| {
-              match ::core::primitive::bool::then_some(one.number == counted.number, ()) {
-                ::core::option::Option::Some(()) => counted.clone(),
-                ::core::option::Option::None => one,
-              }
-            })
+            .map(
+              |one| match GenerationMatch::from(one.number == counted.number) {
+                GenerationMatch::Same => counted.clone(),
+                GenerationMatch::Different => one,
+              },
+            )
             .collect(),
           None => kept_2,
         };

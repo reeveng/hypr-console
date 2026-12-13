@@ -5,8 +5,6 @@ use std::io;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output};
 
 use crate::Effect;
-#[cfg(unix)]
-use console_core_processes::commands::{self, COMMAND_BUDGET, COMMAND_TIMEOUT};
 
 pub trait Children {
   fn try_wait(&mut self, child: &mut Child) -> io::Result<Option<ExitStatus>>;
@@ -33,25 +31,12 @@ impl Children for LocalChildren {
     child.try_wait()
   }
 
-  #[cfg(unix)]
   fn wait(&mut self, child: &mut Child) -> io::Result<ExitStatus> {
-    drop(child.stdin.take());
-    commands::wait_child(child, COMMAND_TIMEOUT)
+    console_core_processes::wait_child(child)
   }
 
-  #[cfg(not(unix))]
-  fn wait(&mut self, child: &mut Child) -> io::Result<ExitStatus> {
-    child.wait()
-  }
-
-  #[cfg(unix)]
   fn collect(&mut self, child: Child) -> io::Result<Output> {
-    commands::collect_child(child, COMMAND_BUDGET, &mut commands::IgnoreOutput)
-  }
-
-  #[cfg(not(unix))]
-  fn collect(&mut self, child: Child) -> io::Result<Output> {
-    child.wait_with_output()
+    console_core_processes::collect_child(child)
   }
 
   fn kill(&mut self, child: &mut Child) -> io::Result<()> {

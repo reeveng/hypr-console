@@ -118,12 +118,12 @@ pub fn root(taken: &[Snapshot]) -> Result<Option<SnapshotNumber>, Never> {
     Snapshot::Made {
       configuration,
       number,
-    } => match ::core::primitive::bool::then_some(configuration == ROOT, ()) {
-      ::core::option::Option::Some(()) => match number.parse::<u32>() {
+    } => match configuration.as_str() {
+      ROOT => match number.parse::<u32>() {
         Ok(number_2) => Some(SnapshotNumber(number_2)),
         Err(_not_a_number) => None,
       },
-      ::core::option::Option::None => None,
+      _ => None,
     },
     Snapshot::Not { .. } => None,
   }))
@@ -194,20 +194,28 @@ pub enum Running {
 }
 
 #[must_use]
-pub fn root_in(mounts: &str) -> Result<Option<&str>, Never> {
-  Ok(mounts.lines().rev().find_map(|line| {
-    let mut fields = line.split(' ');
+pub fn root_in(mounts: &[u8]) -> Result<Option<&[u8]>, Never> {
+  Ok(mounts.rsplit(|byte| *byte == b'\n').find_map(|line| {
+    let record = match line.strip_suffix(b"\r") {
+      Some(record) => record,
+      None => line,
+    };
+    let mut fields = record.split(|byte| *byte == b' ');
 
     match (fields.nth(3), fields.next()) {
-      (Some(held), Some("/")) => Some(held),
+      (Some(held), Some(b"/")) => Some(held),
       (Some(_), Some(_) | None) | (None, _) => None,
     }
   }))
 }
 
 pub fn running(mounts: &str) -> Result<Running, Never> {
-  let Ok(root) = root_in(mounts);
+  let Ok(root) = root_in(mounts.as_bytes());
   let number = root
+    .and_then(|held| match std::str::from_utf8(held) {
+      Ok(text) => Some(text),
+      Err(_not_utf8) => None,
+    })
     .and_then(|held| held.split_once(SNAPSHOTS))
     .and_then(|(_, under)| under.split('/').next());
 
@@ -248,6 +256,15 @@ mod tests {
     let Ok(said) = running(&mounts);
 
     assert_eq!(said, Running::Snapshot(SnapshotNumber(184)));
+  }
+
+  #[test]
+  fn an_unrelated_non_utf8_path_does_not_hide_the_root_mount() {
+    let mounts =
+      b"22 1 0:23 / /proc/\xff rw - proc proc rw\n26 1 0:28 /@ / rw - btrfs /dev/disk rw\n";
+    let Ok(root) = root_in(mounts);
+
+    assert_eq!(root, Some(b"/@".as_slice()));
   }
 
   #[test]

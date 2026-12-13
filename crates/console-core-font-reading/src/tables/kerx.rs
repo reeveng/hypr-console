@@ -1207,13 +1207,9 @@ mod tests {
         Self::Two | Self::SixShort => KerningValueWidth::Short,
         Self::SixLong | Self::SixLongVector => KerningValueWidth::Long,
       };
-      let has_kerning_vector = matches!(self, Self::SixLongVector);
 
-      match ::core::primitive::bool::then_some(
-        matches!(self, Self::SixShort | Self::SixLong | Self::SixLongVector),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match self {
+        Self::SixShort | Self::SixLong | Self::SixLongVector => {
           {
             buf.extend([match value_width {
               KerningValueWidth::Long => 1u32,
@@ -1231,7 +1227,7 @@ mod tests {
             })]);
           };
         }
-        ::core::option::Option::None => {
+        Self::Two => {
           buf.extend([row_count]);
         }
       }
@@ -1252,21 +1248,18 @@ mod tests {
         Subtable::HEADER_LEN,
         ::core::primitive::u64::wrapping_mul(
           u32::RAW_BYTE_LEN,
-          match ::core::primitive::bool::then_some(
-            matches!(self, Self::SixShort | Self::SixLong | Self::SixLongVector),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => 5,
-            ::core::option::Option::None => 4,
+          match self {
+            Self::SixShort | Self::SixLong | Self::SixLongVector => 5,
+            Self::Two => 4,
           },
         ),
       );
 
-      match ::core::primitive::bool::then_some(has_kerning_vector, ()) {
-        ::core::option::Option::Some(()) => {
+      match self {
+        Self::SixLongVector => {
           offset = ::core::primitive::u64::wrapping_add(offset, 4);
         }
-        ::core::option::Option::None => {}
+        Self::Two | Self::SixShort | Self::SixLong => {}
       }
 
       buf.extend([({
@@ -1313,8 +1306,8 @@ mod tests {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset);
         migrated_value
       })]);
-      match ::core::primitive::bool::then_some(has_kerning_vector, ()) {
-        ::core::option::Option::Some(()) => {
+      match self {
+        Self::SixLongVector => {
           match (::core::primitive::u64::wrapping_mul(9, 4), &mut offset) {
             (explicit_arithmetic_amount, explicit_arithmetic_place) => {
               *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
@@ -1349,7 +1342,7 @@ mod tests {
             })]);
           }
         }
-        ::core::option::Option::None => {
+        Self::Two | Self::SixShort | Self::SixLong => {
           buf.extend(row_table);
           buf.extend(column_table);
 

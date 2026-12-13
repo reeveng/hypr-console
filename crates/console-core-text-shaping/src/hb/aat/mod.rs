@@ -129,13 +129,13 @@ pub struct AatTables<'a> {
   pub feat: Option<Feat<'a>>,
 }
 
-use crate::hb::algs::HB_CODEPOINT_ENCODE3 as encode3;
+use crate::hb::algs::HB_CODEPOINT_ENCODE3;
 
 /// Blocklist specific broken morx tables identified by the combination of
 /// morx, GSUB, and GDEF table lengths.
 fn is_morx_blocklisted(morx_len: u32, gsub_len: u32, gdef_len: u32) -> bool {
-  const BLOCKLIST: &[u64] = &[encode3(19892, 2794, 340)];
-  let key = encode3(morx_len, gsub_len, gdef_len);
+  const BLOCKLIST: &[u64] = &[HB_CODEPOINT_ENCODE3(19892, 2794, 340)];
+  let key = HB_CODEPOINT_ENCODE3(morx_len, gsub_len, gdef_len);
   BLOCKLIST.contains(&key)
 }
 

@@ -195,7 +195,7 @@ pub fn code(wanted: &str) -> Result<Option<KeyCode>, Never> {
   Ok(match KeyCode::from_str(&named) {
     Ok(code) => Some(code),
     Err(_unknown) => {
-      eprintln!(
+      console_core_logging::warn!(
         "console-input-bindings: {word:?} is a word this desktop uses and the kernel \
                  has no {named}, so nothing can be bound to it"
       );

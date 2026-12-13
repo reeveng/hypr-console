@@ -50,7 +50,9 @@ name = "console-scale"
 path = "src/bin/console-scale.rs"
 
 [dependencies]
-console-operating-system-linux.workspace = true
+console-operating-system-battery-local.workspace = true
+console-operating-system-battery.workspace = true
+console-core-time.workspace = true
 console-application-settings-battery = { path = "../console-application-settings-battery" }
 console-application-settings-books = { path = "../console-application-settings-books" }
 console-application-settings-controls = { path = "../console-application-settings-controls" }

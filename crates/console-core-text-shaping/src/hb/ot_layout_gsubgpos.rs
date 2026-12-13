@@ -1,7 +1,7 @@
 //! Matching of glyph patterns.
 
 use super::buffer::GlyphInfo;
-use super::buffer::{GlyphPropsFlags, hb_buffer_t};
+use super::buffer::{BufferLimit, BufferState, GlyphPropsFlags, hb_buffer_t};
 use super::cache::hb_cache_t;
 use super::face::Scale;
 use super::hb_font_t;
@@ -599,11 +599,11 @@ pub(crate) fn apply_lookup(
   };
 
   for record in lookups {
-    match !ctx.buffer.successful {
-      true => {
+    match ctx.buffer.state() {
+      BufferState::Failed(_) => {
         break;
       }
-      false => {}
+      BufferState::Ready => {}
     }
 
     let idx = usize::from(
@@ -633,17 +633,17 @@ pub(crate) fn apply_lookup(
       false => {}
     }
 
-    match !ctx.buffer.move_to(
+    match ctx.buffer.move_to(
       ({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped_index(ctx.match_positions[idx]);
         migrated_value
       }),
     ) {
-      true => {
+      Err(_limit_recorded_in_buffer) => {
         break;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     match ctx.buffer.max_ops <= 0 {
@@ -807,7 +807,7 @@ pub(crate) fn apply_lookup(
     }
   }
 
-  ctx.buffer.move_to(end.try_into().unwrap());
+  let _limit_recorded_in_buffer = ctx.buffer.move_to(end.try_into().unwrap());
 }
 
 /// Find out whether a lookup would be applied.
@@ -1118,7 +1118,7 @@ pub mod OT {
     pub fn recurse(&mut self, sub_lookup_index: u16) -> Option<()> {
       match self.nesting_level_left == 0 {
         true => {
-          self.buffer.successful = false;
+          self.buffer.record_limit(BufferLimit::LookupNesting);
           return None;
         }
         false => {}
@@ -1127,7 +1127,7 @@ pub mod OT {
       self.buffer.max_ops -= 1;
       match self.buffer.max_ops < 0 {
         true => {
-          self.buffer.successful = false;
+          self.buffer.record_limit(BufferLimit::Operations);
           return None;
         }
         false => {}
@@ -1323,7 +1323,7 @@ pub fn ligate_input(
           console_core_number_conversion::wrapped_index(ctx.match_positions[i]);
         migrated_value
       })
-      && ctx.buffer.successful
+      && ctx.buffer.state() == BufferState::Ready
     {
       match is_ligature {
         true => {

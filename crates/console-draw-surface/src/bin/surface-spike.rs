@@ -18,8 +18,8 @@
 //! come back from the compositor rather than from this file. A size is only
 //! worth naming when what is being pressed is a particular surface's shape.
 
+use console_core_time::Duration;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_geometry::Size;
@@ -303,6 +303,20 @@ struct At {
   height: u32,
 }
 
+enum PixelRegion {
+  Edge,
+  Interior,
+}
+
+impl From<bool> for PixelRegion {
+  fn from(edge: bool) -> Self {
+    match edge {
+      true => Self::Edge,
+      false => Self::Interior,
+    }
+  }
+}
+
 fn ink(at: At) -> Result<Color, Never> {
   let At {
     x: across,
@@ -310,14 +324,16 @@ fn ink(at: At) -> Result<Color, Never> {
     width: wide,
     height: tall,
   } = at;
-  let edge = across == 0
-    || down == 0
-    || across.saturating_add(1) == wide
-    || down.saturating_add(1) == tall;
+  let region = PixelRegion::from(
+    across == 0
+      || down == 0
+      || across.saturating_add(1) == wide
+      || down.saturating_add(1) == tall,
+  );
 
-  Ok(match ::core::primitive::bool::then_some(edge, ()) {
-    ::core::option::Option::Some(()) => Color::Edge,
-    ::core::option::Option::None => match across.saturating_add(down).checked_rem(2) {
+  Ok(match region {
+    PixelRegion::Edge => Color::Edge,
+    PixelRegion::Interior => match across.saturating_add(down).checked_rem(2) {
       Some(0) => Color::Check,
       Some(_) | None => Color::Ground,
     },

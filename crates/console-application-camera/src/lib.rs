@@ -6,11 +6,11 @@
 use core::fmt;
 
 use console_core_geometry::Size;
-use console_core_portable_network_graphics_files::{PngError, encoded_rgba};
+use console_core_raster_image_decoding::{EncodeError, Encoding, encoded};
 
 #[derive(Debug)]
 pub enum PhotoError<SaveError> {
-  Encode(PngError),
+  Encode(EncodeError),
   Save(SaveError),
 }
 
@@ -28,7 +28,7 @@ pub fn save_photo<Output, SaveError>(
   rgba: &[u8],
   save: impl FnOnce(&[u8]) -> Result<Output, SaveError>,
 ) -> Result<Output, PhotoError<SaveError>> {
-  let png = encoded_rgba(size, rgba).map_err(PhotoError::Encode)?;
+  let png = encoded(size, rgba, Encoding::Png).map_err(PhotoError::Encode)?;
 
   save(&png).map_err(PhotoError::Save)
 }

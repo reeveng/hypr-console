@@ -154,8 +154,8 @@ impl<'a> CustomEncoding<'a> {
         for range in ranges.iter() {
           let end = range.first.saturating_add(range.n_left);
 
-          match ::core::primitive::bool::then_some((range.first..=end).contains(&code), ()) {
-            ::core::option::Option::Some(()) => {
+          match RangeMembership::from((range.first..=end).contains(&code)) {
+            RangeMembership::Within => {
               match (
                 {
                   let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
@@ -177,7 +177,7 @@ impl<'a> CustomEncoding<'a> {
 
               return Some(value_3);
             }
-            ::core::option::Option::None => {}
+            RangeMembership::Outside => {}
           }
 
           match (
@@ -397,5 +397,19 @@ mod tests {
 
   fn iso_expert_charset() -> Result<Charset<'static>, ReadError> {
     Charset::new(Default::default(), 1, 256)
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

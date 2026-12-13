@@ -32,12 +32,13 @@
 //! `console_panel_user_interface::pictures` is the file's shape, who reads it and why.
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -64,10 +65,7 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let every = console_concurrency::map(cores, &wanted, |of| decode(of, side));
 
   let every_3 = match every {
@@ -146,24 +144,15 @@ fn hold_store() -> Result<Option<File>, Never> {
     None => return Ok(None),
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "the lock, whose whole point is the open file and not its bytes, and a rename would hand the next maker a different file to take the lock on"
-    )
-  )]
   let opened = at
     .parent()
-    .map(std::fs::create_dir_all)
+    .map(|parent| LocalFiles::run(filesystem::create_folders(parent)))
     .transpose()
     .and_then(|_| {
-      OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&at)
+      LocalFiles::run(filesystem::open_lock_record(
+        &at,
+        filesystem::LockRecord::CreateIfMissing,
+      ))
     });
 
   let handle = match opened {
@@ -175,16 +164,14 @@ fn hold_store() -> Result<Option<File>, Never> {
     }
   };
 
-  Ok(
-    match rustix::fs::flock(&handle, rustix::fs::FlockOperation::LockExclusive) {
-      Ok(()) => Some(handle),
-      Err(fault) => {
-        eprintln!("panel-pictures: {}: {fault}", at.display());
+  Ok(match filesystem::lock().run(&mut &handle) {
+    Ok(()) => Some(handle),
+    Err(fault) => {
+      eprintln!("panel-pictures: {}: {fault}", at.display());
 
-        None
-      }
-    },
-  )
+      None
+    }
+  })
 }
 
 fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
@@ -211,10 +198,12 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
     index
       .into_iter()
       .filter(|(named, _)| match pictures::parse_key(named) {
-        Ok(Some((of, _))) => match std::fs::metadata(of) {
-          Ok(_source_is_present) => true,
-          Err(_source_cannot_be_read) => false,
-        },
+        Ok(Some((of, _))) => {
+          match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(of)) {
+            Ok(_source_is_present) => true,
+            Err(_source_cannot_be_read) => false,
+          }
+        }
         Ok(None) | Err(_) => false,
       })
       .filter_map(|(of, found)| {
@@ -234,10 +223,7 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
 }
 
 fn decode(of: &str, side: pictures::Side) -> Result<Option<Picture>, Never> {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let read = console_pictures::LocalPictureSources::run(console_pictures::decoded(
     cores,
     Path::new(of),

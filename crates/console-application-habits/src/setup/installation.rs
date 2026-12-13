@@ -7,11 +7,12 @@ use std::path::Path;
 
 use console_concurrency::Cores;
 use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem;
 use console_core_atomic_writes::whole_with_folders_and_permissions;
 use console_operating_system_linux::{Effect, systemd};
 
 use super::{LocalLauncher, executable, quoted};
-use crate::{APP_ID, LocalPrivateDirectories, Paths, Result, browser, private_directory, xdg};
+use crate::{APP_ID, Paths, Result, browser, xdg};
 
 const UNIT: &str = "habits.service";
 
@@ -19,9 +20,9 @@ fn write(paths: &Paths) -> Result<()> {
   let exe = executable().run(&mut LocalLauncher)?;
   let packaged = Path::new("usr/local/bin").join(env!("CARGO_BIN_NAME"));
   let local;
-  let installed = match exe.ends_with(packaged).then_some(()) {
-    Some(()) => &exe,
-    None => {
+  let installed = match SuffixMatch::from(exe.ends_with(packaged)) {
+    SuffixMatch::Found => &exe,
+    SuffixMatch::Missing => {
       local = paths.home.join(".local/bin").join(env!("CARGO_BIN_NAME"));
       let read = LocalFiles::run(console_core_atomic_writes::filesystem::read(&exe))?;
       LocalFiles::run(whole_with_folders_and_permissions(
@@ -62,10 +63,24 @@ fn write(paths: &Paths) -> Result<()> {
 }
 
 pub fn install(paths: &Paths) -> Result<()> {
-  private_directory(&paths.runtime).run(&mut LocalPrivateDirectories)?;
+  LocalFiles::run(filesystem::create_private_folders(&paths.runtime))?;
   let lock = paths.runtime.join("install.lock");
   systemd::install_user_service(UNIT, &lock, || write(paths)).run(&mut systemd::UserSystemd)?;
   println!("Habits is recording. Open Console Habits from the launcher.");
 
   Ok(())
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

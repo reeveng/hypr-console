@@ -4,7 +4,7 @@
 use super::{Blk, BlockPrediction, ContextChoice, TileDecoder, count_choice};
 use crate::boolcoder::BoolDecoder;
 use crate::error::Error;
-use crate::frame::{Mv, Place, Samples, Subsampling, WideMv};
+use crate::frame::{Mv, Place, ResidualCoding, Samples, Subsampling, WideMv};
 use crate::inter::{self, Motion, RefPlane};
 use crate::intra::{self, AdjacentEdges, IntraBlock, IntraEdge, RightExtension};
 use crate::places::{after_mut, length, read, row, span, span_mut, write};
@@ -15,9 +15,11 @@ use console_core_number_conversion::{index, wrapped};
 
 fn round_q2(v: i32) -> core::result::Result<i32, console_core_never::Never> {
   Ok(::core::primitive::i32::wrapping_div(
-    match ::core::primitive::bool::then_some(v < 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_sub(v, 1),
-      ::core::option::Option::None => i32::wrapping_add(v, 1),
+    match ::core::cmp::PartialOrd::partial_cmp(&(v), &(0)) {
+      Some(::core::cmp::Ordering::Less) => i32::wrapping_sub(v, 1),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        i32::wrapping_add(v, 1)
+      }
     },
     2,
   ))
@@ -25,9 +27,11 @@ fn round_q2(v: i32) -> core::result::Result<i32, console_core_never::Never> {
 
 fn round_q4(v: i32) -> core::result::Result<i32, console_core_never::Never> {
   Ok(::core::primitive::i32::wrapping_div(
-    match ::core::primitive::bool::then_some(v < 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_sub(v, 2),
-      ::core::option::Option::None => i32::wrapping_add(v, 2),
+    match ::core::cmp::PartialOrd::partial_cmp(&(v), &(0)) {
+      Some(::core::cmp::Ordering::Less) => i32::wrapping_sub(v, 2),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        i32::wrapping_add(v, 2)
+      }
     },
     4,
   ))
@@ -98,11 +102,11 @@ impl<'a> TileDecoder<'a> {
     block: &mut Blk,
     geometry: TransformPlane,
   ) -> Result<(), Never> {
-    match (block.prediction == BlockPrediction::Inter).then_some(()) {
-      Some(()) => {
+    match block.prediction {
+      BlockPrediction::Inter => {
         let Ok(()) = self.predict_plane(block, &geometry);
       }
-      None => {}
+      BlockPrediction::Intra => {}
     }
 
     let Ok(step) = index(geometry.step);
@@ -178,9 +182,12 @@ impl<'a> TileDecoder<'a> {
     geometry: &TransformPlane,
     at: ResidualPosition,
   ) -> Result<u8, Never> {
-    match (at.origin.x < geometry.max_x && at.origin.y < geometry.max_y).then_some(()) {
-      Some(()) => {}
-      None => return Ok(0),
+    match (
+      at.origin.x.cmp(&geometry.max_x),
+      at.origin.y.cmp(&geometry.max_y),
+    ) {
+      (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+      _ => return Ok(0),
     }
 
     let Ok(kind) = self.tx_type(block, geometry, at.index);
@@ -189,16 +196,16 @@ impl<'a> TileDecoder<'a> {
       kind,
     };
 
-    match (block.prediction == BlockPrediction::Inter).then_some(()) {
-      Some(()) => {}
-      None => {
+    match block.prediction {
+      BlockPrediction::Inter => {}
+      BlockPrediction::Intra => {
         let Ok(()) = self.predict_intra_block(block, geometry, &at);
       }
     }
 
-    match block.skip.then_some(()) {
-      Some(()) => return Ok(0),
-      None => {}
+    match block.residual_coding {
+      ResidualCoding::Skipped => return Ok(0),
+      ResidualCoding::Coded => {}
     }
 
     let input = CoefficientBlock {
@@ -230,10 +237,14 @@ impl<'a> TileDecoder<'a> {
       0 => intra_mode(block, at.index),
       _ => Ok(block.uv_mode),
     };
-    let right = match (at.column.wrapping_add(geometry.step) < geometry.width_units).then_some(())
-    {
-      Some(()) => RightExtension::ReadSamples,
-      None => RightExtension::RepeatEdge,
+    let right = match ::core::cmp::PartialOrd::partial_cmp(
+      &(at.column.wrapping_add(geometry.step)),
+      &(geometry.width_units),
+    ) {
+      Some(::core::cmp::Ordering::Less) => RightExtension::ReadSamples,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        RightExtension::RepeatEdge
+      }
     };
     let edge = IntraEdge {
       adjacent: AdjacentEdges::from((
@@ -596,8 +607,8 @@ impl<'a> TileDecoder<'a> {
     let Ok(()) =
       self.predict_reference(block, output, first, &first_vectors, PredictionSlot::First);
 
-    match (second > INTRA_FRAME).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(second), &(INTRA_FRAME)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(()) = self.predict_reference(
           block,
           output,
@@ -607,7 +618,9 @@ impl<'a> TileDecoder<'a> {
         );
         self.blend_prediction(output, PredictionSlot::Second)
       }
-      None => self.blend_prediction(output, PredictionSlot::First),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        self.blend_prediction(output, PredictionSlot::First)
+      }
     }
   }
 

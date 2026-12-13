@@ -51,8 +51,14 @@ pub(crate) struct ModMapValue {
 }
 
 #[derive(Debug, PartialEq)]
+pub(crate) enum IndicatorKind {
+  Physical,
+  Virtual,
+}
+
+#[derive(Debug, PartialEq)]
 pub(crate) struct Indicator {
-  pub(crate) virt: bool,
+  pub(crate) kind: IndicatorKind,
   pub(crate) index: IndicatorIdx,
   pub(crate) name: String,
   pub(crate) modifier_mask: ModifierMask,
@@ -225,8 +231,23 @@ pub(crate) struct OverlayBehavior {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RadioSelection {
+  Optional,
+  Required,
+}
+
+impl From<bool> for RadioSelection {
+  fn from(allow_none: bool) -> Self {
+    match allow_none {
+      true => Self::Optional,
+      false => Self::Required,
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RadioGroupBehavior {
-  pub(crate) allow_none: bool,
+  pub(crate) selection: RadioSelection,
   pub(crate) radio_group: RadioGroup,
 }
 
@@ -251,7 +272,7 @@ impl Keymap {
 impl Indicator {
   pub(crate) fn dummy() -> Result<Self, Never> {
     Ok(Self {
-      virt: false,
+      kind: IndicatorKind::Physical,
       index: IndicatorIdx::ONE,
       name: "DUMMY".to_string(),
       modifier_mask: Default::default(),

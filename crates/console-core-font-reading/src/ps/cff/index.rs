@@ -19,51 +19,37 @@ pub enum Index<'a> {
 
 impl<'a> Index<'a> {
   pub fn new(data: &'a [u8], version: CffVersion) -> Result<Self, Error> {
-    let Ok(data_2) = FontData::new(data);
+    let Ok(font_data) = FontData::new(data);
+    let Ok(length) = font_data.len();
+
+    match (version, length) {
+      (CffVersion::Cff2, 4) => {
+        let count = font_data.read_at::<u32>(0)?;
+
+        match count {
+          0 => return Ok(Self::Empty),
+          1.. => {}
+        }
+      }
+      (CffVersion::Cff1, 2) => {
+        let count = font_data.read_at::<u16>(0)?;
+
+        match count {
+          0 => return Ok(Self::Empty),
+          1.. => {}
+        }
+      }
+      _ => {}
+    }
+
     Ok(match version {
       CffVersion::Cff2 => {
-        let Ok(value_2) = data_2.len();
-
-        match ::core::primitive::bool::then_some(
-          value_2 == 4 && {
-            let checked_value = data_2.read_at::<u32>(0)?;
-            checked_value
-          } == 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            return Ok(Self::Empty);
-          }
-          ::core::option::Option::None => {}
-        }
-
-        Index2::read(data_2).map(|ix| {
-          <crate::ps::cff::index::Index<'_> as ::core::convert::From<
-            crate::ps::cff::v2::Index<'_>,
-          >>::from(ix)
-        })?
+        let parsed = Index2::read(font_data)?;
+        Self::Format2(parsed)
       }
       CffVersion::Cff1 => {
-        let Ok(value_3) = data_2.len();
-
-        match ::core::primitive::bool::then_some(
-          value_3 == 2 && {
-            let checked_value_2 = data_2.read_at::<u16>(0)?;
-            checked_value_2
-          } == 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            return Ok(Self::Empty);
-          }
-          ::core::option::Option::None => {}
-        }
-
-        Index1::read(data_2).map(|ix| {
-          <crate::ps::cff::index::Index<'_> as ::core::convert::From<
-            crate::ps::cff::v1::Index<'_>,
-          >>::from(ix)
-        })?
+        let parsed = Index1::read(font_data)?;
+        Self::Format1(parsed)
       }
     })
   }

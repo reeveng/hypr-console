@@ -4,7 +4,8 @@
 use core::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::Result;
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::{fitted, index};
 
 use crate::lane::{Grid, Lane, Sure};
@@ -84,8 +85,8 @@ impl Pulse {
     let present = bs.read_flag()?;
 
     match present {
-      FlagBit::Zero => Ok(None),
-      FlagBit::One => {
+      Bit::Zero => Ok(None),
+      Bit::One => {
         let pulse = Self::read_fields(bs)?;
 
         Ok(Some(pulse))

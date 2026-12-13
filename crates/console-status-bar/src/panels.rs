@@ -170,10 +170,7 @@ impl Panels {
       }
     };
 
-    Ok(match lit {
-      Some(()) => Lit::Yes,
-      None => Lit::No,
-    })
+    Ok(lit.as_ref().map_or(Lit::No, |_| Lit::Yes))
   }
 
   fn with(mut self, panel: Panel, phase: Phase) -> Result<Self, Never> {
@@ -222,9 +219,9 @@ impl Panels {
       .map(|(panel, phase)| (*panel, *phase))
       .chain(arrived)
       .filter_map(|(panel, phase)| {
-        let standing = match ::core::primitive::bool::then_some(up_2.contains(&panel), ()) {
-          ::core::option::Option::Some(()) => Up::OnScreen,
-          ::core::option::Option::None => Up::NotThere,
+        let standing = match Membership::from(up_2.contains(&panel)) {
+          Membership::Included => Up::OnScreen,
+          Membership::Excluded => Up::NotThere,
         };
         let Ok(seen) = self.seen(panel, phase, standing, &up_2);
 
@@ -610,5 +607,19 @@ mod tests {
 
     assert_eq!(on_screen(&layers, None), Ok(vec![]));
     assert_eq!(on_screen(&[], Some("Display")), Ok(vec![]));
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

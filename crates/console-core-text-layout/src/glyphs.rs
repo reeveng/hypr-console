@@ -20,11 +20,13 @@
 //! plain outline: the only font here with colour in it holds pictures, and
 //! layers are a painter this does not have yet.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
 use console_core_number_conversion::{narrow_f32, toward_zero_i32, toward_zero_u32};
 use console_core_path_rasterizer::{FillRule, Mask, Path, PathBuilder, Transform};
 use console_core_picture_scaling::Source;
+use core::cmp::Ordering;
 use core::fmt;
 use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
 use skrifa::outline::{
@@ -327,9 +329,9 @@ fn sized(
   let (face, key, stretch) = drawn;
   let size = f32::from_bits(key.font_size_bits);
 
-  match ::core::primitive::bool::then_some(strike.ppem_y > 0.0 && size > 0.0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(None),
+  match (strike.ppem_y.partial_cmp(&0.0), size.partial_cmp(&0.0)) {
+    (Some(Ordering::Greater), Some(Ordering::Greater)) => {}
+    _ => return Ok(None),
   }
 
   let scale = size / strike.ppem_y;
@@ -473,16 +475,16 @@ impl GlyphCache {
     key: CacheKey,
     stretch: GlyphStretch,
   ) -> Result<&Option<GlyphImage>, Never> {
-    match (stretch == GlyphStretch::ONE).then_some(()) {
-      Some(()) => return self.get_image(font_system, key),
-      None => {}
+    match Equality::from(stretch == GlyphStretch::ONE) {
+      Equality::Equal => return self.get_image(font_system, key),
+      Equality::Unequal => {}
     }
 
     let stretched = (key, stretch);
 
-    match self.stretched_images.contains_key(&stretched).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Membership::from(self.stretched_images.contains_key(&stretched)) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(image) = self.rasterize(font_system, key, stretch);
         let _former = self.stretched_images.insert(stretched, image);
       }
@@ -499,9 +501,9 @@ impl GlyphCache {
     font_system: &mut FontSystem,
     cache_key: CacheKey,
   ) -> Result<&Option<GlyphImage>, Never> {
-    match ::core::primitive::bool::then_some(self.image_cache.contains_key(&cache_key), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Membership::from(self.image_cache.contains_key(&cache_key)) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(image) = self.get_image_uncached(font_system, cache_key);
         let _replaced = self.image_cache.insert(cache_key, image);
       }
@@ -558,5 +560,19 @@ impl GlyphCache {
     }
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

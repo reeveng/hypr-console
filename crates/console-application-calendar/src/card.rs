@@ -6,7 +6,7 @@
 //!
 //! The bar's clock opens the current month. The panel's tab strip can walk
 //! either way from there, adding another month as it approaches either end.
-//! Each month's tab carries the localized name and year from `cal`. The rows
+//! Each month's tab carries the localized name and year. The rows
 //! start with the weekday names and highlight today in the month that holds it.
 
 use console_core_arguments::{Command, Operands};
@@ -33,14 +33,13 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
   Door::closing(DOOR)
 }
 
-#[cfg(target_os = "linux")]
 pub fn card(_argv: &[String]) -> Result<Card, Never> {
-  card_with(crate::linux::LocalCalendar)
-}
+  let Ok(calendar) = console_operating_system_calendar_local::local();
 
-#[cfg(not(target_os = "linux"))]
-pub fn card(_argv: &[String]) -> Result<Card, Never> {
-  unavailable()
+  match calendar {
+    Some(source) => card_with(crate::local::LocalCalendar(source)),
+    None => unavailable(),
+  }
 }
 
 pub fn card_with(source: impl Source + Clone + Send + Sync + 'static) -> Result<Card, Never> {
@@ -85,8 +84,8 @@ fn neighbor(
     Neighbor::After => at.after(),
   };
 
-  match (month.year > 0 && month != at).then_some(()) {
-    Some(()) => month_page(month, source),
+  match (month.year > 0 && month != at).then_some(month) {
+    Some(available) => month_page(available, source),
     None => Ok(None),
   }
 }
@@ -188,7 +187,6 @@ fn today(source: &impl Source) -> Result<Option<Day>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::month;
 
   #[derive(Clone, Copy)]
   struct January;
@@ -212,9 +210,13 @@ mod tests {
         _another_month => "Another Month",
       };
 
-      month::read(&format!(
-        "{title}\nSu Mo Tu We Th Fr Sa\n                1  2"
-      ))
+      Ok(Grid {
+        said: String::from(title),
+        weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+          .map(String::from)
+          .to_vec(),
+        weeks: vec![["", "", "", "", "", "1", "2"].map(String::from).to_vec()],
+      })
     }
   }
 
@@ -238,7 +240,7 @@ mod tests {
     let marked: Vec<_> = week
       .cells
       .iter()
-      .filter(|cell| cell.now)
+      .filter(|cell| cell.now == Active::Yes)
       .map(|cell| cell.says.as_str())
       .collect();
     assert_eq!(marked, ["2"]);

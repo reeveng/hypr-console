@@ -1,6 +1,6 @@
 use console_core_audio_decoding_interfaces::errors::Error;
 use console_core_audio_decoding_interfaces::units::{Time, TimeBase};
-use std::time::Duration;
+use console_core_time::Duration;
 
 #[test]
 fn a_time_base_converts_both_ways_without_losing_a_tick() -> Result<(), Error> {

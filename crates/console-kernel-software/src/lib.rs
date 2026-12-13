@@ -153,18 +153,36 @@ pub struct Store<D> {
   roots: BTreeMap<StorePath, NonZeroU64>,
 }
 
+enum NameCharacters {
+  Allowed,
+  Disallowed,
+}
+
+impl From<bool> for NameCharacters {
+  fn from(allowed: bool) -> Self {
+    match allowed {
+      true => Self::Allowed,
+      false => Self::Disallowed,
+    }
+  }
+}
+
 impl Name {
   pub fn new(spelled: String) -> Result<Name, StoreError> {
-    let start = spelled.as_bytes().first().filter(|first| **first != b'.');
-    let valid = start.filter(|_| {
+    match spelled.as_bytes() {
+      [] | [b'.', ..] => return Err(StoreError::InvalidName),
+      [_, ..] => {}
+    }
+
+    let characters = NameCharacters::from(
       spelled
         .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || ALLOWED_PUNCTUATION.contains(letter))
-    });
+        .all(|letter| letter.is_ascii_alphanumeric() || ALLOWED_PUNCTUATION.contains(letter)),
+    );
 
-    match valid {
-      Some(_) => Ok(Name(spelled)),
-      None => Err(StoreError::InvalidName),
+    match characters {
+      NameCharacters::Allowed => Ok(Name(spelled)),
+      NameCharacters::Disallowed => Err(StoreError::InvalidName),
     }
   }
 

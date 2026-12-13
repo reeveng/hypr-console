@@ -18,6 +18,9 @@ name = "home-square"
 path = "src/bin/home-square.rs"
 
 [dependencies]
+console-core-pointer.workspace = true
+console-core-time.workspace = true
+console-waiting.workspace = true
 console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-geometry = { workspace = true, features = ["std"] }

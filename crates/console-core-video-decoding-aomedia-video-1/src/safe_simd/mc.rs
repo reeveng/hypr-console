@@ -302,12 +302,9 @@ fn avg_16bpc_avx2_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::primitive::bool::then_some(
-    ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) != 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => 2i32,
-    ::core::option::Option::None => 4i32,
+  let intermediate_bits = match ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) {
+    0 => 4i32,
+    _ => 2i32,
   };
 
   let sh = i32::wrapping_add(intermediate_bits, 1);
@@ -395,12 +392,9 @@ fn avg_16bpc_avx512_safe(
     height: h,
   })?;
 
-  let intermediate_bits = match ::core::primitive::bool::then_some(
-    ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) != 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => 2i32,
-    ::core::option::Option::None => 4i32,
+  let intermediate_bits = match ::core::primitive::i32::wrapping_shr(bitdepth_max, 11_u32) {
+    0 => 4i32,
+    _ => 2i32,
   };
   let sh = i32::wrapping_add(intermediate_bits, 1);
   let rnd = i32::wrapping_add(
@@ -4959,11 +4953,13 @@ fn h_filter_bilin_8bpc_avx2_inner(
     ) | <i16 as ::core::convert::From<::core::primitive::u8>>::from(coeff0),
   );
 
-  let rnd = match ::core::primitive::bool::then_some(sh > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let rnd = match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       _mm256_set1_epi16(i16::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))))
     }
-    ::core::option::Option::None => _mm256_setzero_si256(),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      _mm256_setzero_si256()
+    }
   };
 
   let sh_reg = _mm_cvtsi32_si128(<i32 as ::core::convert::From<::core::primitive::u8>>::from(
@@ -5051,15 +5047,15 @@ fn h_filter_bilin_8bpc_avx2_inner(
         x1,
       ),
     );
-    let result = match ::core::primitive::bool::then_some(sh > 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_shr(
+    let result = match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => i32::wrapping_shr(
         i32::wrapping_add(
           pixel,
           i32::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))),
         ),
         u32::from(sh),
       ),
-      ::core::option::Option::None => pixel,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => pixel,
     };
     *{
       let checked_value_18 =
@@ -5320,11 +5316,13 @@ fn h_filter_bilin_8bpc_avx512_inner(
       8_u32,
     ) | <i16 as ::core::convert::From<::core::primitive::u8>>::from(coeff0),
   );
-  let rnd = match ::core::primitive::bool::then_some(sh > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let rnd = match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       _mm512_set1_epi16(i16::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))))
     }
-    ::core::option::Option::None => _mm512_setzero_si512(),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      _mm512_setzero_si512()
+    }
   };
   let sh_reg = _mm_cvtsi32_si128(<i32 as ::core::convert::From<::core::primitive::u8>>::from(
     sh,
@@ -5406,15 +5404,15 @@ fn h_filter_bilin_8bpc_avx512_inner(
         x1,
       ),
     );
-    let result = match ::core::primitive::bool::then_some(sh > 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_shr(
+    let result = match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => i32::wrapping_shr(
         i32::wrapping_add(
           pixel,
           i32::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))),
         ),
         u32::from(sh),
       ),
-      ::core::option::Option::None => pixel,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => pixel,
     };
     *{
       let checked_value_18 =
@@ -5447,9 +5445,11 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
 
   let c0_32 = _mm512_set1_epi32(coeff0);
   let c1_32 = _mm512_set1_epi32(coeff1);
-  let rnd = _mm512_set1_epi32(match ::core::primitive::bool::then_some(sh > 0, ()) {
-    ::core::option::Option::Some(()) => i32::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))),
-    ::core::option::Option::None => 0,
+  let rnd = _mm512_set1_epi32(match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      i32::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1)))
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0,
   });
   let sh_reg = _mm_cvtsi32_si128(<i32 as ::core::convert::From<::core::primitive::u8>>::from(
     sh,
@@ -5528,15 +5528,15 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
     .ok_or(Rav1dError::EINVAL)?;
     let r1 = <i32 as ::core::convert::From<::core::primitive::i16>>::from(*checked_value_39);
     let pixel = i32::wrapping_add(i32::wrapping_mul(coeff0, r0), i32::wrapping_mul(coeff1, r1));
-    let result = match ::core::primitive::bool::then_some(sh > 0, ()) {
-      ::core::option::Option::Some(()) => i32::wrapping_shr(
+    let result = match ::core::cmp::PartialOrd::partial_cmp(&(sh), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => i32::wrapping_shr(
         i32::wrapping_add(
           pixel,
           i32::wrapping_shl(1, u32::from(u8::wrapping_sub(sh, 1))),
         ),
         u32::from(sh),
       ),
-      ::core::option::Option::None => pixel,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => pixel,
     };
     *{
       let checked_value_21 =
@@ -8456,10 +8456,7 @@ pub(crate) fn w_mask_dispatch<BD: BitDepth>(
 ) -> MotionDispatch {
   let Ok(avx2) = crate::src::cpu::summon_avx2();
 
-  match avx2 {
-    Some(_) => {}
-    None => return Err(MotionFallback::MissingCpuFeature),
-  }
+  let _present = avx2.as_ref().ok_or(MotionFallback::MissingCpuFeature)?;
 
   let Ok(mask_sign) = console_core_number_conversion::wrapped(sign);
   let mode = WeightedMaskMode {
@@ -8581,12 +8578,9 @@ pub fn mc_put_dispatch<BD: BitDepth>(
     ::core::option::Option::None => return Err(MotionFallback::MissingCpuFeature),
   };
 
-  match { ::core::primitive::bool::then_some(dst.data.ref_eq(src.data), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(MotionFallback::AliasedView);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(dst.data.ref_eq(src.data)))
+    .then_some(())
+    .ok_or_else(|| MotionFallback::AliasedView)?;
 
   let sampling = reference::Sampling {
     size: block_extent,
@@ -9057,12 +9051,9 @@ pub(crate) fn warp8x8_dispatch<BD: BitDepth>(
     ::core::option::Option::None => return Err(MotionFallback::MissingCpuFeature),
   };
 
-  match { ::core::primitive::bool::then_some(dst.data.ref_eq(src.data), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(MotionFallback::AliasedView);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(dst.data.ref_eq(src.data)))
+    .then_some(())
+    .ok_or_else(|| MotionFallback::AliasedView)?;
 
   let checked = (|| -> Rav1dResult {
     let Ok(stride) = console_core_number_conversion::fixed_offset(src.stride());

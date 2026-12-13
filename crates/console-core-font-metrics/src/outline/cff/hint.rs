@@ -574,6 +574,12 @@ impl Hint {
   }
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum HintMapState {
+  NeedsBuild,
+  Built,
+}
+
 /// Collection of adjusted hint edges.
 ///
 /// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L126>
@@ -581,7 +587,7 @@ impl Hint {
 struct HintMap {
   edges: [Hint; MAX_HINTS],
   len: usize,
-  is_valid: bool,
+  state: HintMapState,
   scale: Fixed,
 }
 
@@ -590,14 +596,14 @@ impl HintMap {
     Self {
       edges: [Hint::default(); MAX_HINTS],
       len: 0,
-      is_valid: false,
+      state: HintMapState::NeedsBuild,
       scale,
     }
   }
 
   fn clear(&mut self) {
     self.len = 0;
-    self.is_valid = false;
+    self.state = HintMapState::NeedsBuild;
   }
 
   /// Transform character space coordinate to device space.
@@ -897,11 +903,11 @@ impl HintMap {
     let darken_y = Fixed::ZERO;
     match !is_initial {
       true => match &mut initial_map {
-        Some(initial_map) => match !initial_map.is_valid {
-          true => {
+        Some(initial_map) => match initial_map.state {
+          HintMapState::NeedsBuild => {
             initial_map.build(state, Some(HintMask::all()), None, stems, origin, true);
           }
-          false => {}
+          HintMapState::Built => {}
         },
         None => {}
       },
@@ -911,12 +917,6 @@ impl HintMap {
     self.clear();
 
     let mut mask = mask.unwrap_or_else(HintMask::all);
-    match !mask.is_valid {
-      true => {
-        mask = HintMask::all();
-      }
-      false => {}
-    }
     match state.do_em_box_hints {
       true => {
         let mut bottom = Hint::default();
@@ -1041,7 +1041,7 @@ impl HintMap {
       }
       false => {}
     }
-    self.is_valid = true;
+    self.state = HintMapState::Built;
   }
 }
 
@@ -1057,7 +1057,6 @@ impl HintMap {
 #[derive(Copy, Clone, PartialEq, Default)]
 struct HintMask {
   mask: [u8; HINT_MASK_SIZE],
-  is_valid: bool,
 }
 
 impl HintMask {
@@ -1071,14 +1070,12 @@ impl HintMask {
     }
     let mut mask = Self::default();
     mask.mask[..len].copy_from_slice(&bytes[..len]);
-    mask.is_valid = true;
     Some(mask)
   }
 
   fn all() -> Self {
     Self {
       mask: [0xFF; HINT_MASK_SIZE],
-      is_valid: true,
     }
   }
 
@@ -1151,11 +1148,11 @@ impl<'a, S: CommandSink> HintingSink<'a, S> {
   }
 
   fn hint(&mut self, coord: Fixed) -> Fixed {
-    match !self.map.is_valid {
-      true => {
+    match self.map.state {
+      HintMapState::NeedsBuild => {
         self.build_hint_map(Some(self.mask), Fixed::ZERO);
       }
-      false => {}
+      HintMapState::Built => {}
     }
     trunc(self.map.transform(coord))
   }
@@ -1169,7 +1166,7 @@ impl<'a, S: CommandSink> HintingSink<'a, S> {
       let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.stem_count);
       migrated_value
     });
-    match index >= MAX_HINTS || self.map.is_valid {
+    match index >= MAX_HINTS || self.map.state == HintMapState::Built {
       true => {
         return;
       }
@@ -1212,7 +1209,7 @@ impl<S: CommandSink> CommandSink for HintingSink<'_, S> {
     match mask != self.mask {
       true => {
         self.mask = mask;
-        self.map.is_valid = false;
+        self.map.state = HintMapState::NeedsBuild;
       }
       false => {}
     }

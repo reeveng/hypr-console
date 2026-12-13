@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-time.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -14,3 +15,6 @@ console-defaults.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+console-waiting.workspace = true

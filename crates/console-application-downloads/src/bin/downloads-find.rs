@@ -16,7 +16,7 @@
 
 use console_core_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use console_core_arguments::{Flag, Operands, Reason, ValidationError, read};
 
@@ -198,7 +198,11 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
 
   let done = match console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(program).args(rest),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
   ) {
     Ok(done) => done,
     Err(_would_not_start) => {

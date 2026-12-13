@@ -15,9 +15,6 @@
 use console_core_checksums::fnv1a;
 use console_core_number_conversion::index;
 
-#[cfg(all(target_os = "linux", feature = "hosted-compute"))]
-pub mod hosted;
-
 #[cfg(kani)]
 #[path = "../proofs/compute.rs"]
 mod proofs;
@@ -86,12 +83,9 @@ pub fn checksums(blocks: &[Block], output: &mut [u32]) -> Result<(), BatchError>
     _ => return Err(BatchError::TooManyBlocks),
   }
 
-  match { ::core::primitive::bool::then_some(blocks.len() != output.len(), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(BatchError::OutputLength);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(blocks.len() != output.len()))
+    .then_some(())
+    .ok_or_else(|| BatchError::OutputLength)?;
 
   for (block, checksum) in blocks.iter().zip(output) {
     let Ok(value) = fnv1a::of32(block);

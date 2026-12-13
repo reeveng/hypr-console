@@ -1,4 +1,5 @@
 use crate::{Angle, AngleUnit, Color, Error, Length, LengthUnit, Stream};
+use console_core_computer_concepts::Equality;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FilterValue<'a> {
@@ -338,10 +339,11 @@ fn shadow_color(stream: &mut Stream<'_>) -> Result<ShadowColor, console_core_nev
     None => {
       let Ok(keyword) = stream.take_prefix(&[(b"currentColor", ())]);
 
-      Ok(match keyword {
-        Some(()) => ShadowColor::Current,
-        None => ShadowColor::Absent,
-      })
+      Ok(
+        keyword
+          .as_ref()
+          .map_or(ShadowColor::Absent, |_| ShadowColor::Current),
+      )
     }
   }
 }
@@ -355,14 +357,7 @@ fn parse_generic_color_func(s: &mut Stream<'_>) -> Result<f64, FilterValueListPa
     crate::IsCurrByteEqAnswer::No => {
       let Ok(start) = s.pos();
       let value = s.parse_number_or_percent()?;
-
-      match ::core::primitive::bool::then_some(value.is_sign_negative(), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(pos) = s.calc_char_pos_at(start);
-          return Err(FilterValueListParserError::NegativeValue(pos));
-        }
-        ::core::option::Option::None => {}
-      }
+      require_nonnegative(Sign::from(value.is_sign_negative()), s, start)?;
 
       Ok(value)
     }
@@ -373,12 +368,12 @@ fn parse_filter_length(s: &mut Stream<'_>) -> Result<Length, FilterValueListPars
   let Ok(start) = s.pos();
   let value = s.parse_length()?;
 
-  match ::core::primitive::bool::then_some(value.unit == LengthUnit::Percent, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(value.unit == LengthUnit::Percent) {
+    Equality::Equal => {
       let Ok(pos) = s.calc_char_pos_at(start);
       return Err(FilterValueListParserError::PercentageValue(pos));
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   Ok(value)
@@ -389,24 +384,46 @@ fn parse_filter_positive_length(
 ) -> Result<Length, FilterValueListParserError> {
   let Ok(start) = s.pos();
   let value = s.parse_length()?;
+  require_nonnegative(Sign::from(value.number.is_sign_negative()), s, start)?;
 
-  match ::core::primitive::bool::then_some(value.number.is_sign_negative(), ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(pos) = s.calc_char_pos_at(start);
-      return Err(FilterValueListParserError::NegativeValue(pos));
-    }
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(value.unit == LengthUnit::Percent, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(value.unit == LengthUnit::Percent) {
+    Equality::Equal => {
       let Ok(pos) = s.calc_char_pos_at(start);
       return Err(FilterValueListParserError::PercentageValue(pos));
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   Ok(value)
+}
+
+enum Sign {
+  Negative,
+  NonNegative,
+}
+
+impl From<bool> for Sign {
+  fn from(negative: bool) -> Self {
+    match negative {
+      true => Self::Negative,
+      false => Self::NonNegative,
+    }
+  }
+}
+
+fn require_nonnegative(
+  sign: Sign,
+  stream: &Stream<'_>,
+  start: u64,
+) -> Result<(), FilterValueListParserError> {
+  match sign {
+    Sign::Negative => {
+      let Ok(position) = stream.calc_char_pos_at(start);
+
+      Err(FilterValueListParserError::NegativeValue(position))
+    }
+    Sign::NonNegative => Ok(()),
+  }
 }
 
 fn parse_filter_angle(s: &mut Stream<'_>) -> Result<Angle, FilterValueListParserError> {

@@ -3,7 +3,6 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_color::palette::LocalPalette;
 use console_core_color::{
   Oklch,
   palette::{self, Wearing},
@@ -16,14 +15,15 @@ use console_core_number_conversion::fitted;
 use console_core_web_engine::DownloadState;
 use console_input_key_symbols::Keysym;
 use console_input_text::{InputDeletion, TextField};
+use console_panel_user_interface::keys::{self, TabMotion};
 use console_panel_user_interface::strip::{TabFace, Tabs};
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
 use console_panel_user_interface::ui::shapes::{
   Edge, Line, Panel, Round, Shape, Text, hover_indicator,
 };
 use console_panel_user_interface::ui::surface::{
-  Composition, Hover, InputContent, KeyPress, PointerCursor, RepaintHover, Surrounding,
-  TextInputChange, TextInputState,
+  Composition, Hover, InputContent, KeyPress, PhysicalKeyPress, PointerCursor, RepaintHover,
+  Surrounding, TextInputChange, TextInputState,
 };
 use console_panel_user_interface::ui::{field, marks, strip, theme};
 
@@ -285,7 +285,7 @@ impl Toolbar {
   }
 
   pub(crate) fn refresh_palette(&mut self) -> Result<(), Never> {
-    match LocalPalette::run(Wearing::worn()) {
+    match theme::LocalPalette::run(theme::current()) {
       Ok(palette) => self.palette = palette,
       Err(fault) => console_core_logging::debug!("Keeping the previous browser palette: {fault}"),
     }
@@ -359,7 +359,7 @@ impl Toolbar {
     Ok(())
   }
 
-  fn focus(&mut self) -> Result<(), Never> {
+  pub(crate) fn focus(&mut self) -> Result<(), Never> {
     self.focus.get_or_insert(ADDRESS);
 
     Ok(())
@@ -707,6 +707,24 @@ impl Toolbar {
     }
 
     Ok(())
+  }
+
+  pub(crate) fn tab_shortcut(&self, press: PhysicalKeyPress) -> Result<Option<Action>, Never> {
+    let Ok(settings) = self.settings.visibility();
+    let Ok(motion) = keys::tab_shortcut(press);
+
+    Ok(match (self.focus, self.editing, settings, motion) {
+      (Some(_), Editing::Inactive, settings::Visibility::Hidden, Some(TabMotion::Next)) => {
+        Some(Action::CycleTab(Direction::Next))
+      }
+      (
+        Some(_),
+        Editing::Inactive,
+        settings::Visibility::Hidden,
+        Some(TabMotion::Previous(_)),
+      ) => Some(Action::CycleTab(Direction::Previous)),
+      _ => None,
+    })
   }
 
   pub fn key(&mut self, key: Keysym, mods: u32, committed: &str) -> Result<Action, Never> {
@@ -1660,6 +1678,32 @@ impl From<bool> for CloseTabControl {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn shifted_tab_navigation_leaves_typing_to_the_active_editor()
+  -> Result<(), palette::PaletteError> {
+    const EVDEV_L: u32 = 38;
+    const PHYSICAL_SHIFT: u32 = 1;
+    let Ok(translated) = KeyPress::with_modifiers(Keysym::I, PHYSICAL_SHIFT);
+    let press = PhysicalKeyPress {
+      code: EVDEV_L,
+      depressed_modifiers: PHYSICAL_SHIFT,
+      translated,
+    };
+    let mut toolbar = Toolbar::with_renderers(&[])?;
+
+    assert_eq!(toolbar.tab_shortcut(press), Ok(None));
+
+    let Ok(()) = toolbar.focus();
+    assert_eq!(
+      toolbar.tab_shortcut(press),
+      Ok(Some(Action::CycleTab(Direction::Next)))
+    );
+
+    let Ok(()) = toolbar.edit();
+    assert_eq!(toolbar.tab_shortcut(press), Ok(None));
+    Ok(())
+  }
 
   #[test]
   fn keyboard_pad_and_pointer_resolve_the_same_navigation_commands()

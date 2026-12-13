@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-time.workspace = true
 console-concurrency.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-logging = { workspace = true, features = ["std"] }

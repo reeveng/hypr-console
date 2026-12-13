@@ -18,11 +18,9 @@
 //! are functions of what was counted; raising it is the only part that needs a
 //! daemon, and nothing below it can be asked without one.
 
+use console_core_time::Duration;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
-#[cfg(test)]
-use std::time::Instant;
 
 use console_core_atomic_writes::{LocalFiles, Reader, Writer};
 use console_core_external_programs::Program;
@@ -222,7 +220,7 @@ impl<DeliveryService: Delivery> Drop for LiveNotification<DeliveryService> {
       Some(identifier) => {
         let Ok(effect) = crate::serving::closing_one(identifier);
         let Ok(program) = effect.program.name();
-        let mut command = Command::new(program);
+        let Ok(mut command) = console_core_external_programs::command_for(program);
         command.args(effect.arguments);
         let Ok(()) = self.delivery.post(command);
       }
@@ -250,7 +248,7 @@ pub fn report<Services: NotificationServices>(
 
         match arguments.split_first() {
           Some((program, parameters)) => {
-            let mut command = Command::new(program);
+            let Ok(mut command) = console_core_external_programs::command_for(program);
             command.args(parameters).stdout(Stdio::null());
             let Ok(()) = services.post(command);
           }
@@ -564,7 +562,7 @@ fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>
     None => return Ok(None),
   };
 
-  let mut command = Command::new(program);
+  let Ok(mut command) = console_core_external_programs::command_for(program);
   command.args(rest);
   let asked = capture_stdout(CaptureBudget {
     time: waiting,
@@ -673,23 +671,24 @@ pub fn journal<DeliveryService: Delivery>(said: &str) -> impl Effect<(), Never, 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_waiting::clock::SystemMonotonicClock;
 
   #[test]
   fn something_that_will_not_answer_is_not_waited_on_for_ever() {
     let Ok(sh) = Program::Sh.name();
 
     let arguments = [sh, "-c", "exec sleep 30"].map(str::to_string).to_vec();
-    let began = Instant::now();
+    let Ok(began) = SystemMonotonicClock::observe();
     let said = said_within(&arguments, Duration::from_millis(200));
     assert_eq!(
       said,
       Ok(None),
       "a program that had to be killed said nothing"
     );
+    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(began);
     assert!(
-      began.elapsed() < Duration::from_secs(5),
-      "waited {:?}, which is waiting for ever with extra steps",
-      began.elapsed()
+      elapsed < Duration::from_secs(5),
+      "waited {elapsed:?}, which is waiting for ever with extra steps",
     );
   }
 

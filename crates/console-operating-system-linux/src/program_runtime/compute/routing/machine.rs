@@ -1,4 +1,4 @@
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,

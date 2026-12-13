@@ -31,7 +31,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use console_application_downloads::getting;
 use console_application_downloads::getting::Fetch;
@@ -39,6 +39,7 @@ use console_application_downloads::looking;
 use console_application_downloads::store::{self, Kind};
 use console_core_arguments::{Operands, Reason, ValidationError, read};
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_notifications::saying::Content;
 use console_program_lifetime::{Effect, wait_for_exit};
 use console_repository::RelativePath;
@@ -112,7 +113,7 @@ fn fetch(request: Request) -> Result<(), Never> {
     url,
     title: called,
   } = request;
-  let Ok(folder) = getting::into(kind);
+  let Ok(folder) = getting::into(kind).run(&mut (LocalPlaces, LocalFiles));
   let into = match folder.as_os_str().as_encoded_bytes() {
     [] => Path::new("."),
     [_, ..] => folder.as_path(),
@@ -181,7 +182,9 @@ fn failed(notice: Content<'_>) -> Result<(), Never> {
 fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
   let scratch = store::Scratch::beside(destination.into, "download")?;
   let Ok(folder) = scratch.path();
-  let absolute = folder.canonicalize()?;
+  let absolute = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(
+    &folder,
+  ))?;
   let arguments = getting::arguments(Fetch {
     into: &absolute,
     ..destination
@@ -192,7 +195,11 @@ fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
     .ok_or_else(|| io::Error::other(missing))?;
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(program).args(rest),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
   )
   .map_err(|fault| io::Error::other(format!("{missing} {fault}")))?;
 

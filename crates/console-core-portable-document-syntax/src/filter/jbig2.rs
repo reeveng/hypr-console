@@ -119,18 +119,24 @@ pub(crate) fn decode(
         output: Vec<u8>,
       }
 
+      impl Luma8Decoder {
+        fn luma(
+          color: console_core_black_and_white_images::Color,
+        ) -> Result<u8, console_core_never::Never> {
+          Ok(match color {
+            console_core_black_and_white_images::Color::Black => 0x00,
+            console_core_black_and_white_images::Color::White => 0xFF,
+          })
+        }
+      }
+
       impl console_core_black_and_white_images::Decoder for Luma8Decoder {
         fn push_pixel(
           &mut self,
           color: console_core_black_and_white_images::Color,
         ) -> Result<(), console_core_never::Never> {
-          let black = color == console_core_black_and_white_images::Color::Black;
-          self
-            .output
-            .push(match ::core::primitive::bool::then_some(black, ()) {
-              ::core::option::Option::Some(()) => 0x00,
-              ::core::option::Option::None => 0xFF,
-            });
+          let Ok(value) = Self::luma(color);
+          self.output.push(value);
           Ok(())
         }
 
@@ -139,11 +145,7 @@ pub(crate) fn decode(
           color: console_core_black_and_white_images::Color,
           chunk_count: u32,
         ) -> Result<(), console_core_never::Never> {
-          let black = color == console_core_black_and_white_images::Color::Black;
-          let byte = match ::core::primitive::bool::then_some(black, ()) {
-            ::core::option::Option::Some(()) => 0x00,
-            ::core::option::Option::None => 0xFF,
-          };
+          let Ok(byte) = Self::luma(color);
           self.output.extend(iter::repeat_n(
             byte,
             ({

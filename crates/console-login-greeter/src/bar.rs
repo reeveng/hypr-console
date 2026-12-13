@@ -18,10 +18,13 @@
 //! A step of the volume reads the sound again as soon as it is taken, because a
 //! person is looking at the figure to see whether it moved.
 
+use console_core_computer_concepts::Equality;
 use std::io;
 use std::process::{Command, ExitStatus, Stdio};
 
 use console_core_never::Never;
+use console_operating_system_battery::charge;
+use console_operating_system_battery_local::LocalBattery;
 use console_program_lifetime::{Effect, wait_for_exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::lock_screen::{LockScreenBarEffect, LockScreenBarEvent, READ};
@@ -68,13 +71,9 @@ impl GreeterBar for LocalBar {
 fn read(item: StatusItem) -> Result<Option<Reading>, Never> {
   match item {
     StatusItem::Sound => read_level(),
-    StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => item
-      .reading(|| {
-        console_operating_system_linux::battery::LocalBattery::run(
-          console_operating_system_linux::battery::charge(),
-        )
-      })
-      .map(Some),
+    StatusItem::Battery | StatusItem::Bluetooth | StatusItem::Network => {
+      item.reading(|| LocalBattery::run(charge())).map(Some)
+    }
   }
 }
 
@@ -109,9 +108,9 @@ pub fn again<Dependency: GreeterBar>(
   move |bar: &mut Dependency| {
     let Ok(now) = bar.minute();
 
-    match (now == was).then_some(()) {
-      Some(()) => Ok((now, Vec::new())),
-      None => {
+    match Equality::from(now == was) {
+      Equality::Equal => Ok((now, Vec::new())),
+      Equality::Unequal => {
         let Ok(read_out) = read_all().run(bar);
 
         Ok((now, read_out))
@@ -131,9 +130,9 @@ fn ran(mut command: Command, bar: &mut impl GreeterBar) -> Result<(), Never> {
   command.stdin(Stdio::null()).stdout(Stdio::null());
 
   match bar.wait(&mut command) {
-    Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => console_core_logging::warn!("{command:?} ended {status}"),
+    Ok(status) => match status.code() {
+      Some(0) => {}
+      Some(_) | None => console_core_logging::warn!("{command:?} ended {status}"),
     },
     Err(why) => console_core_logging::warn!("{command:?} would not start: {why}"),
   }

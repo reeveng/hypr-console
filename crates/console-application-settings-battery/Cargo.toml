@@ -6,7 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-console-operating-system-linux.workspace = true
+console-operating-system-battery-local.workspace = true
+console-operating-system-battery.workspace = true
+console-core-time.workspace = true
+console-battery-alert-settings.workspace = true
 console-application-music.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-security = { path = "../console-application-settings-security" }

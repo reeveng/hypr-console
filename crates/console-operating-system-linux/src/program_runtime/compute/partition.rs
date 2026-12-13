@@ -14,8 +14,7 @@ use console_concurrency::Cores;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-use super::Invocation;
-use super::portable::{PartitionAccess, PartitionWords};
+use console_operating_system_compute::{Invocation, Kernel, PartitionAccess, PartitionWords};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Partition {
@@ -112,7 +111,7 @@ impl Layout {
     &self,
     arena: &mut [u32],
     params: &[u32; 8],
-    invoke: fn(&mut Invocation<'_>),
+    kernel: &Kernel,
     cores: Cores,
   ) -> io::Result<()> {
     let invalid = || {
@@ -139,7 +138,7 @@ impl Layout {
             slot,
           },
         );
-        invoke(&mut lane);
+        let Ok(()) = kernel.run(&mut lane);
         let Ok(access) = lane.partition_access();
 
         match access {

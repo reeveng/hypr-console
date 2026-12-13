@@ -28,8 +28,8 @@
 
 use console_core_never::Never;
 use console_core_schedules::{Decision, Elapsed, Schedule};
+use console_core_time::Duration;
 use core::ops::ControlFlow;
-use core::time::Duration;
 
 pub const FIRST: Duration = Duration::from_secs(1);
 

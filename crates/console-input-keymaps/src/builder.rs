@@ -34,9 +34,9 @@ impl Redirect {
   #[inline]
   pub(crate) fn constrain(self, groups: u32) -> Result<Self, Never> {
     Ok(match self {
-      Redirect::Fixed(fixed) => match ::core::primitive::bool::then_some(fixed >= groups, ()) {
-        ::core::option::Option::Some(()) => Redirect::Fixed(0),
-        ::core::option::Option::None => self,
+      Redirect::Fixed(fixed) => match ::core::cmp::PartialOrd::partial_cmp(&(fixed), &(groups)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Redirect::Fixed(0),
+        Some(::core::cmp::Ordering::Less) | None => self,
       },
       Redirect::Wrap | Redirect::Clamp => self,
     })
@@ -47,16 +47,20 @@ impl Redirect {
     let at = group.0;
 
     Ok(
-      match ::core::primitive::bool::then_some(at >= groups.get(), ()) {
-        ::core::option::Option::Some(()) => match self {
+      match ::core::cmp::PartialOrd::partial_cmp(&(at), &(groups.get())) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => match self {
           Redirect::Wrap => at % groups,
-          Redirect::Clamp => match ::core::primitive::bool::then_some(at.cast_signed() < 0, ()) {
-            ::core::option::Option::Some(()) => 0,
-            ::core::option::Option::None => groups.get().saturating_sub(1),
-          },
+          Redirect::Clamp => {
+            match ::core::cmp::PartialOrd::partial_cmp(&(at.cast_signed()), &(0)) {
+              Some(::core::cmp::Ordering::Less) => 0,
+              Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+                groups.get().saturating_sub(1)
+              }
+            }
+          }
           Redirect::Fixed(fixed) => fixed,
         },
-        ::core::option::Option::None => at,
+        Some(::core::cmp::Ordering::Less) | None => at,
       },
     )
   }
@@ -78,6 +82,20 @@ pub(crate) struct BuilderGroup {
 #[derive(Clone, Default, Debug)]
 pub(crate) struct BuilderLevel {
   pub(crate) keysyms: Vec<Keysym>,
+}
+
+enum KeyContents {
+  Empty,
+  Mapped,
+}
+
+impl From<bool> for KeyContents {
+  fn from(has_symbols: bool) -> Self {
+    match has_symbols {
+      true => Self::Mapped,
+      false => Self::Empty,
+    }
+  }
 }
 
 impl Builder {
@@ -151,8 +169,8 @@ impl BuilderKey {
       }
     }
 
-    Ok(match ::core::primitive::bool::then_some(any_groups, ()) {
-      ::core::option::Option::Some(()) => {
+    Ok(match KeyContents::from(any_groups) {
+      KeyContents::Mapped => {
         let Ok(count) = fitted::<_, u32>(groups.len());
         let Ok(redirect) = self.redirect.constrain(count);
 
@@ -162,7 +180,7 @@ impl BuilderKey {
           repeat: self.repeat,
         })
       }
-      ::core::option::Option::None => None,
+      KeyContents::Empty => None,
     })
   }
 }

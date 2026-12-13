@@ -9,18 +9,22 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_compositor::{Action, Carrying, DispatchResult, Layer, Workspace, WorkspaceTarget};
 use console_concurrency::Latest;
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::Reader;
 use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
-use console_core_places::LocalPlaces;
+use console_core_places::Locations;
 use console_core_state_machine::{
   EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine, SingleTransition,
   Transition,
 };
 use console_events::ipc::Watch;
-use console_operating_system_linux::latch;
+use console_operating_system_linux::{Effect, latch};
+use console_program_lifetime::threads::ThreadService;
 use console_status_bar::state::FocusUpdate;
 
-use super::waking;
+use super::{
+  host::{Services, WorkerServices},
+  waking,
+};
 
 enum Reply {
   Focus(Option<Workspace>),
@@ -126,11 +130,15 @@ pub(super) struct Observer<T> {
   wake: Option<OwnedFd>,
 }
 
-pub(super) fn panels() -> io::Result<Observer<PanelSnapshot>> {
+pub(super) fn panels(services: &mut impl Services) -> io::Result<Observer<PanelSnapshot>> {
+  let Ok(mut compositor) = services.compositor_reader();
+  let Ok(mut files) = services.panel_files();
+
   Observer::start(
     "bar panel visibility",
     &[Service::Compositor, Service::FileSystem],
-    panel_snapshot,
+    move || panel_snapshot(&mut compositor, &mut files),
+    services,
   )
 }
 
@@ -139,22 +147,23 @@ impl<T: Send + 'static> Observer<T> {
     name: &'static str,
     services: &'static [Service],
     mut observe: impl FnMut() -> Result<Option<T>, Never> + Send + 'static,
+    host: &mut impl WorkerServices,
   ) -> io::Result<Self> {
-    let pipe = latch::LocalWakeups::run(latch::pipe())?;
+    let pipe = latch::pipe().run(host.wakeups())?;
     let (replies, answers) = sync_channel(1);
-    let worker =
-      console_concurrency::HostWorkers::run(Latest::start(name.to_owned(), move || {
-        let Ok(answer) = observe();
+    let worker = Latest::start(name.to_owned(), move || {
+      let Ok(answer) = observe();
 
-        match deliver(answer, &replies, &pipe.saying) {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::debug!("console-bar: {name} observation delivery: {fault}")
-          }
+      match deliver(answer, &replies, &pipe.saying) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::debug!("console-bar: {name} observation delivery: {fault}")
         }
+      }
 
-        Ok(())
-      }))?;
+      Ok(())
+    })
+    .run(host.workers())?;
     let mut watcher = Self {
       state: ObservationState::Idle,
       worker,
@@ -180,12 +189,15 @@ impl<T: Send + 'static> Observer<T> {
     Ok(self.wake.as_ref().map(AsFd::as_fd))
   }
 
-  pub(super) fn observed(&mut self) -> Result<Option<T>, Never> {
+  pub(super) fn observed(
+    &mut self,
+    wakeups: &mut impl latch::Wakeups,
+  ) -> Result<Option<T>, Never> {
     let wake = match &self.wake {
       Some(wake) => wake,
       None => return Ok(None),
     };
-    let Ok(()) = latch::LocalWakeups::run(latch::drain(wake));
+    let Ok(()) = latch::drain(wake).run(wakeups);
     let request = match self.answers.try_recv() {
       Ok(snapshot) => ObservationRequest::Answered(snapshot),
       Err(TryRecvError::Empty) => return Ok(None),
@@ -235,16 +247,19 @@ impl<T: Send + 'static> Observer<T> {
   }
 }
 
-fn panel_snapshot() -> Result<Option<PanelSnapshot>, Never> {
-  let Ok(observed) = reading(console_compositor::Layers);
+fn panel_snapshot(
+  compositor: &mut impl console_compositor::socket::Connection,
+  files: &mut (impl Locations, impl Reader),
+) -> Result<Option<PanelSnapshot>, Never> {
+  let Ok(observed) = reading(console_compositor::Layers, compositor);
 
-  Ok(observed.map(|layers| PanelSnapshot {
-    layers,
-    tab: console_core_state_machine::portable::Effect::run(
-      console_onscreen::tab(),
-      &mut (LocalPlaces, LocalFiles),
-    ),
-  }))
+  Ok(match observed {
+    Some(layers) => Some(PanelSnapshot {
+      layers,
+      tab: console_onscreen::tab().run(files),
+    }),
+    None => None,
+  })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,13 +362,25 @@ pub(super) struct Direct {
 }
 
 impl Direct {
-  pub(super) fn start(saying: File, workspace: Option<&Watch>) -> io::Result<Self> {
-    Self::start_with(saying, workspace, observe)
+  pub(super) fn start(
+    saying: File,
+    workspace: Option<&Watch>,
+    services: &mut impl Services,
+  ) -> io::Result<Self> {
+    let Ok(mut compositor) = services.compositor_reader();
+
+    Self::start_with(
+      saying,
+      workspace,
+      services.threads(),
+      move |work, replies, wake, stopped| observe(work, replies, wake, stopped, &mut compositor),
+    )
   }
 
   fn start_with(
     saying: File,
     workspace: Option<&Watch>,
+    threads: &mut impl ThreadService,
     work: impl FnMut(Work, &SyncSender<Reply>, &File, &Receiver<()>) -> Result<(), Cause<io::Error>>
     + Send
     + 'static,
@@ -366,13 +393,10 @@ impl Direct {
       _requests: asking.clone(),
     };
     let running =
-      console_program_lifetime::threads::LocalThreads::run(Fiber::start(stop, move || {
-        serve(asked, replies, saying, stopped, work)
-      }))?;
-    let waking = match workspace {
-      Some(_) => WorkspaceWake::Feed,
-      None => WorkspaceWake::Direct,
-    };
+      Fiber::start(stop, move || serve(asked, replies, saying, stopped, work)).run(threads)?;
+    let waking = workspace
+      .as_ref()
+      .map_or(WorkspaceWake::Direct, |_| WorkspaceWake::Feed);
     let mut worker = Worker {
       state: State::Idle,
       asking,
@@ -430,6 +454,7 @@ impl Worker {
     &mut self,
     waiting: &OwnedFd,
     feed: Option<&Watch>,
+    wakeups: &mut impl latch::Wakeups,
   ) -> Result<Observations, Never> {
     let mut observed = Observations::default();
 
@@ -438,7 +463,7 @@ impl Worker {
       WorkspaceWake::Closed => return Ok(observed),
     }
 
-    let Ok(()) = latch::LocalWakeups::run(latch::drain(waiting));
+    let Ok(()) = latch::drain(waiting).run(wakeups);
 
     for _ in 0..2 {
       let answer = match self.answers.try_recv() {
@@ -596,17 +621,17 @@ fn observe(
   replies: &SyncSender<Reply>,
   waking: &File,
   stopped: &Receiver<()>,
+  compositor: &mut impl console_compositor::socket::Connection,
 ) -> Result<(), Cause<io::Error>> {
   match work {
     Work::Read => {}
     Work::Switch(id) => {
-      let Ok(result) = console_compositor::LocalCompositor::run(
-        Action::MoveWorkspace {
-          target: WorkspaceTarget::Number(id),
-          carrying: Carrying::None,
-        }
-        .dispatch(),
-      );
+      let Ok(result) = Action::MoveWorkspace {
+        target: WorkspaceTarget::Number(id),
+        carrying: Carrying::None,
+      }
+      .dispatch()
+      .run(compositor);
 
       match result {
         DispatchResult::Success => {}
@@ -618,7 +643,28 @@ fn observe(
   }
 
   check_stop(stopped)?;
-  let Ok(front) = reading(console_compositor::ActiveWorkspace);
+  let Ok(native) = compositor.native_control();
+
+  match native {
+    Some(at) => {
+      let observed = match console_compositor::native::workspace_state(&at) {
+        Ok(state) => {
+          deliver(Reply::Focus(state.active), replies, waking).map_err(Cause::Fail)?;
+          Some(state.numbered)
+        }
+        Err(fault) => {
+          console_core_logging::warn!("console-bar: {fault}");
+          None
+        }
+      };
+
+      check_stop(stopped)?;
+      return deliver(Reply::Workspaces(observed), replies, waking).map_err(Cause::Fail);
+    }
+    ::core::option::Option::None => {}
+  }
+
+  let Ok(front) = reading(console_compositor::ActiveWorkspace, compositor);
 
   match front {
     Some(answer) => {
@@ -628,7 +674,7 @@ fn observe(
   }
 
   check_stop(stopped)?;
-  let Ok(workspaces) = reading(console_compositor::Workspaces);
+  let Ok(workspaces) = reading(console_compositor::Workspaces, compositor);
 
   deliver(Reply::Workspaces(workspaces), replies, waking).map_err(Cause::Fail)
 }
@@ -643,27 +689,29 @@ fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Res
   Ok(())
 }
 
-fn reading<Q: console_compositor::Question>(question: Q) -> Result<Option<Q::Reply>, Never> {
-  Ok(
-    match console_compositor::LocalCompositor::run(console_compositor::ask(question)) {
-      Ok(answer) => Some(answer),
-      Err(fault) => {
-        console_core_logging::warn!("console-bar: {fault}");
+fn reading<Q: console_compositor::Question>(
+  question: Q,
+  compositor: &mut impl console_compositor::socket::Connection,
+) -> Result<Option<Q::Reply>, Never> {
+  Ok(match console_compositor::ask(question).run(compositor) {
+    Ok(answer) => Some(answer),
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: {fault}");
 
-        None
-      }
-    },
-  )
+      None
+    }
+  })
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_time::Duration;
   use std::sync::mpsc::RecvTimeoutError;
-  use std::time::Duration;
 
   use super::*;
-  use crate::{Cannot, workspace_feed};
+  use crate::{Cannot, host::LocalHost, workspace_feed};
   use console_core_effect::{Runtime, async_effect::TestClock};
+  use console_program_lifetime::threads::LocalThreads;
   use console_status_bar::panels::{self, Panel, PanelEvent, Panels};
   use console_status_bar::showing::Lit;
   use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -716,12 +764,14 @@ mod tests {
           console_events::ipc::Trace::Quiet,
           Runtime::with_test_clock(clock),
         ))
+        .map(Some)
       },
-      |context| {
+      |_, context| {
         let Ok(workspace) = context.service();
         Direct::start_with(
           direct.saying,
           workspace.as_ref(),
+          &mut LocalThreads,
           move |_, _, wake, stopped| {
             waking::pulse(wake)
               .map_err(io::Error::from)
@@ -772,16 +822,21 @@ mod tests {
   {
     let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let (started, ready) = sync_channel(1);
-    let mut direct = Direct::start_with(pipe.saying, None, move |work, _, _, stopped| {
-      assert_eq!(work, Work::Read);
-      assert_eq!(started.try_send(()), Ok(()));
-      assert_eq!(
-        stopped.recv_timeout(Duration::from_secs(5)),
-        Err(RecvTimeoutError::Disconnected)
-      );
+    let mut direct = Direct::start_with(
+      pipe.saying,
+      None,
+      &mut LocalThreads,
+      move |work, _, _, stopped| {
+        assert_eq!(work, Work::Read);
+        assert_eq!(started.try_send(()), Ok(()));
+        assert_eq!(
+          stopped.recv_timeout(Duration::from_secs(5)),
+          Err(RecvTimeoutError::Disconnected)
+        );
 
-      Ok(())
-    })?;
+        Ok(())
+      },
+    )?;
     ready.recv_timeout(Duration::from_secs(5))?;
     let Ok(worker) = direct.worker();
     worker.asking.try_send(Work::Switch(9))?;
@@ -817,16 +872,17 @@ mod tests {
       "test bar panel observation",
       &[Service::Compositor, Service::FileSystem],
       move || Ok(replies.next().flatten()),
+      &mut LocalHost::default(),
     )?;
 
     let Ok(()) = worker.refresh();
     let Ok(()) = worker.refresh();
     wait_for_layers(&worker)?;
-    let Ok(discarded) = worker.observed();
+    let Ok(discarded) = worker.observed(&mut latch::LocalWakeups);
     assert!(discarded.is_none());
 
     wait_for_layers(&worker)?;
-    let Ok(fresh) = worker.observed();
+    let Ok(fresh) = worker.observed(&mut latch::LocalWakeups);
     let closed = fresh.ok_or("missing coalesced panel observation")?;
     let Ok(up) = panels::on_screen(&closed.layers, None);
     let Ok(clocked) = Panels::transition(Panels::default(), PanelEvent::Shown(up));
@@ -834,7 +890,7 @@ mod tests {
 
     let Ok(()) = worker.refresh();
     wait_for_layers(&worker)?;
-    let Ok(reopened) = worker.observed();
+    let Ok(reopened) = worker.observed(&mut latch::LocalWakeups);
     let opened = reopened.ok_or("missing reopened calendar")?;
     let Ok(visible) = panels::on_screen(&opened.layers, None);
     let Ok(lit) = Panels::transition(clocked.state, PanelEvent::Shown(visible));
@@ -894,7 +950,7 @@ mod tests {
 
     deliver(Reply::Focus(None), &replies, &pipe.saying)?;
     deliver(Reply::Workspaces(Some(Vec::new())), &replies, &pipe.saying)?;
-    let Ok(superseded) = worker.observed(&pipe.waiting, None);
+    let Ok(superseded) = worker.observed(&pipe.waiting, None, &mut latch::LocalWakeups);
     assert_eq!(superseded.front, FocusUpdate::Unchanged);
     assert!(superseded.workspaces.is_none());
     assert_eq!(jobs.try_recv(), Ok(Work::Switch(9)));
@@ -905,7 +961,7 @@ mod tests {
       windows: Some(0),
     };
     deliver(Reply::Focus(Some(front.clone())), &replies, &pipe.saying)?;
-    let Ok(focused) = worker.observed(&pipe.waiting, None);
+    let Ok(focused) = worker.observed(&pipe.waiting, None, &mut latch::LocalWakeups);
     assert_eq!(focused.front, FocusUpdate::Workspace(front));
     assert!(
       focused.workspaces.is_none(),

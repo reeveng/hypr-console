@@ -18,9 +18,9 @@ fn a_source_that_cannot_be_measured_is_an_io_fault_in_both_containers() {
   let mkv = console_core_video_decoding_matroska_container::open(Unmeasured);
 
   assert!(
-    matches!(mp4, Err(console_core_video_decoding_base_media_container::Error::Io(fault)) if fault.kind() == console_core_byte_sources::SourceErrorKind::PermissionDenied)
+    matches!(mp4, Err(console_core_video_decoding_base_media_container::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
   );
   assert!(
-    matches!(mkv, Err(console_core_video_decoding_matroska_container::Error::Io(fault)) if fault.kind() == console_core_byte_sources::SourceErrorKind::PermissionDenied)
+    matches!(mkv, Err(console_core_video_decoding_matroska_container::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
   );
 }

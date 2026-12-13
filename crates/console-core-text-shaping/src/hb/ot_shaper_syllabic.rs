@@ -1,7 +1,7 @@
 use super::GlyphInfo;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use crate::BufferFlags;
 
 pub fn insert_dotted_circles(
@@ -93,7 +93,7 @@ pub fn insert_dotted_circles(
 }
 
 pub(crate) fn syllabic_clear_var(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {

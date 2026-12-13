@@ -6,10 +6,11 @@ use std::io;
 use std::os::fd::BorrowedFd;
 use std::ptr;
 
-use console_core_number_conversion::index;
+use console_core_number_conversion::{const_u16_index, index};
 use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
 
 use console_input_event_devices::codes::{AbsoluteAxisCode, BusType};
+use console_input_event_devices::touches::{MAX_TOUCH_SLOTS, TouchSlotValues};
 
 pub(crate) const NAME: u32 = 80;
 
@@ -77,11 +78,16 @@ pub(crate) enum Grab {
 
 struct Axis(u16);
 
+type TouchSlotsRequest = [i32; match const_u16_index(MAX_TOUCH_SLOTS.saturating_add(1)) {
+  Ok(length) => length,
+}];
+
 enum Call<'a> {
   Identity(&'a mut InputId),
   Text(Description, &'a mut [u8; 256]),
   Bits(Capability, &'a mut [u8; 96]),
   Absolute(Axis, &'a mut AbsInfo),
+  TouchSlots(&'a mut TouchSlotsRequest),
   Grab(Grab),
   Create,
   Setup(&'a UinputSetup),
@@ -133,6 +139,7 @@ unsafe impl Ioctl for Call<'_> {
       Self::Bits(Capability::ForceFeedback, _) => 0x8060_4535,
       Self::Bits(Capability::Properties, _) => 0x8060_4509,
       Self::Absolute(Axis(axis), _) => 0x8018_4540 | Opcode::from(*axis),
+      Self::TouchSlots(_) => 0x8104_450a,
       Self::Grab(_) => 0x4004_4590,
       Self::Create => 0x5501,
       Self::Setup(_) => 0x405c_5503,
@@ -154,6 +161,7 @@ unsafe impl Ioctl for Call<'_> {
       Self::Text(_, output) => output.as_mut_ptr().cast(),
       Self::Bits(_, output) => output.as_mut_ptr().cast(),
       Self::Absolute(_, output) => ptr::from_mut(*output).cast(),
+      Self::TouchSlots(output) => output.as_mut_ptr().cast(),
       Self::Grab(Grab::Take) => ptr::without_provenance_mut(1),
       Self::Grab(Grab::Release) | Self::Create => ptr::null_mut(),
       Self::Setup(setup) => ptr::from_ref(*setup).cast_mut().cast(),
@@ -217,6 +225,19 @@ pub(crate) fn grab(file: BorrowedFd<'_>, grabbed: Grab) -> io::Result<()> {
   Call::Grab(grabbed).run(file)
 }
 
+pub(crate) fn touch_slots(
+  file: BorrowedFd<'_>,
+  axis: AbsoluteAxisCode,
+) -> io::Result<TouchSlotValues> {
+  let mut request: TouchSlotsRequest = core::array::from_fn(|_| 0);
+  let [code, ..] = &mut request;
+  *code = i32::from(axis.0);
+  Call::TouchSlots(&mut request).run(file)?;
+  let [_axis, values @ ..] = request;
+
+  Ok(values)
+}
+
 pub(crate) fn create(file: BorrowedFd<'_>) -> io::Result<()> {
   Call::Create.run(file)
 }
@@ -252,6 +273,7 @@ mod tests {
   fn ioctl_structs_match_the_linux_input_abi() {
     assert_eq!(std::mem::size_of::<InputId>(), 8);
     assert_eq!(std::mem::size_of::<AbsInfo>(), 24);
+    assert_eq!(std::mem::size_of::<TouchSlotsRequest>(), 260);
     assert_eq!(std::mem::size_of::<AbsoluteSetup>(), 28);
     assert_eq!(std::mem::offset_of!(AbsoluteSetup, information), 4);
     assert_eq!(std::mem::size_of::<UinputSetup>(), 92);

@@ -89,12 +89,7 @@ impl Workers for HostWorkers {
     )]
     let Ok(worker) = Worker::with_completion(
       started,
-      |handle| {
-        Ok(match handle.is_finished().then_some(()) {
-          Some(()) => WorkerState::Finished,
-          None => WorkerState::Pending,
-        })
-      },
+      |handle| Ok(WorkerState::from(handle.is_finished())),
       |handle| handle.join().map_err(|_panicked| Failed),
     );
 
@@ -265,10 +260,10 @@ where
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_time::Duration;
   use console_waiting::{Outcome, Ready, Schedule, until};
   use std::collections::BTreeSet;
   use std::sync::mpsc::sync_channel;
-  use std::time::Duration;
 
   type Failure = Box<dyn std::error::Error>;
 

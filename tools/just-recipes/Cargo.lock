@@ -22,6 +22,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-state-machine",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -78,7 +79,9 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-processes",
+ "console-core-shells",
  "console-core-state-machine",
+ "console-operating-system-files",
 ]
 
 [[package]]
@@ -111,20 +114,14 @@ dependencies = [
 name = "console-core-processes"
 version = "0.1.0"
 dependencies = [
- "console-core-iteration",
- "console-core-logging",
- "console-core-never",
- "console-core-number-conversion",
- "console-core-state-machine",
- "console-core-time",
- "rustix",
+ "console-operating-system-processes",
 ]
 
 [[package]]
 name = "console-core-randomness"
 version = "0.1.0"
 dependencies = [
- "rustix",
+ "console-operating-system-randomness",
 ]
 
 [[package]]
@@ -132,6 +129,60 @@ name = "console-core-schedules"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-time",
+]
+
+[[package]]
+name = "console-core-shells"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-bash",
+ "console-core-shells-contract",
+ "console-core-shells-fish",
+ "console-core-shells-posix",
+ "console-core-shells-zsh",
+]
+
+[[package]]
+name = "console-core-shells-bash"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+ "console-core-shells-posix",
+]
+
+[[package]]
+name = "console-core-shells-contract"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-shells-fish"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+]
+
+[[package]]
+name = "console-core-shells-posix"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+]
+
+[[package]]
+name = "console-core-shells-zsh"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+ "console-core-shells-posix",
 ]
 
 [[package]]
@@ -151,6 +202,7 @@ dependencies = [
  "console-core-never",
  "console-core-randomness",
  "console-core-state-machine",
+ "console-operating-system-files",
 ]
 
 [[package]]
@@ -175,6 +227,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-processes"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-logging",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine",
+ "console-core-time",
+ "console-waiting",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-randomness"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "console-program-lifetime"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +263,7 @@ dependencies = [
  "console-core-never",
  "console-core-processes",
  "console-core-state-machine",
+ "console-core-time",
  "console-waiting",
 ]
 

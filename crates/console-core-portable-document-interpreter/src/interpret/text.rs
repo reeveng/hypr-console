@@ -178,11 +178,11 @@ pub(crate) fn clip_glyph(
 
       let first_segment = outline_2.segments().next();
 
-      match first_segment {
-        Some(_) => {
+      match first_segment.map(|_| outline_2) {
+        Some(path) => {
           let Ok(state) = context.get_mut();
 
-          state.text_state.clip_paths.extend(outline_2);
+          state.text_state.clip_paths.extend(path);
         }
         None => {}
       }

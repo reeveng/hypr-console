@@ -3,12 +3,13 @@
 #![forbid(unsafe_code)]
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_applications::service::{self, Availability};
 use console_browser_downloads::Id;
@@ -17,7 +18,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::MonotonicClock;
 use console_operating_system_linux::gio::Gio;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use console_repository::RelativePath;
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -329,7 +330,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
   listener.set_nonblocking(true)?;
   let local = listener.local_addr()?;
   let address = format!("http://{local}/start");
-  let mut command = Command::new(check.browser);
+  let Ok(mut command) = console_core_external_programs::command_for(check.browser);
   let Ok(()) = console_core_places::set_home(&mut command, &home);
   command
     .args(check.arguments)
@@ -531,8 +532,7 @@ fn wait_for_browser(
   clock: &impl MonotonicClock<Instant = Instant>,
 ) -> io::Result<ExitStatus> {
   for _ in 0..WAIT_WAKEUPS {
-    let status =
-      console_operating_system_linux::program_lifetime::LocalChildren::run(child.try_wait())?;
+    let status = console_program_lifetime::LocalChildren::run(child.try_wait())?;
 
     match status {
       Some(status_2) => return Ok(status_2),

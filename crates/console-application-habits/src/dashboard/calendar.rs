@@ -1,5 +1,6 @@
 //! Local calendar boundaries keep charts aligned on daylight-saving days.
 
+use console_core_computer_concepts::Equality;
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::calendar::{Local, format_dates};
 use console_panel_user_interface::activity::Period;
@@ -69,9 +70,9 @@ pub fn local_days(at: u64) -> Result<Vec<Day>> {
 
   let received = u32::try_from(days.len())?;
 
-  match bool::then_some(received == DAYS.saturating_add(1), ()) {
-    Some(()) => {}
-    None => return Err(Box::from("calendar has an incomplete date range")),
+  match Equality::from(received == DAYS.saturating_add(1)) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Box::from("calendar has an incomplete date range")),
   }
 
   let sentinel = days.pop().ok_or("calendar end unavailable")?;

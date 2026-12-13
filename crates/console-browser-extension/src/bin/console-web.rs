@@ -39,6 +39,20 @@ const COMMAND: Command = Command {
   operands: Operands::None,
 };
 
+enum Packing {
+  Current,
+  Needed,
+}
+
+impl From<bool> for Packing {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Needed,
+    }
+  }
+}
+
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
@@ -92,19 +106,23 @@ fn main() -> ExitCode {
     && match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::open_read_only(&xpi),
     )
-    .and_then(|file| file.metadata())
-    {
+    .and_then(|file| {
+      console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::file_metadata(),
+        &file,
+      )
+    }) {
       Ok(info) => info.is_file(),
       Err(_packed_extension_unavailable) => false,
     }
     && held.as_ref().is_some_and(|held_2| held_2.hash == hash);
 
-  match ::core::primitive::bool::then_some(packed_already, ()) {
-    ::core::option::Option::Some(()) => {
+  match Packing::from(packed_already) {
+    Packing::Current => {
       println!("{}: already packed", xpi.display());
       return ExitCode::SUCCESS;
     }
-    ::core::option::Option::None => {}
+    Packing::Needed => {}
   }
 
   let was = held.map(|held_3| held_3.version).or_else(|| {

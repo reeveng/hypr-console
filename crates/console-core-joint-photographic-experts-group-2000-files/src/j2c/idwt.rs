@@ -68,11 +68,11 @@ pub(crate) fn apply(
     }
   };
 
-  let (mut current, mut next) =
-    match ::core::primitive::bool::then_some(rest.len().is_multiple_of(2), ()) {
-      ::core::option::Option::Some(()) => (&mut output.coefficients, scratch),
-      ::core::option::Option::None => (scratch, &mut output.coefficients),
-    };
+  let Ok(remaining) = fixed_index(rest.len());
+  let (mut current, mut next) = match remaining & 1 {
+    0 => (&mut output.coefficients, scratch),
+    _ => (scratch, &mut output.coefficients),
+  };
 
   filter_2d(low, current, first, transform, storage)?;
   let mut rect = first.rect;
@@ -169,48 +169,47 @@ fn interleave(
   let Ok(width_index) = index(width);
   let low_width = rect.x1.div_ceil(2).wrapping_sub(rect.x0.div_ceil(2));
   let high_width = width.wrapping_sub(low_width);
-  let (mut low_y, mut high_y) =
-    match ::core::primitive::bool::then_some(rect.x0.is_multiple_of(2), ()) {
-      ::core::option::Option::Some(()) => (
-        BandRows {
-          first: bands.ll,
-          second: bands.hl,
-          widths: BandWidths {
-            first: low_width,
-            second: high_width,
-          },
+  let (mut low_y, mut high_y) = match rect.x0 & 1 {
+    0 => (
+      BandRows {
+        first: bands.ll,
+        second: bands.hl,
+        widths: BandWidths {
+          first: low_width,
+          second: high_width,
         },
-        BandRows {
-          first: bands.lh,
-          second: bands.hh,
-          widths: BandWidths {
-            first: low_width,
-            second: high_width,
-          },
+      },
+      BandRows {
+        first: bands.lh,
+        second: bands.hh,
+        widths: BandWidths {
+          first: low_width,
+          second: high_width,
         },
-      ),
-      ::core::option::Option::None => (
-        BandRows {
-          first: bands.hl,
-          second: bands.ll,
-          widths: BandWidths {
-            first: high_width,
-            second: low_width,
-          },
+      },
+    ),
+    _ => (
+      BandRows {
+        first: bands.hl,
+        second: bands.ll,
+        widths: BandWidths {
+          first: high_width,
+          second: low_width,
         },
-        BandRows {
-          first: bands.hh,
-          second: bands.lh,
-          widths: BandWidths {
-            first: high_width,
-            second: low_width,
-          },
+      },
+      BandRows {
+        first: bands.hh,
+        second: bands.lh,
+        widths: BandWidths {
+          first: high_width,
+          second: low_width,
         },
-      ),
-    };
-  let mut rows = match ::core::primitive::bool::then_some(rect.y0.is_multiple_of(2), ()) {
-    ::core::option::Option::Some(()) => [&mut low_y, &mut high_y],
-    ::core::option::Option::None => [&mut high_y, &mut low_y],
+      },
+    ),
+  };
+  let mut rows = match rect.y0 & 1 {
+    0 => [&mut low_y, &mut high_y],
+    _ => [&mut high_y, &mut low_y],
   };
 
   for out_row in output.chunks_exact_mut(width_index.max(1)) {

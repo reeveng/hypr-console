@@ -3,6 +3,22 @@
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
+use core::cmp::Ordering;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NeighborAvailability {
+  Available,
+  Unavailable,
+}
+
+impl From<bool> for NeighborAvailability {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Available,
+      false => Self::Unavailable,
+    }
+  }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 #[cfg_attr(
@@ -129,8 +145,8 @@ fn load_edge(
   } = block;
   let top = y.wrapping_sub(1).wrapping_mul(stride).wrapping_add(x);
 
-  match available.top.then_some(()) {
-    Some(()) => {
+  match NeighborAvailability::from(available.top) {
+    NeighborAvailability::Available => {
       let mut last = missing;
       let limit = match size {
         IntraSize::Four | IntraSize::Eight => width.wrapping_mul(2),
@@ -138,22 +154,26 @@ fn load_edge(
       };
 
       for (column, target) in (0..limit).zip(&mut edge.top) {
-        match ::core::primitive::bool::then_some(column < width || available.top_right, ()) {
-          ::core::option::Option::Some(()) => {
+        match (
+          column.cmp(&width),
+          NeighborAvailability::from(available.top_right),
+        ) {
+          (Ordering::Less, _)
+          | (Ordering::Equal | Ordering::Greater, NeighborAvailability::Available) => {
             let Ok(sample) = neighbor(plane, top.wrapping_add(column), last);
             last = sample;
           }
-          ::core::option::Option::None => {}
+          (Ordering::Equal | Ordering::Greater, NeighborAvailability::Unavailable) => {}
         }
 
         *target = last;
       }
     }
-    None => {}
+    NeighborAvailability::Unavailable => {}
   }
 
-  match available.left.then_some(()) {
-    Some(()) => {
+  match NeighborAvailability::from(available.left) {
+    NeighborAvailability::Available => {
       for (row, target) in (0..width).zip(&mut edge.left) {
         let offset = y
           .wrapping_add(row)
@@ -164,15 +184,15 @@ fn load_edge(
         *target = sample;
       }
     }
-    None => {}
+    NeighborAvailability::Unavailable => {}
   }
 
-  match available.top_left.then_some(()) {
-    Some(()) => {
+  match NeighborAvailability::from(available.top_left) {
+    NeighborAvailability::Available => {
       let Ok(value) = neighbor(plane, top.wrapping_sub(1), 128);
       edge.tl = value;
     }
-    None => {}
+    NeighborAvailability::Unavailable => {}
   }
 
   Ok(edge)
@@ -481,21 +501,21 @@ fn filtered_edge(raw: Edge, available: Avail) -> core::result::Result<Edge, Neve
   let mut edge = raw;
   let [top, ..] = raw.top;
   let [left, ..] = raw.left;
-  let (top_prior, left_prior) = match ::core::primitive::bool::then_some(available.top_left, ()) {
-    ::core::option::Option::Some(()) => (raw.tl, raw.tl),
-    ::core::option::Option::None => (top, left),
+  let (top_prior, left_prior) = match NeighborAvailability::from(available.top_left) {
+    NeighborAvailability::Available => (raw.tl, raw.tl),
+    NeighborAvailability::Unavailable => (top, left),
   };
 
-  match available.top.then_some(()) {
-    Some(()) => {
+  match NeighborAvailability::from(available.top) {
+    NeighborAvailability::Available => {
       let Ok(filtered) = smooth_edge(&raw.top, top_prior);
       edge.top = filtered;
     }
-    None => {}
+    NeighborAvailability::Unavailable => {}
   }
 
-  match available.left.then_some(()) {
-    Some(()) => {
+  match NeighborAvailability::from(available.left) {
+    NeighborAvailability::Available => {
       let [a, b, c, d, e, f, g, h, ..] = raw.left;
       let near = [a, b, c, d, e, f, g, h];
       let Ok(filtered) = smooth_edge(&near, left_prior);
@@ -504,7 +524,7 @@ fn filtered_edge(raw: Edge, available: Avail) -> core::result::Result<Edge, Neve
         *target = value;
       }
     }
-    None => {}
+    NeighborAvailability::Unavailable => {}
   }
 
   match (available.top_left, available.top, available.left) {

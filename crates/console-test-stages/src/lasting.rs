@@ -119,9 +119,9 @@
 //! does, and how much longer. `over` is that question, and the answer goes on
 //! the line beside the check's own name.
 
+use console_core_time::Duration;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use console_core_number_conversion::{fitted, toward_zero_u16};
 
@@ -236,14 +236,10 @@ pub fn pace_of(measured: &Lengths, carried: &Lengths) -> Result<f64, Never> {
     so_far.saturating_add(*there)
   });
 
-  Ok(
-    match ::core::primitive::bool::then_some(there.is_zero(), ()) {
-      ::core::option::Option::Some(()) => 1.0,
-      ::core::option::Option::None => {
-        (here.as_secs_f64() / there.as_secs_f64()).clamp(QUICKEST, SLOWEST)
-      }
-    },
-  )
+  Ok(match there {
+    Duration::ZERO => 1.0,
+    _ => (here.as_secs_f64() / there.as_secs_f64()).clamp(QUICKEST, SLOWEST),
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,14 +274,13 @@ pub fn expecting(
 
   let Ok(middle) = measured.middle();
 
-  match ::core::primitive::bool::then_some(middle.is_zero(), ()) {
-    ::core::option::Option::None => Ok(middle),
-
-    ::core::option::Option::Some(()) => {
+  match middle {
+    Duration::ZERO => {
       let Ok(middle_2) = carried.middle();
 
       Ok(middle_2.mul_f64(pace))
     }
+    _ => Ok(middle),
   }
 }
 
@@ -339,9 +334,9 @@ impl Ahead {
   }
 
   pub fn pace(&self) -> Result<f64, Never> {
-    match ::core::primitive::bool::then_some(self.passed.is_zero(), ()) {
-      ::core::option::Option::Some(()) => Ok(1.0),
-      ::core::option::Option::None => {
+    match self.passed {
+      Duration::ZERO => Ok(1.0),
+      _ => {
         let pace = self.took.as_secs_f64() / self.passed.as_secs_f64();
 
         Ok(pace.clamp(QUICKEST, SLOWEST))
@@ -350,12 +345,12 @@ impl Ahead {
   }
 
   pub fn far(&self) -> Result<u16, Never> {
-    match ::core::primitive::bool::then_some(self.whole.is_zero(), ()) {
-      ::core::option::Option::Some(()) => counted(Progress {
+    match self.whole {
+      Duration::ZERO => counted(Progress {
         done: self.done,
         many: self.many,
       }),
-      ::core::option::Option::None => {
+      _ => {
         let Ok(leaning) = leaning(ProgressFraction(
           self.passed.as_secs_f64() / self.whole.as_secs_f64(),
         ));
@@ -367,12 +362,12 @@ impl Ahead {
   }
 
   pub fn along(&self, elapsed: Duration) -> Result<u16, Never> {
-    match ::core::primitive::bool::then_some(self.whole.is_zero(), ()) {
-      ::core::option::Option::Some(()) => counted(Progress {
+    match self.whole {
+      Duration::ZERO => counted(Progress {
         done: self.done,
         many: self.many,
       }),
-      ::core::option::Option::None => {
+      _ => {
         let Ok(inside) = self.inside(elapsed);
         let at = self.passed.saturating_add(inside);
         let Ok(leaning) = leaning(ProgressFraction(
@@ -400,9 +395,9 @@ impl Ahead {
   }
 
   pub fn remaining(&self, elapsed: Duration) -> Result<Option<Duration>, Never> {
-    match ::core::primitive::bool::then_some(self.whole.is_zero(), ()) {
-      ::core::option::Option::Some(()) => Ok(None),
-      ::core::option::Option::None => {
+    match self.whole {
+      Duration::ZERO => Ok(None),
+      _ => {
         let Ok(pace) = self.pace();
         let Ok(inside) = self.inside(elapsed);
         let at = self.passed.saturating_add(inside);
@@ -413,12 +408,10 @@ impl Ahead {
   }
 
   pub fn whole(&self) -> Result<Option<Duration>, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.whole.is_zero(), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(self.whole),
-      },
-    )
+    Ok(match self.whole {
+      Duration::ZERO => None,
+      _ => Some(self.whole),
+    })
   }
 
   pub fn expecting(&self) -> Result<Duration, Never> {
@@ -429,8 +422,8 @@ impl Ahead {
   }
 
   pub fn span(&self) -> Result<u16, Never> {
-    match ::core::primitive::bool::then_some(self.whole.is_zero(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.whole {
+      Duration::ZERO => {
         let Ok(one) = counted(Progress {
           done: 1,
           many: self.many,
@@ -439,7 +432,7 @@ impl Ahead {
         Ok(one)
       }
 
-      ::core::option::Option::None => {
+      _ => {
         let Ok(one) = self.expecting();
         let Ok(span) =
           toward_zero_u16(one.as_secs_f64() / self.whole.as_secs_f64() * f64::from(WHOLE));
@@ -484,28 +477,29 @@ pub fn leaning(ProgressFraction(part): ProgressFraction) -> Result<f64, Never> {
 pub const BY_THE_CLOCK: f64 = 0.9;
 
 pub fn over(elapsed: Duration, expecting: Duration) -> Result<Option<Duration>, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(expecting.is_zero() || elapsed <= expecting, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(elapsed),
-    },
-  )
+  Ok(match (expecting, elapsed.cmp(&expecting)) {
+    (Duration::ZERO, _) => None,
+    (_, core::cmp::Ordering::Greater) => Some(elapsed),
+    (_, core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => None,
+  })
 }
 
 pub fn crept(elapsed: Duration, expecting: Duration) -> Result<f64, Never> {
-  match ::core::primitive::bool::then_some(expecting.is_zero(), ()) {
-    ::core::option::Option::Some(()) => Ok(0.0),
-    ::core::option::Option::None => {
+  match expecting {
+    Duration::ZERO => Ok(0.0),
+    _ => {
       let along = elapsed.as_secs_f64() / expecting.as_secs_f64();
 
-      Ok(match ::core::primitive::bool::then_some(along < 1.0, ()) {
-        ::core::option::Option::Some(()) => along * BY_THE_CLOCK,
-        ::core::option::Option::None => {
-          let over = along - 1.0;
+      Ok(
+        match ::core::cmp::PartialOrd::partial_cmp(&(along), &(1.0)) {
+          Some(::core::cmp::Ordering::Less) => along * BY_THE_CLOCK,
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            let over = along - 1.0;
 
-          BY_THE_CLOCK + (1.0 - BY_THE_CLOCK) * (over / (over + 1.0))
-        }
-      })
+            BY_THE_CLOCK + (1.0 - BY_THE_CLOCK) * (over / (over + 1.0))
+          }
+        },
+      )
     }
   }
 }

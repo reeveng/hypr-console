@@ -58,11 +58,11 @@ impl Charmap {
         }
       };
 
-      match ::core::primitive::bool::then_some(agl::split_variant(name).1.is_some(), ()) {
-        ::core::option::Option::Some(()) => {
+      match crate::Presence::from(agl::split_variant(name).1.is_some()) {
+        crate::Presence::Present => {
           ch |= VARIANT_BIT;
         }
-        ::core::option::Option::None => {}
+        crate::Presence::Absent => {}
       }
 
       let matching_base = EXTRA_GLYPH_LIST
@@ -79,11 +79,11 @@ impl Charmap {
     }
 
     for ((extra_ch, _), (state, gid)) in EXTRA_GLYPH_LIST.iter().zip(extra_glyphs) {
-      match ::core::primitive::bool::then_some(state == State::Include, ()) {
-        ::core::option::Option::Some(()) => {
+      match state {
+        State::Include => {
           mapping.push((*extra_ch, gid));
         }
-        ::core::option::Option::None => {}
+        State::Unchecked | State::Exclude => {}
       }
     }
 

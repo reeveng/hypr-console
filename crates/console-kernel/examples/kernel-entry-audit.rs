@@ -1,8 +1,9 @@
 //! Check the stack and call boundaries in the linked x86-64 UEFI image.
 
+use console_core_computer_concepts::Equality;
 use std::io;
-use std::process::Command;
 
+use console_core_external_programs::{LocalPrograms, Program};
 use console_core_number_conversion::fixed_index;
 use console_program_lifetime::{Effect, capture_output};
 
@@ -39,24 +40,17 @@ fn require(code: &[String], name: &str, expected: &[&str]) -> io::Result<()> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit036_no_program_by_name",
-  expect(
-    explicit036_no_program_by_name,
-    reason = "the host-only audit needs llvm-objdump from the installed LLVM toolchain and the firmware package cannot depend on the host program catalog"
-  )
-)]
 fn disassemble_image() -> io::Result<Vec<String>> {
   let image = std::env::args_os()
     .nth(1)
     .ok_or_else(|| io::Error::other("expected the path to the linked UEFI image"))?;
-  let mut command = Command::new("llvm-objdump");
+  let mut command = LocalPrograms::run(Program::LlvmObjdump.provide())?;
   command.args(["-d", "--no-show-raw-insn"]).arg(image);
   let output = capture_output().run(&mut command)?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       let stderr = String::from_utf8(output.stderr).map_err(io::Error::other)?;
       return Err(io::Error::other(stderr));
     }
@@ -135,9 +129,9 @@ fn main() -> io::Result<()> {
   )?;
 
   match std::env::args_os().nth(2) {
-    Some(mode) => match (mode == "--scheduled").then_some(()) {
-      Some(()) => scheduled_entries(&instructions),
-      None => Err(io::Error::other(format!("unknown audit mode {mode:?}"))),
+    Some(mode) => match Equality::from(mode == "--scheduled") {
+      Equality::Equal => scheduled_entries(&instructions),
+      Equality::Unequal => Err(io::Error::other(format!("unknown audit mode {mode:?}"))),
     },
     None => Ok(()),
   }

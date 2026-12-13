@@ -14,11 +14,19 @@ name = "lock-screen"
 path = "src/bin/lock-screen.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-battery-local.workspace = true
+console-operating-system-battery.workspace = true
+console-core-computer-concepts.workspace = true
 console-battery.workspace = true
 console-bus.workspace = true
 console-compositor = { workspace = true, features = ["lock-notify"] }
+console-compositor-core.workspace = true
 console-concurrency.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true
 console-core-internal-programs.workspace = true
@@ -37,6 +45,7 @@ console-events.workspace = true
 console-login-greeter.workspace = true
 console-login-window.workspace = true
 console-operating-system-linux.workspace = true
+console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 console-readiness.workspace = true
 console-core-state-machine.workspace = true
@@ -45,6 +54,9 @@ console-status-bar.workspace = true
 console-wayland = { path = "../console-wayland" }
 console-waiting.workspace = true
 rustix.workspace = true
+
+[dev-dependencies]
+console-input-event-devices.workspace = true
 
 [lints]
 workspace = true

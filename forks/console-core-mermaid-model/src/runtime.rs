@@ -472,7 +472,7 @@ impl OperationTiming {
 impl OperationTimer {
     /// Returns the time elapsed since this timer was started.
     #[must_use]
-    pub fn elapsed(self) -> std::time::Duration {
+    pub fn elapsed(self) -> console_core_time::Duration {
         #[cfg(feature = "system-timing")]
         {
             self.started_at.elapsed()

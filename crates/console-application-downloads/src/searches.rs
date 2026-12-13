@@ -7,8 +7,8 @@ use console_concurrency::{Failed, HostWorkers, Worker};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::Machine;
-use console_operating_system_linux::program_lifetime::{Forked, ProcessIdentity};
 use console_operating_system_linux::program_runtime::commands::{self, Linux, Timing};
+use console_operating_system_process_supervision_local::{Forked, ProcessIdentity};
 use console_program_contract::{Command, Effect, Event, ExitStatus};
 use console_program_lifetime::Insistence;
 use console_program_runtime::commands::{Completion, Streams};
@@ -59,7 +59,7 @@ struct Task {
 
 impl Task {
   fn cancel(&self) -> Result<(), Never> {
-    let Ok(_reached) = console_operating_system_linux::program_lifetime::LocalSignals::run(
+    let Ok(_reached) = console_operating_system_process_supervision_local::LocalSignals::run(
       self.identity.interrupt(Insistence::Insist),
     );
 
@@ -486,8 +486,8 @@ fn keep_result(kind: Kind, looked: &Looked) -> Result<(), Never> {
 mod tests {
   use super::*;
   use console_core_external_programs::Program;
-  use console_operating_system_linux::program_lifetime::forked;
-  use std::time::Duration;
+  use console_core_time::Duration;
+  use console_operating_system_process_supervision_local::forked;
 
   fn waiting(key: Key) -> std::io::Result<(Task, Receiver<ExitStatus>)> {
     let Ok(mut command) = Program::Sleep.command();

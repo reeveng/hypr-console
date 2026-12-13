@@ -1,19 +1,22 @@
+use console_core_time::Duration;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_external_programs::Program;
 use console_core_internal_programs::UpdateAuthentication;
-use console_core_time::{Effect, MonotonicClock, WallClock};
+use console_core_processes::pipe::{PipeService, TimedReadPipe};
+use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{Request, Rules, authenticate, authenticate_without_secret};
 use console_login_window::Availability;
 use console_login_window::stored_pattern::{self, Hash, Matched, StoredPattern};
-use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
+use console_operating_system_wall_clock::WallClock;
 
 use super::{
-  UpdateError, desktop_account, optional, recorded_version, release_time, undo_target, write,
+  UpdateError, Validation, desktop_account, optional, recorded_version, release_time,
+  undo_target, write,
 };
 
 const ENROLLED: &str = "update-pattern";
@@ -90,12 +93,12 @@ impl Order {
         (method, secret)
       }
     };
-    let action = match requested.starts_with("undo:").then_some(()) {
-      Some(()) => {
+    let action = match PrefixMatch::from(requested.starts_with("undo:")) {
+      PrefixMatch::Found => {
         let _slot = undo_target(requested).map_err(|_| INVALID)?;
         Action::Undo(requested.to_owned())
       }
-      None => {
+      PrefixMatch::Missing => {
         let _version = recorded_version(requested).map_err(|_| INVALID)?;
         Action::Install(requested.to_owned())
       }
@@ -138,9 +141,9 @@ fn validate_pattern(pattern: &str) -> Result<(), UpdateError> {
     let shift = u32::from(dot.wrapping_sub(b'a'));
     let mark = 1_u16.wrapping_shl(shift);
 
-    match bool::then_some(seen & mark == 0, ()) {
-      Some(()) => seen |= mark,
-      None => return Err(UpdateError::from(INVALID)),
+    match seen & mark {
+      0 => seen |= mark,
+      _ => return Err(UpdateError::from(INVALID)),
     }
   }
 
@@ -277,10 +280,11 @@ fn account_name(account: &str) -> Result<&str, UpdateError> {
 pub(super) fn enrolled(releases: &Path) -> Result<Enrollment, UpdateError> {
   let enrolled = hash(releases)?;
 
-  Ok(match enrolled {
-    Some(_) => Enrollment::Present,
-    None => Enrollment::Absent,
-  })
+  Ok(
+    enrolled
+      .as_ref()
+      .map_or(Enrollment::Absent, |_| Enrollment::Present),
+  )
 }
 
 pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
@@ -292,7 +296,7 @@ pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
     .filter(|path| path.is_absolute())
     .ok_or("the desktop account has no home directory")?;
 
-  let stored = stored_pattern::stored(home)?;
+  let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home))?;
   let hash = match stored {
     StoredPattern::Hash(hash) => hash,
     StoredPattern::Absent => {
@@ -317,9 +321,11 @@ fn remove(path: &Path) -> Result<(), UpdateError> {
     console_core_atomic_writes::filesystem::remove_file(path),
   ) {
     Ok(()) => Ok(()),
-    Err(fault) => match bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
-      Some(()) => Ok(()),
-      None => Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(UpdateError::from(fault))
+      }
     },
   }
 }
@@ -397,13 +403,14 @@ fn verify_pattern(
     Some(last) => {
       let seconds = last.parse::<u64>()?;
 
-      match bool::then_some(now < seconds.saturating_add(WAIT_SECONDS), ()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(now), &(seconds.saturating_add(WAIT_SECONDS)))
+      {
+        Some(::core::cmp::Ordering::Less) => {
           return Err(UpdateError::from(
             "wait a few seconds before trying the update pattern again",
           ));
         }
-        None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
     }
     None => {}
@@ -442,9 +449,9 @@ fn validate(hash: &str) -> Result<(), UpdateError> {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
         });
 
-      match bool::then_some(valid, ()) {
-        Some(()) => return Ok(()),
-        None => {}
+      match Validation::from(valid) {
+        Validation::Accepted => return Ok(()),
+        Validation::Rejected => {}
       }
     }
     _ => {}
@@ -530,5 +537,19 @@ mod tests {
   fn enrollment_accepts_the_login_windows_hash_format() -> Result<(), UpdateError> {
     let hash = stored_pattern::hashed("abcd")?;
     validate(&hash.0)
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

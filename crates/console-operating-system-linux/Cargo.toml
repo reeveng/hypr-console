@@ -9,20 +9,40 @@ license.workspace = true
 name = "console-resource-usage"
 path = "src/bin/console-resource-usage.rs"
 
+[[bin]]
+name = "console-background-job-outcome"
+path = "src/bin/console-background-job-outcome.rs"
+
 [features]
 camera = ["dep:console-actor", "dep:console-core-pixel-buffers", "dep:console-core-portable-pixmap-files"]
+direct-display = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/direct-display"]
+kms = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/kms", "raw-input"]
+vulkan-display = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/vulkan"]
 raw-input = ["dep:console-operating-system-linux-input"]
 
 [dependencies]
+console-operating-system-processor-budget-local.workspace = true
+console-operating-system-wall-clock.workspace = true
 console-actor = { workspace = true, optional = true }
 console-applications = { path = "../console-applications", default-features = false }
-console-core-directory-listing.workspace = true
 console-core-arguments.workspace = true
 console-core-words.workspace = true
 console-resource-usage.workspace = true
 console-operating-system-linux-resource-usage.workspace = true
-console-operating-system-linux-battery.workspace = true
+console-operating-system-battery-linux.workspace = true
+console-operating-system-calendar-linux.workspace = true
+console-operating-system-compute = { workspace = true, features = ["shader-source"] }
+console-operating-system-file-watching-linux.workspace = true
+console-operating-system-process-supervision-linux.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-linux-descriptor-polling.workspace = true
+console-operating-system-linux-display = { workspace = true, optional = true }
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux-input = { workspace = true, optional = true }
+console-operating-system-linux-interprocess-communication.workspace = true
+console-operating-system-wall-clock-local.workspace = true
+console-operating-system-wall-clock-linux.workspace = true
+console-operating-system-unix = { path = "../console-operating-system-unix" }
 console-core-parallel-execution.workspace = true
 console-events-wire.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
@@ -35,7 +55,7 @@ console-core-geometry.workspace = true
 console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-synchronization.workspace = true
-console-core-logging.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true

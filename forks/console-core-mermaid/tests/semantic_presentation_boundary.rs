@@ -269,7 +269,7 @@ fn presentation_artifact_observes_late_cancellation_and_deadline() {
         match reason {
             merman::CancelReason::Requested => control.cancel(),
             merman::CancelReason::DeadlineExceeded => {
-                assert!(control.set_deadline(std::time::Duration::ZERO));
+                assert!(control.set_deadline(console_core_time::Duration::ZERO));
             }
         }
         let error = artifact

@@ -14,9 +14,18 @@ name = "console_manifest_engine"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-processes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-battery-alert-settings.workspace = true
+console-operating-system-battery-local.workspace = true
+console-operating-system-battery.workspace = true
+console-operating-system-processor-budget-local.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
 console-core-bounded-reads.workspace = true
 console-concurrency.workspace = true
 console-operating-system-linux.workspace = true
+console-operating-system-dependency-check.workspace = true
 console-compositor.workspace = true
 console-bus.workspace = true
 console-core-logging.workspace = true

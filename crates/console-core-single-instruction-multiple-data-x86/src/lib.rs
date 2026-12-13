@@ -183,10 +183,38 @@ impl Avx512 {
   ) -> Result<u64, Infallible> {
     // SAFETY: Only runtime detection can construct this token.
     unsafe {
-      match (SHIFT == 12 && output.len() < 32).then_some(()) {
-        Some(()) => rows_avx2::<SHIFT>(top, bottom, weight, output),
-        None => rows_avx512::<SHIFT>(top, bottom, weight, output),
+      match RowBlendKernel::from(SHIFT == 12 && output.len() < 32) {
+        RowBlendKernel::Avx2 => rows_avx2::<SHIFT>(top, bottom, weight, output),
+        RowBlendKernel::Avx512 => rows_avx512::<SHIFT>(top, bottom, weight, output),
       }
+    }
+  }
+}
+
+enum RowBlendKernel {
+  Avx2,
+  Avx512,
+}
+
+impl From<bool> for RowBlendKernel {
+  fn from(use_avx2: bool) -> Self {
+    match use_avx2 {
+      true => Self::Avx2,
+      false => Self::Avx512,
+    }
+  }
+}
+
+enum PairOrder {
+  Swapped,
+  Original,
+}
+
+impl From<bool> for PairOrder {
+  fn from(swap: bool) -> Self {
+    match swap {
+      true => Self::Swapped,
+      false => Self::Original,
     }
   }
 }
@@ -244,9 +272,9 @@ fn pairs_avx2<const SWAP: bool>(
       (Ok(first), Ok(second)) => _mm_set_epi64x(second, first),
       _ => break,
     };
-    let src_2 = match SWAP.then_some(()) {
-      Some(()) => _mm_shuffle_epi8(src, swap),
-      None => src,
+    let src_2 = match PairOrder::from(SWAP) {
+      PairOrder::Swapped => _mm_shuffle_epi8(src, swap),
+      PairOrder::Original => src,
     };
     let [a, b] = w0.to_le_bytes();
     let [c, d] = w1.to_le_bytes();
@@ -314,9 +342,9 @@ fn pairs_avx512<const SWAP: bool>(
       }
       _ => break,
     };
-    let src_2 = match SWAP.then_some(()) {
-      Some(()) => _mm256_shuffle_epi8(src, swap),
-      None => src,
+    let src_2 = match PairOrder::from(SWAP) {
+      PairOrder::Swapped => _mm256_shuffle_epi8(src, swap),
+      PairOrder::Original => src,
     };
     let [a, b] = w0.to_le_bytes();
     let [c, d] = w1.to_le_bytes();

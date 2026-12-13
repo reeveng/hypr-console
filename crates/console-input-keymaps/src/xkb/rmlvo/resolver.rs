@@ -43,6 +43,7 @@ use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
@@ -93,6 +94,15 @@ enum Availability {
   Claimed,
 }
 
+impl From<bool> for Availability {
+  fn from(open: bool) -> Self {
+    match open {
+      true => Self::Open,
+      false => Self::Claimed,
+    }
+  }
+}
+
 #[derive(Copy, Clone)]
 enum RuleMatch {
   Matching,
@@ -132,6 +142,15 @@ enum Mapping {
 enum Verdict {
   Holds,
   Fails,
+}
+
+impl From<bool> for Verdict {
+  fn from(holds: bool) -> Self {
+    match holds {
+      true => Self::Holds,
+      false => Self::Fails,
+    }
+  }
 }
 
 #[derive(Copy, Clone)]
@@ -495,11 +514,11 @@ impl Walk<'_> {
   ) -> Result<Next, Never> {
     self.num_includes_processed = self.num_includes_processed.saturating_add(1);
 
-    match ::core::primitive::bool::then_some(
-      self.num_includes_processed >= self.names.max_includes,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(self.num_includes_processed),
+      &(self.names.max_includes),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(()) = tables.diagnostics.push(
           tables.map,
           DiagnosticKind::MaxIncludesReached,
@@ -507,11 +526,11 @@ impl Walk<'_> {
         );
         return Ok(Next::Line);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.active_includes.contains(&include.val), ()) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(self.active_includes.contains(&include.val)) {
+      Membership::Included => {
         let Ok(()) = tables.diagnostics.push(
           tables.map,
           DiagnosticKind::RecursiveInclude,
@@ -519,7 +538,7 @@ impl Walk<'_> {
         );
         return Ok(Next::Line);
       }
-      ::core::option::Option::None => {}
+      Membership::Excluded => {}
     }
 
     let Ok(lexer) = create_lexer(tables, include);
@@ -534,10 +553,9 @@ impl Walk<'_> {
   }
 
   fn mapping(&mut self, keys: &[MappingKey], values: &[MappingValue]) -> Result<(), Never> {
-    let options = match ::core::primitive::bool::then_some(keys.contains(&MappingKey::Option), ())
-    {
-      ::core::option::Option::Some(()) => OptionKey::Present,
-      ::core::option::Option::None => OptionKey::Absent,
+    let options = match Membership::from(keys.contains(&MappingKey::Option)) {
+      Membership::Included => OptionKey::Present,
+      Membership::Excluded => OptionKey::Absent,
     };
     let Ok(groups) = group_keys(keys);
     self.mapping = Mapping::Reading { options, groups };
@@ -613,9 +631,9 @@ impl Walk<'_> {
     let Ok(wanted_keys) = fitted::<_, u32>(self.mapping_keys.len());
     let Ok(got_keys) = fitted::<_, u32>(keys.len());
 
-    match ::core::primitive::bool::then_some(wanted_keys == got_keys, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Equality::from(wanted_keys == got_keys) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         let Ok(()) = tables.diagnostics.push(
                     tables.map,
                     DiagnosticKind::InvalidNumberOfRuleKeys,
@@ -629,9 +647,9 @@ impl Walk<'_> {
     let Ok(wanted_values) = fitted::<_, u32>(self.mapping_values.len());
     let Ok(got_values) = fitted::<_, u32>(values.len());
 
-    match ::core::primitive::bool::then_some(wanted_values == got_values, ()) {
-      ::core::option::Option::Some(()) => Ok(Verdict::Holds),
-      ::core::option::Option::None => {
+    match Equality::from(wanted_values == got_values) {
+      Equality::Equal => Ok(Verdict::Holds),
+      Equality::Unequal => {
         let Ok(()) = tables.diagnostics.push(
                     tables.map,
                     DiagnosticKind::InvalidNumberOfRuleValues,
@@ -664,9 +682,9 @@ impl Walk<'_> {
       .iter()
       .any(|group| group.availability == Availability::Open);
 
-    match ::core::primitive::bool::then_some(open, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => self.mapping = Mapping::Skipping,
+    match Availability::from(open) {
+      Availability::Open => {}
+      Availability::Claimed => self.mapping = Mapping::Skipping,
     }
 
     Ok(())
@@ -769,10 +787,7 @@ fn model_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
     RuleKey::Ident(i) => facts.model == Some(i),
   };
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Verdict::Holds,
-    ::core::option::Option::None => Verdict::Fails,
-  })
+  Ok(Verdict::from(found))
 }
 
 fn option_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
@@ -787,10 +802,7 @@ fn option_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
     RuleKey::Ident(i) => facts.options.contains(&i),
   };
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Verdict::Holds,
-    ::core::option::Option::None => Verdict::Fails,
-  })
+  Ok(Verdict::from(found))
 }
 
 fn group_holds(
@@ -809,10 +821,7 @@ fn group_holds(
     RuleKey::Ident(i) => named == Some(i),
   };
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Verdict::Holds,
-    ::core::option::Option::None => Verdict::Fails,
-  })
+  Ok(Verdict::from(found))
 }
 
 fn groups_hold(
@@ -1102,12 +1111,10 @@ impl Expansions<'_, '_, '_> {
     let segment = expansion.segment;
 
     match (segment.merge_mode, expansion.includes.front()) {
-      (None, Some(first)) => {
-        match ::core::primitive::bool::then_some(first.val.mm.val == MergeMode::Include, ()) {
-          ::core::option::Option::Some(()) => return Ok(Flushed::Abandoned),
-          ::core::option::Option::None => {}
-        }
-      }
+      (None, Some(first)) => match first.val.mm.val {
+        MergeMode::Include => return Ok(Flushed::Abandoned),
+        MergeMode::Augment | MergeMode::Override | MergeMode::Replace | MergeMode::Alternate => {}
+      },
       (None, None) | (Some(_), _) => {}
     }
 
@@ -1117,11 +1124,11 @@ impl Expansions<'_, '_, '_> {
       hi: span_lo.saturating_add(end),
     };
 
-    match ::core::primitive::bool::then_some(self.stash.ends_with(b":all"), ()) {
-      ::core::option::Option::Some(()) => {
+    match SuffixMatch::from(self.stash.ends_with(b":all")) {
+      SuffixMatch::Found => {
         let Ok(()) = self.flush_every_group(expansion, span);
       }
-      ::core::option::Option::None => {
+      SuffixMatch::Missing => {
         let Ok(()) = self.flush_once(expansion, segment.merge_mode, span);
       }
     }
@@ -1145,13 +1152,11 @@ impl Expansions<'_, '_, '_> {
       self.stash.extend_from_slice(number.to_string().as_bytes());
       let Ok(()) = self.flush_once(expansion, merge_mode, span);
 
-      match merge_mode {
-        Some(_) => {}
-        None => {
-          let lo = span.lo.saturating_add(kept);
-          merge_mode = Some(MergeMode::Override.spanned(lo, lo.saturating_add(3)));
-        }
-      }
+      merge_mode = merge_mode.or_else(|| {
+        let lo = span.lo.saturating_add(kept);
+
+        Some(MergeMode::Override.spanned(lo, lo.saturating_add(3)))
+      });
     }
 
     Ok(())
@@ -1406,4 +1411,32 @@ fn create_lexer(
   let Ok(span) = tables.map.add(Some(&real_path), Some(path.span), &code);
   let Ok(lexer) = Lexer::new(real_path, code, span.lo);
   Ok(Some(lexer))
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

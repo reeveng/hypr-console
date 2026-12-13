@@ -24,6 +24,7 @@ pub use console_core_state_machine::portable::{Effect, run_shared};
 pub mod device;
 pub mod devices;
 mod directory;
+pub mod hotplug;
 mod kernel;
 pub mod virtual_device;
 
@@ -39,6 +40,8 @@ pub trait Service {
   fn devices(&mut self) -> Result<Vec<Device>, Never>;
 
   fn watch(&mut self) -> io::Result<devices::Devices>;
+
+  fn watch_changes(&mut self) -> io::Result<hotplug::Changes>;
 
   fn create(&mut self, setup: &Setup) -> Result<VirtualDevice, Unmade>;
 }
@@ -64,6 +67,10 @@ impl Service for LocalInput {
 
   fn watch(&mut self) -> io::Result<devices::Devices> {
     devices::Devices::watch()
+  }
+
+  fn watch_changes(&mut self) -> io::Result<hotplug::Changes> {
+    hotplug::Changes::watch()
   }
 
   fn create(&mut self, setup: &Setup) -> Result<VirtualDevice, Unmade> {

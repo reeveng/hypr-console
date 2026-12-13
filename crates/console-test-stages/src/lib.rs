@@ -297,10 +297,14 @@ pub fn root() -> Result<std::path::PathBuf, console_core_never::Never> {
     None => manifest.to_path_buf(),
   };
 
-  Ok(match from.canonicalize() {
-    Ok(tidied) => tidied,
-    Err(_sandboxed) => from,
-  })
+  Ok(
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::canonicalize(&from),
+    ) {
+      Ok(tidied) => tidied,
+      Err(_sandboxed) => from,
+    },
+  )
 }
 
 struct RuntimeName(String);
@@ -326,9 +330,9 @@ impl AsRef<Path> for RuntimeName {
 fn missing_is_removed(action: io::Result<()>) -> io::Result<()> {
   match action {
     Ok(()) => Ok(()),
-    Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
     },
   }
 }

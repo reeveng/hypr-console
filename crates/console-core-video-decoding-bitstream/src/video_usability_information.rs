@@ -2,7 +2,8 @@
 
 use console_core_number_conversion::{fitted, index};
 
-use crate::{BitError, BitReader, FlagBit};
+use crate::{BitError, BitReader};
+use console_core_computer_concepts::Bit;
 
 const SAMPLE_ASPECT_RATIOS: [(u16, u16); 17] = [
   (0, 0),
@@ -32,13 +33,13 @@ pub struct AspectRatio {
 pub fn read_aspect_ratio(reader: &mut BitReader<'_>) -> Result<AspectRatio, BitError> {
   let present = reader.read_flag()?;
   let identifier = match present {
-    FlagBit::Zero => {
+    Bit::Zero => {
       return Ok(AspectRatio {
         identifier: 0,
         sample_aspect_ratio: (0, 0),
       });
     }
-    FlagBit::One => {
+    Bit::One => {
       let identifier = reader.read_byte()?;
 
       identifier
@@ -71,7 +72,7 @@ pub fn read_aspect_ratio(reader: &mut BitReader<'_>) -> Result<AspectRatio, BitE
 
 pub struct VideoSignal {
   pub format: u8,
-  pub range: FlagBit,
+  pub range: Bit,
   pub colour_primaries: u8,
   pub transfer_characteristics: u8,
   pub matrix_coefficients: u8,
@@ -80,7 +81,7 @@ pub struct VideoSignal {
 impl VideoSignal {
   pub const UNSPECIFIED: Self = Self {
     format: 5,
-    range: FlagBit::Zero,
+    range: Bit::Zero,
     colour_primaries: 2,
     transfer_characteristics: 2,
     matrix_coefficients: 2,
@@ -92,8 +93,8 @@ pub fn read_video_signal(reader: &mut BitReader<'_>) -> Result<VideoSignal, BitE
   let present = reader.read_flag()?;
 
   match present {
-    FlagBit::Zero => return Ok(signal),
-    FlagBit::One => {}
+    Bit::Zero => return Ok(signal),
+    Bit::One => {}
   }
 
   let coded_format = reader.read_bits(3)?;
@@ -104,8 +105,8 @@ pub fn read_video_signal(reader: &mut BitReader<'_>) -> Result<VideoSignal, BitE
   let colour_description = reader.read_flag()?;
 
   match colour_description {
-    FlagBit::Zero => {}
-    FlagBit::One => {
+    Bit::Zero => {}
+    Bit::One => {
       let colour_primaries = reader.read_byte()?;
       let transfer_characteristics = reader.read_byte()?;
       let matrix_coefficients = reader.read_byte()?;
@@ -153,15 +154,9 @@ mod tests {
   #[test]
   fn video_signal_defaults_colour_only_when_the_description_is_absent() -> Result<(), BitError> {
     for (bytes, format, range, colours, end) in [
-      (b"\x00".as_slice(), 5, FlagBit::Zero, [2, 2, 2], 1),
-      (b"\xb8".as_slice(), 3, FlagBit::One, [2, 2, 2], 6),
-      (
-        b"\xbc\x24\x40\x24".as_slice(),
-        3,
-        FlagBit::One,
-        [9, 16, 9],
-        30,
-      ),
+      (b"\x00".as_slice(), 5, Bit::Zero, [2, 2, 2], 1),
+      (b"\xb8".as_slice(), 3, Bit::One, [2, 2, 2], 6),
+      (b"\xbc\x24\x40\x24".as_slice(), 3, Bit::One, [9, 16, 9], 30),
     ] {
       let Ok(mut reader) = BitReader::new(bytes);
       let signal = read_video_signal(&mut reader)?;

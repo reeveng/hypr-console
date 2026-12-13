@@ -11,13 +11,9 @@ impl BitmapSize {
     let Ok(start_glyph_index) = self.start_glyph_index();
     let Ok(end_glyph_index) = self.end_glyph_index();
 
-    match ::core::primitive::bool::then_some(
-      (start_glyph_index..=end_glyph_index).contains(&glyph_id),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(ReadError::OutOfBounds),
-    }
+    ((start_glyph_index..=end_glyph_index).contains(&glyph_id))
+      .then_some(())
+      .ok_or_else(|| ReadError::OutOfBounds)?;
 
     let subtable_list = self.index_subtable_list(offset_data)?;
     let mut location = BitmapLocation {
@@ -34,12 +30,9 @@ impl BitmapSize {
       let Ok(first_glyph_index) = record.first_glyph_index();
       let Ok(last_glyph_index) = record.last_glyph_index();
 
-      match ::core::primitive::bool::then_some(
-        (first_glyph_index..=last_glyph_index).contains(&glyph_id),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue,
+      match RangeMembership::from((first_glyph_index..=last_glyph_index).contains(&glyph_id)) {
+        RangeMembership::Within => {}
+        RangeMembership::Outside => continue,
       }
 
       let Ok(value_2) = glyph_id.to_u32();
@@ -889,5 +882,19 @@ impl<'a> SomeTable<'a> for IndexSubtable<'a> {
     let Ok(explicit_value) = dyn_inner.get_field(idx);
 
     Ok(explicit_value)
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

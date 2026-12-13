@@ -1,5 +1,6 @@
 //! Read a file's loudness before starting its audio stream.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata, TryLockError};
@@ -8,14 +9,13 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use console_core_atomic_writes::{Reader, filesystem, open_lock_file, read_prefix};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_places::{Base, Locations};
+use console_core_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_state_machine::portable::Effect;
-use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
 
 mod index;
 mod services;
@@ -489,7 +489,9 @@ impl Report {
 
         match existing.saturating_add(extra).cmp(&MAX_REPORT) {
           Ordering::Less | Ordering::Equal => self.summary.extend_from_slice(&self.line),
-          Ordering::Greater => return Err(io::Error::other("audio analysis summary exceeded 64 KiB")),
+          Ordering::Greater => {
+            return Err(io::Error::other("audio analysis summary exceeded 64 KiB"));
+          }
         }
       }
     }

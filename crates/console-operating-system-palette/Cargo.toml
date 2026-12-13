@@ -1,0 +1,48 @@
+[package]
+name = "console-operating-system-palette"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "console-palette"
+path = "src/main.rs"
+
+[dependencies]
+console-core-arguments.workspace = true
+console-core-color.workspace = true
+console-core-effect.workspace = true
+console-core-never.workspace = true
+console-palette.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+console-core-atomic-writes.workspace = true
+console-core-internal-programs.workspace = true
+console-core-logging.workspace = true
+console-core-words.workspace = true
+console-repository.workspace = true
+console-core-iteration.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "preserve_order"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-bus.workspace = true
+console-core-time.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+console-operating-system-macos.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+console-operating-system-windows.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+console-core-external-programs.workspace = true
+console-program-lifetime.workspace = true
+console-core-directory-listing.workspace = true
+
+[lints]
+workspace = true

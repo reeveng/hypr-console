@@ -187,10 +187,12 @@ impl Playlist {
     let mut songs = Vec::new();
 
     for song in saved.songs {
-      match Some(song)
-        .filter(|path| path.is_absolute())
-        .filter(|path| path.metadata().is_ok_and(|info| info.is_file()))
-      {
+      match Some(song).filter(|path| path.is_absolute()).filter(|path| {
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(&path),
+        )
+        .is_ok_and(|info| info.is_file())
+      }) {
         Some(available) => {
           let Ok(position) = fitted::<_, u32>(songs.len());
           slots.push(Some(position));

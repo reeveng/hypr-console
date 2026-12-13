@@ -1,4 +1,4 @@
-use core::time::Duration;
+use console_core_time::Duration;
 
 use console_kernel_scheduling::{
   Choice, Cores, Energy, EnergyMode, Frequency, Instant, JobId, Lavd, Power, RoundRobin,

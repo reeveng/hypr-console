@@ -64,12 +64,14 @@
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
+use console_core_time::Duration;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use console_application_books::annotating::{
   Annotating, AnnotationEffect, AnnotationEvent, Annotations, Gesture, Made, RAIL, Rail, Target,
@@ -90,8 +92,7 @@ use console_application_books::progress::{self, Fraction, Location, Position};
 use console_application_books::reading::{self, Destination, End, PagePosition, Turn};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
 use console_core_color::Oklch;
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{Wearing, WearingError};
+use console_core_color::palette::{PaletteError, Wearing};
 use console_core_external_programs::Program;
 use console_core_geometry::LineSegment;
 use console_core_geometry::{Point, Size};
@@ -102,7 +103,7 @@ use console_core_state_machine::{Machine, Transition};
 use console_events::subscription::Received;
 use console_input_keyboard::remote::{self, AutomaticAction};
 use console_input_text::{InputDeletion, TextField};
-use console_operating_system_linux::program_lifetime::BoundToParent;
+use console_operating_system_process_supervision_local::BoundToParent;
 use console_panel_user_interface::pictures::{self, Side};
 use console_panel_user_interface::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
 use console_panel_user_interface::ui::painting::Run;
@@ -395,7 +396,7 @@ fn main() -> ExitCode {
 #[derive(Debug)]
 enum BooksError {
   NoHome,
-  Palette(WearingError),
+  Palette(PaletteError),
   Surface(console_panel_user_interface::ui::surface::standing::SurfaceError),
 }
 
@@ -423,7 +424,7 @@ fn window() -> Result<Window, Never> {
 fn run(arguments: &[String]) -> Result<(), BooksError> {
   let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or(BooksError::NoHome)?;
-  let wearing = LocalPalette::run(Wearing::worn()).map_err(BooksError::Palette)?;
+  let wearing = theme::LocalPalette::run(theme::current()).map_err(BooksError::Palette)?;
   let Ok(appearance) = Appearance::current();
   let Ok(library) = Library::of(home_2);
   let Ok(annotations) = Annotations::empty();
@@ -655,10 +656,9 @@ impl Library {
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
         let Ok(()) = self.reload();
 
-          Update::Redraw
-        }
-      },
-    )
+        Update::Redraw
+      }
+    })
   }
 
   fn redraw_if_covers_changed(&mut self) -> Result<Update, Never> {
@@ -676,10 +676,9 @@ impl Library {
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
         self.covers_changed = changed;
 
-          Update::Redraw
-        }
-      },
-    )
+        Update::Redraw
+      }
+    })
   }
 
   fn apply_change(&mut self, change: &Change) -> Result<Update, Never> {
@@ -723,14 +722,14 @@ impl Library {
     let Ok(at) = progress::path(&self.home);
     let Ok(text) = progress::serialize(&self.locations);
 
-    match at.parent().map(std::fs::create_dir_all) {
-      Some(Err(fault)) => eprintln!("books: {}: {fault}", at.display()),
-      Some(Ok(())) | None => {}
-    }
-
-    match LocalFiles::run(console_core_atomic_writes::whole(&at, text.as_bytes())) {
+    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &at,
+      text.as_bytes(),
+    )) {
       Ok(()) => {}
-      Err(fault) => eprintln!("books: where this book was left was not kept: {fault}"),
+      Err(fault) => {
+        console_core_logging::warn!("books: where this book was left was not kept: {fault}");
+      }
     }
 
     Ok(())
@@ -920,14 +919,11 @@ impl App {
 
         let Ok(_update) = self.annotate(AnnotationEvent::Loaded(notes));
 
-        match open.parent().map(std::fs::create_dir_all) {
-          Some(Err(fault)) => eprintln!("books: {}: {fault}", open.display()),
-          Some(Ok(())) | None => {}
-        }
-
-        match LocalFiles::run(console_core_atomic_writes::whole(&open, &held)) {
+        match LocalFiles::run(console_core_atomic_writes::whole_with_folders(&open, &held)) {
           Ok(()) => {}
-          Err(fault) => eprintln!("books: which book is open was not kept: {fault}"),
+          Err(fault) => {
+            console_core_logging::warn!("books: which book is open was not kept: {fault}")
+          }
         }
       }
       Err(fault) => eprintln!("books: {fault}"),
@@ -1659,7 +1655,7 @@ impl Responder for App {
           (None, (None, _)) => Ok(Update::None),
         }
       }
-      PointerEvent::Left => {
+      PointerEvent::Cancelled | PointerEvent::Left => {
         self.pointer_down = None;
         self.pointer_at = None;
         self.pinch = None;
@@ -2757,10 +2753,7 @@ fn decode_image(
     }
   }
 
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   Ok(
     match console_pictures::LocalPictureSources::run(console_pictures::decoded(
       cores, &at, within,
@@ -2899,14 +2892,12 @@ impl Reader {
 
     let Ok(text) = notes::serialize(&self.book.title, notes);
 
-    match at.parent().map(std::fs::create_dir_all) {
-      Some(Err(fault)) => eprintln!("books: {}: {fault}", at.display()),
-      Some(Ok(())) | None => {}
-    }
-
-    match LocalFiles::run(console_core_atomic_writes::whole(at, text.as_bytes())) {
+    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      at,
+      text.as_bytes(),
+    )) {
       Ok(()) => {}
-      Err(fault) => eprintln!("books: the notes were not kept: {fault}"),
+      Err(fault) => console_core_logging::warn!("books: the notes were not kept: {fault}"),
     }
 
     Ok(())
@@ -3898,8 +3889,7 @@ impl Reader {
         out,
         stage,
       } => {
-        let Ok(still) =
-          console_operating_system_linux::program_lifetime::LocalChildren::run(running.still());
+        let Ok(still) = console_program_lifetime::LocalChildren::run(running.still());
 
         match (still, stage) {
           (Still::Running, _) => return Ok(Update::None),
@@ -4032,7 +4022,7 @@ impl RecognitionServices for LocalRecognition {
 
   fn start(&mut self, command: &mut std::process::Command) -> std::io::Result<BoundToParent> {
     console_operating_system_linux::Effect::run(
-      console_operating_system_linux::program_lifetime::alongside(),
+      console_operating_system_process_supervision_local::alongside(),
       command,
     )
   }
@@ -5185,21 +5175,20 @@ impl App {
       Changed::Yes => {
         self.appearance = chosen;
 
-          match &mut self.view {
-            View::Reader(reader) => {
-              reader.appearance = chosen;
-              reader.layout_size = Size {
-                width: 0,
-                height: 0,
-              };
-            }
-            View::Library => {}
+        match &mut self.view {
+          View::Reader(reader) => {
+            reader.appearance = chosen;
+            reader.layout_size = Size {
+              width: 0,
+              height: 0,
+            };
           }
-
-          Update::Redraw
+          View::Library => {}
         }
-      },
-    )
+
+        Update::Redraw
+      }
+    })
   }
 }
 
@@ -5641,10 +5630,10 @@ mod tests {
 
     assert_eq!(app.annotations.notes, Vec::new());
     assert_eq!(reader.page, 0, "a drag down the words is not a swipe");
+    let path = reader.notes_at.as_ref().ok_or("the notes have a file")?;
+    let notes = LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(path));
     assert!(
-      matches!(reader.notes_at.as_ref().map(std::fs::File::open),
-        Some(Err(fault)) if fault.kind() == std::io::ErrorKind::NotFound
-      ),
+      matches!(notes, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
       "nothing was written"
     );
 

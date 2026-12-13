@@ -1,6 +1,7 @@
 //! Names.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::filter::ascii_hex::decode_hex_digit;
 use crate::object::Object;
 use crate::object::macros::object;
@@ -74,20 +75,18 @@ impl Ord for Name<'_> {
 impl<'a> Name<'a> {
   #[inline]
   pub fn new(data: &'a [u8]) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(!data.contains(&b'#'), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(name) = Self::new_unescaped(data);
+    Ok(match Membership::from(data.contains(&b'#')) {
+      Membership::Excluded => {
+        let Ok(name) = Self::new_unescaped(data);
 
-          Some(name)
-        }
-        ::core::option::Option::None => {
-          let Ok(name) = Self::new_escaped(data);
+        Some(name)
+      }
+      Membership::Included => {
+        let Ok(name) = Self::new_escaped(data);
 
-          name
-        }
-      },
-    )
+        name
+      }
+    })
   }
 
   #[inline]
@@ -201,44 +200,26 @@ pub(crate) fn skip_name_like(
   r: &mut Reader<'_>,
   syntax: NameSyntax,
 ) -> core::result::Result<Option<()>, console_core_never::Never> {
+  let name_byte = |byte: u8| {
+    let Ok(character) = is_regular_character(byte);
+
+    character == crate::IsRegularCharacterAnswer::Yes
+  };
+
   match syntax {
     NameSyntax::SlashPrefixed => {
-      let Ok(explicit_value) = r.forward_tag(b"/");
+      let Ok(opened) = r.advance_tag(b"/");
 
-      match explicit_value {
-        Some(value) => value,
-        None => return Ok(None),
-      };
+      match opened {
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
+      }
 
-      let Ok(()) = r.forward_while(|argument_0| {
-        matches!(
-          {
-            let Ok(explicit_value_2) = is_regular_character(argument_0);
-            explicit_value_2
-          },
-          crate::IsRegularCharacterAnswer::Yes
-        )
-      });
+      let Ok(()) = r.forward_while(name_byte);
+      Ok(Some(()))
     }
-    NameSyntax::Bare => {
-      let Ok(explicit_value) = r.forward_while_1(|argument_0| {
-        matches!(
-          {
-            let Ok(explicit_value) = is_regular_character(argument_0);
-            explicit_value
-          },
-          crate::IsRegularCharacterAnswer::Yes
-        )
-      });
-
-      match explicit_value {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-    }
+    NameSyntax::Bare => r.forward_while_1(name_byte),
   }
-
-  Ok(Some(()))
 }
 
 #[cfg(test)]
@@ -382,5 +363,19 @@ mod tests {
       read::<Name<'_>>(b"/k1 ").map(|name| name.as_deref().map(<[u8]>::to_vec)),
       Ok(Some(b"k1".to_vec()))
     );
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

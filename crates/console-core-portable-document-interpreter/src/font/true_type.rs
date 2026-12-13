@@ -7,6 +7,7 @@ use crate::font::{
 use crate::util::OptionLog;
 use crate::{CMapResolverFn, CacheKey, FontResolverFn};
 use console_core_character_maps::{BfString, CMap};
+use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{mac_os_roman, mac_roman, standard};
 use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::raw::TableProvider;
@@ -173,8 +174,9 @@ impl TrueTypeFont {
           .font_flags
           .as_ref()
           .filter(|flags| flags.contains(FontFlags::ITALIC))
+          .map(|_| crate::Slant::Italic)
         {
-          Some(_) => Ok(crate::Slant::Italic),
+          Some(slant) => Ok(slant),
           None => {
             let Ok(font) = embedded.base_font.font_ref();
             Ok(match font.attributes().style {
@@ -191,27 +193,19 @@ impl TrueTypeFont {
   pub(crate) fn is_serif(
     &self,
   ) -> core::result::Result<crate::Serifs, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        {
-          match &self.kind {
-            Kind::Embedded(e) => e
-              .font_flags
-              .as_ref()
-              .is_some_and(|f| f.contains(FontFlags::SERIF)),
-            Kind::Standard(s) => {
-              let Ok(is_serif) = s.is_serif();
+    Ok(crate::Serifs::from({
+      match &self.kind {
+        Kind::Embedded(e) => e
+          .font_flags
+          .as_ref()
+          .is_some_and(|f| f.contains(FontFlags::SERIF)),
+        Kind::Standard(s) => {
+          let Ok(is_serif) = s.is_serif();
 
-              matches!(is_serif, crate::Serifs::Serif)
-            }
-          }
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::Serifs::Serif,
-        ::core::option::Option::None => crate::Serifs::SansSerif,
-      },
-    )
+          matches!(is_serif, crate::Serifs::Serif)
+        }
+      }
+    }))
   }
 
   pub(crate) fn is_monospace(
@@ -223,8 +217,9 @@ impl TrueTypeFont {
           .font_flags
           .as_ref()
           .filter(|flags| flags.contains(FontFlags::FIXED_PITCH))
+          .map(|_| crate::Spacing::Monospace)
         {
-          Some(_) => Ok(crate::Spacing::Monospace),
+          Some(spacing) => Ok(spacing),
           None => {
             let Ok(font) = embedded.base_font.font_ref();
             let metrics = font.metrics(
@@ -407,22 +402,16 @@ impl EmbeddedKind {
   }
 
   fn is_non_symbolic(&self) -> core::result::Result<crate::Symbolism, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        match self
-          .font_flags
-          .as_ref()
-          .map(|f| f.contains(FontFlags::NON_SYMBOLIC))
-        {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => false,
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::Symbolism::NonSymbolic,
-        ::core::option::Option::None => crate::Symbolism::Symbolic,
-      },
-    )
+    Ok(crate::Symbolism::from(
+      !(match self
+        .font_flags
+        .as_ref()
+        .map(|f| f.contains(FontFlags::NON_SYMBOLIC))
+      {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => false,
+      }),
+    ))
   }
 
   fn code_to_name(
@@ -555,9 +544,9 @@ impl EmbeddedKind {
         let Ok(platform) = record.platform_id();
         let Ok(encoding) = record.encoding_id();
 
-        match ((platform, encoding) == (platform_id, encoding_id)).then_some(()) {
-          Some(()) => {}
-          None => continue 'over_record_2,
+        match Equality::from((platform, encoding) == (platform_id, encoding_id)) {
+          Equality::Equal => {}
+          Equality::Unequal => continue 'over_record_2,
         }
 
         let subtable = match record.subtable(data) {

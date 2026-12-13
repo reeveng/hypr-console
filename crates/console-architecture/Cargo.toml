@@ -19,17 +19,20 @@ required-features = ["map"]
 
 [features]
 default = ["map"]
-map = ["dep:console-core-atomic-writes", "dep:console-core-initialization-files", "dep:console-manifest-engine"]
+map = ["dep:console-core-initialization-files", "dep:console-core-state-machine", "dep:console-kernel", "dep:console-manifest-engine"]
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-program-lifetime.workspace = true
 cargo_metadata = "0.23.1"
 console-core-arguments.workspace = true
-console-core-atomic-writes = { workspace = true, optional = true }
+console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-core-initialization-files = { workspace = true, optional = true }
 console-core-never.workspace = true
+console-core-state-machine = { workspace = true, optional = true }
 console-core-words.workspace = true
+console-kernel = { path = "../console-kernel", optional = true }
 console-manifest-engine = { workspace = true, optional = true }
 console-repository.workspace = true
 serde = { version = "1", features = ["derive"] }

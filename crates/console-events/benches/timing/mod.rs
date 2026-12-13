@@ -1,7 +1,7 @@
 //! Keep a bounded window of individual timings for tail latency.
 
+use console_core_time::Duration;
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};

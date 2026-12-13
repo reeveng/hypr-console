@@ -12,16 +12,19 @@
 //! against a nested desktop and reads back what it drew, and that check does not
 //! know or care which side of this socket drew it -- which is the point.
 
+use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::Duration;
+use std::thread::Builder;
 
 use console_core_never::Never;
+use console_operating_system_linux::unix_stream::{self, LocalSocket};
 
 use console_panel_user_interface::handoff::{self, DrawnBy, Request};
+use console_program_lifetime::threads::{self, LocalThreads, let_go};
 use console_waiting::clock::LiveClock;
 use console_waiting::{Schedule, until_some_handed_result};
 
@@ -57,11 +60,15 @@ impl Host {
 
 impl Drop for Host {
   fn drop(&mut self) {
-    match std::fs::remove_file(&self.at) {
+    match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&self.at),
+    ) {
       Ok(()) => {}
-      Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        Some(()) => {}
-        None => console_core_logging::warn!("removing the test panel socket: {fault}"),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!("removing the test panel socket: {fault}")
+        }
       },
     }
   }
@@ -69,14 +76,17 @@ impl Drop for Host {
 
 fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
   let at = somewhere(named)?;
-  let listening = UnixListener::bind(&at)?;
+  let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::bind(&at),
+  )?;
   listening.set_nonblocking(true)?;
   let (say, heard) = sync_channel(1);
 
-  let _host_reports_the_exchange = std::thread::spawn(move || {
+  let host = LocalThreads::run(threads::spawn(Builder::new(), move || {
     let served = answer_one(listening, answer);
-    say.send(served)
-  });
+    let _requester_may_have_ended = say.send(served);
+  }))?;
+  let Ok(()) = let_go(host);
 
   Ok(Host { at, heard })
 }
@@ -85,15 +95,16 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
   let accepted = console_waiting::Effect::run(
-    until_some_handed_result(schedule, &mut listening, |door| match door.accept() {
-      Ok((stream, _address)) => Ok(Some(stream)),
-      Err(fault) => match bool::then_some(
-        [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted].contains(&fault.kind()),
-        (),
-      ) {
-        Some(()) => Ok(None),
-        None => Err(fault),
-      },
+    until_some_handed_result(schedule, &mut listening, |door| {
+      match LocalSocket::run(unix_stream::accept(door)) {
+        Ok((stream, _address)) => Ok(Some(stream)),
+        Err(fault) => match Membership::from(
+          [io::ErrorKind::WouldBlock, io::ErrorKind::Interrupted].contains(&fault.kind()),
+        ) {
+          Membership::Included => Ok(None),
+          Membership::Excluded => Err(fault),
+        },
+      }
     }),
     &mut clock,
   )?;
@@ -258,4 +269,18 @@ fn a_host_that_goes_away_before_it_draws_leaves_the_panel_to_draw() -> Result<()
   let _request_was_answered = host.request()?;
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

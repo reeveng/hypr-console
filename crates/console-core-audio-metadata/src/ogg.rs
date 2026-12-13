@@ -1,8 +1,8 @@
 //! The identification and comment packets, followed by the final page's sample clock.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::time::Duration;
 
 use console_core_number_conversion::{fitted, index};
 use console_core_ogg_pages::{Packets, Page, PageError, PageHeader};

@@ -304,6 +304,7 @@ fn describe(entry: DirEntry, fd: &OwnedFd, directory: &Path) -> Result<Listed, U
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::{LocalFiles, filesystem};
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -312,8 +313,8 @@ mod tests {
       console_core_temporary_directories::fresh(named),
     )?;
 
-    std::fs::create_dir_all(at.join("a/b/c"))?;
-    std::fs::create_dir_all(at.join("skipped/inside"))?;
+    LocalFiles::run(filesystem::create_folders(at.join("a/b/c")))?;
+    LocalFiles::run(filesystem::create_folders(at.join("skipped/inside")))?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at.join("top"),
       b"",
@@ -326,7 +327,7 @@ mod tests {
       &at.join("skipped/inside/hidden"),
       b"",
     ))?;
-    std::os::unix::fs::symlink(&at, at.join("a/back-up"))?;
+    LocalFiles::run(filesystem::symbolic_link(&at, at.join("a/back-up")))?;
 
     Ok(at)
   }
@@ -421,15 +422,15 @@ mod tests {
     )?;
     let child = at.join("child");
 
-    std::fs::create_dir(&child)?;
+    LocalFiles::run(filesystem::create_directory(&child))?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &outside.join("hidden"),
       b"",
     ))?;
 
     let Ok(walk) = LocalDirectories::run(recursive(&at, |path| {
-      let replaced =
-        std::fs::remove_dir(path).and_then(|()| std::os::unix::fs::symlink(&outside, path));
+      let replaced = LocalFiles::run(filesystem::remove_directory(path))
+        .and_then(|()| LocalFiles::run(filesystem::symbolic_link(&outside, path)));
 
       assert!(matches!(replaced, Ok(())), "{replaced:?}");
 
@@ -459,7 +460,7 @@ mod tests {
     )?;
     let link = at.join("dangling");
 
-    std::os::unix::fs::symlink(at.join("missing"), &link)?;
+    LocalFiles::run(filesystem::symbolic_link(at.join("missing"), &link))?;
 
     let Ok(found) = LocalDirectories::run(files(&at));
 

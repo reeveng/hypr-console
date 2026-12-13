@@ -17,20 +17,25 @@
 
 use crate::systemd::LocalSystemd;
 use console_response_times::LocalTiming;
+use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use crate::program_lifetime::{BoundToParent, Forked, alongside, forked, hooks};
 use crate::systemd::{Wrapped, command_in_a_scope_of_its_own};
+use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_processes::commands;
 pub use console_core_processes::commands::{
   COMMAND_BUDGET, CaptureBudget, capture_command, capture_stdout, command_status,
 };
 use console_core_time::monotonic_time;
+use console_operating_system_process_supervision_linux::start_command_in_own_session;
+use console_operating_system_process_supervision_local::{
+  BoundToParent, Forked, LocalSupervision,
+};
 use console_program_contract::{Executable, ExitStatus};
-use console_program_lifetime::{Detached, let_go};
+use console_program_lifetime::{Detached, let_go, supervision};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Completion, Launch, Platform, Report, Stream, Streams};
 use console_waiting::clock::SystemMonotonicClock;
@@ -38,6 +43,23 @@ use console_waiting::clock::SystemMonotonicClock;
 use super::executables;
 
 pub type Invocation = console_program_runtime::commands::Invocation<PathBuf>;
+
+pub fn pressed_here(command: &mut Command) -> Result<(), Never> {
+  let executable = match LocalInternalPrograms.current_executable() {
+    Ok(path) => Some(path),
+    Err(_unavailable) => None,
+  };
+  let origin = executable
+    .as_deref()
+    .and_then(Path::file_name)
+    .and_then(OsStr::to_str);
+  let name = match origin {
+    Some(name) => name,
+    None => "",
+  };
+
+  LocalTiming::run(console_response_times::pressed(command, name))
+}
 
 pub fn check_output(response: Output) -> io::Result<()> {
   match response.status.code() {
@@ -115,7 +137,7 @@ impl Linux {
   ) -> io::Result<BoundToParent> {
     let Ok(mut command) = self.prepare(invocation, streams);
 
-    let launched = crate::Effect::run(alongside(), &mut command);
+    let launched = LocalSupervision::run(supervision::alongside(&mut command));
 
     self.executables.launched(&invocation.program, launched)
   }
@@ -125,13 +147,13 @@ impl Linux {
 
     command.stdin(Stdio::null());
 
-    let launched = crate::Effect::run(forked(), &mut command);
+    let launched = LocalSupervision::run(supervision::in_group(&mut command));
 
     self.executables.launched(&invocation.program, launched)
   }
 
   fn prepare(&self, invocation: &Invocation, streams: Streams) -> Result<Command, Never> {
-    let mut command = Command::new(&invocation.program);
+    let Ok(mut command) = console_core_external_programs::command_for(&invocation.program);
     command.args(&invocation.arguments);
     let Ok(()) = self.configure(&mut command, streams);
 
@@ -143,7 +165,7 @@ impl Linux {
     command.stdout(stdout).stderr(stderr);
 
     match self.timing {
-      Timing::Pressed => LocalTiming::run(console_response_times::pressed_here(command)),
+      Timing::Pressed => pressed_here(command),
       Timing::Background => console_response_times::not_a_press(command),
       Timing::Inherited => Ok(()),
     }
@@ -163,7 +185,7 @@ impl Platform for Linux {
         self.executables.executable(program, now)
       }
       Executable::Internal(program) => {
-        let Ok(at) = console_core_internal_programs::LocalInternalPrograms::run(program.at());
+        let Ok(at) = LocalInternalPrograms::run(program.at());
 
         Ok(at)
       }
@@ -226,7 +248,7 @@ impl Platform for Linux {
         match wrapped {
           Wrapped::InAScope => {}
           Wrapped::AsItWasHandedIn => {
-            let Ok(()) = hooks::detach(&mut command);
+            let Ok(()) = start_command_in_own_session().run(&mut command);
           }
         }
 

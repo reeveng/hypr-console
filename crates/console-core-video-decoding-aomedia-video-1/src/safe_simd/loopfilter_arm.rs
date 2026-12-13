@@ -5,7 +5,7 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, SimdToken as _, arcane, rite};
 use console_core_application_programming_interface_compatibility::NativeOffset;
 use console_core_never::Never;
@@ -278,12 +278,12 @@ fn load_lane<BD: BitDepth>(
     BPC::BPC8 => {
       let pixels = FromBytes::ref_from_bytes(lane.as_bytes())
         .map_err(|_layout| ArmFilterFallback::Layout)?;
-      Ok(vmovl_u8(safe_simd::vld1_u8(pixels)))
+      Ok(vmovl_u8(aarch64::vld1_u8(pixels)))
     }
     BPC::BPC16 => {
       let pixels = FromBytes::ref_from_bytes(lane.as_bytes())
         .map_err(|_layout| ArmFilterFallback::Layout)?;
-      Ok(safe_simd::vld1q_u16(pixels))
+      Ok(aarch64::vld1q_u16(pixels))
     }
   }
 }
@@ -304,12 +304,12 @@ fn store_lane<BD: BitDepth>(
     BPC::BPC8 => {
       let pixels = FromBytes::mut_from_bytes(lane.as_mut_bytes())
         .map_err(|_layout| ArmFilterFallback::Layout)?;
-      safe_simd::vst1_u8(pixels, vmovn_u16(value));
+      aarch64::vst1_u8(pixels, vmovn_u16(value));
     }
     BPC::BPC16 => {
       let pixels = FromBytes::mut_from_bytes(lane.as_mut_bytes())
         .map_err(|_layout| ArmFilterFallback::Layout)?;
-      safe_simd::vst1q_u16(pixels, value);
+      aarch64::vst1q_u16(pixels, value);
     }
   }
 
@@ -1034,7 +1034,7 @@ fn diff_span_u8(
   width: u8,
 ) -> Result<Option<Range<u64>>, Never> {
   let [work, pristine] = rows;
-  let same = vceqq_u8(safe_simd::vld1q_u8(work), safe_simd::vld1q_u8(pristine));
+  let same = vceqq_u8(aarch64::vld1q_u8(work), aarch64::vld1q_u8(pristine));
   let Ok(mask) = valid_mask(width);
   changed_columns(vandq_u8(vmvnq_u8(same), mask))
 }
@@ -1049,12 +1049,12 @@ fn diff_span_u16(
   let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = *work;
   let [q, r, s, t, u, v, w, x, y, z, aa, ab, ac, ad, ae, af] = *pristine;
   let low = vmovn_u16(vceqq_u16(
-    safe_simd::vld1q_u16(&[a, b, c, d, e, f, g, h]),
-    safe_simd::vld1q_u16(&[q, r, s, t, u, v, w, x]),
+    aarch64::vld1q_u16(&[a, b, c, d, e, f, g, h]),
+    aarch64::vld1q_u16(&[q, r, s, t, u, v, w, x]),
   ));
   let high = vmovn_u16(vceqq_u16(
-    safe_simd::vld1q_u16(&[i, j, k, l, m, n, o, p]),
-    safe_simd::vld1q_u16(&[y, z, aa, ab, ac, ad, ae, af]),
+    aarch64::vld1q_u16(&[i, j, k, l, m, n, o, p]),
+    aarch64::vld1q_u16(&[y, z, aa, ab, ac, ad, ae, af]),
   ));
   let Ok(mask) = valid_mask(width);
   changed_columns(vandq_u8(vmvnq_u8(vcombine_u8(low, high)), mask))
@@ -1063,7 +1063,7 @@ fn diff_span_u16(
 #[rite(neon)]
 fn valid_mask(width: u8) -> Result<uint8x16_t, Never> {
   const ORDINALS: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-  Ok(vcltq_u8(safe_simd::vld1q_u8(&ORDINALS), vdupq_n_u8(width)))
+  Ok(vcltq_u8(aarch64::vld1q_u8(&ORDINALS), vdupq_n_u8(width)))
 }
 
 fn scratch_row<T: FromBytes + KnownLayout + Immutable>(

@@ -4981,7 +4981,7 @@ mod tests {
     use merman_model::presentation::RenderSemanticModel;
     use merman_model::{CancelReason, OperationControl, OperationPhase};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use console_core_time::Duration;
 
     const DEEP_SUBGRAPH_DEPTH: usize = 10_000;
     #[cfg(feature = "diagram-flowchart")]

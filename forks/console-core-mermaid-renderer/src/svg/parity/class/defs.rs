@@ -918,7 +918,7 @@ mod tests {
     #[derive(Default)]
     struct RejectAfterFirstWrite {
         write_attempts: usize,
-        rejected: bool,
+        write_error: Option<fmt::Error>,
         retained: String,
     }
 
@@ -926,7 +926,7 @@ mod tests {
         fn record_write(&mut self, value: &str) -> fmt::Result {
             self.write_attempts += 1;
             if self.write_attempts == 1 {
-                self.rejected = true;
+                self.write_error = Some(fmt::Error);
                 return Err(fmt::Error);
             }
             self.retained.push_str(value);
@@ -964,7 +964,7 @@ mod tests {
         }
 
         fn checkpoint(&mut self) -> crate::Result<()> {
-            if self.rejected {
+            if self.write_error.is_some() {
                 Err(crate::Error::InvalidModel {
                     message: "test SVG sink rejected the first write".to_string(),
                 })

@@ -82,10 +82,16 @@ impl From<Never> for Error {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclarationImportance {
+  Normal,
+  Important,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Declaration<'a> {
   pub name: &'a str,
   pub value: &'a str,
-  pub important: bool,
+  pub importance: DeclarationImportance,
 }
 
 #[derive(Debug, Clone)]
@@ -324,18 +330,18 @@ fn consume_declaration<'a>(s: &mut Stream<'a>) -> Result<Declaration<'a>, Error>
 
   let Ok(bang) = s.try_consume("!");
 
-  let important = match bang {
+  let importance = match bang {
     Consumption::Yes => {
       s.skip_spaces_and_comments()?;
 
       let Ok(word) = s.try_consume("important");
 
       match word {
-        Consumption::Yes => true,
-        Consumption::No => false,
+        Consumption::Yes => DeclarationImportance::Important,
+        Consumption::No => DeclarationImportance::Normal,
       }
     }
-    Consumption::No => false,
+    Consumption::No => DeclarationImportance::Normal,
   };
 
   s.skip_spaces_and_comments()?;
@@ -360,7 +366,7 @@ fn consume_declaration<'a>(s: &mut Stream<'a>) -> Result<Declaration<'a>, Error>
     1.. => Ok(Declaration {
       name,
       value,
-      important,
+      importance,
     }),
   }
 }

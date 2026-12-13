@@ -505,7 +505,15 @@ pub(super) struct PieTextReceipt {
     css_recorded: [bool; 3],
     next: [usize; 3],
     visible: [usize; 3],
-    invalid: bool,
+    validation: ReceiptValidation,
+}
+
+#[derive(Debug, Default)]
+enum ReceiptValidation {
+    #[default]
+    Recording,
+    CssMismatch,
+    TextMismatch,
 }
 
 impl PieTextReceipt {
@@ -516,7 +524,7 @@ impl PieTextReceipt {
         emitted: PieTextCssEmission<'_>,
     ) {
         let index = role.index();
-        self.invalid |= self.css_recorded[index]
+        if self.css_recorded[index]
             || emitted.selector != role.selector()
             || emitted.font_family != css.common.font_family()
             || emitted.font_size != css.text_size(role)
@@ -524,7 +532,10 @@ impl PieTextReceipt {
             || emitted.nested_font_size != css.common.font_size_css()
             || emitted.fill != css.text_fill(role)
             || emitted.font_weight != css.text_weight(role)
-            || emitted.font_style != css.text_style(role);
+            || emitted.font_style != css.text_style(role)
+        {
+            self.validation = ReceiptValidation::CssMismatch;
+        }
         self.css_recorded[index] = true;
     }
 
@@ -537,24 +548,29 @@ impl PieTextReceipt {
         text: Option<&str>,
     ) {
         let role_index = role.index();
-        self.invalid |= index != self.next[role_index]
+        if index != self.next[role_index]
             || selector != Some(role.selector())
             || plan.expected[role_index].get(index).map(String::as_str)
                 != Some(match text {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => "",
-                });
+                })
+        {
+            self.validation = ReceiptValidation::TextMismatch;
+        }
         self.next[role_index] = self.next[role_index].saturating_add(1);
         self.visible[role_index] += usize::from(text.is_some_and(has_visible_pie_text));
     }
 
     #[must_use]
     pub(super) fn proves_complete(&self, plan: &PiePreparedText) -> bool {
-        !self.invalid
-            && PieTextRole::ALL.into_iter().all(|role| {
+        match self.validation {
+            ReceiptValidation::Recording => PieTextRole::ALL.into_iter().all(|role| {
                 self.css_recorded[role.index()]
                     && self.next[role.index()] == plan.expected[role.index()].len()
-            })
+            }),
+            ReceiptValidation::CssMismatch | ReceiptValidation::TextMismatch => false,
+        }
     }
 }
 

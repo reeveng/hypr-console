@@ -204,16 +204,9 @@ impl ScaledFontMatrix {
       *scaling = s;
     }
 
-    match ::core::primitive::bool::then_some(
-      !(-9..=0).contains(&max_scaling)
-        || (::core::primitive::i32::wrapping_sub(max_scaling, min_scaling) < 0)
-        || ::core::primitive::i32::wrapping_sub(max_scaling, min_scaling) > 9,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match (max_scaling, max_scaling.wrapping_sub(min_scaling)) {
+      (-9..=0, 0..=9) => {}
+      _ => return Ok(None),
     }
 
     for (value, scaling) in values.iter_mut().zip(scalings) {
@@ -256,14 +249,9 @@ impl ScaledFontMatrix {
 
     let Ok(matrix) = FontMatrix::from_elements(values);
 
-    match ::core::primitive::bool::then_some(
-      matches!(matrix_condition(&matrix), Ok(MatrixCondition::Degenerate)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match matrix_condition(&matrix) {
+      Ok(MatrixCondition::Degenerate) => return Ok(None),
+      Ok(MatrixCondition::Usable) => {}
     }
 
     let Ok(value_26) = console_core_number_conversion::index({

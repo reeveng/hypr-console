@@ -65,3 +65,44 @@ pub enum PaletteMode {
   ResolveColors,
   KeepIndices,
 }
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum ContextReset {
+  #[default]
+  Retain,
+  Reset,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum SegmentationSymbols {
+  #[default]
+  Omitted,
+  Included,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ComponentTransform {
+  Disabled,
+  Enabled,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum SelectiveBypass {
+  #[default]
+  Disabled,
+  Enabled,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum PassTermination {
+  #[default]
+  AtSegmentEnd,
+  AfterEachPass,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum VerticalContext {
+  #[default]
+  Full,
+  Causal,
+}

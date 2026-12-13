@@ -56,12 +56,7 @@ pub(super) fn handle_input(
   } = turning;
   let Ok(text_input) = text_input_state(state, card);
 
-  match text_input {
-    ::core::option::Option::None => {
-      state.preedit = None;
-    }
-    ::core::option::Option::Some(_) => {}
-  }
+  state.preedit = state.preedit.take().filter(|_| text_input.is_some());
 
   let Ok(()) = surface.set_text_input(text_input);
   let Ok(focus) = surface.keyboard_focus();
@@ -86,10 +81,7 @@ pub(super) fn handle_input(
   }
 
   let Ok(focus_2) = surface.keyboard_focus();
-  let accessibility_focus = match asked {
-    Some(_) => KeyboardFocus::Elsewhere,
-    None => focus_2,
-  };
+  let accessibility_focus = asked.as_ref().map_or(focus_2, |_| KeyboardFocus::Elsewhere);
   let Ok(accessible_action) = accessibility.action(accessibility_focus, &panelled);
 
   match accessible_action {
@@ -103,16 +95,17 @@ pub(super) fn handle_input(
         ActionOutcome::Stay => {}
       }
 
-      match matches!(
+      let changed = matches!(
         action,
         accesskit::Action::Click
           | accesskit::Action::Increment
           | accesskit::Action::Decrement
           | accesskit::Action::SetValue
       )
-      .then_some(())
-      {
-        Some(()) => *stale = Stale::Yes,
+      .then_some(Stale::Yes);
+
+      match changed {
+        Some(next) => *stale = next,
         None => {}
       }
 
@@ -295,8 +288,8 @@ impl PanelInput<'_> {
       KeyboardFocus::Here => {}
     }
 
-    match (keyboard != self.reported.told_keyboard).then_some(()) {
-      Some(()) => *self.dirty = Dirty::Yes,
+    match (keyboard != self.reported.told_keyboard).then_some(Dirty::Yes) {
+      Some(next) => *self.dirty = next,
       None => {}
     }
 
@@ -485,8 +478,8 @@ impl PanelInput<'_> {
         let Ok(grabbed) = self.press_scrollbar(at);
 
         match grabbed {
-          Some(()) => return Ok(ActionOutcome::Stay),
-          None => {}
+          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
+          ScrollbarInput::Unclaimed => {}
         }
 
         let Ok(selected) = self.begin_selection(point);
@@ -517,8 +510,8 @@ impl PanelInput<'_> {
         let Ok(grabbed) = self.move_scrollbar(at);
 
         match grabbed {
-          Some(()) => return Ok(ActionOutcome::Stay),
-          None => {}
+          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
+          ScrollbarInput::Unclaimed => {}
         }
 
         let Ok(point) = pointer_position(at);
@@ -580,7 +573,7 @@ impl PanelInput<'_> {
 
         return self.lifted();
       }
-      PointerEvent::Left => {
+      PointerEvent::Cancelled | PointerEvent::Left => {
         self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
         let Ok(()) = self.state.selection.cancel();
         *self.finger = None;
@@ -590,7 +583,7 @@ impl PanelInput<'_> {
     Ok(ActionOutcome::Stay)
   }
 
-  fn press_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
+  fn press_scrollbar(&mut self, at: (f64, f64)) -> Result<ScrollbarInput, Never> {
     self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
     let press = self.view.scrollbar.and_then(|bar| {
       let Ok(hit) = bar.press(Point { x: at.0, y: at.1 });
@@ -598,7 +591,7 @@ impl PanelInput<'_> {
     });
     let pressed = match press {
       Some(pressed) => pressed,
-      None => return Ok(None),
+      None => return Ok(ScrollbarInput::Unclaimed),
     };
     *self.finger = None;
     let Ok(()) = self.state.selection.cancel();
@@ -612,23 +605,23 @@ impl PanelInput<'_> {
       None => {}
     }
 
-    Ok(Some(()))
+    Ok(ScrollbarInput::Handled)
   }
 
-  fn move_scrollbar(&mut self, at: (f64, f64)) -> Result<Option<()>, Never> {
+  fn move_scrollbar(&mut self, at: (f64, f64)) -> Result<ScrollbarInput, Never> {
     use crate::ui::list::scrollbar::Drag;
 
     Ok(match (self.view.scrollbar, self.state.scrollbar_drag) {
       (Some(bar), Drag::Holding(grab)) => {
         let Ok(y) = bar.position(Point { x: at.0, y: at.1 }, grab);
         let Ok(()) = self.scroll(y);
-        Some(())
+        ScrollbarInput::Handled
       }
       (None, Drag::Holding(_)) => {
         self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-        Some(())
+        ScrollbarInput::Handled
       }
-      (_, Drag::Idle) => None,
+      (_, Drag::Idle) => ScrollbarInput::Unclaimed,
     })
   }
 
@@ -699,21 +692,21 @@ impl PanelInput<'_> {
     let across = (at.0 - held.from.0).abs();
     let by = at.1 - held.from.1;
 
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(held.lands, Some(Lands::Picker { .. }))
-          && (held.picker_drag.is_some()
-            || (held.dragged == Dragged::No && across >= DRAGGED && across > by.abs())),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        let Ok(at_2) = pointer_position(at);
+    let picker_drag = (matches!(held.lands, Some(Lands::Picker { .. }))
+      && (held.picker_drag.is_some()
+        || (held.dragged == Dragged::No && across >= DRAGGED && across > by.abs())))
+    .then(|| {
+      let Ok(point) = pointer_position(at);
+      point
+    });
+
+    match picker_drag {
+      Some(point) => {
         held.dragged = Dragged::Yes;
-        held.picker_drag = Some(at_2);
+        held.picker_drag = Some(point);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     match (held.dragged, by.abs() >= DRAGGED) {
@@ -769,11 +762,9 @@ impl PanelInput<'_> {
       _ => {}
     }
 
-    match { ::core::primitive::bool::then_some(touch.dragged == Dragged::Yes, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(ActionOutcome::Stay);
-      }
-      ::core::option::Option::None => {}
+    match touch.dragged {
+      Dragged::Yes => return Ok(ActionOutcome::Stay),
+      Dragged::No => {}
     }
 
     match touch.lands {
@@ -808,13 +799,11 @@ impl PanelInput<'_> {
     match touch.lands {
       Some(Lands::Tab(_) | Lands::More(_) | Lands::Search | Lands::Reveal) => {}
       None => {
-        match {
-          ::core::primitive::bool::then_some(outside(self.card, at) == Ok(Covers::Yes), ())
-        } {
-          ::core::option::Option::Some(()) => {
-            *self.stale = Stale::Yes;
-          }
-          ::core::option::Option::None => {}
+        let Ok(covers) = outside(self.card, at);
+
+        match covers {
+          Covers::Yes => *self.stale = Stale::Yes,
+          Covers::No => {}
         }
       }
       Some(
@@ -833,6 +822,11 @@ impl PanelInput<'_> {
     *self.dirty = Dirty::Yes;
     Ok(ActionOutcome::Stay)
   }
+}
+
+enum ScrollbarInput {
+  Handled,
+  Unclaimed,
 }
 
 pub(super) fn pointer_position((x, y): (f64, f64)) -> Result<Point<i32>, Never> {

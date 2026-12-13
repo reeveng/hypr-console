@@ -9,12 +9,55 @@
 use console_core_external_programs::Effect;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
-use console_session::{LocalSessionCommands, radio, run_each, startup_commands};
+use console_session::{
+  LocalSessionCommands, radio, run_each, startup_commands, switching_compositor,
+};
+use std::process::ExitCode;
 
-fn main() {
+#[path = "session-start/desktop.rs"]
+mod desktop;
+#[path = "session-start/rust_compositor.rs"]
+mod rust_compositor;
+
+fn main() -> ExitCode {
+  let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+
+  let Ok(exit) = match arguments
+    .split_first()
+    .and_then(|(first, rest)| first.to_str().map(|name| (name, rest)))
+  {
+    Some(("--desktop", options)) => report(desktop::start(options)),
+    Some((switching_compositor::REQUEST, [])) => {
+      report(switching_compositor::request().map_err(Into::into))
+    }
+    Some(_) => report(rust_compositor::start(&arguments)),
+    None => match arguments.as_slice() {
+      [] => legacy_startup(),
+      _invalid => Ok(ExitCode::from(2)),
+    },
+  };
+
+  exit
+}
+
+#[must_use]
+fn report(result: Result<(), Box<dyn std::error::Error>>) -> Result<ExitCode, Never> {
+  Ok(match result {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      console_core_logging::warn!("session-start: {fault}");
+      ExitCode::FAILURE
+    }
+  })
+}
+
+#[must_use]
+fn legacy_startup() -> Result<ExitCode, Never> {
   let Ok(starting) = startup_commands();
   let Ok(()) = LocalSessionCommands::run(run_each("starting", &starting));
   let Ok(()) = putting_back();
+
+  Ok(ExitCode::SUCCESS)
 }
 
 fn putting_back() -> Result<(), Never> {
@@ -26,18 +69,14 @@ fn putting_back() -> Result<(), Never> {
   };
 
   let before = match radio::LocalFiles::run(radio::load_saved(&runtime_3)) {
-    Ok(before) => before,
+    Ok(Some(before)) => before,
+    Ok(None) => return Ok(()),
     Err(fault) => {
       eprintln!("session-start: {fault}");
 
       return Ok(());
     }
   };
-
-  match before {
-    Some(_) => {}
-    None => return Ok(()),
-  }
 
   let asked = match radio::query_radio().run(&mut radio::LocalBus) {
     Ok(asked) => asked,
@@ -48,7 +87,7 @@ fn putting_back() -> Result<(), Never> {
     }
   };
 
-  let Ok(owed) = radio::putting_back(before, asked);
+  let Ok(owed) = radio::putting_back(Some(before), asked);
 
   match owed {
     Some(power) => match radio::power_radio(power).run(&mut radio::LocalBus) {

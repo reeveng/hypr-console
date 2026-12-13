@@ -1,14 +1,15 @@
 //! The wallpaper protocol over a Unix datagram socket for one Wayland display.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::{LocalFiles, filesystem};
@@ -16,6 +17,7 @@ use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_linux::unix_datagram::{self, Datagrams, LocalDatagrams, Timeouts};
 use console_operating_system_linux::{Effect, run_shared};
+use console_program_lifetime::{Cause, Exit, acquire_release};
 use rustix::fs::FileType;
 
 use crate::{Motion, Request, invalid};
@@ -219,9 +221,16 @@ fn complete(buffer: &[u8], length: usize) -> io::Result<&[u8]> {
 }
 
 pub struct Socket {
-  pub channel: UnixDatagram,
+  channel: UnixDatagram,
   file: PathBuf,
+  identity: (u64, u64),
   _lock: std::fs::File,
+}
+
+impl AsFd for Socket {
+  fn as_fd(&self) -> BorrowedFd<'_> {
+    self.channel.as_fd()
+  }
 }
 
 fn open_lock(
@@ -274,9 +283,33 @@ fn replace_stale(
 }
 
 impl Socket {
+  #[doc = "Hold the server socket and its lock until the supplied server finishes."]
   #[must_use]
-  pub fn open<Dependency: WallpaperServices>() -> impl Effect<Self, io::Error, Dependency> {
-    |services: &mut Dependency| Self::listen(services)
+  pub fn scoped<Transport: WallpaperServices, Context>(
+    run: impl FnOnce(&mut Transport, &mut Context, &Self) -> io::Result<()>,
+  ) -> impl Effect<(), io::Error, (Transport, Context)> {
+    move |host: &mut (Transport, Context)| {
+      let Ok(endpoint) = acquire_release(
+        |(transport, _): &mut (Transport, Context)| Self::listen(transport),
+        |(transport, _): &mut (Transport, Context), socket: Self, _: &Exit<(), io::Error>| {
+          let Ok(()) = socket.release(transport.files());
+
+          Ok(())
+        },
+      );
+      let ended = endpoint.scoped_with_context(host, |(transport, context), socket| {
+        match run(transport, context, socket) {
+          Ok(()) => Exit::Success(()),
+          Err(fault) => Exit::Failure(Cause::Fail(fault)),
+        }
+      });
+
+      match ended {
+        Exit::Success(()) => Ok(()),
+        Exit::Failure(Cause::Fail(fault)) => Err(fault),
+        Exit::Failure(cause) => Err(io::Error::other(cause.to_string())),
+      }
+    }
   }
 
   fn listen(services: &mut impl WallpaperServices) -> io::Result<Self> {
@@ -285,12 +318,22 @@ impl Socket {
     let lock = open_lock(&file.with_extension("lock"), services.files())?;
     services.lock(&lock)?;
     let channel = bind_server(&file, services)?;
-    run_shared(unix_datagram::nonblocking(), &channel)?;
-    Ok(Self {
+    let metadata = filesystem::link_metadata(&file).run(services.files())?;
+    let socket = Self {
       channel,
       file,
+      identity: (metadata.dev(), metadata.ino()),
       _lock: lock,
-    })
+    };
+
+    match run_shared(unix_datagram::nonblocking(), &socket.channel) {
+      Ok(()) => Ok(socket),
+      Err(fault) => {
+        let Ok(()) = socket.release(services.files());
+
+        Err(fault)
+      }
+    }
   }
 
   #[must_use]
@@ -343,15 +386,26 @@ impl Socket {
 
     Ok(())
   }
-}
 
-impl Drop for Socket {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_file(&self.file)) {
+  fn release(self, files: &mut impl FileSystem) -> Result<(), Never> {
+    let result = match filesystem::link_metadata(&self.file).run(files) {
+      Ok(metadata) => match (metadata.dev(), metadata.ino()).cmp(&self.identity) {
+        Ordering::Equal => filesystem::remove_file(&self.file).run(files),
+        Ordering::Less | Ordering::Greater => Ok(()),
+      },
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(()),
+        Ordering::Less | Ordering::Greater => Err(fault),
+      },
+    };
+
+    match result {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::debug!("could not remove the wallpaper socket: {fault}")
       }
     }
+
+    Ok(())
   }
 }

@@ -1,5 +1,6 @@
 //! A simple bit reader and writer.
 
+use crate::byte_reader::Advance;
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_computer_concepts::{BitCount, BitPosition, ByteCount, BytePosition};
@@ -133,14 +134,16 @@ impl<'a> BitReader<'a> {
     });
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        (match ::console_core_number_conversion::index(byte_pos) {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(match ::console_core_number_conversion::index(byte_pos) {
           ::core::result::Result::Ok(native_position) => native_position,
-        }) >= self.data.len(),
-        (),
+        }),
+        &(self.data.len()),
       ) {
-        ::core::option::Option::Some(()) => crate::End::Reached,
-        ::core::option::Option::None => crate::End::Pending,
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          crate::End::Reached
+        }
+        Some(::core::cmp::Ordering::Less) | None => crate::End::Pending,
       },
     )
   }
@@ -237,11 +240,11 @@ impl<'a> BitWriter<'a> {
     data: &'a mut [u8],
     bit_size: u8,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(!(1..=32).contains(&bit_size), ()) {
-      ::core::option::Option::Some(()) => {
+    match RangeMembership::from((1..=32).contains(&bit_size)) {
+      RangeMembership::Outside => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      RangeMembership::Within => {}
     }
 
     Ok(Some(Self {
@@ -369,12 +372,12 @@ impl<'a> BitWriter<'a> {
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
     for bit in bits {
       let value: u32 = bit;
-      let Ok(explicit_value) = self.write(value);
+      let Ok(written) = self.write(value);
 
-      match explicit_value {
-        Some(value_2) => value_2,
-        None => return Ok(None),
-      };
+      match Advance::from(written) {
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
+      }
     }
 
     Ok(Some(()))
@@ -393,12 +396,9 @@ impl<'a> BitChunks<'a> {
     bit_size: u8,
     chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(!(1..=16).contains(&bit_size) || chunk_len == 0, ())
-    {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match (bit_size, chunk_len) {
+      (1..=16, 1..) => {}
+      (_, _) => return Ok(None),
     }
 
     let Ok(reader) = BitReader::new(data);
@@ -468,12 +468,9 @@ impl BitChunk {
     bit_size: u8,
     chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(!(1..=16).contains(&bit_size) || chunk_len == 0, ())
-    {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match (bit_size, chunk_len) {
+      (1..=16, 1..) => {}
+      (_, _) => return Ok(None),
     }
 
     let mut bits = Vec::new();
@@ -762,9 +759,9 @@ mod tests {
   fn bit_writer_round_trip_all_bit_sizes() -> Result<(), TestFailure> {
     for bit_size in 1_u8..=32 {
       let Ok(mask) = bit_mask(bit_size);
-      let sample_count: u32 = match ::core::primitive::bool::then_some(bit_size > 16, ()) {
-        ::core::option::Option::Some(()) => 4,
-        ::core::option::Option::None => 6,
+      let sample_count: u32 = match ::core::cmp::PartialOrd::partial_cmp(&(bit_size), &(16)) {
+        Some(::core::cmp::Ordering::Greater) => 4,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 6,
       };
       let values: Vec<u32> = (0..sample_count)
         .map(|i| {
@@ -791,5 +788,19 @@ mod tests {
     }
 
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

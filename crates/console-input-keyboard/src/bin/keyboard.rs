@@ -21,7 +21,7 @@
 //! under a directory of its own and runs it there, and a keyboard that joined
 //! the palette onto `/` found the machine's own `/usr/local`, read nothing,
 //! kept the colors in `configuration::Scheme::default` and drew a keyboard in green
-//! and red that no check could believe. `console_core_color::palette::beside` is
+//! and red that no check could believe. `the palette host adapter` is
 //! where that is decided, and on the device the two answers are one file.
 //!
 //! The loop is a `State` and its methods rather than one `while` body: what a
@@ -44,24 +44,22 @@
 //! it rather than typing one more.
 
 use console_core_arguments::{Flag, Operands, Presence, Takes};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_atomic_writes::filesystem;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_highlight::Activation;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::{LocalPlaces, Locations};
-use console_operating_system_linux::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system_linux::{run_shared, unix_datagram};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
 use std::process::ExitCode;
 
-use console_core_color::palette::{LocalPalette, spent};
 use console_core_time::{Effect, MonotonicClock};
 use console_input_alphabets::Orientation;
-use console_input_focus::{CONTROLLER, Claim, Received, Spans};
+use console_input_focus::{Received, Spans};
 use console_input_keyboard::configuration::{self, Configuration};
 use console_input_keyboard::drawing::Surface;
 use console_input_keyboard::gamepad::{self, Change, Element, KeyboardCommand};
@@ -75,11 +73,15 @@ use console_input_keyboard::surface::{
   Closed, Drawn, Keep, PointerEvent, Screen, Showing, SurfaceError,
 };
 use console_input_keyboard::typing::{self, After, Typist};
-use console_response_times::{LocalTiming, Wait, Waiting};
+use console_response_times::{Wait, Waiting};
 use console_screen::Shape;
-use console_waiting::clock::SystemMonotonicClock;
 use console_wayland::scale::Scale;
 use std::time::Instant;
+
+use host::{Controller, LocalHost, Services};
+
+#[path = "keyboard/host.rs"]
+mod host;
 
 #[path = "keyboard/preparing.rs"]
 mod preparing;
@@ -107,19 +109,6 @@ const ON_THE_SCREEN: console_core_arguments::Command = console_core_arguments::C
   operands: Operands::None,
 };
 
-fn display() -> Result<Option<console_screen::Screen>, Never> {
-  Ok(
-    match console_screen::LocalCompositor::run(console_screen::here()) {
-      Ok(asked) => asked,
-      Err(fault) => {
-        eprintln!("console-keyboard: which way up the screen stands: {fault}");
-
-        None
-      }
-    },
-  )
-}
-
 fn shape_of(screen: Option<console_screen::Screen>) -> Result<Shape, Never> {
   match screen {
     Some(screen_2) => screen_2.shape(),
@@ -128,17 +117,37 @@ fn shape_of(screen: Option<console_screen::Screen>) -> Result<Shape, Never> {
 }
 
 fn main() -> ExitCode {
-  let Ok(mut waiting) = LocalTiming::run(Waiting::on(Wait {
+  let mut services = LocalHost::default();
+  let Ok(waiting) = Waiting::on(Wait {
     who: "keyboard",
     what: "starting",
-  }));
+  })
+  .run(services.timing());
   let words: Vec<String> = std::env::args().skip(1).collect();
-  let line = match console_core_arguments::read(&ON_THE_SCREEN, &words) {
+  let Ok(code) = launch(&words, waiting).run(&mut services);
+
+  code
+}
+
+#[must_use]
+fn launch<Dependency: Services>(
+  words: &[String],
+  waiting: Waiting,
+) -> impl Effect<ExitCode, Never, Dependency> {
+  move |services: &mut Dependency| launch_with(words, waiting, services)
+}
+
+fn launch_with(
+  words: &[String],
+  mut waiting: Waiting,
+  services: &mut impl Services,
+) -> Result<ExitCode, Never> {
+  let line = match console_core_arguments::read(&ON_THE_SCREEN, words) {
     Ok(line) => line,
     Err(refusal) => {
       let Ok(code) = refusal.print();
 
-      return ExitCode::from(code);
+      return Ok(ExitCode::from(code));
     }
   };
   let Ok(listing) = line.presence(LIST_LAYERS);
@@ -151,7 +160,7 @@ fn main() -> ExitCode {
         println!("{}", of.name);
       }
 
-      return ExitCode::SUCCESS;
+      return Ok(ExitCode::SUCCESS);
     }
     Presence::Absent => {}
   }
@@ -161,31 +170,31 @@ fn main() -> ExitCode {
     .into_iter()
     .flat_map(|layers| [LANDSCAPE_LAYERS.spelling.to_string(), layers.to_string()])
     .collect();
-  let Ok(flags) = dressed(&passed);
+  let Ok(flags) = dressed(&passed, services);
 
-  let Ok(()) = LocalTiming::run(waiting.mark("palette"));
+  let Ok(()) = waiting.mark("palette").run(services.timing());
 
-  let configuration = match LocalPlaces::run(configuration::from_environment(&flags)) {
+  let configuration = match configuration::from_environment(&flags).run(services.places()) {
     Ok(configuration) => configuration,
     Err(why) => {
       eprintln!("console-keyboard: {why:?}");
-      return ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   };
 
-  let Ok(()) = LocalTiming::run(waiting.mark("asked"));
+  let Ok(()) = waiting.mark("asked").run(services.timing());
 
-  match SystemMonotonicClock::run(run(&configuration, waiting)) {
+  Ok(match run(&configuration, waiting).run(services) {
     Ok(()) => ExitCode::SUCCESS,
     Err(why) => {
       eprintln!("console-keyboard: {why}");
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
-fn dressed(passed: &[String]) -> Result<Vec<String>, Never> {
-  let palette = match LocalPalette::run(spent()) {
+fn dressed(passed: &[String], services: &mut impl Services) -> Result<Vec<String>, Never> {
+  let palette = match services.palette() {
     Ok(palette) => palette,
     Err(why) => {
       eprintln!("console-keyboard: {why}");
@@ -214,44 +223,60 @@ enum Input {
   Touch,
 }
 
+enum FocusSelection {
+  Missing,
+  Selected,
+}
+
+enum OpeningVisibility {
+  Hidden,
+  Visible,
+}
+
+impl From<bool> for OpeningVisibility {
+  fn from(hidden: bool) -> Self {
+    match hidden {
+      true => Self::Hidden,
+      false => Self::Visible,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Repeat {
   Command(KeyboardCommand),
   Key(u32),
 }
 
-struct State<'a> {
+struct State<'a, Dependency: Services> {
   screen: Screen,
   told: UnixDatagram,
   configuration: &'a Configuration,
   height: u32,
-  typist: Typist,
+  typist: Typist<Dependency::Clock, Dependency::Memory>,
   repeat: KeyRepeat<Input, Repeat>,
   pressed: Option<u32>,
   shown: Option<KeyboardState>,
   kept: Option<KeyboardState>,
   preparing: preparing::Opening,
   showing: Option<Waiting>,
-  reading: Option<Reading>,
+  reading: Option<Reading<Dependency::Pad>>,
   complained: Logged,
   worn: LayoutKind,
   selected: Option<u32>,
   standing: Shape,
 }
 
-impl State<'_> {
-  fn while_open(
-    &mut self,
-    clock: &impl MonotonicClock<Instant = Instant>,
-  ) -> Result<(), Unopened> {
-    let ended = console_core_iteration::iterate(self, |state| {
+impl<Dependency: Services> State<'_, Dependency> {
+  fn while_open(&mut self, services: &mut Dependency) -> Result<(), Unopened> {
+    let ended = console_core_iteration::iterate((self, services), |(state, host)| {
       Ok(
-        match ::core::primitive::bool::then_some(state.screen.closed() == Ok(Closed::No), ()) {
-          ::core::option::Option::Some(()) => match state.once_around(clock) {
-            Ok(()) => Step::Again(state),
+        match Equality::from(state.screen.closed() == Ok(Closed::No)) {
+          Equality::Equal => match state.once_around(host) {
+            Ok(()) => Step::Again((state, host)),
             Err(fault) => Step::Halt(Err(fault)),
           },
-          ::core::option::Option::None => Step::Halt(Ok(())),
+          Equality::Unequal => Step::Halt(Ok(())),
         },
       )
     });
@@ -262,48 +287,50 @@ impl State<'_> {
     }
   }
 
-  fn once_around(
-    &mut self,
-    clock: &impl MonotonicClock<Instant = Instant>,
-  ) -> Result<(), Unopened> {
+  fn once_around(&mut self, services: &mut Dependency) -> Result<(), Unopened> {
     let Ok(showing_now) = self.screen.visibility();
 
-    self.drawing(showing_now)?;
+    self.drawing(showing_now, services)?;
     let Ok(configured) = self.screen.size();
 
     match (showing_now, configured) {
       (Showing::Yes, Some(_)) | (Showing::No, _) => {
-        let Ok(()) = sync_reading(showing_now, &mut self.reading, &mut self.complained);
+        let Ok(()) = sync_reading(
+          showing_now,
+          &mut self.reading,
+          &mut self.complained,
+          services,
+        );
       }
       (Showing::Yes, None) => {}
     }
 
-    let events = self.waiting_on(clock)?;
-    let Ok(now) = clock.now();
+    let events = self.waiting_on(services.timing())?;
+    let Ok(now) = services.timing().now();
 
-    self.handle_commands(events)?;
+    self.handle_commands(events, services)?;
 
-    let Ok(()) = self.wants(now);
-    let Ok(()) = self.pointer_events(now);
-    let Ok(()) = self.repeats(now);
+    let Ok(()) = self.wants(now, services);
+    let Ok(()) = self.pointer_events(now, services);
+    let Ok(()) = self.repeats(now, services);
 
     self.screen.perform(Screen::send_keys())?;
 
-    match (self.typist.last_alphabet == self.worn).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Equality::from(self.typist.last_alphabet == self.worn) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         self.worn = self.typist.last_alphabet;
-        let Ok(()) = keeps_its_own(self.worn);
+        let Ok(()) = keeps_its_own(self.worn, services);
       }
     }
 
     Ok(())
   }
 
-  fn reload_layouts(&mut self) -> Result<(), Never> {
-    let Ok((asked, _height)) = orientation(self.configuration, self.standing);
+  fn reload_layouts(&mut self, services: &mut Dependency) -> Result<(), Never> {
+    let Ok((asked, _height)) = orientation(self.configuration, self.standing, services);
     let Ok(walk) = layout_walk(&asked);
-    let Ok(wanted) = left_on(self.standing);
+    let Ok(wanted) = left_on(self.standing, services);
     let Ok(()) = self.typist.reload_layouts(walk, wanted);
 
     self.worn = self.typist.last_alphabet;
@@ -318,7 +345,11 @@ impl State<'_> {
     Ok(())
   }
 
-  fn drawing(&mut self, showing_now: Showing) -> Result<(), SurfaceError> {
+  fn drawing(
+    &mut self,
+    showing_now: Showing,
+    services: &mut Dependency,
+  ) -> Result<(), SurfaceError> {
     let Ok(configured) = self.screen.size();
     let size = match (showing_now, configured) {
       (Showing::Yes, Some(available)) => available,
@@ -357,8 +388,8 @@ impl State<'_> {
           Reused::No => {}
         }
 
-        let Ok(()) = LocalTiming::run(waiting.mark("drawn"));
-        let Ok(()) = LocalTiming::run(waiting.finish());
+        let Ok(()) = waiting.mark("drawn").run(services.timing());
+        let Ok(()) = waiting.finish().run(services.timing());
       }
       None => {}
     }
@@ -454,9 +485,10 @@ impl State<'_> {
     self.screen.perform(Screen::wait_with(&watching, until))
   }
 
-  fn handle_commands(&mut self, events: u32) -> Result<(), Unopened> {
-    match ::core::primitive::bool::then_some(events & 1 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+  fn handle_commands(&mut self, events: u32, services: &mut Dependency) -> Result<(), Unopened> {
+    match events & 1 {
+      0 => {}
+      _ => {
         let heard = receive_commands(&self.told).map_err(Unopened::Commands)?;
 
         for asked in heard {
@@ -464,25 +496,24 @@ impl State<'_> {
 
           match (asked, showing_now) {
             (Command::Show, Showing::No) | (Command::Toggle, Showing::No) => {
-              self.onto_the_screen()?
+              self.onto_the_screen(services)?
             }
             (Command::Show, Showing::Yes) | (Command::Hide, Showing::No) => {}
             (Command::Hide, Showing::Yes) | (Command::Toggle, Showing::Yes) => {
               let Ok(()) = self.away();
             }
             (Command::ReloadLayouts, _) => {
-              let Ok(()) = self.reload_layouts();
+              let Ok(()) = self.reload_layouts(services);
             }
           }
         }
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
   }
 
-  fn wants(&mut self, now: Instant) -> Result<(), Never> {
+  fn wants(&mut self, now: Instant, services: &mut Dependency) -> Result<(), Never> {
     let mut changes: Vec<Change> = Vec::new();
     let mut unplugged: Vec<console_input_focus::DeviceKind> = Vec::new();
 
@@ -498,7 +529,7 @@ impl State<'_> {
     }
 
     for change in changes {
-      let Ok(()) = self.changed(change, now);
+      let Ok(()) = self.changed(change, now, services);
     }
 
     match unplugged.len() {
@@ -514,7 +545,12 @@ impl State<'_> {
     Ok(())
   }
 
-  fn changed(&mut self, change: Change, now: Instant) -> Result<(), Never> {
+  fn changed(
+    &mut self,
+    change: Change,
+    now: Instant,
+    services: &mut Dependency,
+  ) -> Result<(), Never> {
     match change {
       Change::Released { element } => self.repeat.released(Input::Controller(element)),
       Change::Pressed { element, command } => {
@@ -529,7 +565,7 @@ impl State<'_> {
         match press {
           Press::AlreadyDown => Ok(()),
           Press::New => {
-            let Ok(mode) = self.command(command);
+            let Ok(mode) = self.command(command, services);
 
             self.repeating(mode)
           }
@@ -538,7 +574,7 @@ impl State<'_> {
     }
   }
 
-  fn repeats(&mut self, now: Instant) -> Result<(), Never> {
+  fn repeats(&mut self, now: Instant, services: &mut Dependency) -> Result<(), Never> {
     let Ok(due) = self.repeat.due(now);
 
     let again = match due {
@@ -547,8 +583,8 @@ impl State<'_> {
     };
 
     let Ok(mode) = match again {
-      Repeat::Command(command) => self.command(command),
-      Repeat::Key(at) => self.touched(at),
+      Repeat::Command(command) => self.command(command, services),
+      Repeat::Key(at) => self.activate_key(Activation::At(at), services),
     };
 
     self.repeating(mode)
@@ -561,7 +597,11 @@ impl State<'_> {
     }
   }
 
-  fn command(&mut self, want: KeyboardCommand) -> Result<RepeatMode, Never> {
+  fn command(
+    &mut self,
+    want: KeyboardCommand,
+    services: &mut Dependency,
+  ) -> Result<RepeatMode, Never> {
     let Ok(showing_now) = self.screen.visibility();
 
     match showing_now {
@@ -609,18 +649,22 @@ impl State<'_> {
         RepeatMode::Repeating
       }
       KeyboardCommand::Select => {
-        match ::core::primitive::bool::then_some(self.selected.is_none(), ()) {
-          ::core::option::Option::Some(()) => {
+        let selection = self
+          .selected
+          .map_or(FocusSelection::Missing, |_| FocusSelection::Selected);
+
+        match selection {
+          FocusSelection::Missing => {
             let Ok(onto) = toward(&keys, None, Point { x: 0, y: 0 });
 
             self.selected = onto;
 
             return Ok(RepeatMode::Once);
           }
-          ::core::option::Option::None => {}
+          FocusSelection::Selected => {}
         }
 
-        let Ok(mode) = self.activate_key(Activation::Focused);
+        let Ok(mode) = self.activate_key(Activation::Focused, services);
 
         mode
       }
@@ -643,15 +687,16 @@ impl State<'_> {
         RepeatMode::Once
       }
       KeyboardCommand::PreviousLanguage | KeyboardCommand::NextLanguage => {
-        let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+        let Ok(mut waiting) = Waiting::here(Wait {
           who: "keyboard",
           what: "language",
-        }));
+        })
+        .run(services.timing());
         let Ok(_) = self
           .typist
           .pressed(Kind::Language, modifiers::NONE, Drops::None);
-        let Ok(()) = LocalTiming::run(waiting.mark("keymap"));
-        let Ok(()) = LocalTiming::run(waiting.finish());
+        let Ok(()) = waiting.mark("keymap").run(services.timing());
+        let Ok(()) = waiting.finish().run(services.timing());
 
         self.selected = None;
 
@@ -660,7 +705,7 @@ impl State<'_> {
     })
   }
 
-  fn pointer_events(&mut self, now: Instant) -> Result<(), Never> {
+  fn pointer_events(&mut self, now: Instant, services: &mut Dependency) -> Result<(), Never> {
     let (wide, tall) = match self.screen.size() {
       Ok(Some((wide, tall))) => (wide, tall),
       Ok(None) | Err(_) => {
@@ -688,7 +733,7 @@ impl State<'_> {
             Ok(None) | Err(_) => continue,
           };
 
-          let Ok(mode) = self.touched(hit.at);
+          let Ok(mode) = self.activate_key(Activation::At(hit.at), services);
 
           match mode {
             RepeatMode::Repeating => {
@@ -713,11 +758,11 @@ impl State<'_> {
     Ok(())
   }
 
-  fn touched(&mut self, at: u32) -> Result<RepeatMode, Never> {
-    self.activate_key(Activation::At(at))
-  }
-
-  fn activate_key(&mut self, activation: Activation<u32>) -> Result<RepeatMode, Never> {
+  fn activate_key(
+    &mut self,
+    activation: Activation<u32>,
+    services: &mut Dependency,
+  ) -> Result<RepeatMode, Never> {
     let at = {
       let Ok(optional_at) = activation.resolve(|| self.selected, Some);
 
@@ -735,70 +780,56 @@ impl State<'_> {
       None => return Ok(RepeatMode::Once),
     };
 
-    let pointing = matches!(activation, Activation::At(_));
-
-    match ::core::primitive::bool::then_some(pointing, ()) {
-      ::core::option::Option::Some(()) => {
-        self.pressed = Some(at);
-      }
-      ::core::option::Option::None => {}
+    match activation {
+      Activation::At(_) => self.pressed = Some(at),
+      Activation::Focused => {}
     }
 
     let kind = key.kind;
     let force = key.force;
     let reset = key.reset;
     let before = self.typist.showing;
-    let changing =
-      match ::core::primitive::bool::then_some(pointing && matches!(kind, Kind::Language), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(waiting) = LocalTiming::run(Waiting::here(Wait {
-            who: "keyboard",
-            what: "language",
-          }));
+    let changing = match (activation, kind) {
+      (Activation::At(_), Kind::Language) => {
+        let Ok(waiting) = Waiting::here(Wait {
+          who: "keyboard",
+          what: "language",
+        })
+        .run(services.timing());
 
-          Some(waiting)
-        }
-        ::core::option::Option::None => None,
-      };
+        Some(waiting)
+      }
+      _ => None,
+    };
     let Ok(after) = self.typist.pressed(kind, force, reset);
 
     match changing {
       Some(mut waiting) => {
-        let Ok(()) = LocalTiming::run(waiting.mark("keymap"));
-        let Ok(()) = LocalTiming::run(waiting.finish());
+        let Ok(()) = waiting.mark("keymap").run(services.timing());
+        let Ok(()) = waiting.finish().run(services.timing());
       }
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      after == After::Draw && !matches!(kind, Kind::Code { .. }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(pointing, ()) {
-          ::core::option::Option::Some(()) => {
-            self.pressed = None;
-          }
-          ::core::option::Option::None => {
-            self.selected = None;
-          }
-        }
-      }
-      ::core::option::Option::None => {}
+    match (after, kind, activation) {
+      (After::Still, _, _) | (After::Draw, Kind::Code { .. }, _) => {}
+      (After::Draw, _, Activation::At(_)) => self.pressed = None,
+      (After::Draw, _, Activation::Focused) => self.selected = None,
     }
 
     typing::repeat_mode(kind, before, self.typist.showing)
   }
 
-  fn onto_the_screen(&mut self) -> Result<(), SurfaceError> {
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+  fn onto_the_screen(&mut self, services: &mut Dependency) -> Result<(), SurfaceError> {
+    let Ok(mut waiting) = Waiting::here(Wait {
       who: "keyboard",
       what: "showing",
-    }));
+    })
+    .run(services.timing());
 
     self.screen.perform(Screen::show(self.height))?;
 
-    let Ok(()) = LocalTiming::run(waiting.mark("surface"));
+    let Ok(()) = waiting.mark("surface").run(services.timing());
 
     self.showing = Some(waiting);
 
@@ -867,28 +898,29 @@ impl std::convert::From<SurfaceError> for Unopened {
 }
 
 #[must_use]
-fn run<'clock, Dependency: MonotonicClock<Instant = Instant>>(
+fn run<Dependency: Services>(
   configuration: &Configuration,
   waiting: Waiting,
-) -> impl Effect<(), Unopened, &'clock Dependency> {
-  move |clock: &mut &'clock Dependency| run_with(configuration, waiting, *clock)
+) -> impl Effect<(), Unopened, Dependency> {
+  move |services: &mut Dependency| run_with(configuration, waiting, services)
 }
 
 fn run_with(
   configuration: &Configuration,
   mut waiting: Waiting,
-  clock: &impl MonotonicClock<Instant = Instant>,
+  services: &mut impl Services,
 ) -> Result<(), Unopened> {
   let Ok(root) = console_input_keyboard::keymap::default_symbols_root();
-  let alphabets = LocalFiles::run(console_input_keyboard::keymap::available("evdev", &root))
+  let alphabets = console_input_keyboard::keymap::available("evdev", &root)
+    .run(services.files())
     .map_err(Unopened::NoKeymaps)?;
 
-  let Ok(()) = LocalTiming::run(waiting.mark("keymaps"));
+  let Ok(()) = waiting.mark("keymaps").run(services.timing());
 
-  let Ok(output) = display();
+  let Ok(output) = services.display();
   let Ok(shape) = shape_of(output);
-  let Ok((asked, height)) = orientation(configuration, shape);
-  let Ok(opening) = left_on(shape);
+  let Ok((asked, height)) = orientation(configuration, shape, services);
+  let Ok(opening) = left_on(shape, services);
   let Ok(walk) = layout_walk(&asked);
 
   match walk.len() {
@@ -896,8 +928,8 @@ fn run_with(
     1.. => {}
   }
 
-  let told = LocalDatagrams::run(bind_socket(&mut LocalPlaces, &mut LocalFiles))?;
-  let mut screen = console_wayland::LocalWayland::run(Screen::connect())?;
+  let told = bind_socket().run(services)?;
+  let mut screen = Screen::connect().run(services.wayland())?;
   let Ok(predicted) = preparing::geometry(output, height);
 
   match predicted {
@@ -907,11 +939,11 @@ fn run_with(
     None => {}
   }
 
-  let Ok(()) = LocalTiming::run(waiting.mark("compositor"));
+  let Ok(()) = waiting.mark("compositor").run(services.timing());
 
-  match ::core::primitive::bool::then_some(configuration.hidden, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => screen.perform(Screen::show(height))?,
+  match OpeningVisibility::from(configuration.hidden) {
+    OpeningVisibility::Hidden => {}
+    OpeningVisibility::Visible => screen.perform(Screen::show(height))?,
   }
 
   let Ok(typing) = screen.typing();
@@ -919,8 +951,16 @@ fn run_with(
   let manager = typing_2.clone();
   let Ok(hand) = screen.hand();
   let Ok(seat) = screen.seat();
-  let Ok(now) = clock.now();
-  let Ok(typist) = Typist::new(&manager, seat, &hand, alphabets, walk, opening, now);
+  let Ok(typing_services) = services.typing();
+  let Ok(typist) = Typist::new(
+    &manager,
+    seat,
+    &hand,
+    alphabets,
+    walk,
+    opening,
+    typing_services,
+  );
   let worn = typist.last_alphabet;
   let Ok(language) = typist.next_language();
   let preparing = match predicted {
@@ -935,16 +975,16 @@ fn run_with(
         scale,
         language,
       };
-      let Ok(preparing) = preparing::Opening::start(configuration, view);
+      let Ok(preparing) = services.prepare(configuration, view);
 
       preparing
     }
     None => preparing::Opening::None,
   };
 
-  let Ok(()) = LocalTiming::run(waiting.mark("typist"));
-  let Ok(()) = LocalTiming::run(waiting.mark("pad"));
-  let Ok(()) = LocalTiming::run(waiting.finish());
+  let Ok(()) = waiting.mark("typist").run(services.timing());
+  let Ok(()) = waiting.mark("pad").run(services.timing());
+  let Ok(()) = waiting.finish().run(services.timing());
 
   let mut state = State {
     screen,
@@ -965,11 +1005,11 @@ fn run_with(
     standing: shape,
   };
 
-  state.while_open(clock)
+  state.while_open(services)
 }
 
-struct Reading {
-  claim: Claim,
+struct Reading<Pad> {
+  claim: Pad,
   spans: Spans,
 }
 
@@ -979,28 +1019,30 @@ enum Logged {
   No,
 }
 
-fn sync_reading(
+fn sync_reading<Dependency: Services>(
   showing: Showing,
-  reading: &mut Option<Reading>,
+  reading: &mut Option<Reading<Dependency::Pad>>,
   complained: &mut Logged,
+  services: &mut Dependency,
 ) -> Result<(), Never> {
-  match showing {
-    Showing::No => *reading = None,
-    Showing::Yes => match reading {
-      Some(_) => {}
-      None => {
-        let Ok(taking) = taking(complained);
+  match (showing, reading) {
+    (Showing::No, current) => *current = None,
+    (Showing::Yes, Some(_)) => {}
+    (Showing::Yes, current @ None) => {
+      let Ok(taking) = taking(complained, services);
 
-        *reading = taking;
-      }
-    },
+      *current = taking;
+    }
   }
 
   Ok(())
 }
 
-fn taking(complained: &mut Logged) -> Result<Option<Reading>, Never> {
-  Ok(match Claim::of(&CONTROLLER) {
+fn taking<Dependency: Services>(
+  complained: &mut Logged,
+  services: &mut Dependency,
+) -> Result<Option<Reading<Dependency::Pad>>, Never> {
+  Ok(match services.claim() {
     Ok(claim) => {
       let Ok(holding) = claim.devices();
 
@@ -1134,19 +1176,21 @@ impl KeyboardState {
   }
 }
 
-fn left_on(shape: Shape) -> Result<Option<LayoutKind>, Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+fn left_on(shape: Shape, services: &mut impl Services) -> Result<Option<LayoutKind>, Never> {
+  let Ok(home) = console_core_places::home().run(services.places());
 
   let home_3 = match home {
     Some(home_2) => home_2,
     None => return Ok(None),
   };
 
-  let Ok(alphabet) = LocalFiles::run(console_input_alphabets::wearing::read(
+  let (files, defaults) = services.layout_storage();
+  let Ok(alphabet) = console_input_alphabets::wearing::read(
     &home_3,
     console_input_alphabets::wearing::SCREEN,
-    &mut console_default_applications::keyboard::LocalDefaults,
-  ));
+    defaults,
+  )
+  .run(files);
 
   let arrangement = match shape {
     Shape::Wider => alphabet.width,
@@ -1156,8 +1200,8 @@ fn left_on(shape: Shape) -> Result<Option<LayoutKind>, Never> {
   find_layout(arrangement)
 }
 
-fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+fn keeps_its_own(showing: LayoutKind, services: &mut impl Services) -> Result<(), Never> {
+  let Ok(home) = console_core_places::home().run(services.places());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -1174,11 +1218,14 @@ fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  match LocalFiles::run(console_input_alphabets::wearing::remember(
+  let saved = console_input_alphabets::wearing::remember(
     &home_3,
     console_input_alphabets::wearing::SCREEN,
     alphabet,
-  )) {
+  )
+  .run(services.files());
+
+  match saved {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not remember the on-screen keyboard layout: {fault}")
@@ -1188,7 +1235,11 @@ fn keeps_its_own(showing: LayoutKind) -> Result<(), Never> {
   Ok(())
 }
 
-fn orientation(configuration: &Configuration, shape: Shape) -> Result<(Vec<String>, u32), Never> {
+fn orientation(
+  configuration: &Configuration,
+  shape: Shape,
+  services: &mut impl Services,
+) -> Result<(Vec<String>, u32), Never> {
   let (given, holding, height) = match shape {
     Shape::Wider => (
       &configuration.landscape_layers,
@@ -1204,9 +1255,8 @@ fn orientation(configuration: &Configuration, shape: Shape) -> Result<(Vec<Strin
 
   let asked = match given.len() {
     0 => {
-      let Ok(chosen) = console_default_applications::keyboard::LocalDefaults::run(
-        console_input_alphabets::current(),
-      );
+      let (_, defaults) = services.layout_storage();
+      let Ok(chosen) = console_input_alphabets::current().run(defaults);
       let Ok(walk) = console_input_alphabets::walk(&chosen, holding);
 
       walk
@@ -1231,40 +1281,31 @@ fn layout_walk(names: &[String]) -> Result<Vec<LayoutKind>, Never> {
 }
 
 #[must_use]
-fn bind_socket<Dependency: Datagrams>(
-  places: &mut impl Locations,
-  files: &mut impl filesystem::FileSystem,
-) -> impl Effect<UnixDatagram, Unopened, Dependency> {
-  move |sockets: &mut Dependency| bind_socket_with(places, files, sockets)
+fn bind_socket<Dependency: Services>() -> impl Effect<UnixDatagram, Unopened, Dependency> {
+  |services: &mut Dependency| bind_socket_with(services)
 }
 
-fn bind_socket_with(
-  places: &mut impl Locations,
-  files: &mut impl filesystem::FileSystem,
-  sockets: &mut impl Datagrams,
-) -> Result<UnixDatagram, Unopened> {
-  let Ok(path) = remote::socket().run(places);
+fn bind_socket_with(services: &mut impl Services) -> Result<UnixDatagram, Unopened> {
+  let Ok(path) = remote::socket().run(services.places());
   let at = path.ok_or(Unopened::Sessionless)?;
 
   match at.parent() {
     Some(above) => filesystem::create_folders(above)
-      .run(files)
+      .run(services.files())
       .map_err(|why| Unopened::Deaf(above.to_path_buf(), why))?,
     None => {}
   }
 
   filesystem::remove_file(&at)
-    .run(files)
-    .or_else(
-      |fault| match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-        Some(()) => Ok(()),
-        None => Err(fault),
-      },
-    )
+    .run(services.files())
+    .or_else(|fault| match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+    })
     .map_err(|why| Unopened::Deaf(at.clone(), why))?;
 
   let told = unix_datagram::bind(&at)
-    .run(sockets)
+    .run(services.sockets())
     .map_err(|why| Unopened::Deaf(at.clone(), why))?;
 
   run_shared(unix_datagram::nonblocking(), &told).map_err(|why| Unopened::Deaf(at, why))?;
@@ -1318,9 +1359,12 @@ mod tests {
 
   #[test]
   fn a_backlog_of_remote_commands_keeps_its_order_across_turns() -> io::Result<()> {
-    let (sending, receiving) = UnixDatagram::pair()?;
-
-    receiving.set_nonblocking(true)?;
+    let unix_datagram::DatagramPair {
+      sender: sending,
+      receiver: receiving,
+    } = unix_datagram::LocalDatagrams::run(unix_datagram::pair(
+      unix_datagram::PairMode::NonblockingReceiver,
+    ))?;
 
     for _ in 0..REMOTE_COMMANDS_PER_TURN {
       sending.send(b"show")?;

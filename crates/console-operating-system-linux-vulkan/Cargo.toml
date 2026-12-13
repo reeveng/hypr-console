@@ -1,0 +1,23 @@
+[package]
+name = "console-operating-system-linux-vulkan"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux Vulkan rendering and DMA buffer import."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { version = "0.38", default-features = false, features = ["linked", "std"] }
+console-core-geometry.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-screen-orientation.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-linux-descriptor-polling.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

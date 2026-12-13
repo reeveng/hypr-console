@@ -5,27 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "console-palette"
-path = "src/main.rs"
-
 [dependencies]
-console-core-arguments.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-words.workspace = true
-console-repository.workspace = true
 console-core-color.workspace = true
-console-core-iteration.workspace = true
+console-core-effect.workspace = true
+console-core-logging.workspace = true
 console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-core-places.workspace = true
-indexmap = { version = "2", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
-toml = { version = "1", default-features = false, features = ["parse", "serde", "preserve_order"] }
-
-[dev-dependencies]
-console-program-lifetime.workspace = true
-console-core-directory-listing.workspace = true
 
 [lints]
 workspace = true

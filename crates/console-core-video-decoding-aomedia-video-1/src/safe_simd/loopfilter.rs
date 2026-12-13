@@ -2823,13 +2823,9 @@ impl FilterSpan {
       .checked_add(reach.after)
       .ok_or(Rav1dError::ERANGE)?;
 
-    match ::core::primitive::bool::then_some(
-      remaining.start >= reach.before && end <= remaining.end,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(Rav1dError::EINVAL),
-    }
+    (remaining.start >= reach.before && end <= remaining.end)
+      .then_some(())
+      .ok_or(Rav1dError::EINVAL)
   }
 }
 
@@ -2840,7 +2836,9 @@ fn apply_filter_tile<BD: BitDepth>(
   groups: u32,
   apply: impl FnOnce(&mut [BD::Pixel], FilterTile<'_>) -> Result<(), console_core_never::Never>,
 ) -> Rav1dResult {
-  use crate::include::dav1d::picture::{recycle_compact_scratch, take_compact_scratch};
+  use crate::include::dav1d::picture::{
+    PictureGuardMode, recycle_compact_scratch, take_compact_scratch,
+  };
   use crate::src::loopfilter::{CompactFilterWindow, lf_run_reach};
 
   let Ok(available) = console_core_number_conversion::fixed_index(dst.data.pixel_len::<BD>());
@@ -2852,15 +2850,10 @@ fn apply_filter_tile<BD: BitDepth>(
     groups,
   };
   span.validate(first..available, tile.plane)?;
+  let Ok(mode) = dst.data.guard_mode();
 
-  match ::core::primitive::bool::then_some(
-    matches!(
-      dst.data.guard_mode(),
-      Ok(crate::include::dav1d::picture::PictureGuardMode::SeparateRows)
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match mode {
+    PictureGuardMode::SeparateRows => {
       let window = CompactFilterWindow::for_run(
         tile.direction,
         tile.plane,
@@ -2913,7 +2906,7 @@ fn apply_filter_tile<BD: BitDepth>(
       let Ok(()) = recycle_compact_scratch(pristine);
       result
     }
-    ::core::option::Option::None => {
+    PictureGuardMode::WholeHull => {
       let Ok(radius) = lf_run_reach(tile.plane, tile.masks);
       let taps = u64::from(radius);
       let reach = span.relative_reach(FilterReach {

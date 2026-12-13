@@ -19,6 +19,7 @@ path = "src/bin/console-browser-check.rs"
 required-features = ["checks"]
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
 console-notifications.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }
 console-browser-renderer = { path = "../console-browser-renderer" }
@@ -26,6 +27,7 @@ console-concurrency.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
+console-core-byte-sources = { workspace = true, features = ["std"] }
 console-core-color.workspace = true
 console-core-external-programs.workspace = true
 console-core-file-uniform-resource-locators.workspace = true

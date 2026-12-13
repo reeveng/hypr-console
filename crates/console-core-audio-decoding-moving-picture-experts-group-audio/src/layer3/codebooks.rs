@@ -383,9 +383,11 @@ fn build(table: &Table) -> Result<Codebook<Entry16x16>> {
     Err(_too_long) => return decode_error("mpa: a huffman table is malformed"),
   };
 
-  match ::core::primitive::bool::then_some(table.codes.len() == table.lens.len(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return decode_error("mpa: a huffman table is malformed"),
+  match ::core::cmp::PartialOrd::partial_cmp(&(table.codes.len()), &(table.lens.len())) {
+    Some(::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
+      return decode_error("mpa: a huffman table is malformed");
+    }
   }
 
   let values = (0..length)

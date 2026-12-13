@@ -145,10 +145,9 @@ pub struct Session {
   )
 )]
 pub fn authenticate(request: Request<'_>, secret: &str) -> Result<Transaction, LoginError> {
-  match secret.as_bytes().contains(&0).then_some(()) {
-    Some(()) => return Err(LoginError::ContainsNul(Stage::Starting)),
-    None => {}
-  }
+  (!(secret.as_bytes().contains(&0)))
+    .then_some(())
+    .ok_or_else(|| LoginError::ContainsNul(Stage::Starting))?;
 
   let Ok(checked) = c_string(secret, Stage::Starting);
   let checked_2 = checked?;
@@ -376,26 +375,23 @@ impl Session {
     // the array, which is what `pam_getenvlist(3)` asks.
     let list = unsafe { pam::pam_getenvlist(self.transaction.handle) };
 
-    match ::core::primitive::bool::then_some(list.is_null(), ()) {
-      ::core::option::Option::Some(()) => return Ok(Vec::new()),
-      ::core::option::Option::None => {}
+    match PointerState::from(list.is_null()) {
+      PointerState::Null => return Ok(Vec::new()),
+      PointerState::NonNull => {}
     }
 
-    let entries = std::iter::successors(Some(list), |cursor| {
+    let entries = std::iter::repeat(()).scan(list, |cursor, ()| {
       // SAFETY: cursor points at the first slot or at a slot following a non-null entry.
       let entry = unsafe { **cursor };
 
-      match bool::then_some(entry.is_null(), ()) {
-        Some(()) => None,
-        // SAFETY: a following slot exists because a null pointer terminates the array.
-        None => Some(unsafe { cursor.add(1) }),
+      match PointerState::from(entry.is_null()) {
+        PointerState::Null => None,
+        PointerState::NonNull => {
+          *cursor = cursor.wrapping_add(1);
+          Some(entry)
+        }
       }
-    })
-    .map(|cursor| {
-      // SAFETY: this slot was reached by the walk up to and including the null terminator.
-      unsafe { *cursor }
-    })
-    .take_while(|entry| !entry.is_null());
+    });
 
     let every = entries
       .map(|entry| {
@@ -495,9 +491,9 @@ unsafe extern "C" fn conversation(
   // freed by walking the whole block.
   let block = unsafe { pam::calloc(many, size_of::<pam::Response>()) }.cast::<pam::Response>();
 
-  match ::core::primitive::bool::then_some(block.is_null(), ()) {
-    ::core::option::Option::Some(()) => return pam::BUF_ERR,
-    ::core::option::Option::None => {}
+  match PointerState::from(block.is_null()) {
+    PointerState::Null => return pam::BUF_ERR,
+    PointerState::NonNull => {}
   }
 
   for at in 0..many {
@@ -567,9 +563,9 @@ unsafe extern "C" fn conversation(
   )
 )]
 fn record_message(conversation: &ConversationState, text: *const c_char) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(text.is_null(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match PointerState::from(text.is_null()) {
+    PointerState::Null => {}
+    PointerState::NonNull => {
       // SAFETY: a NUL-ended string libpam owns for the length of the call.
       let notice = unsafe { CStr::from_ptr(text) };
       let line = match notice.to_str() {
@@ -605,4 +601,18 @@ fn free_responses(block: *mut pam::Response, count: u32) -> Result<(), Never> {
   unsafe { pam::free(block.cast::<c_void>()) };
 
   Ok(())
+}
+
+enum PointerState {
+  Null,
+  NonNull,
+}
+
+impl ::core::convert::From<bool> for PointerState {
+  fn from(null: bool) -> Self {
+    match null {
+      true => Self::Null,
+      false => Self::NonNull,
+    }
+  }
 }

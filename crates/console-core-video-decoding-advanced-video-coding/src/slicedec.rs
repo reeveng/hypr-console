@@ -1,24 +1,30 @@
 //! Slice data decoding: macroblock parsing (CAVLC), motion vector derivation, and reconstruction.
 
+use crate::DecodeQuality;
 use crate::cavlc;
 use crate::deblock;
 use crate::error::{Error, Result, ensure, invalid};
 use crate::inter::{self, Weight};
-use crate::intra::{self, Avail, IntraBlock};
+use crate::intra::{self, Avail, IntraBlock, NeighborAvailability};
 use crate::mbtypes::*;
-use crate::params::{DirectInference, IntraPrediction, Pps, PredictionWeighting, Sps};
+use crate::params::{
+  DirectInference, IntraPrediction, Pps, PredictionWeighting, Sps, SyntaxField,
+};
 use crate::picture::*;
 use crate::slice::{PredWeightTable, SliceHeader, SliceType, WeightEntry};
 use crate::tables::*;
 use crate::transform::{self, LevelScale};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 use console_core_pixel_buffers::RowLayoutError;
+use core::cmp::Ordering;
 
 #[path = "cabac_mb.rs"]
 mod cabac_mb;
-use console_core_video_decoding_bitstream::{BitReader, FlagBit, Remaining};
+use console_core_computer_concepts::Bit;
+use console_core_video_decoding_bitstream::{BitReader, Remaining};
 
 #[derive(Clone, Debug, Default)]
 pub struct SliceInfo {
@@ -35,27 +41,12 @@ pub enum RowFlush {
   Finish,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NeighborAvailability {
-  Available,
-  Unavailable,
-}
-
 #[derive(Clone, Copy)]
 enum NeighborSide {
   Left,
   Top,
   TopRight,
   TopLeft,
-}
-
-impl From<bool> for NeighborAvailability {
-  fn from(available: bool) -> Self {
-    match available {
-      true => Self::Available,
-      false => Self::Unavailable,
-    }
-  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +92,7 @@ pub struct PicState {
   rows_recon: u32,
   rows_deblocked: u32,
   rows_published: u32,
-  pub skip_deblock: bool,
+  pub quality: DecodeQuality,
 }
 
 impl PicState {
@@ -127,20 +118,20 @@ impl PicState {
       rows_recon: 0,
       rows_deblocked: 0,
       rows_published: 0,
-      skip_deblock: false,
+      quality: DecodeQuality::Full,
     })
   }
 
   pub fn reset(&mut self, frame: FrameRef) -> core::result::Result<(), Never> {
     let Ok(height) = frame.mb_h();
 
-    match ::core::primitive::bool::then_some((self.mb_w, self.mb_h) != (frame.mb_w, height), ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from((self.mb_w, self.mb_h) == (frame.mb_w, height)) {
+      Equality::Unequal => {
         let Ok(picture) = Self::new(frame);
         *self = picture;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     for state in &mut self.mbs {
@@ -155,7 +146,7 @@ impl PicState {
     self.rows_recon = 0;
     self.rows_deblocked = 0;
     self.rows_published = 0;
-    self.skip_deblock = false;
+    self.quality = DecodeQuality::Full;
     Ok(())
   }
 
@@ -173,14 +164,14 @@ impl PicState {
     *count = count.wrapping_add(1);
     self.decoded_mbs = self.decoded_mbs.wrapping_add(1);
 
-    match ::core::primitive::bool::then_some(
-      u32::from(*count) >= self.mb_w && row == u64::from(self.rows_recon),
-      (),
+    match (
+      u32::from(*count).cmp(&self.mb_w),
+      row.cmp(&u64::from(self.rows_recon)),
     ) {
-      ::core::option::Option::Some(()) => {
+      (Ordering::Equal | Ordering::Greater, Ordering::Equal) => {
         let Ok(()) = self.advance_ready_rows();
       }
-      ::core::option::Option::None => {}
+      (Ordering::Less, _) | (_, Ordering::Less | Ordering::Greater) => {}
     }
 
     Ok(())
@@ -210,8 +201,8 @@ impl PicState {
     };
 
     for row in self.rows_deblocked..deblock_limit {
-      match ::core::primitive::bool::then_some(!self.skip_deblock, ()) {
-        ::core::option::Option::Some(()) => {
+      match self.quality {
+        DecodeQuality::Full => {
           let start = row.wrapping_mul(self.mb_w);
           let end = start.wrapping_add(self.mb_w);
 
@@ -219,7 +210,7 @@ impl PicState {
             let Ok(()) = deblock::deblock_mb(self, address);
           }
         }
-        ::core::option::Option::None => {}
+        DecodeQuality::Draft => {}
       }
 
       self.rows_deblocked = row.wrapping_add(1);
@@ -318,11 +309,12 @@ fn implicit_pair(
   second: &RefPic,
   current: i32,
 ) -> core::result::Result<(i32, i32), Never> {
-  match ::core::primitive::bool::then_some(first.long_term || second.long_term, ()) {
-    ::core::option::Option::Some(()) => {
+  match (first.lifetime, second.lifetime) {
+    (ReferenceLifetime::LongTerm, _)
+    | (ReferenceLifetime::ShortTerm, ReferenceLifetime::LongTerm) => {
       return Ok((32, 32));
     }
-    ::core::option::Option::None => {}
+    (ReferenceLifetime::ShortTerm, ReferenceLifetime::ShortTerm) => {}
   }
 
   let Ok(first_poc) = first.poc();
@@ -366,9 +358,9 @@ fn temporal_scales(
           second: second_poc,
         });
 
-        match (picture.long_term, scale) {
-          (false, scale_2) => scale_2,
-          (true, _) => None,
+        match picture.lifetime {
+          ReferenceLifetime::ShortTerm => scale,
+          ReferenceLifetime::LongTerm => None,
         }
       })
       .collect(),
@@ -479,11 +471,11 @@ fn explicit_weight(
   plane: WeightPlane,
   denominator: u32,
 ) -> core::result::Result<(i32, i32), Never> {
-  match ::core::primitive::bool::then_some(reference < 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(reference), &(0)) {
+    Some(::core::cmp::Ordering::Less) => {
       return Ok((0, 0));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let Ok(entry) = reference_entry(entries, reference);
@@ -622,16 +614,10 @@ enum DirectMode {
   Temporal,
 }
 
-#[derive(Clone, Copy)]
-enum ColocatedLifetime {
-  ShortTerm,
-  Other,
-}
-
 fn spatial_motion(
   base: SpatialDirect,
   colocated: Option<ColocatedMotion>,
-  lifetime: ColocatedLifetime,
+  lifetime: Option<ReferenceLifetime>,
 ) -> core::result::Result<MotionPair, Never> {
   let motion = match base {
     SpatialDirect::Default => {
@@ -642,7 +628,7 @@ fn spatial_motion(
     }
     SpatialDirect::NeighborPrediction(motion) => motion,
   };
-  let zero = matches!(lifetime, ColocatedLifetime::ShortTerm)
+  let zero = matches!(lifetime, Some(ReferenceLifetime::ShortTerm))
     && matches!(colocated, Some(sample) if sample.reference == 0 && sample.vector.iter().all(|component| (-1..=1).contains(component)));
   let [first, second] = motion.references;
   let [first_mv, second_mv] = motion.vectors;
@@ -1182,9 +1168,9 @@ impl<'a> SliceDecoder<'a> {
 
   fn macroblock(&self, address: Option<u32>) -> core::result::Result<Option<&MbState>, Never> {
     match address {
-      Some(position) => match ::core::primitive::bool::then_some(position == self.mb_addr, ()) {
-        ::core::option::Option::Some(()) => Ok(Some(&self.active)),
-        ::core::option::Option::None => self.pic.block_at(position),
+      Some(position) => match Equality::from(position == self.mb_addr) {
+        Equality::Equal => Ok(Some(&self.active)),
+        Equality::Unequal => self.pic.block_at(position),
       },
       None => Ok(None),
     }
@@ -1262,12 +1248,14 @@ impl<'a> SliceDecoder<'a> {
       0 => (left_state, raster.wrapping_add(mask)),
       _ => (Some(&self.active), raster.wrapping_sub(1)),
     };
-    let (b, rb) = match ::core::primitive::bool::then_some(raster < local_width, ()) {
-      ::core::option::Option::Some(()) => (
+    let (b, rb) = match ::core::cmp::PartialOrd::partial_cmp(&(raster), &(local_width)) {
+      Some(::core::cmp::Ordering::Less) => (
         top_state,
         raster.wrapping_add(local_width.wrapping_mul(mask)),
       ),
-      ::core::option::Option::None => (Some(&self.active), raster.wrapping_sub(local_width)),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        (Some(&self.active), raster.wrapping_sub(local_width))
+      }
     };
     let Ok(a_index) = index(ra);
     let Ok(b_index) = index(rb);
@@ -1310,14 +1298,11 @@ impl<'a> SliceDecoder<'a> {
     let Ok(y4) = wrapped::<_, u8>(y);
     let raster = y4.wrapping_mul(4) | x4;
 
-    match ::core::primitive::bool::then_some(
-      address == Some(self.mb_addr) && self.mv_done & 1u16.wrapping_shl(u32::from(raster)) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    let completed = self.mv_done & 1u16.wrapping_shl(u32::from(raster));
+
+    match (Equality::from(address == Some(self.mb_addr)), completed) {
+      (Equality::Equal, 0) => return Ok(None),
+      (Equality::Equal, 1..) | (Equality::Unequal, _) => {}
     }
 
     let quadrant = y4.wrapping_shr(1).wrapping_mul(2) | x4.wrapping_shr(1);
@@ -1460,14 +1445,12 @@ impl<'a> SliceDecoder<'a> {
     };
     let Ok(height) = colocated.frame.mb_h();
 
-    match ::core::primitive::bool::then_some(
-      colocated.frame.mb_w != self.pic.mb_w || self.mb_y >= height,
-      (),
+    match (
+      colocated.frame.mb_w.cmp(&self.pic.mb_w),
+      self.mb_y.cmp(&height),
     ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+      (Ordering::Equal, Ordering::Less) => {}
+      _ => return Ok(None),
     }
 
     let Ok(frame_row) = colocated.frame.row(self.mb_y);
@@ -1477,11 +1460,9 @@ impl<'a> SliceDecoder<'a> {
     };
     let Ok(mb) = index(self.mb_x);
 
-    match ::core::primitive::bool::then_some(!matches!(row.intra.get(mb), Some(&false)), ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match row.intra.get(mb) {
+      Some(&false) => {}
+      Some(&true) | None => return Ok(None),
     }
 
     let block = match self.sps.direct_8x8_inference {
@@ -1601,18 +1582,15 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn derive_direct(&mut self, mask: u8) -> Result<()> {
-    let mode = match ::core::primitive::bool::then_some(self.sh.direct_spatial_mv_pred, ()) {
-      ::core::option::Option::Some(()) => {
+    let mode = match Bit::from(self.sh.direct_spatial_mv_pred) {
+      Bit::One => {
         let Ok(spatial) = self.spatial_direct_base();
         DirectMode::Spatial(spatial)
       }
-      ::core::option::Option::None => DirectMode::Temporal,
+      Bit::Zero => DirectMode::Temporal,
     };
     let [_first, second] = self.refs;
-    let lifetime = match second.first().map(|picture| picture.long_term) {
-      Some(false) => ColocatedLifetime::ShortTerm,
-      Some(true) | None => ColocatedLifetime::Other,
-    };
+    let lifetime = second.first().map(|picture| picture.lifetime);
     let (subblocks, side) = match self.sps.direct_8x8_inference {
       DirectInference::Block8x8 => (1, 2),
       DirectInference::Subblock4x4 => (4, 1),
@@ -1658,16 +1636,14 @@ impl<'a> SliceDecoder<'a> {
     let Ok(left) = self.nb_motion(PredictionList::First, Point { x: -1, y: 0 });
     let Ok(top) = self.nb_motion(PredictionList::First, Point { x: 0, y: -1 });
     let [left_address, top_address, ..] = self.nb;
-    let fixed_zero = left_address.is_none()
-      || top_address.is_none()
-      || [left, top]
-        .into_iter()
-        .flatten()
-        .any(|neighbor| neighbor.reference == Some(0) && neighbor.vector == [0, 0]);
+    let zero_neighbor = [left, top]
+      .into_iter()
+      .flatten()
+      .any(|neighbor| neighbor.reference == Some(0) && neighbor.vector == [0, 0]);
     let Ok(block) = Part::P16x16.block(0);
-    let vector = match ::core::primitive::bool::then_some(fixed_zero, ()) {
-      ::core::option::Option::Some(()) => [0, 0],
-      ::core::option::Option::None => {
+    let vector = match (left_address, top_address, zero_neighbor) {
+      (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), true) => [0, 0],
+      (Some(_), Some(_), false) => {
         let Ok(vector) = self.motion_vector_prediction(
           PredictionList::First,
           block,
@@ -1785,16 +1761,15 @@ impl<'a> SliceDecoder<'a> {
 
   fn derive_subpartitions(&mut self) -> Result<()> {
     for (subtype, quadrant) in self.cur.sub.into_iter().zip(0u8..4) {
-      match ::core::primitive::bool::then_some(subtype.direct, ()) {
-        ::core::option::Option::Some(()) => {
+      let prediction = match subtype.prediction {
+        SubMbPrediction::Direct => {
           self.derive_direct(1u8.wrapping_shl(u32::from(quadrant)))?;
           continue;
         }
-        ::core::option::Option::None => {}
-      }
-
+        SubMbPrediction::Explicit(mask) => mask,
+      };
       let references = self.inter_references(PartitionSyntax {
-        prediction: subtype.pred,
+        prediction,
         position: quadrant,
       })?;
       let Ok(parent) = block8_origin(quadrant);
@@ -1957,12 +1932,12 @@ impl<'a> SliceDecoder<'a> {
     for (sub, quadrant) in self.cur.sub.into_iter().zip(0u8..4) {
       let Ok(parent) = Part::P8x8.block(quadrant);
 
-      match ::core::primitive::bool::then_some(sub.direct, ()) {
-        ::core::option::Option::Some(()) => {
+      match sub.prediction {
+        SubMbPrediction::Direct => {
           let Ok(()) = self.predict_direct_grid(parent, side);
           continue;
         }
-        ::core::option::Option::None => {}
+        SubMbPrediction::Explicit(_) => {}
       }
 
       let Ok(count) = sub.shape.block_count();
@@ -2067,9 +2042,11 @@ impl<'a> SliceDecoder<'a> {
         _ => 2,
       };
       let mode = match u8::try_from(code) {
-        Ok(mode) => match ::core::primitive::bool::then_some(mode < predicted, ()) {
-          ::core::option::Option::Some(()) => mode,
-          ::core::option::Option::None => mode.wrapping_add(1),
+        Ok(mode) => match ::core::cmp::PartialOrd::partial_cmp(&(mode), &(predicted)) {
+          Some(::core::cmp::Ordering::Less) => mode,
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            mode.wrapping_add(1)
+          }
         },
         Err(_use_prediction) => predicted,
       };
@@ -2425,16 +2402,13 @@ impl<'a> SliceDecoder<'a> {
   }
 
   pub fn reconstruct_inter_residual(&mut self) -> core::result::Result<(), Never> {
-    match ::core::primitive::bool::then_some(
-      self.active.transform_size == TransformSize::EightByEight,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(self.active.transform_size == TransformSize::EightByEight) {
+      Equality::Equal => {
         for quadrant in 0..4 {
           let Ok(()) = self.add_luma_block8(quadrant);
         }
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         for raster in 0..16 {
           let Ok(()) = self.add_luma_block4(raster);
         }
@@ -2814,8 +2788,8 @@ impl<'a> SliceDecoder<'a> {
     for mode in self.cur.rem_mode.iter_mut().take(count) {
       let checked_value = reader.read_flag()?;
       *mode = match checked_value {
-        FlagBit::One => -1,
-        FlagBit::Zero => {
+        Bit::One => -1,
+        Bit::Zero => {
           let bits = reader.read_bits(3)?;
           let Ok(value) = wrapped(bits);
           value
@@ -2832,7 +2806,7 @@ impl<'a> SliceDecoder<'a> {
       0 | 1 => 0,
       2 => {
         let bit = reader.read_flag()?;
-        u32::from(matches!(bit, FlagBit::Zero))
+        u32::from(matches!(bit, Bit::Zero))
       }
       _ => reader.read_ue()?,
     };
@@ -2897,19 +2871,15 @@ impl<'a> SliceDecoder<'a> {
     subtypes: [SubMbInfo; 4],
   ) -> Result<()> {
     for ((list, mask), num_refs) in PREDICTION_LISTS.into_iter().zip(self.sh.num_ref_idx_active) {
-      let count = match ::core::primitive::bool::then_some(info.ref0, ()) {
-        ::core::option::Option::Some(()) => 1,
-        ::core::option::Option::None => num_refs,
+      let count = match info.references {
+        ReferenceSelection::FirstReferenceOnly => 1,
+        ReferenceSelection::ActiveLists => num_refs,
       };
 
-      'inner_for_2: for (subtype, block) in subtypes.into_iter().zip(0u8..4) {
-        match ::core::primitive::bool::then_some(subtype.direct || subtype.pred & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
-            continue 'inner_for_2;
-          }
-          ::core::option::Option::None => {}
-        }
-
+      for (_, block) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+        let Ok(lists) = subtype.prediction.list_mask();
+        lists & mask != 0
+      }) {
         self.store_ref_cavlc(reader, list, block, count)?;
       }
     }
@@ -2929,14 +2899,10 @@ impl<'a> SliceDecoder<'a> {
     self.decode_sub_refs_cavlc(reader, info, subtypes)?;
 
     for (list, mask) in PREDICTION_LISTS {
-      'inner_for_2: for (subtype, block) in subtypes.into_iter().zip(0u8..4) {
-        match ::core::primitive::bool::then_some(subtype.direct || subtype.pred & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
-            continue 'inner_for_2;
-          }
-          ::core::option::Option::None => {}
-        }
-
+      for (subtype, block) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+        let Ok(lists) = subtype.prediction.list_mask();
+        lists & mask != 0
+      }) {
         let Ok(length) = subtype.shape.block_count();
 
         for child in 0..length {
@@ -2953,22 +2919,22 @@ impl<'a> SliceDecoder<'a> {
 
     for ((list, mask), count) in PREDICTION_LISTS.into_iter().zip(self.sh.num_ref_idx_active) {
       for (prediction, block) in info.pred.into_iter().zip(0..length) {
-        match ::core::primitive::bool::then_some(prediction & mask != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match prediction & mask {
+          0 => {}
+          _ => {
             self.store_ref_cavlc(reader, list, block, count)?;
           }
-          ::core::option::Option::None => {}
         }
       }
     }
 
     for (list, mask) in PREDICTION_LISTS {
       for (prediction, block) in info.pred.into_iter().zip(0..length) {
-        match ::core::primitive::bool::then_some(prediction & mask != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match prediction & mask {
+          0 => {}
+          _ => {
             self.store_mvd_cavlc(reader, list, block.wrapping_mul(4))?;
           }
-          ::core::option::Option::None => {}
         }
       }
     }
@@ -3013,11 +2979,11 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn coded_pattern_cavlc(&self, reader: &mut BitReader, info: MbTypeInfo) -> Result<u8> {
-    match ::core::primitive::bool::then_some(info.kind == MbKind::I16x16, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(info.kind == MbKind::I16x16) {
+      Equality::Equal => {
         return Ok(info.i16_cbp);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let code = reader.read_ue()?;
@@ -3040,31 +3006,26 @@ impl<'a> SliceDecoder<'a> {
     match prediction {
       MacroblockPrediction::Intra => {}
       MacroblockPrediction::Inter => {
-        let Ok(eligibility) = self.transform_eligibility();
+        let Ok(field) = self.inter_transform_field(cbp);
 
-        match ::core::primitive::bool::then_some(
-          cbp & 15 != 0
-            && self.pps.transform_8x8_mode
-            && eligibility == TransformEligibility::EightByEight,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match field {
+          SyntaxField::Present => {
             let size = reader.read_flag()?;
-            self.active.transform_size = TransformSize::from(matches!(size, FlagBit::One));
+            self.active.transform_size = TransformSize::from(matches!(size, Bit::One));
           }
-          ::core::option::Option::None => {}
+          SyntaxField::Absent => {}
         }
 
         self.derive_inter_motion()?;
       }
     }
 
-    match ::core::primitive::bool::then_some(cbp != 0 || info.kind == MbKind::I16x16, ()) {
-      ::core::option::Option::Some(()) => {
+    match (cbp, info.kind) {
+      (1.., _) | (0, MbKind::I16x16) => {
         let delta = reader.read_se()?;
         self.apply_qp_delta(delta)?;
       }
-      ::core::option::Option::None => {}
+      (0, _) => {}
     }
 
     let Ok(()) = self.store_qp();
@@ -3090,30 +3051,27 @@ impl<'a> SliceDecoder<'a> {
       ..Default::default()
     };
 
-    match ::core::primitive::bool::then_some(info.kind == MbKind::IPcm, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(info.kind == MbKind::IPcm) {
+      Equality::Equal => {
         return self.decode_pcm_cavlc(reader);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      info.kind == MbKind::I4x4 && self.pps.transform_8x8_mode,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (info.kind, self.pps.transform_8x8_mode) {
+      (MbKind::I4x4, true) => {
         let transform_size = reader.read_flag()?;
 
         match transform_size {
-          FlagBit::One => {
+          Bit::One => {
             info.kind = MbKind::I8x8;
             self.cur.info.kind = MbKind::I8x8;
             self.active.transform_size = TransformSize::EightByEight;
           }
-          FlagBit::Zero => {}
+          Bit::Zero => {}
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     self.active.kind = info.kind;
@@ -3122,21 +3080,25 @@ impl<'a> SliceDecoder<'a> {
     self.finish_cavlc_mb(reader, info, cbp)
   }
 
+  fn inter_transform_field(&self, coded_pattern: u8) -> core::result::Result<SyntaxField, Never> {
+    let Ok(eligibility) = self.transform_eligibility();
+    Ok(
+      match (coded_pattern & 15, self.pps.transform_8x8_mode, eligibility) {
+        (1.., true, TransformEligibility::EightByEight) => SyntaxField::Present,
+        _ => SyntaxField::Absent,
+      },
+    )
+  }
+
   pub fn transform_eligibility(&self) -> core::result::Result<TransformEligibility, Never> {
     let info = self.cur.info;
     let spatial = matches!(self.sps.direct_8x8_inference, DirectInference::Block8x8);
     Ok(TransformEligibility::from(match (info.kind, info.part) {
       (MbKind::BDirect16x16, _) => spatial,
-      (MbKind::Inter, Part::P8x8) => {
-        self
-          .cur
-          .sub
-          .iter()
-          .all(|s| match ::core::primitive::bool::then_some(s.direct, ()) {
-            ::core::option::Option::Some(()) => spatial,
-            ::core::option::Option::None => s.shape == SubPart::S8x8,
-          })
-      }
+      (MbKind::Inter, Part::P8x8) => self.cur.sub.iter().all(|sub| match sub.prediction {
+        SubMbPrediction::Direct => spatial,
+        SubMbPrediction::Explicit(_) => sub.shape == SubPart::S8x8,
+      }),
       _ => true,
     }))
   }
@@ -3213,24 +3175,24 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn residual_chroma_cavlc(&mut self, reader: &mut BitReader, chroma: u8) -> Result<()> {
-    match ::core::primitive::bool::then_some(chroma & 3 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match chroma & 3 {
+      0 => {}
+      _ => {
         for plane in [ChromaPlane::Cb, ChromaPlane::Cr] {
           let mut levels = [0; 4];
           cavlc::residual_block(reader, &mut levels, -1)?;
           let Ok(()) = self.put_chroma_dc(plane, &levels);
         }
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(chroma & 2 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match chroma & 2 {
+      0 => {}
+      _ => {
         for plane in [ChromaPlane::Cb, ChromaPlane::Cr] {
           self.residual_chroma_ac_cavlc(reader, plane)?;
         }
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -3285,14 +3247,9 @@ impl<'a> SliceDecoder<'a> {
 
       let Ok(origin) = block8_origin(block);
 
-      match ::core::primitive::bool::then_some(
-        self.active.transform_size == TransformSize::EightByEight,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          self.residual_luma_8x8_cavlc(reader, origin, block)?
-        }
-        ::core::option::Option::None => self.residual_luma_4x4_cavlc(reader, origin, range)?,
+      match Equality::from(self.active.transform_size == TransformSize::EightByEight) {
+        Equality::Equal => self.residual_luma_8x8_cavlc(reader, origin, block)?,
+        Equality::Unequal => self.residual_luma_4x4_cavlc(reader, origin, range)?,
       }
     }
 
@@ -3329,14 +3286,13 @@ impl<'a> SliceDecoder<'a> {
         SliceType::P | SliceType::Sp | SliceType::B => {
           let next = self.read_skip_run(reader, address..total)?;
 
-          match ::core::primitive::bool::then_some(
-            next != address && matches!(reader.more_rbsp_data(), Ok(Remaining::TrailingBits)),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match Equality::from(next == address) {
+            Equality::Unequal
+              if matches!(reader.more_rbsp_data(), Ok(Remaining::TrailingBits)) =>
+            {
               return Ok(());
             }
-            ::core::option::Option::None => {}
+            Equality::Equal | Equality::Unequal => {}
           }
 
           address = next;

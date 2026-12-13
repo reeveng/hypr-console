@@ -176,9 +176,11 @@ fn packets(reader: &mut dyn FormatReader, out: &mut String) -> Result<(), Failur
         folded = folded.wrapping_mul(1_000_003).wrapping_add(weight);
         count = count.wrapping_add(1);
 
-        match ::core::primitive::bool::then_some(count <= u64::from(HEAD), ()) {
-          ::core::option::Option::Some(()) => writeln!(out, "{line}")?,
-          ::core::option::Option::None => {}
+        match ::core::cmp::PartialOrd::partial_cmp(&(count), &(u64::from(HEAD))) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+            writeln!(out, "{line}")?
+          }
+          Some(::core::cmp::Ordering::Greater) | None => {}
         }
       }
       Err(error) => {

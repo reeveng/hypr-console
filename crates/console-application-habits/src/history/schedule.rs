@@ -1,12 +1,15 @@
 //! A browser scan is an effect, with one in flight for the window at a time.
 
+use console_core_time::Duration;
+use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_concurrency::HostWorkers;
+use console_core_computer_concepts::Equality;
 use console_core_parallel_execution::{Worker, Workers};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -97,12 +100,16 @@ impl SingleEffectMachine for Schedule {
           at: now,
         },
       ) => {
-        match (bounds == desired && now.saturating_duration_since(at) < INTERVAL).then_some(()) {
-          Some(()) => SingleTransition {
+        let age = now.saturating_duration_since(at);
+
+        match (Equality::from(bounds == desired), age.cmp(&INTERVAL)) {
+          (Equality::Equal, Ordering::Less) => SingleTransition {
             state,
             effect: None,
           },
-          None => return Self::scan(desired),
+          (Equality::Unequal, _) | (_, Ordering::Equal | Ordering::Greater) => {
+            return Self::scan(desired);
+          }
         }
       }
       (State::Idle, Request::Poll { bounds, .. }) => return Self::scan(bounds),
@@ -126,18 +133,18 @@ impl SingleEffectMachine for Schedule {
           history,
         },
       ) => match (
-        (bounds == requested).then_some(()),
-        (current == requested).then_some(()),
+        Equality::from(bounds == requested),
+        Equality::from(current == requested),
       ) {
-        (Some(()), Some(())) => SingleTransition {
+        (Equality::Equal, Equality::Equal) => SingleTransition {
           state: State::Current { bounds, at },
           effect: Some(Effect::Present(history)),
         },
-        (Some(()), None) => SingleTransition {
+        (Equality::Equal, Equality::Unequal) => SingleTransition {
           state: State::Idle,
           effect: None,
         },
-        (None, _) => SingleTransition {
+        (Equality::Unequal, _) => SingleTransition {
           state,
           effect: None,
         },
@@ -300,20 +307,29 @@ impl RefreshHistory {
     current: Bounds,
     history: History,
   ) -> Result<Refresh, Never> {
-    let settled = self.shown.as_ref().is_some_and(|(bounds, shown)| {
-      *bounds == current
-        && matches!(
-          shown,
-          History::Read {
-            coverage: Coverage::Complete | Coverage::Incomplete,
-            ..
-          }
-        )
-    });
+    let shown = self.shown.as_ref().filter(|(bounds, _)| *bounds == current);
 
-    match settled.then_some(()) {
-      Some(()) => return Ok(Refresh::Unchanged),
-      None => {}
+    match shown {
+      Some((
+        _,
+        History::Read {
+          coverage: Coverage::Complete | Coverage::Incomplete,
+          ..
+        },
+      )) => {
+        return Ok(Refresh::Unchanged);
+      }
+      Some((
+        _,
+        History::Read {
+          coverage: Coverage::Loading,
+          ..
+        }
+        | History::Unreadable
+        | History::NoReader
+        | History::NoProfiles,
+      ))
+      | None => {}
     }
 
     let Ok(turn) = Schedule::handle(
@@ -403,7 +419,9 @@ mod tests {
 
   #[test]
   fn refresh_coalesces_and_discards_results_for_yesterday() {
-    let at = Instant::now();
+    let Ok(at) = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let first = Bounds {
       month: 1,
       week: 2,

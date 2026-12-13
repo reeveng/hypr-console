@@ -1,9 +1,11 @@
-//! Run Kani library harnesses in the workspace packages that own them.
+//! Run Kani harnesses in the workspace packages that own them.
 
-use cargo_metadata::{Metadata, MetadataCommand, Package, TargetKind};
+use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_computer_concepts::Equality;
 use console_core_directory_listing::{Descend, LocalDirectories, recursive};
 use console_core_external_programs::Program;
+use console_core_never::Never;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -11,28 +13,44 @@ use std::process::ExitCode;
 
 type Failure = Box<dyn std::error::Error>;
 
-fn find_proof(directory: &Path) -> io::Result<Option<()>> {
+enum Proof {
+  Found,
+  Missing,
+}
+
+impl From<bool> for Proof {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+fn find_proof(directory: &Path) -> io::Result<Proof> {
   let Ok(entries) = LocalDirectories::run(recursive(directory, |_| Descend::Into));
 
   for entry in entries {
     let path = match entry {
       Ok(path) => path,
-      Err(unlisted) => match (unlisted.fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => continue,
-        None => return Err(unlisted.fault),
+      Err(unlisted) => match unlisted.fault.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          return Err(unlisted.fault);
+        }
       },
     };
 
-    match (path.extension() == Some(OsStr::new("rs"))).then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match Equality::from(path.extension() == Some(OsStr::new("rs"))) {
+      Equality::Equal => {}
+      Equality::Unequal => continue,
     }
 
     let metadata = LocalFiles::run(filesystem::link_metadata(&path))?;
 
-    match metadata.file_type().is_file().then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match RegularFile::from(metadata.file_type().is_file()) {
+      RegularFile::Regular => {}
+      RegularFile::Other => continue,
     }
 
     let source = LocalFiles::run(console_core_atomic_writes::read_text(&path))?;
@@ -42,42 +60,59 @@ fn find_proof(directory: &Path) -> io::Result<Option<()>> {
       .map(str::trim)
       .any(|line| line == "#[kani::proof]" || line.starts_with("#[kani::proof_for_contract("));
 
-    match found.then_some(()) {
-      Some(()) => return Ok(Some(())),
-      None => {}
+    match Proof::from(found) {
+      Proof::Found => return Ok(Proof::Found),
+      Proof::Missing => {}
     }
   }
 
-  Ok(None)
+  Ok(Proof::Missing)
 }
 
-fn proof_libraries(metadata: &Metadata) -> Result<Vec<&Package>, Failure> {
-  let libraries = metadata.workspace_packages().into_iter().filter(|package| {
-    package
-      .targets
-      .iter()
-      .flat_map(|target| &target.kind)
-      .any(|kind| *kind == TargetKind::Lib)
-  });
+enum ProofTarget<'a> {
+  Library,
+  Binary(&'a Target),
+}
+
+fn proof_target(package: &Package) -> Result<Option<ProofTarget<'_>>, Never> {
+  let library = package.targets.iter().find(|target| target.is_lib());
+
+  Ok(library.map(|_| ProofTarget::Library).or_else(|| {
+    let mut bins = package.targets.iter().filter(|target| target.is_bin());
+
+    match (bins.next(), bins.next()) {
+      (Some(target), None) => Some(ProofTarget::Binary(target)),
+      (None, _) | (Some(_), Some(_)) => None,
+    }
+  }))
+}
+
+fn proof_packages(metadata: &Metadata) -> Result<Vec<(&Package, ProofTarget<'_>)>, Failure> {
   let mut packages = Vec::new();
 
-  for package in libraries {
+  for package in metadata.workspace_packages() {
+    let Ok(selected) = proof_target(package);
+    let target = match selected {
+      Some(target) => target,
+      None => continue,
+    };
+
     let directory = package.manifest_path.parent().ok_or_else(|| {
       io::Error::other(format!("package has no source directory: {}", package.name))
     })?;
     let in_source = find_proof(directory.join("src").as_std_path())?;
     let found = match in_source {
-      Some(()) => Some(()),
-      None => find_proof(directory.join("proofs").as_std_path())?,
+      Proof::Found => Proof::Found,
+      Proof::Missing => find_proof(directory.join("proofs").as_std_path())?,
     };
 
     match found {
-      Some(()) => packages.push(package),
-      None => {}
+      Proof::Found => packages.push((package, target)),
+      Proof::Missing => {}
     }
   }
 
-  packages.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+  packages.sort_unstable_by(|(left, _), (right, _)| left.name.cmp(&right.name));
 
   Ok(packages)
 }
@@ -92,12 +127,12 @@ fn run() -> Result<ExitCode, Failure> {
     .no_deps()
     .other_options(vec![String::from("--locked")])
     .exec()?;
-  let mut packages = proof_libraries(&metadata)?;
+  let mut packages = proof_packages(&metadata)?;
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
   let (selected, flags): (_, &[_]) = match arguments.split_first() {
     Some((selector, remaining)) => match (selector.to_str(), remaining) {
       (Some("--list"), []) => {
-        for package in packages {
+        for (package, _) in packages {
           println!("{}", package.name);
         }
 
@@ -105,7 +140,7 @@ fn run() -> Result<ExitCode, Failure> {
       }
       (Some("--all"), forwarded) => (packages, forwarded),
       (Some(_) | None, forwarded) => {
-        packages.retain(|candidate| OsStr::new(candidate.name.as_str()) == selector);
+        packages.retain(|(candidate, _)| OsStr::new(candidate.name.as_str()) == selector);
         (packages, forwarded)
       }
     },
@@ -115,7 +150,7 @@ fn run() -> Result<ExitCode, Failure> {
   match selected.as_slice() {
     [] => {
       return Err(Box::new(io::Error::other(
-        "no matching workspace library with Kani proofs",
+        "no matching workspace package with Kani proofs",
       )));
     }
     [_, ..] => {}
@@ -128,35 +163,44 @@ fn run() -> Result<ExitCode, Failure> {
     &mut version,
   )?;
 
-  match version_status.success().then_some(()) {
-    Some(()) => {}
-    None => return Err(Box::new(io::Error::other("cargo kani is unavailable"))),
-  }
+  (version_status.success())
+    .then_some(())
+    .ok_or_else(|| Box::new(io::Error::other("cargo kani is unavailable")))?;
 
   let artifacts = metadata.target_directory.join("kani-laws");
   let mut failed = Vec::new();
 
-  for package in selected {
+  for (package, target) in selected {
     let name = package.name.as_str();
     let directory = package
       .manifest_path
       .parent()
       .ok_or_else(|| io::Error::other(format!("package has no source directory: {name}")))?;
     println!("Kani {name}");
-    let Ok(mut cargo) = Program::Cargo.command();
-    cargo
-      .current_dir(directory.as_std_path())
-      .args(["kani", "--lib", "--target-dir"])
+    let Ok(mut command) = Program::Cargo.command();
+    command.current_dir(directory.as_std_path()).arg("kani");
+
+    match target {
+      ProofTarget::Library => {
+        command.arg("--lib");
+      }
+      ProofTarget::Binary(binary) => {
+        command.args(["--bin", &binary.name]);
+      }
+    }
+
+    command
+      .arg("--target-dir")
       .arg(artifacts.as_std_path())
       .args(flags);
     let status = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      &mut cargo,
+      &mut command,
     )?;
 
-    match status.success().then_some(()) {
-      Some(()) => {}
-      None => failed.push(name),
+    match status.code() {
+      Some(0) => {}
+      Some(_) | None => failed.push(name),
     }
   }
 
@@ -175,6 +219,20 @@ fn main() -> ExitCode {
     Err(fault) => {
       eprintln!("{fault}");
       ExitCode::FAILURE
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
     }
   }
 }

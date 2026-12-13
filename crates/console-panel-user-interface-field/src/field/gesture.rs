@@ -1,26 +1,32 @@
-//! Pointer selection uses the same grapheme positions in fields and text areas.
+//! Map pointer gestures to text selection.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_geometry::Point;
 use console_core_never::Never;
+use console_core_pointer::{Click, ClickMotion, ClickRecognizer, ClickThresholds};
+use console_core_time::Duration;
 
-#[derive(Default)]
+const THRESHOLDS: ClickThresholds = ClickThresholds {
+  slop: 4,
+  repeat_within: Duration::from_millis(500),
+  hold_after: Duration::from_millis(650),
+};
+
 pub struct Gesture {
-  phase: Phase,
-  previous: Option<Click>,
+  clicks: ClickRecognizer,
+  origin: Option<Instant>,
 }
 
-#[derive(Default)]
-enum Phase {
-  #[default]
-  Released,
-  Pressed,
-}
+impl Default for Gesture {
+  fn default() -> Self {
+    let Ok(clicks) = ClickRecognizer::new(THRESHOLDS);
 
-struct Click {
-  at: Point<i32>,
-  when: Instant,
+    Self {
+      clicks,
+      origin: None,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -32,60 +38,38 @@ pub enum Selection {
 
 impl Gesture {
   pub fn pressed(&mut self, at: Point<i32>, when: Instant) -> Result<Selection, Never> {
-    let repeated = self.previous.take().is_some_and(|previous| {
-      when.saturating_duration_since(previous.when) <= Duration::from_millis(500)
-        && at.x.abs_diff(previous.at.x) <= 4
-        && at.y.abs_diff(previous.at.y) <= 4
-    });
-    self.phase = Phase::Pressed;
+    let origin = *self.origin.get_or_insert(when);
+    let Ok(click) = self
+      .clicks
+      .pressed((at.x, at.y), when.saturating_duration_since(origin));
 
-    Ok(match repeated.then_some(()) {
-      Some(()) => Selection::Word,
-      None => {
-        self.previous = Some(Click { at, when });
-        Selection::Place
-      }
+    Ok(match click {
+      Click::Single => Selection::Place,
+      Click::Double => Selection::Word,
     })
   }
 
   pub fn moved(&mut self, at: Point<i32>) -> Result<Option<Selection>, Never> {
-    match self.phase {
-      Phase::Released => return Ok(None),
-      Phase::Pressed => {}
-    }
+    let Ok(motion) = self.clicks.moved((at.x, at.y));
 
-    match self.previous.as_ref() {
-      Some(click) => {
-        match (click.at.x.abs_diff(at.x) > 4 || click.at.y.abs_diff(at.y) > 4).then_some(()) {
-          Some(()) => self.previous = None,
-          None => return Ok(None),
-        }
-      }
-      None => {}
-    }
-
-    Ok(Some(Selection::Extend))
+    Ok(match motion {
+      ClickMotion::Still => None,
+      ClickMotion::Dragged => Some(Selection::Extend),
+    })
   }
 
   pub fn released(&mut self, when: Instant) -> Result<Option<Point<i32>>, Never> {
-    let phase = std::mem::take(&mut self.phase);
-    let long = match (&self.previous, phase) {
-      (Some(press), Phase::Pressed) => (when.saturating_duration_since(press.when)
-        >= Duration::from_millis(650))
-      .then_some(press.at),
-      (None, _) | (Some(_), Phase::Released) => None,
+    let origin = match self.origin {
+      Some(origin) => origin,
+      None => return Ok(None),
     };
+    let Ok(held) = self.clicks.released(when.saturating_duration_since(origin));
 
-    match long {
-      Some(_) => self.previous = None,
-      None => {}
-    }
-
-    Ok(long)
+    Ok(held.map(Point::from))
   }
 
   pub fn cancel(&mut self) -> Result<(), Never> {
-    *self = Self::default();
-    Ok(())
+    self.origin = None;
+    self.clicks.cancel()
   }
 }

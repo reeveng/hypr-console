@@ -1,18 +1,21 @@
 //! Album covers are cached locally. Online lookup is an explicit user action.
 
 use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, LocalFiles, Writer, filesystem};
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
+use console_core_time::Duration;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_core_places::Locations;
 use console_core_state_machine::portable::run_shared;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -56,8 +59,8 @@ pub enum Cover {
   Unavailable,
 }
 
-fn location(key: &Key) -> Result<Option<PathBuf>, Never> {
-  let Ok(cache) = LocalPlaces::run(Base::Cache.ours());
+fn location(key: &Key, places: &mut impl Locations) -> Result<Option<PathBuf>, Never> {
+  let Ok(cache) = Base::Cache.ours().run(places);
   let bytes = match serde_json::to_vec(key) {
     Ok(bytes) => bytes,
     Err(fault) => {
@@ -89,14 +92,26 @@ fn location(key: &Key) -> Result<Option<PathBuf>, Never> {
   Ok(destination)
 }
 
-pub fn cached(key: &Key) -> Result<Option<PathBuf>, Never> {
-  let Ok(candidate) = location(key);
+#[must_use]
+pub fn cached<Places: Locations, Files: Reader>(
+  key: &Key,
+) -> impl Effect<Option<PathBuf>, Never, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(candidate) = location(key, places);
 
-  Ok(candidate.filter(|path| matches!(cached_cover(path), Ok(Some(())))))
+    match candidate {
+      Some(path) => {
+        let Ok(found) = cached_cover(&path, files);
+
+        Ok(found.map(|()| path))
+      }
+      None => Ok(None),
+    }
+  }
 }
 
-fn cached_cover(path: &Path) -> Result<Option<()>, Never> {
-  match LocalFiles::run(console_core_atomic_writes::read_prefix(path, 0)) {
+fn cached_cover(path: &Path, files: &mut impl Reader) -> Result<Option<()>, Never> {
+  match console_core_atomic_writes::read_prefix(path, 0).run(files) {
     Ok(_) => Ok(Some(())),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
       Ordering::Equal => Ok(None),
@@ -109,12 +124,17 @@ fn cached_cover(path: &Path) -> Result<Option<()>, Never> {
   }
 }
 
-pub(crate) fn forget(key: &Key) -> io::Result<()> {
-  let Ok(candidate) = location(key);
+#[must_use]
+pub(crate) fn forget<Places: Locations, Files: FileSystem>(
+  key: &Key,
+) -> impl Effect<(), io::Error, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(candidate) = location(key, places);
 
-  match candidate {
-    Some(path) => LocalFiles::run(crate::review::remove(&path)),
-    None => Ok(()),
+    match candidate {
+      Some(path) => crate::review::remove(&path).run(files),
+      None => Ok(()),
+    }
   }
 }
 
@@ -141,7 +161,12 @@ fn is_cover(bytes: &[u8]) -> Result<Artwork, Never> {
   ))
 }
 
-fn save(destination: &Path, bytes: &[u8]) -> io::Result<Cover> {
+fn save(
+  destination: &Path,
+  bytes: &[u8],
+  files: &mut impl Writer,
+  thumbnails: &mut impl CoverThumbnails,
+) -> io::Result<Cover> {
   let Ok(valid) = is_cover(bytes);
   let Ok(size) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
@@ -150,20 +175,30 @@ fn save(destination: &Path, bytes: &[u8]) -> io::Result<Cover> {
       let parent = destination
         .parent()
         .ok_or_else(|| io::Error::other("album artwork has no cache directory"))?;
-      let image = thumbnail(parent, bytes)?;
+      let image = thumbnails.thumbnail(parent, bytes)?;
       let image_3 = match image {
         Some(image_2) => image_2,
         None => return Ok(Cover::Unavailable),
       };
-      LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-        destination,
-        &image_3,
-      ))
-      .map_err(io::Error::other)?;
+      console_core_atomic_writes::whole_with_folders(destination, &image_3)
+        .run(files)
+        .map_err(io::Error::other)?;
 
       Ok(Cover::Saved)
     }
     (Artwork::Unrecognized, _) | (_, false) => Ok(Cover::Unavailable),
+  }
+}
+
+pub trait CoverThumbnails {
+  fn thumbnail(&mut self, cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>>;
+}
+
+pub struct LocalCoverThumbnails;
+
+impl CoverThumbnails for LocalCoverThumbnails {
+  fn thumbnail(&mut self, cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    thumbnail(cache, bytes)
   }
 }
 
@@ -199,10 +234,7 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
     None => return Ok(None),
   }
 
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let decoded = console_pictures::LocalPictureSources::run(console_pictures::decoded(
     cores,
     &path,
@@ -231,7 +263,25 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
   Ok(Some(jpeg))
 }
 
-pub fn local(albums: &[Album<'_>]) -> Result<(), Never> {
+#[must_use]
+pub fn local<
+  Places: Locations,
+  Files: FileSystem + Reader + Writer,
+  Thumbnails: CoverThumbnails,
+>(
+  albums: &[Album<'_>],
+) -> impl Effect<(), Never, (Places, Files, Thumbnails)> {
+  move |services: &mut (Places, Files, Thumbnails)| local_covers(albums, services)
+}
+
+fn local_covers(
+  albums: &[Album<'_>],
+  services: &mut (
+    impl Locations,
+    impl FileSystem + Reader + Writer,
+    impl CoverThumbnails,
+  ),
+) -> Result<(), Never> {
   let mut folders = BTreeMap::new();
 
   for album in albums {
@@ -246,45 +296,34 @@ pub fn local(albums: &[Album<'_>]) -> Result<(), Never> {
   }
 
   for album in albums {
-    let Ok(()) = local_album(album, &folders);
+    let Ok(()) = local_album(album, &folders, services);
   }
 
   Ok(())
 }
 
-fn local_album(album: &Album<'_>, folders: &BTreeMap<&Path, Option<&Key>>) -> Result<(), Never> {
-  let Ok(location) = location(&album.key);
+fn local_album(
+  album: &Album<'_>,
+  folders: &BTreeMap<&Path, Option<&Key>>,
+  (places, files, thumbnails): &mut (
+    impl Locations,
+    impl FileSystem + Reader + Writer,
+    impl CoverThumbnails,
+  ),
+) -> Result<(), Never> {
+  let Ok(location) = location(&album.key, places);
   let destination = match location {
-    Some(destination) => match cached_cover(&destination) {
+    Some(destination) => match cached_cover(&destination, files) {
       Ok(Some(())) => return Ok(()),
       Ok(None) => destination,
     },
     None => return Ok(()),
   };
 
-  let cover = album
-    .tracks
-    .iter()
-    .find_map(|song| {
-      let Ok(picture) = LocalFiles::run(console_music_service::art::picture(&song.path));
-
-      picture
-    })
-    .or_else(|| {
-      album
-        .tracks
-        .iter()
-        .filter_map(|song| song.path.parent())
-        .filter(|parent| folders.get(parent).copied() == Some(Some(&album.key)))
-        .find_map(|parent| {
-          let Ok(cover) = sidecar(parent);
-
-          cover
-        })
-    });
+  let Ok(cover) = local_image(album, folders, files);
 
   match cover {
-    Some(bytes) => match save(&destination, &bytes) {
+    Some(bytes) => match save(&destination, &bytes, files, thumbnails) {
       Ok(Cover::Saved | Cover::Unavailable) => {}
       Err(fault) => console_core_logging::warn!("could not save local cover: {fault}"),
     },
@@ -294,7 +333,39 @@ fn local_album(album: &Album<'_>, folders: &BTreeMap<&Path, Option<&Key>>) -> Re
   Ok(())
 }
 
-fn sidecar(parent: &Path) -> Result<Option<Vec<u8>>, Never> {
+fn local_image(
+  album: &Album<'_>,
+  folders: &BTreeMap<&Path, Option<&Key>>,
+  files: &mut (impl FileSystem + Reader),
+) -> Result<Option<Vec<u8>>, Never> {
+  for song in &album.tracks {
+    let Ok(found) = console_music_service::art::picture(&song.path).run(files);
+
+    match found {
+      Some(picture) => return Ok(Some(picture)),
+      None => continue,
+    }
+  }
+
+  let album_folders = album
+    .tracks
+    .iter()
+    .filter_map(|song| song.path.parent())
+    .filter(|parent| folders.get(parent).copied() == Some(Some(&album.key)));
+
+  for parent in album_folders {
+    let Ok(found) = sidecar(parent, files);
+
+    match found {
+      Some(picture) => return Ok(Some(picture)),
+      None => continue,
+    }
+  }
+
+  Ok(None)
+}
+
+fn sidecar(parent: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Never> {
   for name in COVER_NAMES {
     #[cfg_attr(
       dylint_lib = "explicit086_no_climbing_join",
@@ -304,22 +375,25 @@ fn sidecar(parent: &Path) -> Result<Option<Vec<u8>>, Never> {
       )
     )]
     let candidate = parent.join(name);
-    let bytes = match LocalFiles::run(console_core_atomic_writes::read_prefix(
-      &candidate,
-      MAX_ART.saturating_add(1),
-    )) {
-      Ok(bytes) => bytes,
-      Err(fault) => {
-        match fault.kind().cmp(&io::ErrorKind::NotFound) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => {
-            console_core_logging::debug!("could not read cover {}: {fault}", candidate.display())
+    let bytes =
+      match console_core_atomic_writes::read_prefix(&candidate, MAX_ART.saturating_add(1))
+        .run(files)
+      {
+        Ok(bytes) => bytes,
+        Err(fault) => {
+          match fault.kind().cmp(&io::ErrorKind::NotFound) {
+            Ordering::Equal => {}
+            Ordering::Less | Ordering::Greater => {
+              console_core_logging::debug!(
+                "could not read cover {}: {fault}",
+                candidate.display()
+              )
+            }
           }
-        }
 
-        continue;
-      }
-    };
+          continue;
+        }
+      };
     let Ok(valid) = is_cover(&bytes);
 
     match valid {
@@ -423,14 +497,14 @@ pub(crate) enum RequestSlot {
 #[must_use]
 pub(crate) fn requests<Dependency: FileSystem + Writer>(
   cache: &Path,
-  observed: SystemTime,
+  observed: UnixTime,
 ) -> impl Effect<RequestSlot, io::Error, Dependency> {
   move |files: &mut Dependency| request_slot(cache, observed, files)
 }
 
 fn request_slot(
   cache: &Path,
-  observed: SystemTime,
+  observed: UnixTime,
   files: &mut (impl FileSystem + Writer),
 ) -> io::Result<RequestSlot> {
   use std::fs::TryLockError;
@@ -448,12 +522,18 @@ fn request_slot(
   let stamp = cache.join("musicbrainz-last-request");
   let previous = last_request(&lock, &stamp, files)?;
 
-  match previous.map(|last| observed.duration_since(last)) {
-    Some(Ok(age)) => match age.cmp(&Duration::from_secs(1)) {
+  let elapsed = previous.and_then(|last| {
+    let Ok(then) = console_operating_system_wall_clock_local::from_system_time(last);
+    let Ok(age) = observed.elapsed_since(then);
+
+    age
+  });
+
+  match elapsed {
+    Some(age) => match age.cmp(&Duration::from_secs(1)) {
       Ordering::Less => return Ok(RequestSlot::CoolingDown),
       Ordering::Equal | Ordering::Greater => {}
     },
-    Some(Err(_clock_changed)) => {}
     None => {}
   }
 
@@ -469,7 +549,10 @@ fn last_request(
   stamp: &Path,
   files: &mut impl FileSystem,
 ) -> io::Result<Option<SystemTime>> {
-  let legacy = lock.metadata()?;
+  let legacy = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    lock,
+  )?;
   let legacy_time = match legacy.len() {
     0 => None,
     _ => {
@@ -498,14 +581,6 @@ pub trait ArtworkProcesses {
 }
 
 pub struct LocalArtworkProcesses;
-
-impl LocalArtworkProcesses {
-  pub fn run<Value, Failure>(
-    effect: impl Effect<Value, Failure, Self>,
-  ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
-  }
-}
 
 impl ArtworkProcesses for LocalArtworkProcesses {
   fn capture(&mut self, command: &mut Command, budget: CaptureBudget) -> io::Result<Output> {
@@ -583,7 +658,8 @@ fn download(
 fn route(
   key: &Key,
   cache: &Path,
-  observe: &mut impl FnMut() -> SystemTime,
+  clock: &impl WallClock,
+  files: &mut (impl FileSystem + Writer),
   processes: &mut impl ArtworkProcesses,
 ) -> io::Result<Option<String>> {
   let (kind, id) = match key {
@@ -601,7 +677,8 @@ fn route(
         _artist => {}
       }
 
-      let slot = LocalFiles::run(requests(cache, observe()))?;
+      let Ok(observed) = run_shared(wall_time(), clock);
+      let slot = requests(cache, observed).run(files)?;
 
       let _guard = match slot {
         RequestSlot::Granted(lock) => lock,
@@ -739,10 +816,11 @@ fn archive_cover(bytes: &[u8]) -> io::Result<Option<String>> {
 fn official_cover(
   key: &Key,
   cache: &Path,
-  observe: &mut impl FnMut() -> SystemTime,
+  clock: &impl WallClock,
+  files: &mut (impl FileSystem + Writer),
   processes: &mut impl ArtworkProcesses,
 ) -> io::Result<Option<Vec<u8>>> {
-  let route = route(key, cache, observe, processes)?;
+  let route = route(key, cache, clock, files, processes)?;
   let route_3 = match route {
     Some(route_2) => route_2,
     None => return Ok(None),
@@ -976,20 +1054,40 @@ impl SingleEffectMachine for Fetch {
   }
 }
 
+pub struct LookupServices<Places, Files, Processes, Wall, Thumbnails> {
+  pub places: Places,
+  pub files: Files,
+  pub processes: Processes,
+  pub wall_clock: Wall,
+  pub thumbnails: Thumbnails,
+}
+
 #[must_use]
-pub fn fetch<Processes: ArtworkProcesses>(
+pub fn fetch<
+  Places: Locations,
+  Files: FileSystem + Writer,
+  Processes: ArtworkProcesses,
+  Wall: WallClock,
+  Thumbnails: CoverThumbnails,
+>(
   lookup: &Lookup,
-  observe: impl FnMut() -> SystemTime,
-) -> impl Effect<Cover, io::Error, Processes> {
-  move |processes: &mut Processes| fetch_cover(lookup, observe, processes)
+) -> impl Effect<Cover, io::Error, LookupServices<Places, Files, Processes, Wall, Thumbnails>> {
+  move |services: &mut LookupServices<Places, Files, Processes, Wall, Thumbnails>| {
+    fetch_cover(lookup, services)
+  }
 }
 
 fn fetch_cover(
   lookup: &Lookup,
-  observe: impl FnMut() -> SystemTime,
-  processes: &mut impl ArtworkProcesses,
+  services: &mut LookupServices<
+    impl Locations,
+    impl FileSystem + Writer,
+    impl ArtworkProcesses,
+    impl WallClock,
+    impl CoverThumbnails,
+  >,
 ) -> io::Result<Cover> {
-  let Ok(destination) = location(&lookup.album);
+  let Ok(destination) = location(&lookup.album, &mut services.places);
   let destination_2 =
     destination.ok_or_else(|| io::Error::other("album art cache is unavailable"))?;
   let cache = destination_2
@@ -997,28 +1095,35 @@ fn fetch_cover(
     .ok_or_else(|| io::Error::other("album art cache has no parent"))?;
 
   let Ok(start) = Fetch::initialize(&(), None);
-  let mut dependencies = (observe, processes);
-  let settled = Fetch::run_effects(
-    start,
-    4,
-    &mut dependencies,
-    |(now, runner), step| match step {
-      FetchEffect::FindArchive => {
-        let bytes = match official_cover(&lookup.album, cache, now, *runner) {
-          Ok(bytes) => bytes,
-          Err(fault) => {
-            console_core_logging::debug!("could not get Cover Art Archive artwork: {fault}");
+  let settled = Fetch::run_effects(start, 4, services, |dependencies, step| match step {
+    FetchEffect::FindArchive => {
+      let bytes = match official_cover(
+        &lookup.album,
+        cache,
+        &dependencies.wall_clock,
+        &mut dependencies.files,
+        &mut dependencies.processes,
+      ) {
+        Ok(bytes) => bytes,
+        Err(fault) => {
+          console_core_logging::debug!("could not get Cover Art Archive artwork: {fault}");
 
-            None
-          }
-        };
+          None
+        }
+      };
 
-        FetchReply::Archive(bytes)
-      }
-      FetchEffect::FindFallback => FetchReply::Fallback(fallback_cover(lookup, *runner)),
-      FetchEffect::Save(bytes) => FetchReply::Saved(save(&destination_2, &bytes)),
-    },
-  );
+      FetchReply::Archive(bytes)
+    }
+    FetchEffect::FindFallback => {
+      FetchReply::Fallback(fallback_cover(lookup, &mut dependencies.processes))
+    }
+    FetchEffect::Save(bytes) => FetchReply::Saved(save(
+      &destination_2,
+      &bytes,
+      &mut dependencies.files,
+      &mut dependencies.thumbnails,
+    )),
+  });
 
   match settled {
     Ok(FetchState::Done(result)) => result,

@@ -3,6 +3,7 @@
   reason = "a parser's tables of token, span and node are spelled out where they are kept"
 )]
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -315,6 +316,11 @@ enum Comma {
   NotDue,
 }
 
+enum PunctuationMatch {
+  Consumed,
+  Absent,
+}
+
 enum ListStep {
   Ended(SpanUnit),
   Item,
@@ -441,17 +447,11 @@ fn named<T: Copy>(table: &[(Meaning, T)], meaning: Meaning) -> Result<Option<T>,
 }
 
 fn path_of(components: Vec<PathComponent>) -> Result<Path, Never> {
-  let alone = match components.as_slice() {
-    [only] => match &only.index {
-      None => Some(only.ident.val),
-      Some(_) => None,
-    },
-    [] | [_, _, ..] => None,
-  };
-
-  Ok(match alone {
-    Some(ident) => Path::One(ident),
-    None => Path::Any(components.into_boxed_slice()),
+  Ok(match components.as_slice() {
+    [PathComponent { ident, index: None }] => Path::One(ident.val),
+    [] | [PathComponent { index: Some(_), .. }] | [_, _, ..] => {
+      Path::Any(components.into_boxed_slice())
+    }
   })
 }
 
@@ -626,17 +626,21 @@ impl Parser<'_, '_, '_> {
     let Ok(peeked) = self.try_peek();
 
     Ok(match peeked {
-      Some(token) => {
-        match ::core::primitive::bool::then_some(token.val == Token::Punctuation(wanted), ()) {
-          ::core::option::Option::Some(()) => {
-            self.pos = self.pos.saturating_add(1);
-            Some(token)
-          }
-          ::core::option::Option::None => None,
+      Some(token) => match Equality::from(token.val == Token::Punctuation(wanted)) {
+        Equality::Equal => {
+          self.pos = self.pos.saturating_add(1);
+          Some(token)
         }
-      }
+        Equality::Unequal => None,
+      },
       None => None,
     })
+  }
+
+  fn eat_punctuation(&mut self, wanted: Punctuation) -> Result<PunctuationMatch, Never> {
+    let Ok(eaten) = self.eat(wanted);
+
+    Ok(eaten.map_or(PunctuationMatch::Absent, |_| PunctuationMatch::Consumed))
   }
 
   fn rounds(&self) -> Result<u32, Never> {
@@ -1033,10 +1037,10 @@ impl Parser<'_, '_, '_> {
     ) -> Result<Spanned<T>, Spanned<ParserError>>,
   ) -> Result<Spanned<Decl<T>>, Spanned<ParserError>> {
     let Ok(merge_mode) = self.parse_merge_mode();
-    let expected = match merge_mode {
-      Some(_) => e.expected_plus_include(),
-      None => e.expected_plus_merge_mode(),
-    };
+    let expected = merge_mode.map_or_else(
+      || e.expected_plus_merge_mode(),
+      |_| e.expected_plus_include(),
+    );
     let t = self.next(expected)?;
     let Ok(candidate) = self.detect_decl_candidate(merge_mode, t);
     let ty = f(self, candidate, t.span, expected)?;
@@ -1058,25 +1062,21 @@ impl Parser<'_, '_, '_> {
     &mut self,
   ) -> Result<(Option<Spanned<Interned>>, Span), Spanned<ParserError>> {
     let Ok(peeked) = self.try_peek();
-    let map_name = match peeked {
+    let (map_name, expected): (_, &'static [Expected]) = match peeked {
       Some(Spanned {
         val: Token::String(i),
         span,
       }) => {
         self.pos = self.pos.saturating_add(1);
-        Some(i.spanned2(span))
+        (Some(i.spanned2(span)), &[Expected::Punctuation(Obrace)])
       }
-      Some(_) | None => None,
-    };
-    let expected: &'static [Expected] = match map_name {
-      Some(_) => &[Expected::Punctuation(Obrace)],
-      None => &[Expected::String, Expected::Punctuation(Obrace)],
+      Some(_) | None => (None, &[Expected::String, Expected::Punctuation(Obrace)]),
     };
     let t = self.next(expected)?;
 
-    match ::core::primitive::bool::then_some(t.val == Obrace, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Equality::from(t.val == Obrace) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         let Ok(unexpected_token) = self.unexpected_token(expected, t);
         return Err(unexpected_token);
       }
@@ -1157,14 +1157,14 @@ impl Parser<'_, '_, '_> {
       }
     };
     let symbol = sym.spanned2(token.span);
-    let Ok(plus) = self.eat(punctuation![+]);
+    let Ok(plus) = self.eat_punctuation(punctuation![+]);
     let (filter, hi) = match plus {
-      Some(_) => {
+      PunctuationMatch::Consumed => {
         let e = self.parse_expr(EXPR_TOKENS)?;
         let hi = e.span.hi;
         (Some(e), hi)
       }
-      None => (None, symbol.span.hi),
+      PunctuationMatch::Absent => (None, symbol.span.hi),
     };
     let span = Span {
       lo: symbol.span.lo,
@@ -1306,16 +1306,20 @@ impl Parser<'_, '_, '_> {
     virt: Option<Span>,
     lo: SpanUnit,
   ) -> Result<Spanned<IndicatorNameDecl>, Spanned<ParserError>> {
-    match virt {
-      Some(_) => {
+    use crate::xkb::keymap::IndicatorKind;
+
+    let kind = virt.map_or(IndicatorKind::Physical, |_| IndicatorKind::Virtual);
+
+    match kind {
+      IndicatorKind::Virtual => {
         let indicator = self.parse_ident()?;
         let Ok(meaning) = self
           .meaning_cache
           .get_case_insensitive(self.interner, indicator.val);
 
-        match ::core::primitive::bool::then_some(meaning == Meaning::Indicator, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => {
+        match Equality::from(meaning == Meaning::Indicator) {
+          Equality::Equal => {}
+          Equality::Unequal => {
             let Ok(map) = indicator.map(Token::Ident);
             let Ok(unexpected_token) =
               self.unexpected_token(&[Expected::Ident(Meaning::Indicator)], map);
@@ -1323,7 +1327,7 @@ impl Parser<'_, '_, '_> {
           }
         }
       }
-      None => {}
+      IndicatorKind::Physical => {}
     }
 
     let (idx_name, idx) = self.parse_u32()?;
@@ -1350,13 +1354,13 @@ impl Parser<'_, '_, '_> {
     let name = self.parse_string()?;
     let ob = self.consume_token(Obrace)?;
     let first = self.peek(EXPECTED)?;
-    let shape_type = match ::core::primitive::bool::then_some(first.val == Obracket, ()) {
-      ::core::option::Option::Some(()) => {
+    let shape_type = match Equality::from(first.val == Obracket) {
+      Equality::Equal => {
         let coords = self.parse_coord_list(ob.lo)?;
         let Ok(listed) = coords.map(ShapeDeclType::CoordList);
         listed
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         let outlines = self.parse_inline_list(ob.lo, OUTLINES, |slf| slf.parse_outline())?;
         let Ok(listed) = outlines.map(ShapeDeclType::OutlineList);
         listed
@@ -1382,13 +1386,13 @@ impl Parser<'_, '_, '_> {
       &[Expected::Punctuation(Obrace), Expected::Nested(EXPR_TOKENS)];
     let t = self.next(OUTLINE_TOKENS)?;
 
-    match ::core::primitive::bool::then_some(t.val == Obrace, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(t.val == Obrace) {
+      Equality::Equal => {
         return self
           .parse_coord_list(t.span.lo)
           .span_map(Outline::CoordList);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let name = match t.val {
@@ -1405,8 +1409,8 @@ impl Parser<'_, '_, '_> {
     self.consume_token(punctuation![=])?;
     let maybe_brace = self.peek(EXPECTED2)?;
 
-    match ::core::primitive::bool::then_some(maybe_brace.val == Obrace, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(maybe_brace.val == Obrace) {
+      Equality::Equal => {
         let obrace = self.consume_token(Obrace)?;
         let el = self.parse_coord_list(obrace.lo)?;
         let span = Span {
@@ -1421,7 +1425,7 @@ impl Parser<'_, '_, '_> {
           .spanned2(span),
         );
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let expr = self.parse_expr(EXPECTED2)?;
@@ -1633,17 +1637,15 @@ impl Parser<'_, '_, '_> {
 
     Ok(match word {
       Some(candidate) => candidate,
-      None => match ::core::primitive::bool::then_some(meaning == Meaning::Indicator, ()) {
-        ::core::option::Option::Some(()) => match following {
+      None => match Equality::from(meaning == Meaning::Indicator) {
+        Equality::Equal => match following {
           Some(Token::String(_)) => DeclCandidate::IndicatorMap,
           Some(_) | None => DeclCandidate::IndicatorName(None),
         },
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(meaning == Meaning::Virtual, ()) {
-            ::core::option::Option::Some(()) => DeclCandidate::IndicatorName(Some(t.span)),
-            ::core::option::Option::None => DeclCandidate::None,
-          }
-        }
+        Equality::Unequal => match Equality::from(meaning == Meaning::Virtual) {
+          Equality::Equal => DeclCandidate::IndicatorName(Some(t.span)),
+          Equality::Unequal => DeclCandidate::None,
+        },
       },
     })
   }
@@ -1674,12 +1676,12 @@ impl Parser<'_, '_, '_> {
     for _round in 0..rounds {
       let t = self.peek(expected)?;
 
-      match ::core::primitive::bool::then_some(t.val == Token::Punctuation(terminator), ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(t.val == Token::Punctuation(terminator)) {
+        Equality::Equal => {
           let end = self.consume_token(terminator)?;
           return Ok(res.into_boxed_slice().spanned(lo, end.hi));
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
 
       let saved_pos = self.pos;
@@ -1723,13 +1725,12 @@ impl Parser<'_, '_, '_> {
   fn list_open(&mut self, listing: Listing) -> Result<ListStep, Spanned<ParserError>> {
     let t = self.peek(listing.expected)?;
 
-    match ::core::primitive::bool::then_some(t.val == Token::Punctuation(listing.terminator), ())
-    {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(t.val == Token::Punctuation(listing.terminator)) {
+      Equality::Equal => {
         let end = self.consume_token(listing.terminator)?;
         Ok(ListStep::Ended(end.hi))
       }
-      ::core::option::Option::None => Ok(ListStep::Item),
+      Equality::Unequal => Ok(ListStep::Item),
     }
   }
 
@@ -1746,21 +1747,20 @@ impl Parser<'_, '_, '_> {
     };
     let t = self.peek(expected)?;
 
-    match ::core::primitive::bool::then_some(t.val == Token::Punctuation(listing.terminator), ())
-    {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(t.val == Token::Punctuation(listing.terminator)) {
+      Equality::Equal => {
         let end = self.consume_token(listing.terminator)?;
         return Ok(ListStep::Ended(end.hi));
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
-    match ::core::primitive::bool::then_some(t.val == token![,], ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(t.val == token![,]) {
+      Equality::Equal => {
         self.pos = self.pos.saturating_add(1);
         self.list_open(listing)
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         let Ok(unexpected_token) = self.unexpected_token(expected, t);
         Err(unexpected_token)
       }
@@ -1836,14 +1836,14 @@ impl Parser<'_, '_, '_> {
   fn parse_vmod_decl(&mut self, lo: SpanUnit) -> Result<Spanned<VModDecl>, Spanned<ParserError>> {
     let defs = self.parse_inline_list(lo, VMOD_DEFS, |slf| {
       let name = slf.parse_ident()?;
-      let Ok(equals) = slf.eat(punctuation![=]);
+      let Ok(equals) = slf.eat_punctuation(punctuation![=]);
       let (val, hi) = match equals {
-        Some(_) => {
+        PunctuationMatch::Consumed => {
           let e = slf.parse_expr(EXPR_TOKENS)?;
           let hi = e.span.hi;
           (Some(e), hi)
         }
-        None => (None, name.span.hi),
+        PunctuationMatch::Absent => (None, name.span.hi),
       };
 
       Ok(VModDef { name, val }.spanned(name.span.lo, hi))
@@ -1861,8 +1861,8 @@ impl Parser<'_, '_, '_> {
       None => self.next(&[Expected::AnyIdent, Expected::Punctuation(punctuation![!])])?,
     };
 
-    match ::core::primitive::bool::then_some(t.val == token![!], ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(t.val == token![!]) {
+      Equality::Equal => {
         let path = self.parse_path(None)?;
         let hi = path.span.hi;
         let ty = Var {
@@ -1872,7 +1872,7 @@ impl Parser<'_, '_, '_> {
         };
         return Ok(ty.spanned(t.span.lo, hi));
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let i = match t.val {
@@ -1889,14 +1889,14 @@ impl Parser<'_, '_, '_> {
       }
     };
     let path = self.parse_path(Some(i.spanned2(t.span)))?;
-    let Ok(equals) = self.eat(punctuation![=]);
+    let Ok(equals) = self.eat_punctuation(punctuation![=]);
     let (expr, hi) = match equals {
-      Some(_) => {
+      PunctuationMatch::Consumed => {
         let e = self.parse_expr(EXPR_TOKENS)?;
         let hi = e.span.hi;
         (Some(e), hi)
       }
-      None => (None, path.span.hi),
+      PunctuationMatch::Absent => (None, path.span.hi),
     };
     let ty = Var {
       not: None,
@@ -2001,9 +2001,9 @@ impl Parser<'_, '_, '_> {
     let Ok(expected) = token.expected();
     let t = self.next(expected)?;
 
-    match ::core::primitive::bool::then_some(t.val == Token::Punctuation(token), ()) {
-      ::core::option::Option::Some(()) => Ok(t.span),
-      ::core::option::Option::None => {
+    match Equality::from(t.val == Token::Punctuation(token)) {
+      Equality::Equal => Ok(t.span),
+      Equality::Unequal => {
         let Ok(unexpected_token) = self.unexpected_token(expected, t);
         Err(unexpected_token)
       }
@@ -2086,14 +2086,14 @@ impl Parser<'_, '_, '_> {
     };
     so_far.components.push(component.val);
     so_far.span = Some(span);
-    let Ok(dot) = self.eat(punctuation![.]);
+    let Ok(dot) = self.eat_punctuation(punctuation![.]);
 
     match dot {
-      Some(_) => {
+      PunctuationMatch::Consumed => {
         let ident = self.parse_ident()?;
         Ok(Grown::More(so_far, ident))
       }
-      None => {
+      PunctuationMatch::Absent => {
         let Ok(path) = path_of(so_far.components);
         Ok(Grown::Finished(path.spanned2(span)))
       }
@@ -2157,13 +2157,13 @@ impl Parser<'_, '_, '_> {
   }
 
   fn deeper(&mut self, expected: &'static [Expected]) -> Result<(), Spanned<ParserError>> {
-    match ::core::primitive::bool::then_some(self.expr_depth >= DEEPEST_EXPRESSION, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.expr_depth), &(DEEPEST_EXPRESSION)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let next = self.peek(expected)?;
         let Ok(too_deeply_nested) = self.too_deeply_nested(next.span);
         Err(too_deeply_nested)
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less) | None => {
         self.expr_depth = self.expr_depth.saturating_add(1);
         Ok(())
       }
@@ -2312,15 +2312,15 @@ impl Parser<'_, '_, '_> {
   ) -> Result<Next, Spanned<ParserError>> {
     match purpose {
       Purpose::Term => {
-        let Ok(called) = self.eat(Oparen);
+        let Ok(called) = self.eat_punctuation(Oparen);
 
         Ok(match called {
-          Some(_) => Next::Begin(Begin::ArgList(ArgList {
+          PunctuationMatch::Consumed => Next::Begin(Begin::ArgList(ArgList {
             callee: path,
             items: vec![],
             comma: Comma::NotDue,
           })),
-          None => Next::Deliver(Expr::Path(path.val).spanned2(path.span)),
+          PunctuationMatch::Absent => Next::Deliver(Expr::Path(path.val).spanned2(path.span)),
         })
       }
       Purpose::Named(list) => {

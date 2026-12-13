@@ -105,10 +105,9 @@ fn packed_rgba(
 ) -> io::Result<()> {
   const _: () = assert!(MAX_SIDE.saturating_mul(MAX_SIDE).saturating_mul(4) <= 16_777_216);
 
-  match bool::then_some(size.width <= MAX_SIDE && size.height <= MAX_SIDE, ()) {
-    Some(()) => {}
-    None => return Err(invalid("WebKit frame exceeds the viewport limit")),
-  }
+  (size.width <= MAX_SIDE && size.height <= MAX_SIDE)
+    .then_some(())
+    .ok_or_else(|| invalid("WebKit frame exceeds the viewport limit"))?;
 
   let layout = FrameLayout::rgba(size).map_err(|_| invalid("empty WebKit frame"))?;
   let row_extent = Size {
@@ -164,10 +163,11 @@ fn message(session: &Session<'_>) -> io::Result<Option<Request>> {
     session.socket,
   ))?;
 
-  match packet.frame {
-    Some(_) => return Err(invalid("a WebKit request carried frame memory")),
-    None => {}
-  }
+  packet
+    .frame
+    .is_none()
+    .then_some(())
+    .ok_or_else(|| invalid("a WebKit request carried frame memory"))?;
 
   match packet.line.as_str() {
     console_browser_renderer::RELEASED => {

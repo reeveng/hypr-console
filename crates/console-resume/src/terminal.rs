@@ -19,9 +19,10 @@
 //! ## A program comes back through the shell that ran it
 //!
 //! Quitting `nvim` should leave a prompt where it was, not close the window, so
-//! what is restarted is the shell with a line to run and an `exec` back into
-//! itself. That shell reads its startup files on the way in, which is what keeps
-//! a version manager's path in front of the one the compositor was started with.
+//! a fixed shell script takes the directory and program as arguments and
+//! replaces itself with the interactive prompt after the program exits.
+//! POSIX-style shells and Fish load their interactive configuration before
+//! running the program. Other shells use the system shell for program startup.
 //!
 //! ## And some programs do not come back at all
 //!
@@ -33,20 +34,18 @@
 //! someone who disagrees with the list does not have to agree with half of it.
 
 use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use console_applications::terminal::{Matches, Terminal};
 use console_compositor::Window;
+use console_core_atomic_writes::LocalFiles;
+use console_core_external_programs::Program;
+use console_core_external_programs::shell::{Replay, SystemShell, recognize, replay};
 use console_core_iteration::Step;
 use console_core_never::Never;
-
-use crate::starting::quote_word;
-
-const SHELLS: &[&str] = &[
-  "ash", "bash", "csh", "dash", "elvish", "fish", "ksh", "mksh", "nu", "oksh", "pwsh", "sh",
-  "tcsh", "xonsh", "zsh",
-];
+use console_operating_system_linux::processes::{CommandLine, ProcessId};
 
 const NEVER_RESUMED: &[&str] = &[
   "dd", "doas", "fdisk", "mkfs", "pacman", "paru", "parted", "pkexec", "reboot", "rm",
@@ -70,12 +69,22 @@ pub enum Resumable {
   No,
 }
 
+impl From<bool> for Resumable {
+  fn from(refused: bool) -> Self {
+    match refused {
+      true => Self::No,
+      false => Self::Yes,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Directory {
   Known,
   NotTold,
 }
 
+#[derive(Clone, Copy)]
 enum Value {
   Attached,
   Separate,
@@ -183,7 +192,7 @@ pub fn restore_command(arguments: &[String], pid: i32) -> Result<Option<Vec<Stri
     ::core::option::Option::None => {
       return Ok(None);
     }
-    ::core::option::Option::Some(_) => {}
+    ::core::option::Option::Some(_configuration) => {}
   }
 
   let occupant = inspect(pid)?;
@@ -199,19 +208,18 @@ pub fn inspect(pid: i32) -> Result<Occupant, Never> {
     None => return Ok(Occupant::default()),
   };
 
-  let Ok(said) = stat(shell);
-
-  let stat = match said {
-    Some(stat) => stat,
-    None => return Ok(Occupant::default()),
+  let groups = match LocalFiles::run(ProcessId::from(shell).groups()) {
+    Ok(Some(groups)) => groups,
+    Ok(None) => return Ok(Occupant::default()),
+    Err(_unavailable_groups) => return Ok(Occupant::default()),
   };
 
-  let foreground = match ::core::primitive::bool::then_some(
-    stat.foreground > 0 && stat.foreground != stat.group,
-    (),
+  let foreground = match (
+    groups.terminal_foreground_group,
+    groups.terminal_foreground_group.cmp(&groups.group),
   ) {
-    ::core::option::Option::Some(()) => Some(stat.foreground),
-    ::core::option::Option::None => None,
+    (1.., Ordering::Less | Ordering::Greater) => Some(groups.terminal_foreground_group),
+    (..=0, _) | (_, Ordering::Equal) => None,
   };
 
   let program = match foreground {
@@ -260,9 +268,7 @@ pub fn shell_directory(window: &Window, terminal: &Terminal) -> Result<Option<Pa
     Ok(pid) => pid,
     Err(_outside_linux_pid_range) => return Ok(None),
   };
-  let executable = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_link(format!("/proc/{pid}/exe")),
-  ) {
+  let executable = match LocalFiles::run(ProcessId::from(pid).executable()) {
     Ok(executable) => executable,
     Err(_unavailable_process) => return Ok(None),
   };
@@ -384,110 +390,91 @@ fn restore(arguments: &[String], occupant: &Occupant) -> Result<Option<Vec<Strin
 }
 
 fn inside(occupant: &Occupant, told: Directory) -> Result<Option<Vec<String>>, Never> {
-  let step_in = match (told, &occupant.directory) {
-    (Directory::NotTold, Some(directory)) => {
-      let Ok(quoted) = quote_word(directory);
-
-      format!("cd {quoted}; ")
-    }
-    (Directory::NotTold, None) | (Directory::Known, _) => String::new(),
+  let step_in = match told {
+    Directory::NotTold => occupant.directory.as_deref(),
+    Directory::Known => None,
   };
 
-  Ok(match (&occupant.program, &occupant.shell) {
-    (Some(program), Some(shell)) => {
-      let words: Vec<String> = program
-        .iter()
-        .map(|word| {
-          let Ok(quoted) = quote_word(word);
-
-          quoted
-        })
-        .collect();
-
-      let Ok(call) = shell_call(
-        Shell(shell),
-        &format!("{step_in}{}; exec {shell} -i", words.join(" ")),
-      );
-
-      Some(call)
-    }
-    (Some(program), None) => Some(program.clone()),
-    (None, Some(shell)) => match step_in.len() {
-      0 => None,
-      1.. => {
-        let Ok(call) = shell_call(Shell(shell), &format!("{step_in}exec {shell} -i"));
-
+  Ok(
+    match (
+      step_in,
+      occupant.program.as_deref(),
+      occupant.shell.as_deref(),
+    ) {
+      (directory, Some(program), Some(shell)) => {
+        let Ok(call) = shell_call(shell, directory, program);
         Some(call)
       }
+      (_, Some(program), None) => Some(program.to_vec()),
+      (Some(directory), None, Some(shell)) => {
+        let Ok(call) = shell_call(shell, Some(directory), &[]);
+        Some(call)
+      }
+      (None, None, Some(_)) | (_, None, None) => None,
     },
-    (None, None) => None,
-  })
+  )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shell<'a>(&'a str);
-
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "the saved interactive shell interprets fixed cd and exec forms with every restored word escaped by quote_word; supported shells differ on positional argument syntax"
+fn shell_call(
+  shell: &str,
+  directory: Option<&str>,
+  program: &[String],
+) -> Result<Vec<String>, Never> {
+  let Ok(system_shell) = Program::Sh.name();
+  replay(
+    Replay {
+      shell,
+      directory,
+      program,
+    },
+    SystemShell(system_shell),
   )
-)]
-fn shell_call(shell: Shell<'_>, line: &str) -> Result<Vec<String>, Never> {
-  Ok(vec![
-    shell.0.to_string(),
-    "-i".to_string(),
-    "-c".to_string(),
-    line.to_string(),
-  ])
 }
 
 fn options(words: &[String], configuration: &Configuration) -> Result<Vec<String>, Never> {
   let mut kept = Vec::new();
-  let mut skip_value = false;
+  let mut directory_value = Value::Attached;
 
   for word in words {
-    match ::core::primitive::bool::then_some(skip_value, ()) {
-      ::core::option::Option::Some(()) => {
-        skip_value = false;
-
+    match directory_value {
+      Value::Separate => {
+        directory_value = Value::Attached;
         continue;
       }
-      ::core::option::Option::None => {}
+      Value::Attached => {}
     }
 
-    match ::core::primitive::bool::then_some(Some(word.as_str()) == configuration.subcommand, ())
-    {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match Some(word.as_str()).cmp(&configuration.subcommand) {
+      Ordering::Equal => continue,
+      Ordering::Less | Ordering::Greater => {}
     }
 
-    let ours = match &configuration.directory {
-      Some((flag, value)) => match ::core::primitive::bool::then_some(word == flag, ()) {
-        ::core::option::Option::Some(()) => {
-          skip_value = matches!(value, Value::Separate);
-
-          true
-        }
-        ::core::option::Option::None => word.starts_with(&format!("{flag}=")),
+    match configuration.directory {
+      Some((flag, value)) => match word.split_once('=') {
+        None => match word.as_str().cmp(flag) {
+          Ordering::Equal => {
+            directory_value = value;
+            continue;
+          }
+          Ordering::Less | Ordering::Greater => {}
+        },
+        Some((key, _argument)) => match key.cmp(flag) {
+          Ordering::Equal => continue,
+          Ordering::Less | Ordering::Greater => {}
+        },
       },
-      None => false,
-    };
-
-    match ::core::primitive::bool::then_some(ours, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+      None => {}
     }
 
-    let stop = match configuration.command {
-      Command::Flag(flag) => word == flag,
-      Command::Trailing => !word.starts_with('-'),
-    };
-
-    match ::core::primitive::bool::then_some(stop, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => kept.push(word.clone()),
+    match configuration.command {
+      Command::Flag(flag) => match word.as_str().cmp(flag) {
+        Ordering::Equal => break,
+        Ordering::Less | Ordering::Greater => kept.push(word.clone()),
+      },
+      Command::Trailing => match word.chars().next() {
+        Some('-') => kept.push(word.clone()),
+        Some(_) | None => break,
+      },
     }
   }
 
@@ -497,12 +484,10 @@ fn options(words: &[String], configuration: &Configuration) -> Result<Vec<String
 fn resumable(program: &str) -> Result<Resumable, Never> {
   let Ok(denied) = never_resumed();
 
-  let refused = SHELLS.contains(&program) || denied.iter().any(|one| one == program);
+  let Ok(shell) = recognize(program);
+  let refused = shell.is_some() || denied.iter().any(|one| one == program);
 
-  Ok(match ::core::primitive::bool::then_some(refused, ()) {
-    ::core::option::Option::Some(()) => Resumable::No,
-    ::core::option::Option::None => Resumable::Yes,
-  })
+  Ok(Resumable::from(refused))
 }
 
 fn never_resumed() -> Result<Vec<String>, Never> {
@@ -561,31 +546,31 @@ fn shell_within(pid: i32, select: ShellSelection) -> Result<Option<i32>, Never> 
 
       let examined_2 = examined.saturating_add(1);
 
-      match ::core::primitive::bool::then_some(examined_2 > SEARCH_LIMIT, ()) {
-        ::core::option::Option::Some(()) => return Ok(Step::Halt(None)),
-        ::core::option::Option::None => {}
+      match examined_2.cmp(&SEARCH_LIMIT) {
+        Ordering::Greater => return Ok(Step::Halt(None)),
+        Ordering::Less | Ordering::Equal => {}
       }
 
       let Ok(words) = argv_of(candidate);
 
-      let is_shell = match words.as_ref().and_then(|words_2| words_2.first()) {
-        Some(word) => {
-          let Ok(named) = binary(word);
+      let shell = words
+        .as_ref()
+        .and_then(|words_2| words_2.first())
+        .and_then(|word| {
+          let Ok(dialect) = recognize(word);
 
-          SHELLS.contains(&named)
-        }
-        None => false,
-      };
+          dialect
+        });
 
-      match ::core::primitive::bool::then_some(is_shell, ()) {
-        ::core::option::Option::Some(()) => {
+      match shell {
+        Some(_known_shell) => {
           return Ok(match (select, found) {
             (ShellSelection::First, _) => Step::Halt(Some(candidate)),
             (ShellSelection::Unique, Some(_)) => Step::Halt(None),
             (ShellSelection::Unique, None) => Step::Again((queue, examined_2, Some(candidate))),
           });
         }
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       let Ok(more) = children(candidate);
@@ -602,97 +587,18 @@ fn shell_within(pid: i32, select: ShellSelection) -> Result<Option<i32>, Never> 
   })
 }
 
-fn parse_pid(word: &str) -> Result<Option<i32>, Never> {
-  Ok(match word.parse::<i32>() {
-    Ok(number) => Some(number),
-    Err(_that_is_not_a_process) => None,
-  })
-}
-
 fn children(pid: i32) -> Result<Vec<i32>, Never> {
-  let mut found = Vec::new();
-
-  let tasks = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(format!("/proc/{pid}/task")),
-  ) {
-    Ok(tasks) => tasks,
-    Err(_it_is_gone) => return Ok(found),
-  };
-
-  for task in tasks.flatten() {
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(task.path().join("children")),
-    ) {
-      Ok(listed) => {
-        found.extend(listed.split_whitespace().filter_map(|word| {
-          let Ok(numbered) = parse_pid(word);
-
-          numbered
-        }));
-      }
-      Err(_unavailable_thread) => continue,
-    }
-  }
-
-  Ok(found)
-}
-
-struct FileStatus {
-  group: i32,
-  foreground: i32,
-}
-
-fn stat(pid: i32) -> Result<Option<FileStatus>, Never> {
-  let raw = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(format!("/proc/{pid}/stat")),
-  ) {
-    Ok(raw) => raw,
-    Err(_it_is_gone) => return Ok(None),
-  };
-
-  let after = match raw.rsplit_once(')') {
-    Some((_its_own_name_in_brackets, after)) => after,
-    None => return Ok(None),
-  };
-
-  let fields: Vec<&str> = after.split_whitespace().collect();
-
-  let at = |which: u32| {
-    let Ok(which_2) = console_core_number_conversion::index(which);
-
-    match fields.get(which_2) {
-      Some(said) => {
-        let Ok(numbered) = parse_pid(said);
-
-        numbered
-      }
-      None => None,
-    }
-  };
-
-  Ok(match (at(2), at(5)) {
-    (Some(group), Some(foreground)) => Some(FileStatus { group, foreground }),
-    (None, _) | (_, None) => None,
+  Ok(match LocalFiles::run(ProcessId::from(pid).children()) {
+    Ok(children) => children,
+    Err(_process_unavailable) => Vec::new(),
   })
 }
 
 fn argv_of(pid: i32) -> Result<Option<Vec<String>>, Never> {
-  let raw = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(format!("/proc/{pid}/cmdline")),
-  ) {
-    Ok(raw) => raw,
-    Err(_it_is_gone) => return Ok(None),
-  };
-
-  let words: Vec<String> = raw
-    .split('\0')
-    .filter(|word| !word.is_empty())
-    .map(str::to_string)
-    .collect();
-
-  Ok(match words.len() {
-    0 => None,
-    1.. => Some(words),
+  Ok(match LocalFiles::run(ProcessId::from(pid).command_line()) {
+    Ok(CommandLine::Arguments(words)) => Some(words),
+    Ok(CommandLine::Empty) => None,
+    Err(_process_unavailable) => None,
   })
 }
 
@@ -704,11 +610,9 @@ fn directory(pid: i32) -> Result<Option<String>, Never> {
 
 fn directory_path(pid: i32) -> Result<Option<PathBuf>, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(format!("/proc/{pid}/cwd")),
-    ) {
+    match LocalFiles::run(ProcessId::from(pid).working_directory()) {
       Ok(at) => Some(at),
-      Err(_it_is_gone) => None,
+      Err(_process_unavailable) => None,
     },
   )
 }
@@ -762,6 +666,26 @@ mod tests {
     Ok(Some(words_2))
   }
 
+  fn comes_back_through_shell(
+    terminal: &[&str],
+    directory: Option<&str>,
+    program: &[&str],
+  ) -> Result<Option<Vec<String>>, Never> {
+    let Ok(mut expected) = arguments(terminal);
+    let Ok(words) = arguments(program);
+    let Ok(shell) = replay(
+      Replay {
+        shell: "/usr/bin/zsh",
+        directory,
+        program: &words,
+      },
+      SystemShell("sh"),
+    );
+    expected.extend(shell);
+
+    Ok(Some(expected))
+  }
+
   #[test]
   fn brings_back_the_directory_the_shell_was_in() {
     let Ok(occupant) = occupant("/home/ada/Documents/projects/website", &[]);
@@ -781,20 +705,16 @@ mod tests {
 
     assert_eq!(
       restore(&["foot"], &occupant),
-      comes_back_as(&[
-        "foot",
-        "--working-directory=/home/ada/notes",
-        "-e",
-        "/usr/bin/zsh",
-        "-i",
-        "-c",
-        "nvim today.md; exec /usr/bin/zsh -i",
-      ])
+      comes_back_through_shell(
+        &["foot", "--working-directory=/home/ada/notes", "-e",],
+        None,
+        &["nvim", "today.md"]
+      )
     );
   }
 
   #[test]
-  fn quotes_a_program_argument_that_would_otherwise_be_shell_syntax() {
+  fn keeps_saved_words_out_of_the_script() {
     let Ok(occupant) = occupant("/home/console-test", &["nvim", "two words"]);
     let Ok(line) = restore(&["foot"], &occupant);
 
@@ -803,7 +723,7 @@ mod tests {
         .as_ref()
         .and_then(|line_2| line_2.last())
         .map(String::as_str),
-      Some("nvim 'two words'; exec /usr/bin/zsh -i")
+      Some("two words")
     );
   }
 
@@ -813,14 +733,7 @@ mod tests {
 
     assert_eq!(
       restore(&["xterm"], &occupant),
-      comes_back_as(&[
-        "xterm",
-        "-e",
-        "/usr/bin/zsh",
-        "-i",
-        "-c",
-        "cd /home/ada/notes; nvim; exec /usr/bin/zsh -i",
-      ])
+      comes_back_through_shell(&["xterm", "-e",], Some("/home/ada/notes"), &["nvim"])
     );
   }
 
@@ -840,16 +753,16 @@ mod tests {
         ],
         &occupant
       ),
-      comes_back_as(&[
-        "foot",
-        "--font=Mono:size=12",
-        "--working-directory=/home/console-test",
-        "-e",
-        "/usr/bin/zsh",
-        "-i",
-        "-c",
-        "nvim new.md; exec /usr/bin/zsh -i",
-      ])
+      comes_back_through_shell(
+        &[
+          "foot",
+          "--font=Mono:size=12",
+          "--working-directory=/home/console-test",
+          "-e",
+        ],
+        None,
+        &["nvim", "new.md"]
+      )
     );
   }
 
@@ -884,17 +797,11 @@ mod tests {
 
     assert_eq!(
       restore(&["wezterm", "start", "--cwd", "/home/ada"], &occupant),
-      comes_back_as(&[
-        "wezterm",
-        "start",
-        "--cwd",
-        "/home/console-test",
-        "--",
-        "/usr/bin/zsh",
-        "-i",
-        "-c",
-        "btop; exec /usr/bin/zsh -i",
-      ])
+      comes_back_through_shell(
+        &["wezterm", "start", "--cwd", "/home/console-test", "--",],
+        None,
+        &["btop"]
+      )
     );
   }
 
@@ -907,15 +814,11 @@ mod tests {
         &["kitty", "--directory", "/home/ada", "nvim", "old.md"],
         &occupant
       ),
-      comes_back_as(&[
-        "kitty",
-        "--directory",
-        "/home/console-test",
-        "/usr/bin/zsh",
-        "-i",
-        "-c",
-        "nvim new.md; exec /usr/bin/zsh -i",
-      ])
+      comes_back_through_shell(
+        &["kitty", "--directory", "/home/console-test",],
+        None,
+        &["nvim", "new.md"]
+      )
     );
   }
 

@@ -9,7 +9,8 @@ use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use console_core_time::Duration;
 
 const CASE_ENV: &str = "MERMAN_CORE_DEEP_LIFECYCLE_CASE";
 const DEPTH_ENV: &str = "MERMAN_CORE_DEEP_LIFECYCLE_DEPTH";

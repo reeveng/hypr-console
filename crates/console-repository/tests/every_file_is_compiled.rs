@@ -44,12 +44,14 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   };
 
   for bin in bins {
-    match ::core::primitive::bool::then_some(
-      std::fs::metadata(&bin).is_ok_and(|metadata| metadata.is_dir()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => found.push(bin.join("main.rs")),
-      ::core::option::Option::None => found.push(bin),
+    let inspected = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&bin));
+
+    match inspected {
+      Ok(metadata) => match DirectoryEntry::from(metadata.is_dir()) {
+        DirectoryEntry::Directory => found.push(bin.join("main.rs")),
+        DirectoryEntry::File => found.push(bin),
+      },
+      Err(_metadata) => found.push(bin),
     }
   }
 
@@ -78,7 +80,12 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   Ok(
     found
       .into_iter()
-      .filter(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
+      .filter(|path| {
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(path),
+        )
+        .is_ok_and(|metadata| metadata.is_file())
+      })
       .collect(),
   )
 }
@@ -182,19 +189,22 @@ fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
           Err(_outside_module_tree) => continue,
         },
       },
-      (None, None) => {
-        match ::core::primitive::bool::then_some(line.trim_start().starts_with("#["), ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => elsewhere = None,
-        }
-      }
+      (None, None) => match PrefixMatch::from(line.trim_start().starts_with("#[")) {
+        PrefixMatch::Found => {}
+        PrefixMatch::Missing => elsewhere = None,
+      },
     }
   }
 
   Ok(
     found
       .into_iter()
-      .filter(|candidate| std::fs::metadata(candidate).is_ok_and(|metadata| metadata.is_file()))
+      .filter(|candidate| {
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(candidate),
+        )
+        .is_ok_and(|metadata| metadata.is_file())
+      })
       .collect(),
   )
 }
@@ -209,13 +219,13 @@ fn compiled(at: &Path) -> Result<BTreeSet<PathBuf>, Never> {
         None => return Ok(Step::Halt(seen)),
       };
 
-      match ::core::primitive::bool::then_some(seen.insert(file.clone()), ()) {
-        ::core::option::Option::Some(()) => {
+      match Visit::from(seen.insert(file.clone())) {
+        Visit::First => {
           let Ok(found) = children(&file, &roots);
 
           walking.extend(found);
         }
-        ::core::option::Option::None => {}
+        Visit::Repeated => {}
       }
 
       Ok(Step::Again((seen, walking)))
@@ -266,15 +276,21 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
   let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("every-file"),
   )?;
-  std::fs::create_dir_all(here.join("src"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(here.join("src")),
+  )?;
   LocalFiles::run(whole(
     &here.join("src/lib.rs"),
     b"pub mod named;\n#[path = \"moved/away.rs\"]\nmod away;\n",
   ))?;
   LocalFiles::run(whole(&here.join("src/named.rs"), b"mod nested;\n"))?;
-  std::fs::create_dir_all(here.join("src/named"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(here.join("src/named")),
+  )?;
   LocalFiles::run(whole(&here.join("src/named/nested.rs"), b""))?;
-  std::fs::create_dir_all(here.join("src/moved"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(here.join("src/moved")),
+  )?;
   LocalFiles::run(whole(&here.join("src/moved/away.rs"), b""))?;
   LocalFiles::run(whole(&here.join("src/forgotten.rs"), b""))?;
 
@@ -289,7 +305,51 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
 
   assert_eq!(missing, vec![here.join("src/forgotten.rs")]);
 
-  std::fs::remove_dir_all(&here)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_folder_tree(&here),
+  )?;
 
   Ok(())
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+enum DirectoryEntry {
+  Directory,
+  File,
+}
+
+enum Visit {
+  First,
+  Repeated,
+}
+
+impl From<bool> for Visit {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::First,
+      false => Self::Repeated,
+    }
+  }
+}
+
+impl From<bool> for DirectoryEntry {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::File,
+    }
+  }
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

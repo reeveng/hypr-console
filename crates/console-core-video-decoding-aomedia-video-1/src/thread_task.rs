@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
-#[cfg(feature = "bitdepth_8")]
 use crate::include::common::bitdepth::BitDepth8;
 #[cfg(feature = "bitdepth_16")]
 use crate::include::common::bitdepth::BitDepth16;
 use crate::include::common::intops::iclip;
 use crate::include::dav1d::dav1d::Rav1dEventFlags;
+#[cfg(feature = "bitdepth_8")]
+use crate::include::dav1d::headers::Rav1dFrameType;
 use crate::include::dav1d::headers::Rav1dPixelLayout;
 use crate::include::dav1d::picture::Rav1dPicture;
 use crate::src::decode::rav1d_decode_frame_exit;
@@ -12,6 +13,7 @@ use crate::src::decode::rav1d_decode_frame_init;
 use crate::src::decode::rav1d_decode_frame_init_cdf;
 use crate::src::decode::rav1d_decode_tile_sbrow;
 use crate::src::decode::rav1d_publish_tile_cdf;
+use crate::src::delayed_grain;
 use crate::src::disjoint_mut::TryResizableWith;
 use crate::src::error::Rav1dError;
 use crate::src::error::Rav1dError::ENOMEM;
@@ -20,8 +22,9 @@ use crate::src::error::Rav1dResult;
 use crate::src::fg_apply::rav1d_apply_grain_row;
 use crate::src::fg_apply::rav1d_prep_grain;
 use crate::src::filmgrain::FG_BLOCK_SIZE;
-use crate::src::internal::DecoderStopState;
-use crate::src::internal::DelayedGrainStage;
+use crate::src::internal::FrameDecodeStatus;
+use crate::src::internal::FrameSlotPhase;
+use crate::src::internal::FrameStageProgress;
 use crate::src::internal::FrameVisibilityPolicy;
 use crate::src::internal::Grain;
 use crate::src::internal::Rav1dBitDepthDSPContext;
@@ -33,6 +36,7 @@ use crate::src::internal::Rav1dState;
 use crate::src::internal::Rav1dTask;
 use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::TaskType;
+use crate::src::internal::{DecoderFlush, DecoderStopState, WorkerHealth};
 use crate::src::internal::{Rav1dTaskContextTaskThread, Rav1dTileState};
 use crate::src::internal::{TaskThreadData, TaskThreadDataDelayedFg};
 use crate::src::iter::wrapping_iter;
@@ -43,12 +47,10 @@ use console_core_synchronization::nonpoison::{
   Mutex, MutexGuard, RwLock, RwLockReadGuard, unpoison, wait_while,
 };
 use std::cmp;
-use std::ffi::c_int;
 use std::mem;
 use std::num::NonZeroU32;
 use std::ops::Add;
 use std::ops::AddAssign;
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 #[cfg(test)]
@@ -65,14 +67,6 @@ fn publish_frame_completion(
   let _completion_stored_in_frame = rav1d_decode_frame_exit(context, frame, outcome);
   frame.task_thread.cond.notify_one();
   Ok(())
-}
-
-fn worker_frame_outcome(code: c_int) -> Rav1dResult {
-  match code {
-    0 => Ok(()),
-    1 => Err(EINVAL),
-    _ => Err(ENOMEM),
-  }
 }
 
 pub(crate) fn advance_completed_frame(
@@ -97,11 +91,11 @@ pub(crate) fn advance_completed_frame(
       .compare_exchange(expected, None, Ordering::SeqCst, Ordering::SeqCst);
   let Ok(current) = control.cur.get();
 
-  match (current > 0 && current < count).then_some(()) {
-    Some(()) => {
+  match (current, current.cmp(&count)) {
+    (1.., cmp::Ordering::Less) => {
       let Ok(()) = control.cur.set(current.wrapping_sub(1));
     }
-    None => {}
+    (0, _) | (1.., cmp::Ordering::Equal | cmp::Ordering::Greater) => {}
   }
 
   Ok(())
@@ -113,20 +107,20 @@ pub(crate) struct FrameReservation<'a> {
   pub(crate) scheduler: MutexGuard<'a, ()>,
 }
 
-fn wait_for_frame_slot<'a>(
+pub(crate) fn wait_for_frame_slot<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
 ) -> Rav1dResult<MutexGuard<'a, ()>> {
   let control = &decoder.task_thread;
-  let scheduler = control.lock.lock();
-  let scheduler_2 = wait_while(&frame.task_thread.cond, scheduler, |_schedule| {
-    !frame.task_thread.finished.load(Ordering::SeqCst) && !control.panicked.load(Ordering::SeqCst)
+  let owned = control.lock.lock();
+  let scheduler = wait_while(&frame.task_thread.cond, owned, |_schedule| {
+    frame.task_thread.slot_phase.load(Ordering::SeqCst) == FrameSlotPhase::InUse
+      && control.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
   });
 
-  match ::core::primitive::bool::then_some(frame.task_thread.finished.load(Ordering::SeqCst), ())
-  {
-    ::core::option::Option::Some(()) => Ok(scheduler_2),
-    ::core::option::Option::None => Err(EGeneric),
+  match frame.task_thread.slot_phase.load(Ordering::SeqCst) {
+    FrameSlotPhase::Available => Ok(scheduler),
+    FrameSlotPhase::InUse => Err(EGeneric),
   }
 }
 
@@ -135,6 +129,15 @@ enum DelayedFrameOutput {
   Empty,
   Discard,
   Display,
+}
+
+impl From<bool> for DelayedFrameOutput {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Display,
+      false => Self::Discard,
+    }
+  }
 }
 
 fn retire_delayed_output(
@@ -163,20 +166,17 @@ fn retire_delayed_output(
         FramePresentation::Visible | FramePresentation::VisibleShowable
       ) || decoder.frame_visibility == FrameVisibilityPolicy::IncludeInvisible;
 
-      match (visible && final_progress.load(Ordering::Relaxed) != FRAME_ERROR).then_some(()) {
-        Some(()) => DelayedFrameOutput::Display,
-        None => DelayedFrameOutput::Discard,
-      }
+      DelayedFrameOutput::from(visible && final_progress.load(Ordering::Relaxed) != FRAME_ERROR)
     }
   };
-  let had_pending_output =
-    delayed.p.data.is_some() || frame.task_thread.error.load(Ordering::SeqCst) != 0;
+  let had_pending_output = delayed.p.data.is_some()
+    || frame.task_thread.decode_health.load(Ordering::SeqCst) != Ok(FrameDecodeStatus::Healthy);
 
-  match ::core::primitive::bool::then_some(had_pending_output, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(()) = advance_completed_frame(&decoder.task_thread, frame_count.get());
+  match had_pending_output.then_some(frame_count) {
+    Some(completed_ring) => {
+      let Ok(()) = advance_completed_frame(&decoder.task_thread, completed_ring.get());
     }
-    ::core::option::Option::None => {}
+    None => {}
   }
 
   match output {
@@ -295,9 +295,10 @@ fn reset_task_cur(
     None => requested_frame,
   };
 
-  match (current < frame_count && current_frame < target).then_some(()) {
-    Some(()) => return Ok(ScanReset::Unchanged),
-    None => {}
+  match (current.cmp(&frame_count), current_frame.cmp(&target)) {
+    (cmp::Ordering::Less, cmp::Ordering::Less) => return Ok(ScanReset::Unchanged),
+    (cmp::Ordering::Equal | cmp::Ordering::Greater, _)
+    | (cmp::Ordering::Less, cmp::Ordering::Equal | cmp::Ordering::Greater) => {}
   }
 
   let mut offset = target.wrapping_sub(first);
@@ -356,11 +357,11 @@ fn reset_task_cur_async(
     };
 
   match (active.get().wrapping_sub(1) == first && ttd.first.load(Ordering::SeqCst) != first)
-    .then_some(())
+    .then_some(active)
   {
-    Some(()) => {
+    Some(previous_request) => {
       let _superseded = ttd.reset_task_cur.compare_exchange(
-        Some(active),
+        Some(previous_request),
         None,
         Ordering::SeqCst,
         Ordering::SeqCst,
@@ -376,11 +377,19 @@ fn reset_task_cur_async(
 pub struct Rav1dTasks {
   tasks: RwLock<Vec<Rav1dTask>>,
   pending_tasks: Mutex<Vec<Rav1dTask>>,
-  pending_tasks_merge: AtomicBool,
+  merge_request: Atomic<MergeRequest>,
 
   pub head: Atomic<Rav1dTaskIndex>,
 
   pub cur_prev: RelaxedAtomic<Rav1dTaskIndex>,
+}
+
+#[derive(Clone, Copy, Default, Atom)]
+#[repr(u8)]
+enum MergeRequest {
+  #[default]
+  Idle,
+  Requested,
 }
 
 struct TaskRef<'a> {
@@ -489,9 +498,9 @@ impl Rav1dTasks {
   ) -> Rav1dResult {
     let ttd = &c.task_thread;
 
-    match c.flush.load(Ordering::SeqCst).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match c.flush.load(Ordering::SeqCst) {
+      DecoderFlush::Requested => return Ok(()),
+      DecoderFlush::Idle => {}
     }
 
     let TaskInsertion {
@@ -598,7 +607,9 @@ impl Rav1dTasks {
     {
       self.tasks.write().clear();
       self.pending_tasks.lock().clear();
-      self.pending_tasks_merge.store(false, Ordering::SeqCst);
+      self
+        .merge_request
+        .store(MergeRequest::Idle, Ordering::SeqCst);
       self.head.store(Default::default(), Ordering::Relaxed);
       let Ok(()) = self.cur_prev.set(Default::default());
     };
@@ -648,7 +659,9 @@ impl Rav1dTasks {
   fn add_pending(&self, task: Rav1dTask) -> core::result::Result<(), console_core_never::Never> {
     {
       self.pending_tasks.lock().push(task);
-      self.pending_tasks_merge.store(true, Ordering::SeqCst);
+      self
+        .merge_request
+        .store(MergeRequest::Requested, Ordering::SeqCst);
     };
 
     Ok(())
@@ -656,34 +669,40 @@ impl Rav1dTasks {
 
   #[inline]
   fn merge_pending_frame(&self, c: &Rav1dContext) -> Rav1dResult<PendingMerge> {
-    let merge = PendingMerge::from(self.pending_tasks_merge.swap(false, Ordering::SeqCst));
-
-    match merge {
-      PendingMerge::Unchanged => {}
-      PendingMerge::Merged => {
-        let mut pending = self.pending_tasks.lock();
-        let mut tasks = match self.tasks.try_write() {
-          Some(guard) => guard,
-          None => {
-            self.pending_tasks_merge.store(true, Ordering::SeqCst);
-            return Err(EINVAL);
-          }
-        };
-        let head = self.head.load(Ordering::Relaxed);
-        let ready = stage_pending_tasks(&mut tasks, &mut pending, head).inspect_err(
-          |_failed_to_stage| self.pending_tasks_merge.store(true, Ordering::SeqCst),
-        )?;
-        drop(tasks);
-
-        for position in ready {
-          let encoded = NonZeroU32::new(position.wrapping_add(1)).ok_or(ENOMEM)?;
-          let index = Rav1dTaskIndex(Some(encoded));
-          self.insert_tasks(c, index, index, QueueWake::KeepParked)?;
-        }
-      }
+    match self
+      .merge_request
+      .swap(MergeRequest::Idle, Ordering::SeqCst)
+    {
+      MergeRequest::Idle => return Ok(PendingMerge::Unchanged),
+      MergeRequest::Requested => {}
     }
 
-    Ok(merge)
+    let mut pending = self.pending_tasks.lock();
+    let mut tasks = match self.tasks.try_write() {
+      Some(guard) => guard,
+      None => {
+        self
+          .merge_request
+          .store(MergeRequest::Requested, Ordering::SeqCst);
+        return Err(EINVAL);
+      }
+    };
+    let head = self.head.load(Ordering::Relaxed);
+    let ready =
+      stage_pending_tasks(&mut tasks, &mut pending, head).inspect_err(|_failed_to_stage| {
+        self
+          .merge_request
+          .store(MergeRequest::Requested, Ordering::SeqCst);
+      })?;
+    drop(tasks);
+
+    for position in ready {
+      let encoded = NonZeroU32::new(position.wrapping_add(1)).ok_or(ENOMEM)?;
+      let index = Rav1dTaskIndex(Some(encoded));
+      self.insert_tasks(c, index, index, QueueWake::KeepParked)?;
+    }
+
+    Ok(PendingMerge::Merged)
   }
 }
 
@@ -730,15 +749,6 @@ impl AddAssign<u32> for Rav1dTaskIndex {
 enum PendingMerge {
   Merged,
   Unchanged,
-}
-
-impl From<bool> for PendingMerge {
-  fn from(merged: bool) -> Self {
-    match merged {
-      true => Self::Merged,
-      false => Self::Unchanged,
-    }
-  }
 }
 
 #[inline]
@@ -868,8 +878,8 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
     pending
       .try_reserve(tiles.len().saturating_add(1))
       .map_err(|_allocation| ENOMEM)?;
-    let Ok(stage_done) = stage.state_slot(&frame.task_thread.done);
-    stage_done.store(0, Ordering::SeqCst);
+    let Ok(stage_progress) = stage.state_slot(&frame.task_thread.stage_completion);
+    stage_progress.store(FrameStageProgress::Pending, Ordering::SeqCst);
     let row_task = first_row_task(frame, data, stage)?;
     pending.push(row_task);
 
@@ -884,13 +894,20 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
     }
   }
 
-  tasks.pending_tasks_merge.store(true, Ordering::SeqCst);
-  frame.task_thread.init_done.store(1, Ordering::SeqCst);
+  tasks
+    .merge_request
+    .store(MergeRequest::Requested, Ordering::SeqCst);
+  frame
+    .task_thread
+    .initialization
+    .store(FrameStageProgress::Complete, Ordering::SeqCst);
   Ok(())
 }
 
 pub(crate) fn rav1d_task_frame_init(c: &Rav1dContext, fc: &Rav1dFrameContext) -> Rav1dResult {
-  fc.task_thread.init_done.store(0, Ordering::SeqCst);
+  fc.task_thread
+    .initialization
+    .store(FrameStageProgress::Pending, Ordering::SeqCst);
   let Ok(task) = Rav1dTask::init(fc.index);
   let _queued = fc.task_thread.insert_task(c, task, QueueWake::Notify)?;
   Ok(())
@@ -904,40 +921,47 @@ pub(crate) fn rav1d_task_delayed_fg(
   {
     let ttd = &c.task_thread;
 
-    {
+    let prepare = {
       let mut delayed_fg = ttd.delayed_fg.try_write().ok_or(EGeneric)?;
 
       #[cfg(all(feature = "bitdepth_8", feature = "bitdepth_16"))]
-      match (out.p.bpc, &delayed_fg.grain) {
-        (8, Grain::Bpc8(_)) | (10 | 12, Grain::Bpc16(_)) => {}
-        (8, Grain::Bpc16(_)) => delayed_fg.grain = Grain::Bpc8(Default::default()),
-        (10 | 12, Grain::Bpc8(_)) => delayed_fg.grain = Grain::Bpc16(Default::default()),
+      let replacement = match (out.p.bpc, &delayed_fg.grain) {
+        (8, Grain::Bpc8(_)) | (10 | 12, Grain::Bpc16(_)) => None,
+        (8, Grain::Bpc16(_)) => Some(Grain::Bpc8(Default::default())),
+        (10 | 12, Grain::Bpc8(_)) => Some(Grain::Bpc16(Default::default())),
         (_, _) => return Err(EINVAL),
-      }
+      };
+
+      let Ok(effect) = delayed_fg.stage.receive(delayed_grain::Request::Submit);
+      let prepare = effect.ok_or(EGeneric)?;
+
+      #[cfg(all(feature = "bitdepth_8", feature = "bitdepth_16"))]
+      match replacement {
+        Some(grain) => delayed_fg.grain = grain,
+        None => {}
+      };
 
       delayed_fg.in_0 = in_0.clone();
       delayed_fg.out = out.clone();
-      delayed_fg.stage = DelayedGrainStage::Prepare;
-      delayed_fg.row_failed.store(false, Ordering::SeqCst);
-    }
+      prepare
+    };
 
     let task_thread_lock = ttd.lock.lock();
-    let Ok(()) = ttd.delayed_fg_exec.set(1);
-    ttd.cond.notify_one();
+    let Ok(()) = drive_grain(ttd, prepare);
 
     let [submitted, finished] = &ttd.delayed_fg_progress;
     let scheduler = wait_while(&ttd.delayed_fg_cond, task_thread_lock, |_lock| {
       let Ok(active) = ttd.delayed_fg_exec.get();
-      !ttd.panicked.load(Ordering::SeqCst)
+      ttd.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
         && (active != 0 || submitted.load(Ordering::SeqCst) != finished.load(Ordering::SeqCst))
     });
 
-    match ::core::primitive::bool::then_some(ttd.panicked.load(Ordering::SeqCst), ()) {
-      ::core::option::Option::Some(()) => {
+    match ttd.worker_health.load(Ordering::SeqCst) {
+      WorkerHealth::Panicked => {
         let Ok(()) = ttd.delayed_fg_exec.set(0);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      WorkerHealth::Running => {}
     }
 
     drop(scheduler);
@@ -947,12 +971,16 @@ pub(crate) fn rav1d_task_delayed_fg(
     let mut delayed = ttd.delayed_fg.try_write().ok_or(EGeneric)?;
     let completed = mem::take(&mut *delayed);
 
-    let rows_finished =
-      completed.stage == DelayedGrainStage::Apply && !completed.row_failed.load(Ordering::SeqCst);
-
-    match rows_finished.then_some(()) {
-      Some(()) => {}
-      None => return Err(EINVAL),
+    match completed.stage {
+      delayed_grain::State::Applying { rows } => match rows.load(Ordering::SeqCst) {
+        delayed_grain::Rows::Valid => {}
+        delayed_grain::Rows::Failed => return Err(EINVAL),
+      },
+      delayed_grain::State::Idle
+      | delayed_grain::State::Preparing
+      | delayed_grain::State::PreparationFailed => {
+        return Err(EINVAL);
+      }
     }
   };
 
@@ -1056,9 +1084,9 @@ fn reference_tile_progress(
           ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
         }
 
-        let _previous_error = task_thread
-          .error
-          .fetch_or(i32::from(progress == FRAME_ERROR), Ordering::SeqCst);
+        let Ok(_reference_status) = task_thread
+          .decode_health
+          .record(FrameDecodeStatus::from(progress == FRAME_ERROR));
       }
       None => {}
     }
@@ -1092,41 +1120,46 @@ fn check_tile(
   let Ok(counter) = stage.state_slot(&tile.progress);
   let first = counter.load(Ordering::SeqCst);
 
-  match { ::core::primitive::bool::then_some(first < task.sby, ()) } {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(first), &(task.sby)) {
+    Some(::core::cmp::Ordering::Less) => {
       return Ok(TileReadiness::Waiting);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  let tile_error = i32::from(first == TILE_ERROR);
-  let mut error = task_thread.error.fetch_or(tile_error, Ordering::SeqCst) | tile_error;
+  let Ok(mut status) = task_thread
+    .decode_health
+    .record(FrameDecodeStatus::from(first == TILE_ERROR));
 
-  match (error, pipeline, stage) {
-    (0, FramePipeline::Parallel, TileQueueStage::Reconstruction) => {
+  match (status, pipeline, stage) {
+    (FrameDecodeStatus::Healthy, FramePipeline::Parallel, TileQueueStage::Reconstruction) => {
       let Ok(entropy) = TileQueueStage::Entropy.state_slot(&tile.progress);
       let second = entropy.load(Ordering::SeqCst);
 
-      match { ::core::primitive::bool::then_some(second <= task.sby, ()) } {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(second), &(task.sby)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
           return Ok(TileReadiness::Waiting);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Greater) | None => {}
       }
 
-      let producer_error = i32::from(second == TILE_ERROR);
-      error = task_thread.error.fetch_or(producer_error, Ordering::SeqCst) | producer_error;
+      let Ok(observed) = task_thread
+        .decode_health
+        .record(FrameDecodeStatus::from(second == TILE_ERROR));
+      status = observed;
     }
     _ => {}
   }
 
-  match (error, pipeline) {
-    (0, FramePipeline::Parallel) => {
+  match (status, pipeline) {
+    (FrameDecodeStatus::Healthy, FramePipeline::Parallel) => {
       let frame = f.frame_hdr.as_ref().ok_or(EINVAL)?;
 
-      match frame.frame_type.is_key_or_intra().then_some(()) {
-        Some(()) => Ok(TileReadiness::Ready),
-        None => reference_tile_progress(f, task_thread, task, tile, stage),
+      match frame.frame_type {
+        Rav1dFrameType::Key | Rav1dFrameType::Intra => Ok(TileReadiness::Ready),
+        Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
+          reference_tile_progress(f, task_thread, task, tile, stage)
+        }
       }
     }
     _ => Ok(TileReadiness::Ready),
@@ -1142,7 +1175,7 @@ fn check_tile_or_record_error(
   Ok(match check_tile(f, task_thread, task, pipeline) {
     Ok(readiness) => readiness,
     Err(error) => {
-      let _previous_error = task_thread.error.fetch_or(1, Ordering::SeqCst);
+      let Ok(_status) = task_thread.decode_health.record(FrameDecodeStatus::Invalid);
       console_core_logging::debug!("AV1 tile scheduling failed with {error:?}");
       TileReadiness::Ready
     }
@@ -1233,8 +1266,8 @@ fn abort_frame(
   error: Rav1dError,
 ) -> Result<(), console_core_never::Never> {
   let tasks = &frame.task_thread;
-  let code = match error {
-    EINVAL => 1,
+  let status = match error {
+    EINVAL => FrameDecodeStatus::Invalid,
     EGeneric
     | EAGAIN
     | ENOMEM
@@ -1242,13 +1275,13 @@ fn abort_frame(
     | Rav1dError::EIO
     | Rav1dError::ERANGE
     | Rav1dError::ENOPROTOOPT
-    | Rav1dError::ECANCELED => -1,
+    | Rav1dError::ECANCELED => FrameDecodeStatus::Aborted,
   };
-  tasks.error.store(code, Ordering::SeqCst);
+  let Ok(()) = tasks.decode_health.store(status, Ordering::SeqCst);
   tasks.task_counter.store(0, Ordering::SeqCst);
-  let [reconstruction, entropy] = &tasks.done;
-  reconstruction.store(1, Ordering::SeqCst);
-  entropy.store(1, Ordering::SeqCst);
+  let [reconstruction, entropy] = &tasks.stage_completion;
+  reconstruction.store(FrameStageProgress::Complete, Ordering::SeqCst);
+  entropy.store(FrameStageProgress::Complete, Ordering::SeqCst);
 
   {
     let data = frame.data.try_read();
@@ -1274,16 +1307,34 @@ enum GrainStart {
   PreparationFailed,
 }
 
-fn prepare_worker_grain(control: &TaskThreadData) -> Rav1dResult<GrainStart> {
-  let stage = {
-    let grain = control.delayed_fg.try_read().ok_or(EINVAL)?;
-    grain.stage
-  };
+fn drive_grain(
+  control: &TaskThreadData,
+  effect: delayed_grain::Effect,
+) -> Result<(), console_core_never::Never> {
+  match effect {
+    delayed_grain::Effect::SchedulePreparation => {
+      let Ok(()) = control.delayed_fg_exec.set(1);
+      control.cond.notify_one();
+    }
+    delayed_grain::Effect::ScheduleRows => {
+      let Ok(()) = control.delayed_fg_exec.set(1);
+    }
+    delayed_grain::Effect::WakeCaller => control.delayed_fg_cond.notify_one(),
+  }
 
-  match stage {
-    DelayedGrainStage::Apply => return Ok(GrainStart::ApplyRows),
-    DelayedGrainStage::Idle => return Err(EINVAL),
-    DelayedGrainStage::Prepare => {}
+  Ok(())
+}
+
+fn prepare_worker_grain(control: &TaskThreadData) -> Rav1dResult<GrainStart> {
+  {
+    let grain = control.delayed_fg.try_read().ok_or(EINVAL)?;
+
+    match grain.stage {
+      delayed_grain::State::Applying { .. } => return Ok(GrainStart::ApplyRows),
+      delayed_grain::State::Idle => return Err(EINVAL),
+      delayed_grain::State::PreparationFailed => return Ok(GrainStart::PreparationFailed),
+      delayed_grain::State::Preparing => {}
+    }
   }
 
   let Ok(()) = control.delayed_fg_exec.set(0);
@@ -1310,16 +1361,16 @@ fn prepare_worker_grain(control: &TaskThreadData) -> Rav1dResult<GrainStart> {
     None => Err(EINVAL),
   };
 
-  match prepared {
-    Ok(()) => {
-      state.stage = DelayedGrainStage::Apply;
-      let Ok(()) = control.delayed_fg_exec.set(1);
-      Ok(GrainStart::ApplyRows)
-    }
-    Err(_invalid_film_grain) => {
-      control.delayed_fg_cond.notify_one();
-      Ok(GrainStart::PreparationFailed)
-    }
+  let Ok(effect) = state
+    .stage
+    .receive(delayed_grain::Request::Prepared(prepared));
+  let report = effect.ok_or(EINVAL)?;
+  let Ok(()) = drive_grain(control, report);
+
+  match report {
+    delayed_grain::Effect::ScheduleRows => Ok(GrainStart::ApplyRows),
+    delayed_grain::Effect::WakeCaller => Ok(GrainStart::PreparationFailed),
+    delayed_grain::Effect::SchedulePreparation => Err(EINVAL),
   }
 }
 
@@ -1356,6 +1407,14 @@ fn delayed_fg_task<'ttd>(
   let mut row = claimed.fetch_add(1, Ordering::SeqCst);
   drop(scheduler.take());
   let grain = control.delayed_fg.try_read().ok_or(EINVAL)?;
+  let rows = match &grain.stage {
+    delayed_grain::State::Applying { rows } => rows,
+    delayed_grain::State::Idle
+    | delayed_grain::State::Preparing
+    | delayed_grain::State::PreparationFailed => {
+      return Err(EINVAL);
+    }
+  };
   let block_rows = i32::from(FG_BLOCK_SIZE);
   let rounded = grain.out.p.h.wrapping_add(block_rows).wrapping_sub(1);
   let row_count = rounded.checked_div(block_rows).ok_or(EINVAL)?;
@@ -1376,7 +1435,7 @@ fn delayed_fg_task<'ttd>(
 
     match apply_worker_grain_row(&grain, row) {
       Ok(()) => {}
-      Err(_invalid_row) => grain.row_failed.store(true, Ordering::SeqCst),
+      Err(_invalid_row) => rows.store(delayed_grain::Rows::Failed, Ordering::SeqCst),
     }
 
     row = claimed.fetch_add(1, Ordering::SeqCst);
@@ -1408,12 +1467,28 @@ struct WorkerPanicGuard<'a> {
   thread_data: &'a Rav1dTaskContextTaskThread,
 }
 
+enum WorkerExit {
+  Returned,
+  Panicking,
+}
+
+impl From<bool> for WorkerExit {
+  fn from(panicking: bool) -> Self {
+    match panicking {
+      true => Self::Panicking,
+      false => Self::Returned,
+    }
+  }
+}
+
 impl WorkerPanicGuard<'_> {
   fn notify_failure(&self) -> Result<(), console_core_never::Never> {
     let ttd = &self.c.task_thread;
 
     let _task_thread_lock = ttd.lock.lock();
-    ttd.panicked.store(true, Ordering::SeqCst);
+    ttd
+      .worker_health
+      .store(WorkerHealth::Panicked, Ordering::SeqCst);
 
     let Ok(()) = self.thread_data.flushed.set(true);
 
@@ -1433,11 +1508,11 @@ impl WorkerPanicGuard<'_> {
 
 impl Drop for WorkerPanicGuard<'_> {
   fn drop(&mut self) {
-    match std::thread::panicking().then_some(()) {
-      Some(()) => {
+    match WorkerExit::from(std::thread::panicking()) {
+      WorkerExit::Panicking => {
         let Ok(()) = self.notify_failure();
       }
-      None => {}
+      WorkerExit::Returned => {}
     }
   }
 }
@@ -1483,14 +1558,14 @@ fn check_progress_task(
   task: &Rav1dTask,
   stage: TileQueueStage,
 ) -> Rav1dResult<TaskEligibility> {
-  let Ok(final_progress) = stage.state_slot(&context.task_thread.done);
-  let done = final_progress.load(Ordering::SeqCst);
-  let error = context.task_thread.error.load(Ordering::SeqCst);
+  let Ok(final_progress) = stage.state_slot(&context.task_thread.stage_completion);
+  let progress = final_progress.load(Ordering::SeqCst);
+  let Ok(status) = context.task_thread.decode_health.load(Ordering::SeqCst);
 
-  match (done, error) {
-    (0, _) => {}
-    (_, 0) => return Err(EINVAL),
-    (_, _) => {}
+  match (progress, status) {
+    (FrameStageProgress::Pending, _) => {}
+    (FrameStageProgress::Complete, FrameDecodeStatus::Healthy) => return Err(EINVAL),
+    (FrameStageProgress::Complete, FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted) => {}
   }
 
   let header = frame.frame_hdr()?;
@@ -1501,15 +1576,15 @@ fn check_progress_task(
 
   match stage {
     TileQueueStage::Entropy => {
-      let progress = context.frame_thread_progress.entropy.load(Ordering::SeqCst);
+      let entropy = context.frame_thread_progress.entropy.load(Ordering::SeqCst);
 
-      match progress.cmp(&task.sby) {
+      match entropy.cmp(&task.sby) {
         cmp::Ordering::Less => return Ok(TaskEligibility::Waiting),
         cmp::Ordering::Equal | cmp::Ordering::Greater => {
-          let _previous_error = context
+          let Ok(_entropy_status) = context
             .task_thread
-            .error
-            .fetch_or(i32::from(progress == TILE_ERROR), Ordering::SeqCst);
+            .decode_health
+            .record(FrameDecodeStatus::from(entropy == TILE_ERROR));
         }
       }
     }
@@ -1521,15 +1596,15 @@ fn check_progress_task(
       u32::try_from(tile_row_base.wrapping_add(column)).map_err(|_outside_tiles| EINVAL)?;
     let tile = frame.tile(position)?;
     let Ok(counter) = stage.state_slot(&tile.progress);
-    let progress = counter.load(Ordering::SeqCst);
+    let tile_progress = counter.load(Ordering::SeqCst);
 
-    match progress.cmp(&task.recon_progress) {
+    match tile_progress.cmp(&task.recon_progress) {
       cmp::Ordering::Less => return Ok(TaskEligibility::Waiting),
       cmp::Ordering::Equal | cmp::Ordering::Greater => {
-        let _previous_error = context
+        let Ok(_tile_status) = context
           .task_thread
-          .error
-          .fetch_or(i32::from(progress == TILE_ERROR), Ordering::SeqCst);
+          .decode_health
+          .record(FrameDecodeStatus::from(tile_progress == TILE_ERROR));
       }
     }
   }
@@ -1615,9 +1690,9 @@ fn select_initial_task<'a>(
   for frame in frames {
     let tasks = &frame.task_thread;
 
-    match tasks.init_done.load(Ordering::SeqCst) {
-      0 => {}
-      _ => continue,
+    match tasks.initialization.load(Ordering::SeqCst) {
+      FrameStageProgress::Pending => {}
+      FrameStageProgress::Complete => continue,
     }
 
     let index = tasks.tasks.head.load(Ordering::SeqCst);
@@ -1645,8 +1720,10 @@ fn select_initial_task<'a>(
         match progress {
           InputCdfProgress::Waiting => {}
           InputCdfProgress::Available | InputCdfProgress::Failed => {
-            let failed = i32::from(matches!(progress, InputCdfProgress::Failed));
-            let _previous_error = tasks.error.fetch_or(failed, Ordering::SeqCst);
+            let Ok(_cdf_status) = tasks.decode_health.record(FrameDecodeStatus::from(matches!(
+              progress,
+              InputCdfProgress::Failed
+            )));
             return Ok(Some(ScheduledTask {
               frame,
               index,
@@ -1706,10 +1783,10 @@ fn check_filter_task(
       match deblocked.cmp(&task.deblock_progress) {
         cmp::Ordering::Less => Ok(TaskEligibility::Waiting),
         cmp::Ordering::Equal | cmp::Ordering::Greater => {
-          let _previous = frame
+          let Ok(_deblock_status) = frame
             .task_thread
-            .error
-            .fetch_or(i32::from(deblocked == TILE_ERROR), Ordering::SeqCst);
+            .decode_health
+            .record(FrameDecodeStatus::from(deblocked == TILE_ERROR));
           Ok(TaskEligibility::Ready { following: None })
         }
       }
@@ -1887,7 +1964,7 @@ fn record_picture_row(
   frame: &Rav1dFrameData,
   stage: TileQueueStage,
   row: &RowProgress,
-  error: i32,
+  status: FrameDecodeStatus,
 ) -> Rav1dResult {
   let Ok(progress) = frame.sr_cur.progress();
   let counter = match stage {
@@ -1902,9 +1979,9 @@ fn record_picture_row(
     (Some(picture), Some(_)) => {
       let Ok(output) = stage.picture_progress(picture);
       let Ok(pixels) = row.pixels();
-      let value = match error {
-        0 => pixels,
-        _ => FRAME_ERROR,
+      let value = match status {
+        FrameDecodeStatus::Healthy => pixels,
+        FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => FRAME_ERROR,
       };
       output.store(value, Ordering::SeqCst);
     }
@@ -1916,7 +1993,7 @@ fn record_picture_row(
 
 struct ObservedWorkerRow {
   next: i32,
-  error: i32,
+  status: FrameDecodeStatus,
 }
 
 fn observe_completed_row(
@@ -1929,16 +2006,16 @@ fn observe_completed_row(
 
   match stage {
     TileQueueStage::Entropy => {
-      let error = context.task_thread.error.load(Ordering::SeqCst);
+      let Ok(status) = context.task_thread.decode_health.load(Ordering::SeqCst);
       let progress = RowProgress {
         next: row.wrapping_add(1),
         total: frame.sbh,
         block_size,
       };
-      record_picture_row(frame, stage, &progress, error)?;
+      record_picture_row(frame, stage, &progress, status)?;
       Ok(ObservedWorkerRow {
         next: progress.next,
-        error,
+        status,
       })
     }
     TileQueueStage::Reconstruction => {
@@ -1954,16 +2031,16 @@ fn observe_completed_row(
 
       let _progress_lock = context.task_thread.lock.lock();
       let completed = get_frame_progress(context, frame)?;
-      let error = context.task_thread.error.load(Ordering::SeqCst);
+      let Ok(status) = context.task_thread.decode_health.load(Ordering::SeqCst);
       let progress = RowProgress {
         next: completed.wrapping_add(1),
         total: frame.sbh,
         block_size,
       };
-      record_picture_row(frame, stage, &progress, error)?;
+      record_picture_row(frame, stage, &progress, status)?;
       Ok(ObservedWorkerRow {
         next: progress.next,
-        error,
+        status,
       })
     }
   }
@@ -1988,15 +2065,15 @@ fn complete_worker_row<'a>(
     | TaskType::ReconstructionProgress => TileQueueStage::Reconstruction,
   };
   let data = frame.data.try_read().ok_or(EINVAL)?;
-  let ObservedWorkerRow { next, error } = observe_completed_row(frame, &data, stage, task.sby)?;
+  let ObservedWorkerRow { next, status } = observe_completed_row(frame, &data, stage, task.sby)?;
   let total = data.sbh;
   drop(data);
 
   match stage {
     TileQueueStage::Entropy => {
-      let value = match error {
-        0 => next,
-        _ => TILE_ERROR,
+      let value = match status {
+        FrameDecodeStatus::Healthy => next,
+        FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => TILE_ERROR,
       };
       frame
         .frame_thread_progress
@@ -2008,8 +2085,8 @@ fn complete_worker_row<'a>(
 
   match next.cmp(&total) {
     cmp::Ordering::Equal => {
-      let Ok(done) = stage.state_slot(&frame.task_thread.done);
-      done.store(1, Ordering::SeqCst);
+      let Ok(progress) = stage.state_slot(&frame.task_thread.stage_completion);
+      progress.store(FrameStageProgress::Complete, Ordering::SeqCst);
     }
     cmp::Ordering::Less | cmp::Ordering::Greater => {}
   }
@@ -2021,22 +2098,24 @@ fn complete_worker_row<'a>(
     .task_counter
     .fetch_sub(1, Ordering::SeqCst)
     .wrapping_sub(1);
-  let [reconstruction, entropy] = &frame.task_thread.done;
+  let [reconstruction, entropy] = &frame.task_thread.stage_completion;
   let Ok(pipeline) = tile_pipeline(decoder);
   let complete = match (stage, pipeline) {
     (TileQueueStage::Reconstruction, FramePipeline::Serial) => {
-      reconstruction.load(Ordering::SeqCst) != 0
+      reconstruction.load(Ordering::SeqCst)
     }
     (TileQueueStage::Entropy, _) | (TileQueueStage::Reconstruction, FramePipeline::Parallel) => {
-      reconstruction.load(Ordering::SeqCst) != 0 && entropy.load(Ordering::SeqCst) != 0
+      match reconstruction.load(Ordering::SeqCst) {
+        FrameStageProgress::Pending => FrameStageProgress::Pending,
+        FrameStageProgress::Complete => entropy.load(Ordering::SeqCst),
+      }
     }
   };
 
   match (remaining, complete) {
-    (0, true) => {
-      let final_error = frame.task_thread.error.load(Ordering::SeqCst);
-      let outcome = worker_frame_outcome(final_error);
-      let Ok(()) = publish_frame_completion(decoder, frame, outcome);
+    (0, FrameStageProgress::Complete) => {
+      let Ok(frame_status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+      let Ok(()) = publish_frame_completion(decoder, frame, frame_status.outcome());
     }
     (_, _) => {}
   }
@@ -2050,12 +2129,13 @@ fn attempt_frame_cdf(
   frame: &Rav1dFrameContext,
 ) -> Rav1dResult<Rav1dResult> {
   let mut data = frame.data.try_write().ok_or(EINVAL)?;
-  let outcome = match frame.task_thread.error.load(Ordering::SeqCst) {
-    0 => {
+  let Ok(status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+  let outcome = match status {
+    FrameDecodeStatus::Healthy => {
       let input = frame.in_cdf()?;
       rav1d_decode_frame_init_cdf(decoder, frame, &mut data, &input)
     }
-    _ => Err(EINVAL),
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => Err(EINVAL),
   };
   let header = data.frame_hdr()?;
 
@@ -2064,18 +2144,18 @@ fn attempt_frame_cdf(
     _ => {
       let Ok(update_required) = frame.task_thread.update_set.get();
 
-      match update_required.then_some(()) {
-        Some(()) => {}
-        None => {
-          let Ok(tracker) = data.out_cdf.progress();
+      match (!update_required).then_some(&data.out_cdf) {
+        Some(table) => {
+          let Ok(tracker) = table.progress();
           let output = tracker.ok_or(EINVAL)?;
           let Ok(failed) = console_core_number_conversion::wrapped::<_, u32>(TILE_ERROR);
-          let status = match outcome {
+          let output_status = match outcome {
             Ok(()) => 1,
             Err(_invalid_frame_cdf) => failed,
           };
-          output.store(status, Ordering::SeqCst);
+          output.store(output_status, Ordering::SeqCst);
         }
+        None => {}
       }
     }
   }
@@ -2094,9 +2174,11 @@ fn record_failed_frame_queue(
   stage: TileQueueStage,
 ) -> Rav1dResult<QueueFailure> {
   let tasks = &frame.task_thread;
-  let Ok(done) = stage.state_slot(&tasks.done);
-  done.store(1, Ordering::SeqCst);
-  tasks.error.store(-1, Ordering::SeqCst);
+  let Ok(completion) = stage.state_slot(&tasks.stage_completion);
+  completion.store(FrameStageProgress::Complete, Ordering::SeqCst);
+  let Ok(()) = tasks
+    .decode_health
+    .store(FrameDecodeStatus::Aborted, Ordering::SeqCst);
   let header = data.frame_hdr()?;
   let columns = i32::from(header.tiling.cols);
   let rows = i32::from(header.tiling.rows);
@@ -2106,16 +2188,19 @@ fn record_failed_frame_queue(
   let picture = counters.ok_or(EINVAL)?;
   let Ok(progress) = stage.picture_progress(picture);
   progress.store(FRAME_ERROR, Ordering::SeqCst);
-  let [_, entropy] = &tasks.done;
+  let [_, entropy] = &tasks.stage_completion;
 
   match (stage, entropy.load(Ordering::SeqCst)) {
-    (TileQueueStage::Entropy, _) | (TileQueueStage::Reconstruction, 0) => {
+    (TileQueueStage::Entropy, _)
+    | (TileQueueStage::Reconstruction, FrameStageProgress::Pending) => {
       Ok(QueueFailure::OtherStagePending)
     }
-    (TileQueueStage::Reconstruction, _) => match tasks.task_counter.load(Ordering::SeqCst) {
-      0 => Ok(QueueFailure::RejectFrame),
-      _ => Err(EINVAL),
-    },
+    (TileQueueStage::Reconstruction, FrameStageProgress::Complete) => {
+      match tasks.task_counter.load(Ordering::SeqCst) {
+        0 => Ok(QueueFailure::RejectFrame),
+        _ => Err(EINVAL),
+      }
+    }
   }
 }
 
@@ -2171,7 +2256,7 @@ fn publish_completed_tile_cdf(
   tile: u32,
   pass: i32,
 ) -> Rav1dResult {
-  let mut error = frame.task_thread.error.load(Ordering::SeqCst);
+  let Ok(mut status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
   let header = data.frame_hdr()?;
   let Ok(update_set) = frame.task_thread.update_set.get();
 
@@ -2188,14 +2273,18 @@ fn publish_completed_tile_cdf(
     (_, ..=1, true, cmp::Ordering::Equal) => {}
   }
 
-  match error {
-    0 => match rav1d_publish_tile_cdf(data, header) {
+  match status {
+    FrameDecodeStatus::Healthy => match rav1d_publish_tile_cdf(data, header) {
       Ok(()) => {}
       Err(_tile_cdf_unavailable) => {
-        error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst) | 1;
+        let Ok(observed) = frame
+          .task_thread
+          .decode_health
+          .record(FrameDecodeStatus::Invalid);
+        status = observed;
       }
     },
-    _ => {}
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => {}
   }
 
   let Ok(progress) = data.out_cdf.progress();
@@ -2203,9 +2292,9 @@ fn publish_completed_tile_cdf(
   match progress {
     Some(position) => {
       let Ok(failed) = console_core_number_conversion::wrapped::<_, u32>(TILE_ERROR);
-      let code = match error {
-        0 => 1,
-        _ => failed,
+      let code = match status {
+        FrameDecodeStatus::Healthy => 1,
+        FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => failed,
       };
       position.store(code, Ordering::SeqCst);
     }
@@ -2220,7 +2309,7 @@ fn decode_worker_tile_row<'a>(
   frame: &Rav1dFrameContext,
   worker: &mut Rav1dTaskContext,
   mut task: Rav1dTask,
-  error: i32,
+  status: FrameDecodeStatus,
 ) -> Rav1dResult<WorkerTaskTransition<'a>> {
   let control = &decoder.task_thread;
   let data = frame.data.try_read().ok_or(EINVAL)?;
@@ -2257,19 +2346,19 @@ fn decode_worker_tile_row<'a>(
     (FramePipeline::Parallel, TileQueueStage::Entropy) => 1,
     (FramePipeline::Parallel, TileQueueStage::Reconstruction) => 2,
   };
-  let outcome = match error {
-    0 => match rav1d_decode_tile_sbrow(decoder, worker, &data) {
-      Ok(()) => 0,
-      Err(()) => 1,
+  let outcome = match status {
+    FrameDecodeStatus::Healthy => match rav1d_decode_tile_sbrow(decoder, worker, &data) {
+      Ok(()) => FrameDecodeStatus::Healthy,
+      Err(()) => FrameDecodeStatus::Invalid,
     },
-    previous => previous,
+    previous @ (FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted) => previous,
   };
   let next = task.sby.wrapping_add(1);
   let progress = match outcome {
-    0 => next,
-    _ => TILE_ERROR,
+    FrameDecodeStatus::Healthy => next,
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => TILE_ERROR,
   };
-  let _previous = frame.task_thread.error.fetch_or(outcome, Ordering::SeqCst);
+  let Ok(_tile_status) = frame.task_thread.decode_health.record(outcome);
 
   match next.wrapping_shl(shift).cmp(&tile.tiling.row_end) {
     cmp::Ordering::Less => {
@@ -2309,19 +2398,22 @@ fn decode_worker_tile_row<'a>(
         .task_counter
         .fetch_sub(1, Ordering::SeqCst)
         .wrapping_sub(1);
-      let [reconstruction, entropy] = &frame.task_thread.done;
-      let completed = left == 0
-        && reconstruction.load(Ordering::SeqCst) != 0
-        && (matches!(pipeline, FramePipeline::Serial) || entropy.load(Ordering::SeqCst) != 0);
+      let [reconstruction, entropy] = &frame.task_thread.stage_completion;
+      let completion = FrameStageProgress::from(
+        left == 0
+          && reconstruction.load(Ordering::SeqCst) == FrameStageProgress::Complete
+          && (matches!(pipeline, FramePipeline::Serial)
+            || entropy.load(Ordering::SeqCst) == FrameStageProgress::Complete),
+      );
 
-      match completed.then_some(()) {
-        Some(()) => {
-          let error_code = frame.task_thread.error.load(Ordering::SeqCst);
+      match completion {
+        FrameStageProgress::Pending => {}
+        FrameStageProgress::Complete => {
+          let Ok(frame_status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+          let completed_frame = frame_status.outcome();
           drop(data);
-          let completed_frame = worker_frame_outcome(error_code);
           let Ok(()) = publish_frame_completion(decoder, frame, completed_frame);
         }
-        None => {}
       }
 
       match frame.task_thread.task_counter.load(Ordering::SeqCst) {
@@ -2350,18 +2442,23 @@ fn complete_deblock_columns<'a>(
   let row = task.sby;
   let data = frame.data.try_read().ok_or(EINVAL)?;
 
-  match frame.task_thread.error.load(Ordering::SeqCst) {
-    0 => {
+  let Ok(status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+
+  match status {
+    FrameDecodeStatus::Healthy => {
       let Ok(backend) = data.bd_fn();
 
       match (backend.filter_sbrow_deblock_cols)(decoder, &data, worker, row) {
         Ok(()) => {}
         Err(_invalid_deblock_region) => {
-          let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+          let Ok(_status) = frame
+            .task_thread
+            .decode_health
+            .record(FrameDecodeStatus::Invalid);
         }
       }
     }
-    _ => {}
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => {}
   }
 
   drop(data);
@@ -2393,18 +2490,23 @@ fn filter_worker_deblock_rows(
 ) -> Rav1dResult<DeblockRowProgress> {
   let data = frame.data.try_read().ok_or(EINVAL)?;
 
-  match frame.task_thread.error.load(Ordering::SeqCst) {
-    0 => {
+  let Ok(status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+
+  match status {
+    FrameDecodeStatus::Healthy => {
       let Ok(backend) = data.bd_fn();
 
       match (backend.filter_sbrow_deblock_rows)(decoder, &data, worker, row) {
         Ok(()) => {}
         Err(_invalid_deblock_region) => {
-          let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+          let Ok(_status) = frame
+            .task_thread
+            .decode_health
+            .record(FrameDecodeStatus::Invalid);
         }
       }
     }
-    _ => {}
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => {}
   }
 
   let sequence = data.seq_hdr()?;
@@ -2448,9 +2550,10 @@ fn complete_deblock_rows<'a>(
 
   match progress {
     DeblockRowProgress::Deblocked => {
-      let code = match frame.task_thread.error.load(Ordering::SeqCst) {
-        0 => row.wrapping_add(1),
-        _ => TILE_ERROR,
+      let Ok(status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+      let code = match status {
+        FrameDecodeStatus::Healthy => row.wrapping_add(1),
+        FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => TILE_ERROR,
       };
       frame
         .frame_thread_progress
@@ -2502,7 +2605,10 @@ fn complete_worker_cdef(
   let sequence = match data.seq_hdr() {
     Ok(sequence) => sequence,
     Err(_missing_sequence_header) => {
-      let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+      let Ok(_status) = frame
+        .task_thread
+        .decode_health
+        .record(FrameDecodeStatus::Invalid);
       return Ok(TaskType::ReconstructionProgress);
     }
   };
@@ -2512,19 +2618,23 @@ fn complete_worker_cdef(
     _ => {}
   }
 
-  let next = match frame.task_thread.error.load(Ordering::SeqCst) {
-    0 => {
+  let Ok(status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+  let next = match status {
+    FrameDecodeStatus::Healthy => {
       let Ok(backend) = data.bd_fn();
 
       match (backend.filter_sbrow_cdef)(decoder, &data, worker, task.sby) {
         Ok(()) => TaskType::SuperResolution,
         Err(_invalid_cdef_window) => {
-          let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+          let Ok(_status) = frame
+            .task_thread
+            .decode_health
+            .record(FrameDecodeStatus::Invalid);
           TaskType::ReconstructionProgress
         }
       }
     }
-    _ => TaskType::SuperResolution,
+    FrameDecodeStatus::Invalid | FrameDecodeStatus::Aborted => TaskType::SuperResolution,
   };
 
   drop(data);
@@ -2551,16 +2661,14 @@ impl<'a> Iterator for WorkerLifetime<'a> {
   fn next(&mut self) -> Option<Self::Item> {
     let Ok(stopping) = self.signals.die.get();
 
-    match stopping.then_some(()) {
-      Some(()) => None,
-      None => Some(self.signals),
-    }
+    (!stopping).then_some(self.signals)
   }
 }
 
 const MAX_SUPERBLOCK_ROWS_PER_FRAME: u32 = 65_536 / 64;
 const WORKER_ROW_FILTER_STAGES: u8 = 6;
-const WORKER_PARK_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
+const WORKER_PARK_RECHECK: console_core_time::Duration =
+  console_core_time::Duration::from_secs(1);
 
 fn park_worker<'scheduler>(
   decoder: &Rav1dContext,
@@ -2592,14 +2700,14 @@ fn prepare_worker_cycle<'a>(
 ) -> Rav1dResult<WorkerCycle<'a>> {
   let control = &decoder.task_thread;
 
-  match decoder.flush.load(Ordering::SeqCst).then_some(()) {
-    Some(()) => {
+  match decoder.flush.load(Ordering::SeqCst) {
+    DecoderFlush::Requested => {
       let held = scheduler.take().ok_or(EINVAL)?;
       let Ok(guard) = park_worker(decoder, worker, control, held);
       *scheduler = Some(guard);
       return Ok(WorkerCycle::Again);
     }
-    None => {}
+    DecoderFlush::Idle => {}
   }
 
   let _pending_frames = merge_pending(decoder)?;
@@ -2650,10 +2758,10 @@ fn prepare_worker_cycle<'a>(
 
   match (task.type_0 > TaskType::InitCdf
     && frame.task_thread.tasks.head.load(Ordering::SeqCst) == Rav1dTaskIndex::None)
-    .then_some(())
+    .then_some(&control.cur)
   {
-    Some(()) => {
-      let Ok(()) = control.cur.update(|cursor| cursor.wrapping_add(1));
+    Some(cursor) => {
+      let Ok(()) = cursor.update(|position| position.wrapping_add(1));
     }
     None => {}
   }
@@ -2740,7 +2848,10 @@ fn initialize_worker_cdf<'scheduler>(
       let held = control.lock.lock();
       let Ok(()) = abort_frame(decoder, frame, error);
       let Ok(_scan) = reset_task_cur(decoder, control, Some(task.frame_idx));
-      frame.task_thread.init_done.store(1, Ordering::SeqCst);
+      frame
+        .task_thread
+        .initialization
+        .store(FrameStageProgress::Complete, Ordering::SeqCst);
       held
     }
   };
@@ -2758,14 +2869,20 @@ fn resize_worker_row(
   let header = data.frame_hdr.as_ref().ok_or(EINVAL)?;
   let [source, output] = header.size.width;
 
-  match (source != output && frame.task_thread.error.load(Ordering::SeqCst) == 0).then_some(()) {
-    Some(()) => {
-      let Ok(depth) = data.bd_fn();
+  match (source != output
+    && frame.task_thread.decode_health.load(Ordering::SeqCst) == Ok(FrameDecodeStatus::Healthy))
+  .then_some(&*data)
+  {
+    Some(pixels) => {
+      let Ok(depth) = pixels.bd_fn();
 
-      match (depth.filter_sbrow_resize)(decoder, &data, worker, row) {
+      match (depth.filter_sbrow_resize)(decoder, pixels, worker, row) {
         Ok(()) => {}
         Err(_invalid_resize_window) => {
-          let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+          let Ok(_status) = frame
+            .task_thread
+            .decode_health
+            .record(FrameDecodeStatus::Invalid);
         }
       }
     }
@@ -2784,14 +2901,20 @@ fn restore_worker_row(
   let data = frame.data.try_read().ok_or(EINVAL)?;
   let restore = !data.lf.restore_planes.is_empty();
 
-  match (frame.task_thread.error.load(Ordering::SeqCst) == 0 && restore).then_some(()) {
-    Some(()) => {
-      let Ok(depth) = data.bd_fn();
+  match (frame.task_thread.decode_health.load(Ordering::SeqCst) == Ok(FrameDecodeStatus::Healthy)
+    && restore)
+    .then_some(&*data)
+  {
+    Some(pixels) => {
+      let Ok(depth) = pixels.bd_fn();
 
-      match (depth.filter_sbrow_lr)(decoder, &data, worker, row) {
+      match (depth.filter_sbrow_lr)(decoder, pixels, worker, row) {
         Ok(()) => {}
         Err(_invalid_restoration_window) => {
-          let _previous_error = frame.task_thread.error.fetch_or(1, Ordering::SeqCst);
+          let Ok(_status) = frame
+            .task_thread
+            .decode_health
+            .record(FrameDecodeStatus::Invalid);
         }
       }
     }
@@ -2819,13 +2942,13 @@ fn advance_worker_stage<'scheduler>(
   worker: &mut Rav1dTaskContext,
   task: Rav1dTask,
   stage: TaskType,
-  error: i32,
+  status: FrameDecodeStatus,
 ) -> Rav1dResult<WorkerStage<'scheduler>> {
   match stage {
     TaskType::Initial => prepare_worker_frame(decoder, frame, task).map(WorkerStage::Row),
     TaskType::InitCdf => initialize_worker_cdf(decoder, frame, task).map(WorkerStage::Row),
     TaskType::TileEntropy | TaskType::TileReconstruction => {
-      let executed = decode_worker_tile_row(decoder, frame, worker, task, error)?;
+      let executed = decode_worker_tile_row(decoder, frame, worker, task, status)?;
 
       Ok(WorkerStage::Row(match executed {
         WorkerTaskTransition::Continue(next) => WorkerRow::Next(next),
@@ -2873,15 +2996,17 @@ fn process_worker_stages<'scheduler>(
   mut task: Rav1dTask,
 ) -> Rav1dResult<WorkerRow<'scheduler>> {
   let Ok(stop_token) = decoder.stop_token();
-  let stop = i32::from(
-    stop_token.is_some_and(|token| matches!(token.state(), Ok(DecoderStopState::Requested))),
-  );
-  let flush = i32::from(decoder.flush.load(Ordering::SeqCst)) | stop;
-  let error = frame.task_thread.error.fetch_or(flush, Ordering::SeqCst) | flush;
+  let stopped =
+    stop_token.is_some_and(|token| matches!(token.state(), Ok(DecoderStopState::Requested)));
+  let flushing = decoder.flush.load(Ordering::SeqCst) == DecoderFlush::Requested;
+  let Ok(status) = frame
+    .task_thread
+    .decode_health
+    .record(FrameDecodeStatus::from(flushing || stopped));
   let mut stage = task.type_0;
 
   for _stage in 0..WORKER_ROW_FILTER_STAGES {
-    let advanced = advance_worker_stage(decoder, frame, worker, task, stage, error)?;
+    let advanced = advance_worker_stage(decoder, frame, worker, task, stage, status)?;
 
     match advanced {
       WorkerStage::Next {
@@ -2944,16 +3069,39 @@ fn run_worker(decoder: &Rav1dContext, worker: &Rav1dTaskContextTaskThread) -> Ra
 #[cfg(test)]
 mod grain_panic_tests {
   use super::*;
+  use console_core_time::Duration;
   use std::sync::mpsc;
-  use std::time::Duration;
+
+  #[test]
+  fn an_aborted_frame_keeps_its_outcome_when_workers_reject_tiles() {
+    let health = crate::src::internal::FrameDecodeHealth::default();
+    let Ok(initial) = health.record(FrameDecodeStatus::Healthy);
+    let Ok(invalid) = health.record(FrameDecodeStatus::Invalid);
+    let Ok(aborted) = health.record(FrameDecodeStatus::Aborted);
+    let Ok(still_aborted) = health.record(FrameDecodeStatus::Invalid);
+    assert_eq!(initial.outcome(), Ok(()));
+    assert_eq!(invalid.outcome(), Err(EINVAL));
+    assert_eq!(aborted.outcome(), Err(ENOMEM));
+    assert_eq!(still_aborted.outcome(), Err(ENOMEM));
+    assert_eq!(
+      health.load(Ordering::SeqCst),
+      Ok(FrameDecodeStatus::Aborted)
+    );
+  }
 
   #[test]
   fn reservation_caches_finished_fault_and_preserves_unfinished_slot_on_worker_failure()
   -> Rav1dResult {
     let (Ok(completed), Ok(incomplete)) =
       (Rav1dFrameContext::default(0), Rav1dFrameContext::default(1));
-    completed.task_thread.finished.store(true, Ordering::SeqCst);
-    completed.task_thread.error.store(1, Ordering::SeqCst);
+    completed
+      .task_thread
+      .slot_phase
+      .store(FrameSlotPhase::Available, Ordering::SeqCst);
+    let Ok(()) = completed
+      .task_thread
+      .decode_health
+      .store(FrameDecodeStatus::Invalid, Ordering::SeqCst);
 
     {
       let mut output_fault = completed.task_thread.retval.try_lock().ok_or(EAGAIN)?;
@@ -2983,7 +3131,10 @@ mod grain_panic_tests {
     assert_eq!(state.frame_thread.next, 1);
     assert_eq!(decoder.task_thread.first.load(Ordering::SeqCst), 1);
 
-    decoder.task_thread.panicked.store(true, Ordering::SeqCst);
+    decoder
+      .task_thread
+      .worker_health
+      .store(WorkerHealth::Panicked, Ordering::SeqCst);
     let failed = reserve_delayed_frame(&decoder, &mut state);
     assert!(matches!(failed, Err(EGeneric)));
     assert_eq!(state.frame_thread.next, 1);
@@ -3000,13 +3151,15 @@ mod grain_panic_tests {
       active == 0
     }));
 
-    match timeout.timed_out().then_some(()) {
-      Some(()) => {
-        control.panicked.store(true, Ordering::SeqCst);
+    match WaitStatus::from(timeout.timed_out()) {
+      WaitStatus::TimedOut => {
+        control
+          .worker_health
+          .store(WorkerHealth::Panicked, Ordering::SeqCst);
         control.delayed_fg_cond.notify_one();
         Err(EGeneric)
       }
-      None => Ok(ready),
+      WaitStatus::Woken => Ok(ready),
     }
   }
 
@@ -3044,7 +3197,10 @@ mod grain_panic_tests {
       let [submitted, completed] = &control.delayed_fg_progress;
       assert_eq!(submitted.load(Ordering::SeqCst), 0);
       assert_eq!(completed.load(Ordering::SeqCst), 0);
-      assert!(!control.panicked.load(Ordering::SeqCst));
+      assert_eq!(
+        control.worker_health.load(Ordering::SeqCst),
+        WorkerHealth::Running
+      );
       Ok(())
     })
   }
@@ -3058,7 +3214,9 @@ mod grain_panic_tests {
     let [submitted, completed] = &control.delayed_fg_progress;
     submitted.store(3, Ordering::SeqCst);
     completed.store(1, Ordering::SeqCst);
-    control.panicked.store(true, Ordering::SeqCst);
+    control
+      .worker_health
+      .store(WorkerHealth::Panicked, Ordering::SeqCst);
     control.delayed_fg_cond.notify_one();
     drop(ready);
     released
@@ -3083,7 +3241,10 @@ mod grain_panic_tests {
       let mut out = Rav1dPicture::default();
       out.p.bpc = 8;
       rav1d_task_delayed_fg(&decoder, &mut out, &Rav1dPicture::default())?;
-      assert!(control.panicked.load(Ordering::SeqCst));
+      assert_eq!(
+        control.worker_health.load(Ordering::SeqCst),
+        WorkerHealth::Panicked
+      );
       let Ok(active) = control.delayed_fg_exec.get();
       assert_eq!(active, 0);
       let [submitted, completed] = &control.delayed_fg_progress;
@@ -3095,5 +3256,19 @@ mod grain_panic_tests {
         .map_err(|_worker_still_running| EGeneric)?;
       worker
     })
+  }
+
+  enum WaitStatus {
+    TimedOut,
+    Woken,
+  }
+
+  impl ::core::convert::From<bool> for WaitStatus {
+    fn from(timed_out: bool) -> Self {
+      match timed_out {
+        true => Self::TimedOut,
+        false => Self::Woken,
+      }
+    }
   }
 }

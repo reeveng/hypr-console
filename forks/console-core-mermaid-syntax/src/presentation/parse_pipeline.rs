@@ -542,20 +542,17 @@ impl<'a> ParsePipeline<'a> {
         );
         control.checkpoint()?;
         let sanitize = sanitize_start.map(merman_model::runtime::OperationTimer::elapsed);
-        let custom_warning_adapter_succeeded = if matches!(owner, Some(RegistryOwner::Custom)) {
+        if matches!(owner, Some(RegistryOwner::Custom)) {
             match Self::decode_custom_warning_facts_controlled(&model, control)? {
-                Some(custom_warning_facts) => {
+                Some(mut custom_warning_facts) => {
+                    Self::remap_warning_facts_controlled(
+                        &mut custom_warning_facts, &source_map, control,
+                    )?;
+                    Self::write_custom_warning_facts(model.as_value_mut(), &custom_warning_facts);
                     warning_facts = custom_warning_facts;
-                    true
                 }
-                None => false,
+                None => {}
             }
-        } else {
-            false
-        };
-        if custom_warning_adapter_succeeded {
-            Self::remap_warning_facts_controlled(&mut warning_facts, &source_map, control)?;
-            Self::write_custom_warning_facts(model.as_value_mut(), &warning_facts);
         }
         control.checkpoint()?;
         timing.log_success(ParseTimingSuccess {
@@ -1260,8 +1257,8 @@ impl ParseTiming {
     fn log_suppressed_error(
         self,
         total_start: Option<merman_model::runtime::OperationTimer>,
-        preprocess: Option<std::time::Duration>,
-        parse: Option<std::time::Duration>,
+        preprocess: Option<console_core_time::Duration>,
+        parse: Option<console_core_time::Duration>,
         input_bytes: usize,
     ) {
         let start = match total_start {
@@ -1279,7 +1276,7 @@ impl ParseTiming {
                     start.elapsed(),
                     preprocess.unwrap_or_default(),
                     parse.unwrap_or_default(),
-                    std::time::Duration::ZERO,
+                    console_core_time::Duration::ZERO,
                     input_bytes,
                 );
             }
@@ -1289,7 +1286,7 @@ impl ParseTiming {
                     start.elapsed(),
                     preprocess.unwrap_or_default(),
                     parse.unwrap_or_default(),
-                    std::time::Duration::ZERO,
+                    console_core_time::Duration::ZERO,
                     input_bytes,
                 );
             }
@@ -1337,9 +1334,9 @@ struct ParseTimingSuccess<'a> {
     total_start: Option<merman_model::runtime::OperationTimer>,
     diagram_type: &'a str,
     model_kind: Option<&'static str>,
-    preprocess: Option<std::time::Duration>,
-    parse: Option<std::time::Duration>,
-    sanitize: Option<std::time::Duration>,
+    preprocess: Option<console_core_time::Duration>,
+    parse: Option<console_core_time::Duration>,
+    sanitize: Option<console_core_time::Duration>,
     input_bytes: usize,
 }
 
@@ -1577,7 +1574,7 @@ mod editor_parse_source_map_tests {
     #[cfg(feature = "editor-facts")]
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    use std::time::Duration;
+    use console_core_time::Duration;
 
     use super::{CustomJsonRenderModel, SourcePresentationConfig, SourcePresentationMetadata};
     #[cfg(feature = "compat-json")]

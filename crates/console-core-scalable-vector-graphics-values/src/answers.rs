@@ -6,10 +6,28 @@ pub enum IsHorizontalAnswer {
   No,
 }
 
+impl From<bool> for IsHorizontalAnswer {
+  fn from(horizontal: bool) -> Self {
+    match horizontal {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsVerticalAnswer {
   Yes,
   No,
+}
+
+impl From<bool> for IsVerticalAnswer {
+  fn from(vertical: bool) -> Self {
+    match vertical {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

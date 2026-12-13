@@ -1,11 +1,16 @@
 //! The installed Console build and basic information about its host.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_internal_programs::InternalProgram;
 use std::path::Path;
 
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_manifest_engine::generations::{self, Generation};
-use console_panel_user_interface::page::{Aside, Row};
+use console_panel_user_interface::page::{Aside, Handler, Row, Subject};
+use console_panel_user_interface::tasks::Task;
+use console_program_contract::Command;
+use console_session::{Effect, switching_compositor};
 
 pub fn rows() -> Result<Vec<Row>, Never> {
   let Ok(heading) = Row::naming("About Console", Aside(""));
@@ -29,6 +34,44 @@ pub fn rows() -> Result<Vec<Row>, Never> {
   let Ok(hardware_row) = Row::text("Hardware model", Aside(&hardware));
 
   Ok(vec![heading, console, system_row, kernel_row, hardware_row])
+}
+
+pub fn compositor_row() -> Result<Option<Row>, Never> {
+  let Ok(socket) = switching_compositor::socket().run(&mut LocalPlaces);
+  let at = match socket {
+    Some(at) => at,
+    None => return Ok(None),
+  };
+
+  match LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&at)) {
+    Ok(_socket_exists) => {}
+    Err(_login_ended) => return Ok(None),
+  }
+
+  let Ok(current) = console_compositor::socket::Connection::native_control(
+    &mut console_compositor::LocalCompositor::default(),
+  );
+  let (name, question) = current.map_or(
+    ("Hyprland", "Restart the desktop with the Console compositor?"),
+    |_control| ("Console", "Restart the desktop with Hyprland?"),
+  );
+  let Ok(command) = Command::internal(
+    InternalProgram::SessionStart,
+    &[switching_compositor::REQUEST],
+  );
+  let Ok(task) = Task::of(command);
+  let Ok(switch) = Handler::and_stay(move |showing| {
+    let confirmed_task = task.clone();
+    showing.sure(
+      question,
+      Subject("Open apps will close. Save your work first."),
+      &["Restart Desktop"],
+      Box::new(move |confirmed, _| confirmed.run(confirmed_task)),
+    );
+  });
+  let Ok(row) = Row::new("Desktop compositor (advanced)", Aside(name), switch);
+
+  Ok(Some(row))
 }
 
 fn build_label(generation: Option<&Generation>) -> Result<String, Never> {

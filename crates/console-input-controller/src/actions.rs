@@ -183,16 +183,43 @@ pub enum Availability {
   Unavailable,
 }
 
+impl From<bool> for Availability {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Available,
+      false => Self::Unavailable,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatMode {
   WhileHeld,
   Once,
 }
 
+impl From<bool> for RepeatMode {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::WhileHeld,
+      false => Self::Once,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockBehavior {
   EvenThen,
   Unlocked,
+}
+
+impl From<bool> for LockBehavior {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::EvenThen,
+      false => Self::Unlocked,
+    }
+  }
 }
 
 impl Context {
@@ -208,10 +235,7 @@ impl Context {
       Context::WithAPanelOrApp => matches!(mode, Mode::Tabs | Mode::App),
     };
 
-    Ok(match ::core::primitive::bool::then_some(fit, ()) {
-      ::core::option::Option::Some(()) => Availability::Available,
-      ::core::option::Option::None => Availability::Unavailable,
-    })
+    Ok(Availability::from(fit))
   }
 
   fn rank(self) -> Result<u8, Never> {
@@ -228,9 +252,11 @@ impl Context {
     let Ok(theirs) = other.rank();
 
     Ok(
-      match ::core::primitive::bool::then_some(mine > theirs, ()) {
-        ::core::option::Option::Some(()) => Availability::Available,
-        ::core::option::Option::None => Availability::Unavailable,
+      match ::core::cmp::PartialOrd::partial_cmp(&(mine), &(theirs)) {
+        Some(::core::cmp::Ordering::Greater) => Availability::Available,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          Availability::Unavailable
+        }
       },
     )
   }
@@ -1053,10 +1079,7 @@ impl Action {
         | Action::Tell(PadInput::Up | PadInput::Down | PadInput::Left | PadInput::Right)
     );
 
-    Ok(match ::core::primitive::bool::then_some(goes_on, ()) {
-      ::core::option::Option::Some(()) => RepeatMode::WhileHeld,
-      ::core::option::Option::None => RepeatMode::Once,
-    })
+    Ok(RepeatMode::from(goes_on))
   }
 
   pub fn locked(self) -> Result<LockBehavior, Never> {
@@ -1073,10 +1096,7 @@ impl Action {
         | Action::Wake
     );
 
-    Ok(match ::core::primitive::bool::then_some(in_the_dark, ()) {
-      ::core::option::Option::Some(()) => LockBehavior::EvenThen,
-      ::core::option::Option::None => LockBehavior::Unlocked,
-    })
+    Ok(LockBehavior::from(in_the_dark))
   }
 
   pub fn does(self, down: ButtonPress) -> Result<Option<Effect>, Never> {
@@ -1491,18 +1511,18 @@ impl Table {
         None => continue,
       };
 
-      let keep = match found {
+      match found {
         Some((already, was)) => {
           let Ok(beats) = already.context.beats(job.context);
 
-          was > depth || (was == depth && beats == Availability::Available)
+          match (was.cmp(&depth), beats) {
+            (core::cmp::Ordering::Greater, _)
+            | (core::cmp::Ordering::Equal, Availability::Available) => continue,
+            (core::cmp::Ordering::Less, _)
+            | (core::cmp::Ordering::Equal, Availability::Unavailable) => {}
+          }
         }
-        None => false,
-      };
-
-      match ::core::primitive::bool::then_some(keep, ()) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       found = Some((job, depth));
@@ -1604,9 +1624,9 @@ mod tests {
     let mut twice: Vec<&str> = Vec::new();
 
     for job in every {
-      match ::core::primitive::bool::then_some(seen.insert(job.slug), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => twice.push(job.slug),
+      match seen.replace(job.slug) {
+        Some(earlier) => twice.push(earlier),
+        None => {}
       }
     }
 
@@ -1635,9 +1655,9 @@ mod tests {
       let mut twice: Vec<String> = Vec::new();
 
       for place in places {
-        match ::core::primitive::bool::then_some(seen.contains(&place), ()) {
-          ::core::option::Option::Some(()) => twice.push(place),
-          ::core::option::Option::None => {
+        match Membership::from(seen.contains(&place)) {
+          Membership::Included => twice.push(place),
+          Membership::Excluded => {
             seen.insert(place);
           }
         }
@@ -2314,6 +2334,20 @@ mod tests {
         ),
         "{said:?} came out as something other than a word"
       );
+    }
+  }
+
+  enum Membership {
+    Included,
+    Excluded,
+  }
+
+  impl ::core::convert::From<bool> for Membership {
+    fn from(included: bool) -> Self {
+      match included {
+        true => Self::Included,
+        false => Self::Excluded,
+      }
     }
   }
 }

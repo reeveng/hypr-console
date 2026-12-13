@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,8 +10,8 @@ use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system_linux::program_lifetime::{ProcessIdentity, forked};
 use console_operating_system_linux::program_runtime::commands::finished;
+use console_operating_system_process_supervision_local::{ProcessIdentity, forked};
 use console_panel_user_interface::frames::{self, Notice};
 use console_program_contract::ExitStatus;
 use console_program_lifetime::Insistence;
@@ -95,22 +96,22 @@ impl SingleEffectMachine for Menu {
     let mut next = state;
     let effect = match request {
       Request::Check(seen) => match next.check {
-        Check::Ready { attempt, .. } => match (attempt == seen).then_some(()) {
-          Some(()) => {
+        Check::Ready { attempt, .. } => match Equality::from(attempt == seen) {
+          Equality::Equal => {
             let started = attempt.wrapping_add(1);
             next.check = Check::Checking(started);
 
             Some(Effect::Check(started))
           }
-          None => None,
+          Equality::Unequal => None,
         },
         Check::Checking(_) => None,
       },
       Request::Checked(finished, result) => {
         match next.check {
-          Check::Checking(attempt) => match (attempt == finished).then_some(()) {
-            Some(()) => next.check = Check::Ready { attempt, result },
-            None => {}
+          Check::Checking(attempt) => match Equality::from(attempt == finished) {
+            Equality::Equal => next.check = Check::Ready { attempt, result },
+            Equality::Unequal => {}
           },
           Check::Ready { .. } => {}
         }
@@ -283,7 +284,7 @@ impl Work {
       Some(driver) => {
         for child in driver.children {
           let Ok(_ended_or_signaled) =
-            console_operating_system_linux::program_lifetime::LocalSignals::run(
+            console_operating_system_process_supervision_local::LocalSignals::run(
               child.interrupt(Insistence::Insist),
             );
         }

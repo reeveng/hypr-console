@@ -5,7 +5,7 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, arcane, rite};
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -166,7 +166,7 @@ fn horizontal(
       .get_mut(start..)
       .and_then(<[_]>::first_chunk_mut)
       .ok_or(EINVAL)?;
-    let loaded = safe_simd::vld1q_s16(group);
+    let loaded = aarch64::vld1q_s16(group);
     *target = match plan.normalization {
       RectNormalization::Equal => loaded,
       RectNormalization::Scale => vqrdmulhq_n_s16(loaded, 23168),
@@ -192,7 +192,7 @@ fn horizontal(
 
     for (destination, residual) in rows.iter_mut().zip([r0, r1, r2, r3, r4, r5, r6, r7]) {
       let target = destination.get_mut(group).ok_or(EINVAL)?;
-      safe_simd::vst1q_s16(target, residual);
+      aarch64::vst1q_s16(target, residual);
     }
   }
 
@@ -215,7 +215,7 @@ fn vertical(
 
     for (slot, source) in lanes.iter_mut().zip(scratch.iter().take(active)) {
       let samples = source.get(column).ok_or(EINVAL)?;
-      *slot = safe_simd::vld1q_s16(samples);
+      *slot = aarch64::vld1q_s16(samples);
     }
 
     let Ok(residuals) = transform_lanes(lanes, plan.vertical);

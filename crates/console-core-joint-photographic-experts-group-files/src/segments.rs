@@ -346,6 +346,20 @@ fn every_table(tables: &mut Tables, payload: &[u8], one: OneTable) -> Result<(),
   }
 }
 
+enum TableSetup {
+  Keep,
+  InstallDefault,
+}
+
+impl From<bool> for TableSetup {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Keep,
+      false => Self::InstallDefault,
+    }
+  }
+}
+
 fn avi_tables(tables: &mut Tables) -> Result<(), JpegError> {
   use crate::huffman::{
     AC_CHROMINANCE_COUNTS, AC_CHROMINANCE_SYMBOLS, AC_LUMINANCE_COUNTS, AC_LUMINANCE_SYMBOLS,
@@ -368,9 +382,9 @@ fn avi_tables(tables: &mut Tables) -> Result<(), JpegError> {
       AC_CHROMINANCE_SYMBOLS.as_slice(),
     ),
   ] {
-    match slot {
-      Some(_) => {}
-      None => {
+    match TableSetup::from(slot.is_some()) {
+      TableSetup::Keep => {}
+      TableSetup::InstallDefault => {
         let table = crate::huffman::huffman(counts, symbols)?;
         *slot = Some(table);
       }

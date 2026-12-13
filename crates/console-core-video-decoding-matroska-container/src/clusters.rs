@@ -285,12 +285,12 @@ fn damaged_end<S: ByteSource + ?Sized>(
 
   match (child.size, bounds, child.id) {
     (Size::Known(size), ElementBounds::Overrun, SIMPLE_BLOCK | BLOCK_GROUP) => {
-      match ::core::primitive::bool::then_some(
-        scanning.window.len <= start.saturating_add(size),
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(scanning.window.len),
+        &(start.saturating_add(size)),
       ) {
-        ::core::option::Option::Some(()) => Ok(cluster.end),
-        ::core::option::Option::None => resynced(scanning.window, after),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(cluster.end),
+        Some(::core::cmp::Ordering::Greater) | None => resynced(scanning.window, after),
       }
     }
     (Size::Known(_) | Size::Unknown, ElementBounds::Overrun | ElementBounds::Within, _) => {
@@ -303,9 +303,9 @@ fn scan_step<'w, 'a, S: ByteSource + ?Sized>(
   mut scanning: Scanning<'w, 'a, S>,
   cluster: &Cluster<'_>,
 ) -> Result<Step<Scanning<'w, 'a, S>, Scanned>, Error> {
-  match ::core::primitive::bool::then_some(scanning.at < cluster.end, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(scanning.at), &(cluster.end)) {
+    Some(::core::cmp::Ordering::Less) => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
       let Ok(done) = finished(scanning, cluster.end);
 
       return Ok(Step::Halt(done));
@@ -438,9 +438,11 @@ pub(crate) fn scan_cluster<S: ByteSource + ?Sized>(
 fn to_ticks(nanoseconds: i128, scale: u64) -> Result<i64, Never> {
   let scale_2 = i128::from(scale);
   let half = scale_2.wrapping_div(2);
-  let nudged = match ::core::primitive::bool::then_some(nanoseconds >= 0, ()) {
-    ::core::option::Option::Some(()) => nanoseconds.wrapping_add(half),
-    ::core::option::Option::None => nanoseconds.wrapping_sub(half),
+  let nudged = match ::core::cmp::PartialOrd::partial_cmp(&(nanoseconds), &(0)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+      nanoseconds.wrapping_add(half)
+    }
+    Some(::core::cmp::Ordering::Less) | None => nanoseconds.wrapping_sub(half),
   };
   let ticks = match nudged.checked_div(scale_2) {
     Some(ticks) => ticks,
@@ -496,9 +498,9 @@ fn add_block(track: &mut Track, block: &Block, scale: u64, cluster: u32) -> Resu
     };
     let Ok(position) = fitted::<_, u32>(track.samples.len());
 
-    match ::core::primitive::bool::then_some(keyframe, ()) {
-      ::core::option::Option::Some(()) => track.sync.push(position),
-      ::core::option::Option::None => {}
+    match block.kind {
+      FrameKind::Keyframe => track.sync.push(position),
+      FrameKind::Delta => {}
     }
 
     track.samples.push(Sample {

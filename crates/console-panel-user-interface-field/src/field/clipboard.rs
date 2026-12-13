@@ -7,17 +7,18 @@ use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use console_concurrency::{HostWorkers, Latest, Workers};
+use console_core_computer_concepts::Equality;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, InternalProgram};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_processes::pipe::{LocalPipes, PipeService};
 use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_draw_surface::{KeyPress, KeyPressKind, Keysym};
 use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
-use console_operating_system_linux::program_lifetime::{LocalPipes, PipeService};
 
 const CAPACITY: u32 = 4;
 const COMMAND_MODIFIERS: u32 = 1 | KeyPress::CONTROL | (1 << 3) | (1 << 6);
@@ -121,12 +122,12 @@ impl SingleEffectMachine for Pending {
         state.active = None;
         None
       }
-      Request::Reply(reply) => match state.active.filter(|active| *active == reply.id) {
-        Some(_) => {
+      Request::Reply(reply) => match Equality::from(state.active == Some(reply.id)) {
+        Equality::Equal => {
           state.active = None;
           reply.change.map(Effect::Edit)
         }
-        None => None,
+        Equality::Unequal => None,
       },
     };
 
@@ -210,12 +211,20 @@ impl Clipboard {
   }
 
   fn submit(&mut self, request: Request) -> Result<(), Never> {
+    enum Completion {
+      Pending,
+      Detached,
+    }
+
     let Ok(effect) = self.request(request);
     let work = match effect {
       Some(Effect::Clipboard(work)) => work,
       Some(Effect::Edit(_)) | None => return Ok(()),
     };
-    let wait = matches!(work, Work::Read(_) | Work::Write { cut: Some(_), .. });
+    let completion = match work {
+      Work::Read(_) | Work::Write { cut: Some(_), .. } => Completion::Pending,
+      Work::Write { cut: None, .. } => Completion::Detached,
+    };
     let sent = self.send(work);
 
     match sent {
@@ -223,11 +232,11 @@ impl Clipboard {
       Err(fault) => {
         console_core_logging::warn!("queueing clipboard work: {fault}");
 
-        match wait.then_some(()) {
-          Some(()) => {
+        match completion {
+          Completion::Pending => {
             let Ok(()) = self.cancel();
           }
-          None => {}
+          Completion::Detached => {}
         }
 
         Ok(())
@@ -357,11 +366,11 @@ impl ClipboardContents for LocalClipboard {
       .stdin(Stdio::null());
     let copied = portable::Effect::run(console_program_lifetime::capture_output(), &mut command)?;
 
-    match copied.status.success().then_some(()) {
-      Some(()) => String::from_utf8(copied.stdout)
+    match copied.status.code() {
+      Some(0) => String::from_utf8(copied.stdout)
         .map(Some)
         .map_err(io::Error::other),
-      None => Ok(None),
+      Some(_) | None => Ok(None),
     }
   }
 
@@ -379,9 +388,9 @@ impl ClipboardContents for LocalClipboard {
     let status = console_program_lifetime::LocalChildren::run(copying.wait())?;
     written?;
 
-    match status.success().then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(io::Error::other(format!(
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(io::Error::other(format!(
         "clipboard copy exited with {status}"
       ))),
     }

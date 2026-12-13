@@ -1,0 +1,15 @@
+[Unit]
+Description=Retry queued Orbit error reports on network changes
+PartOf=console.target
+ConditionEnvironment=ORBIT_ERROR_DSN
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/console-upload-errors --watch-network
+Restart=on-failure
+RestartSec=5s
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=console.target

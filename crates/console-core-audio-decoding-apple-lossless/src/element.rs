@@ -7,7 +7,8 @@
 
 use core::cmp::Ordering;
 
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -35,11 +36,11 @@ enum Coding {
   Uncompressed,
 }
 
-impl From<FlagBit> for Coding {
-  fn from(uncompressed: FlagBit) -> Self {
+impl From<Bit> for Coding {
+  fn from(uncompressed: Bit) -> Self {
     match uncompressed {
-      FlagBit::One => Self::Uncompressed,
-      FlagBit::Zero => Self::Compressed,
+      Bit::One => Self::Uncompressed,
+      Bit::Zero => Self::Compressed,
     }
   }
 }
@@ -79,8 +80,8 @@ impl Header {
     }
 
     let counted = match partial {
-      FlagBit::One => bs.read_bits_leq32(32).map_err(DecodeError::from),
-      FlagBit::Zero => Ok(config.frame_length),
+      Bit::One => bs.read_bits_leq32(32).map_err(DecodeError::from),
+      Bit::Zero => Ok(config.frame_length),
     };
     let samples = counted?;
 

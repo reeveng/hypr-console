@@ -94,10 +94,9 @@ enum MeshColorEncoding {
 
 impl From<Option<&ShadingFunction>> for MeshColorEncoding {
   fn from(function: Option<&ShadingFunction>) -> Self {
-    match function {
-      Some(_) => Self::FunctionInput,
-      None => Self::DirectColor,
-    }
+    function
+      .as_ref()
+      .map_or(Self::DirectColor, |_| Self::FunctionInput)
   }
 }
 
@@ -299,7 +298,7 @@ fn gradient_coordinates(
   dict: &Dict<'_>,
   geometry: GradientGeometry,
 ) -> Result<Option<GradientCoordinates>, Never> {
-  let (coords, empty) = match geometry {
+  let coordinates = match geometry {
     GradientGeometry::Axial => {
       let Ok(read) = dict.get::<[f32; 4]>(COORDS);
 
@@ -310,10 +309,13 @@ fn gradient_coordinates(
         ::core::option::Option::None => return Ok(None),
       };
 
-      let empty = matches!((x0 - x1).nearly(0.0), Ok(crate::util::Nearly::Equal))
-        && matches!((y0 - y1).nearly(0.0), Ok(crate::util::Nearly::Equal));
+      let Ok(across) = (x0 - x1).nearly(0.0);
+      let Ok(down) = (y0 - y1).nearly(0.0);
 
-      ([x0, y0, x1, y1, 0.0, 0.0], empty)
+      match (across, down) {
+        (crate::util::Nearly::Equal, crate::util::Nearly::Equal) => GradientCoordinates::Empty,
+        _ => GradientCoordinates::Draw([x0, y0, x1, y1, 0.0, 0.0]),
+      }
     }
     GradientGeometry::Radial => {
       let Ok(read) = dict.get::<[f32; 6]>(COORDS);
@@ -324,18 +326,20 @@ fn gradient_coordinates(
       };
       let [x0, y0, r0, x1, y1, r1] = coords;
 
-      let empty = matches!((x0 - x1).nearly(0.0), Ok(crate::util::Nearly::Equal))
-        && matches!((y0 - y1).nearly(0.0), Ok(crate::util::Nearly::Equal))
-        && matches!((r0 - r1).nearly(0.0), Ok(crate::util::Nearly::Equal));
+      let Ok(across) = (x0 - x1).nearly(0.0);
+      let Ok(down) = (y0 - y1).nearly(0.0);
+      let Ok(radius) = (r0 - r1).nearly(0.0);
 
-      (coords, empty)
+      match (across, down, radius) {
+        (crate::util::Nearly::Equal, crate::util::Nearly::Equal, crate::util::Nearly::Equal) => {
+          GradientCoordinates::Empty
+        }
+        _ => GradientCoordinates::Draw(coords),
+      }
     }
   };
 
-  Ok(Some(match ::core::primitive::bool::then_some(empty, ()) {
-    ::core::option::Option::Some(()) => GradientCoordinates::Empty,
-    ::core::option::Option::None => GradientCoordinates::Draw(coords),
-  }))
+  Ok(Some(coordinates))
 }
 
 #[derive(Clone, Copy)]

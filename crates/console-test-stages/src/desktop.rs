@@ -63,10 +63,10 @@
 use console_core_atomic_writes::LocalFiles;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Stdio;
 
 use console_compositor::{Window, Workspace};
 use console_core_external_programs::LocalPrograms;
@@ -75,10 +75,10 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_notifications::serving;
 use console_notifications::updating::{self, Progress};
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use console_waiting::{Outcome, Ready, Schedule, until};
 
-use crate::picture::{Picture, where_};
+use crate::picture::{Capture, Picture, where_};
 use crate::{Error, RuntimeName, missing_is_removed, remove_scratch};
 
 const NESTING: &str = "console-desktop";
@@ -96,9 +96,9 @@ fn pressing_hand() -> Result<(), Error> {
   )
   .is_ok_and(|metadata| metadata.is_file());
 
-  match bool::then_some(built, ()) {
-    Some(()) => Ok(()),
-    None => Err(Error::NoPointer(at)),
+  match Installed::from(built) {
+    Installed::Yes => Ok(()),
+    Installed::No => Err(Error::NoPointer(at)),
   }
 }
 
@@ -138,15 +138,29 @@ pub struct Desktop {
   press_argv: Option<Vec<String>>,
   not_before: Option<PathBuf>,
   filling: Option<Progress>,
-  talking: Option<BoundToParent>,
+  talking: NotificationBus,
   here: PathBuf,
-  taken: Option<Picture>,
+  capture: Capture,
+}
+
+enum NotificationBus {
+  Stopped,
+  Listening { _process: BoundToParent },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Installed {
   Yes,
   No,
+}
+
+impl From<bool> for Installed {
+  fn from(installed: bool) -> Self {
+    match installed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 impl Default for Desktop {
@@ -169,9 +183,9 @@ impl Desktop {
       press_argv: None,
       not_before: None,
       filling: None,
-      talking: None,
+      talking: NotificationBus::Stopped,
       here,
-      taken: None,
+      capture: Capture::Pending,
     })
   }
 
@@ -181,8 +195,8 @@ impl Desktop {
     self.press_argv = None;
     self.not_before = None;
     self.filling = None;
-    self.talking = None;
-    self.taken = None;
+    self.talking = NotificationBus::Stopped;
+    self.capture = Capture::Pending;
 
     Ok(())
   }
@@ -192,14 +206,14 @@ impl Desktop {
   }
 
   pub fn notifying(&mut self) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Err(Error::AlreadyTaken("start the bus")),
-      ::core::option::Option::None => {}
+    match self.capture {
+      Capture::Taken(_) => return Err(Error::AlreadyTaken("start the bus")),
+      Capture::Pending => {}
     }
 
-    match ::core::primitive::bool::then_some(self.talking.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match self.talking {
+      NotificationBus::Listening { .. } => return Ok(()),
+      NotificationBus::Stopped => {}
     }
 
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
@@ -237,15 +251,12 @@ impl Desktop {
       )
       .is_ok_and(|entry| entry.file_type().is_socket());
 
-      Ok(match bool::then_some(listening, ()) {
-        Some(()) => Ready::Yes,
-        None => Ready::NotYet,
-      })
+      Ok(Ready::from(listening))
     }));
 
     match listening {
       Outcome::Happened => {
-        self.talking = Some(talking);
+        self.talking = NotificationBus::Listening { _process: talking };
 
         Ok(())
       }
@@ -254,9 +265,9 @@ impl Desktop {
   }
 
   pub fn filling(&mut self, far: &Progress) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_some(), ()) {
-      ::core::option::Option::Some(()) => Err(Error::AlreadyTaken("fill the strip")),
-      ::core::option::Option::None => {
+    match self.capture {
+      Capture::Taken(_) => Err(Error::AlreadyTaken("fill the strip")),
+      Capture::Pending => {
         self.filling = Some(far.clone());
 
         Ok(())
@@ -265,9 +276,9 @@ impl Desktop {
   }
 
   pub fn not_before(&mut self, at: &Path) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_some(), ()) {
-      ::core::option::Option::Some(()) => Err(Error::AlreadyTaken("say this")),
-      ::core::option::Option::None => {
+    match self.capture {
+      Capture::Taken(_) => Err(Error::AlreadyTaken("say this")),
+      Capture::Pending => {
         self.not_before = Some(at.to_path_buf());
 
         Ok(())
@@ -276,9 +287,9 @@ impl Desktop {
   }
 
   pub fn open(&mut self, command: &str) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Err(Error::AlreadyTaken("open")),
-      ::core::option::Option::None => {}
+    match self.capture {
+      Capture::Taken(_) => return Err(Error::AlreadyTaken("open")),
+      Capture::Pending => {}
     }
 
     self.open_these.push(command.to_string());
@@ -300,8 +311,8 @@ impl Desktop {
     let saved = self.here.join(TIMINGS);
     let count_2 = count.to_string();
 
-    match (self.taken.is_some(), self.press_argv.is_some()) {
-      (false, false) => {}
+    match (&self.capture, &self.press_argv) {
+      (Capture::Pending, None) => {}
       _ => return Err(Error::AlreadyTaken("run panel cycles")),
     }
 
@@ -404,9 +415,9 @@ impl Desktop {
   }
 
   fn press(&mut self, command: String) -> Result<(), Error> {
-    match self.taken {
-      Some(_) => Err(Error::AlreadyTaken("press")),
-      None => {
+    match self.capture {
+      Capture::Taken(_) => Err(Error::AlreadyTaken("press")),
+      Capture::Pending => {
         self.press_these.push(command);
 
         Ok(())
@@ -422,8 +433,8 @@ impl Desktop {
   }
 
   fn picture(&mut self) -> Result<&Picture, Error> {
-    match ::core::primitive::bool::then_some(self.taken.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+    match self.capture {
+      Capture::Pending => {
         LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
           &self.here,
         ))
@@ -440,7 +451,7 @@ impl Desktop {
         let Ok(program) = LocalInternalPrograms::run(
           console_core_internal_programs::beside_this_program(NESTING),
         );
-        let mut nesting = Command::new(program);
+        let Ok(mut nesting) = console_core_external_programs::command_for(program);
         nesting.arg("shot").arg(&shot);
         nesting.arg("--clients").arg(self.here.join(SEEN));
         nesting.arg("--monitors").arg(self.here.join(SCREEN));
@@ -457,15 +468,15 @@ impl Desktop {
           None => {}
         }
 
-        match &self.talking {
-          Some(_talking) => {
+        match self.talking {
+          NotificationBus::Listening { .. } => {
             nesting.env(
               ADDRESS,
               format!("unix:path={}", self.here.join(BUS).display()),
             );
             nesting.env(serving::WHERE, self.here.join(serving::KEPT));
           }
-          None => {}
+          NotificationBus::Stopped => {}
         }
 
         match &self.not_before {
@@ -521,12 +532,15 @@ impl Desktop {
 
         let picture = read_photo(&shot, &said.stderr)?;
 
-        self.taken = Some(picture);
+        self.capture = Capture::Taken(picture);
       }
-      ::core::option::Option::None => {}
+      Capture::Taken(_) => {}
     }
 
-    self.taken.as_ref().ok_or(Error::NestedPictureGone)
+    match &self.capture {
+      Capture::Taken(picture) => Ok(picture),
+      Capture::Pending => Err(Error::NestedPictureGone),
+    }
   }
 
   pub fn installed(&self, program: &str) -> Result<Installed, Never> {
@@ -620,16 +634,14 @@ impl Desktop {
 fn read_photo(path: &Path, stderr: &[u8]) -> Result<Picture, Error> {
   match Picture::read(path) {
     Ok(picture) => Ok(picture),
-    Err(Error::Read(at, fault)) => {
-      match bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-        Some(()) => {
-          let Ok(why) = photo_failed(stderr);
+    Err(Error::Read(at, fault)) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => {
+        let Ok(why) = photo_failed(stderr);
 
-          Err(Error::TookNoPicture(why))
-        }
-        None => Err(Error::Read(at, fault)),
+        Err(Error::TookNoPicture(why))
       }
-    }
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Error::Read(at, fault)),
+    },
     Err(fault) => Err(fault),
   }
 }
@@ -662,7 +674,7 @@ mod tests {
     let Ok(mut desktop) = new();
 
     desktop.open("alacritty")?;
-    desktop.taken = None;
+    desktop.capture = Capture::Pending;
     desktop.open("mapping-panel")?;
 
     assert_eq!(desktop.open_these.len(), 2);

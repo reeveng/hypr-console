@@ -43,7 +43,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, arcane, rite};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 use super::itx_arm_neon_8x8::{
   idct_8_q, smull_smlal_q, smull_smlsl_q, sqrshrn_pair, transpose_8x8h,
@@ -105,7 +105,7 @@ pub(crate) fn idct_16_q(v: V16) -> V16 {
     },
   );
 
-  let c1 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[8..16]).unwrap());
+  let c1 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[8..16]).unwrap());
 
   let (lo, hi) = smull_smlsl_q(
     match v {
@@ -252,7 +252,7 @@ pub(crate) fn idct_16_q(v: V16) -> V16 {
   let t12 = vqaddq_s16(t12a, t13a);
   let t13 = vqsubq_s16(t12a, t13a);
 
-  let c0 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
+  let c0 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
 
   let (lo, hi) = smull_smlsl_q(t14, t9, c0, 2, 3);
   let t9a = sqrshrn_pair(lo, hi);
@@ -307,8 +307,8 @@ pub(crate) fn idct_16_q(v: V16) -> V16 {
 #[cfg(target_arch = "aarch64")]
 #[rite(neon)]
 pub(crate) fn iadst_16_q(v: V16) -> V16 {
-  let c0 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IADST16_COEFFS_V0[..]).unwrap());
-  let c1 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IADST16_COEFFS_V1[..]).unwrap());
+  let c0 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IADST16_COEFFS_V0[..]).unwrap());
+  let c1 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IADST16_COEFFS_V1[..]).unwrap());
 
   let (lo, hi) = smull_smlal_q(
     match v {
@@ -588,7 +588,7 @@ pub(crate) fn iadst_16_q(v: V16) -> V16 {
   );
   let t15 = sqrshrn_pair(lo, hi);
 
-  let ci = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
+  let ci = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
 
   let s8a = vqsubq_s16(t0, t8);
   let s0a = vqaddq_s16(t0, t8);
@@ -834,14 +834,14 @@ fn add_to_dst_8x16_8bpc(dst: &mut [u8], dst_base: usize, stride: isize, v: V16) 
     let shifted = vrshrq_n_s16::<4>(row);
 
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
 
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(shifted), dst_u8));
 
     let result = vqmovun_s16(sum);
 
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
   }
 }
@@ -876,14 +876,14 @@ fn add_to_dst_8x16_16bpc(
 
       tmp
     };
-    let dst_vals = safe_simd::vld1q_s16(&dst_arr);
+    let dst_vals = aarch64::vld1q_s16(&dst_arr);
 
     let sum = vqaddq_s16(dst_vals, shifted);
 
     let clamped = vminq_s16(vmaxq_s16(sum, zero), bd_max);
 
     let mut out = [0i16; 8];
-    safe_simd::vst1q_s16(&mut out, clamped);
+    aarch64::vst1q_s16(&mut out, clamped);
 
     for (j, out_element) in <[_]>::iter(&out).enumerate() {
       dst[row_off + j] = ::core::primitive::i16::cast_unsigned(*out_element);
@@ -944,19 +944,19 @@ fn dc_only_16x16_8bpc(dst: &mut [u8], dst_base: usize, dst_stride: isize, coeff:
     );
 
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v), dst_u8));
     let result = vqmovun_s16(sum);
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
 
     let dst_bytes: [u8; 8] = dst[row_off + 8..row_off + 16].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v), dst_u8));
     let result = vqmovun_s16(sum);
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off + 8..row_off + 16].copy_from_slice(&out);
   }
 }
@@ -1030,11 +1030,11 @@ fn dc_only_16x16_16bpc(
         *arr_element = ::core::primitive::u16::cast_signed(dst[off + j]);
       }
 
-      let d = safe_simd::vld1q_s16(&arr);
+      let d = aarch64::vld1q_s16(&arr);
       let sum = vqaddq_s16(d, dc_vec);
       let clamped = vminq_s16(vmaxq_s16(sum, zero), bd_max);
       let mut out = [0i16; 8];
-      safe_simd::vst1q_s16(&mut out, clamped);
+      aarch64::vst1q_s16(&mut out, clamped);
 
       for (j, out_element) in <[_]>::iter(&out).enumerate() {
         dst[off + j] = ::core::primitive::i16::cast_unsigned(*out_element);
@@ -1107,7 +1107,7 @@ pub(crate) fn inv_txfm_add_16x16_8bpc_neon(
         row_offset,
       );
       let arr: [i16; 8] = coeff[base..base.wrapping_add(8)].try_into().unwrap();
-      v[col] = safe_simd::vld1q_s16(&arr);
+      v[col] = aarch64::vld1q_s16(&arr);
     }
 
     for col in 0..16 {
@@ -1232,10 +1232,10 @@ pub(crate) fn inv_txfm_add_16x16_8bpc_neon(
       let row = half.wrapping_mul(8) + i;
       let mut arr = [0i16; 8];
 
-      safe_simd::vst1q_s16(&mut arr, top_t[i]);
+      aarch64::vst1q_s16(&mut arr, top_t[i]);
       tmp[row.wrapping_mul(16)..row.wrapping_mul(16) + 8].copy_from_slice(&arr);
 
-      safe_simd::vst1q_s16(&mut arr, bot_t[i]);
+      aarch64::vst1q_s16(&mut arr, bot_t[i]);
       tmp[row.wrapping_mul(16) + 8..row.wrapping_mul(16) + 16].copy_from_slice(&arr);
     }
   }
@@ -1251,7 +1251,7 @@ pub(crate) fn inv_txfm_add_16x16_8bpc_neon(
         col_offset,
       );
       let arr: [i16; 8] = tmp[off..off.wrapping_add(8)].try_into().unwrap();
-      v[row] = safe_simd::vld1q_s16(&arr);
+      v[row] = aarch64::vld1q_s16(&arr);
     }
 
     v = apply_tx16(col_tx, v);
@@ -1322,7 +1322,7 @@ pub(crate) fn inv_txfm_add_16x16_16bpc_neon(
           };
       }
 
-      v[col] = safe_simd::vld1q_s16(&arr);
+      v[col] = aarch64::vld1q_s16(&arr);
     }
 
     for col in 0..16 {
@@ -1447,10 +1447,10 @@ pub(crate) fn inv_txfm_add_16x16_16bpc_neon(
       let row = half.wrapping_mul(8) + i;
       let mut arr = [0i16; 8];
 
-      safe_simd::vst1q_s16(&mut arr, top_t[i]);
+      aarch64::vst1q_s16(&mut arr, top_t[i]);
       tmp[row.wrapping_mul(16)..row.wrapping_mul(16) + 8].copy_from_slice(&arr);
 
-      safe_simd::vst1q_s16(&mut arr, bot_t[i]);
+      aarch64::vst1q_s16(&mut arr, bot_t[i]);
       tmp[row.wrapping_mul(16) + 8..row.wrapping_mul(16) + 16].copy_from_slice(&arr);
     }
   }
@@ -1466,7 +1466,7 @@ pub(crate) fn inv_txfm_add_16x16_16bpc_neon(
         col_offset,
       );
       let arr: [i16; 8] = tmp[off..off.wrapping_add(8)].try_into().unwrap();
-      v[row] = safe_simd::vld1q_s16(&arr);
+      v[row] = aarch64::vld1q_s16(&arr);
     }
 
     v = apply_tx16(col_tx, v);

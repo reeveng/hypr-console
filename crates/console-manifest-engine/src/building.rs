@@ -30,7 +30,7 @@
 
 use console_core_never::Never;
 
-pub const TICK: std::time::Duration = std::time::Duration::from_secs(2);
+pub const TICK: console_core_time::Duration = console_core_time::Duration::from_secs(2);
 
 pub const A_TICK: f64 = 1.0 / 6.0;
 

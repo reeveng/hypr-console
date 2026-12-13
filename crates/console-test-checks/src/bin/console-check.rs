@@ -51,6 +51,7 @@ use std::sync::Mutex;
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, ValidationError};
 use console_core_never::Never;
 use console_core_time::monotonic_time;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use console_response_times::{LocalTiming, Note, Wait, Waiting};
 use console_test_checks::{CHECKS, Unchecked, select};
 use console_test_stages::checking::{self, Check, How, Stage};
@@ -81,7 +82,7 @@ const DEVICE: &str = "device";
 struct Arguments {
   only: Vec<String>,
   stage: String,
-  list: bool,
+  list: Presence,
   dry_run: bool,
   yes: bool,
   all: bool,
@@ -139,7 +140,7 @@ fn parse_arguments<W: AsRef<str>>(words: &[W]) -> Result<Arguments, ValidationEr
       Some(stage_2) => stage_2.to_string(),
       None => HERE.to_string(),
     },
-    list: list == Presence::Present,
+    list,
     dry_run: dry_run == Presence::Present,
     yes: yes == Presence::Present,
     all: all == Presence::Present,
@@ -169,6 +170,20 @@ const PLAIN: Ansi = Ansi {
   off: "",
 };
 
+enum OutputStyle {
+  Colored,
+  Plain,
+}
+
+impl From<bool> for OutputStyle {
+  fn from(terminal: bool) -> Self {
+    match terminal {
+      true => Self::Colored,
+      false => Self::Plain,
+    }
+  }
+}
+
 impl Ansi {
   fn mark(&self, how: &How) -> Result<String, Never> {
     let (color, said) = match how {
@@ -182,9 +197,9 @@ impl Ansi {
 }
 
 fn main() -> std::process::ExitCode {
-  let ink = match ::core::primitive::bool::then_some(std::io::stdout().is_terminal(), ()) {
-    ::core::option::Option::Some(()) => COLORED,
-    ::core::option::Option::None => PLAIN,
+  let ink = match OutputStyle::from(std::io::stdout().is_terminal()) {
+    OutputStyle::Colored => COLORED,
+    OutputStyle::Plain => PLAIN,
   };
 
   let words: Vec<String> = std::env::args().skip(1).collect();
@@ -210,6 +225,15 @@ fn main() -> std::process::ExitCode {
 enum Tier {
   Whole,
   WhatNothingElseCanAnswer,
+}
+
+impl From<bool> for Tier {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Whole,
+      false => Self::WhatNothingElseCanAnswer,
+    }
+  }
 }
 
 fn spared(check: &Check, tier: Tier) -> Result<Option<Stage>, Never> {
@@ -351,18 +375,15 @@ fn on_the_device(
   ink: &Ansi,
   counted: &mut BTreeMap<&'static str, u32>,
 ) -> Result<(), Unchecked> {
-  let touching = match ::core::primitive::bool::then_some(asked.dry_run, ()) {
-    ::core::option::Option::Some(()) => DryRun::Pretend,
-    ::core::option::Option::None => DryRun::Really,
+  let touching = match RunMode::from(asked.dry_run) {
+    RunMode::DryRun => DryRun::Pretend,
+    RunMode::Apply => DryRun::Really,
   };
   let host = device::host()?;
   let watch;
   let mut stage = Device::new(&host, touching)?;
   let Ok(_kept_up) = kept_up(&host, touching);
-  let tier = match ::core::primitive::bool::then_some(asked.all || !asked.only.is_empty(), ()) {
-    ::core::option::Option::Some(()) => Tier::Whole,
-    ::core::option::Option::None => Tier::WhatNothingElseCanAnswer,
-  };
+  let tier = Tier::from(asked.all || !asked.only.is_empty());
   let mut running: Vec<&'static Check> = Vec::new();
 
   for check in checks {
@@ -399,9 +420,9 @@ fn on_the_device(
 
   let Ok(()) = stopping::caught();
 
-  let was = match ::core::primitive::bool::then_some(asked.dry_run, ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => {
+  let was = match RunMode::from(asked.dry_run) {
+    RunMode::DryRun => None,
+    RunMode::Apply => {
       let Ok(was) = putting_back::observe(&mut stage);
       let Ok(silenced) = putting_back::silence(&mut stage);
 
@@ -459,8 +480,8 @@ fn on_the_device(
   );
   let ::core::result::Result::Ok(_) = watching::notify(&mut stage, &ended);
 
-  match ::core::primitive::bool::then_some(asked.dry_run, ()) {
-    ::core::option::Option::Some(()) => {
+  match RunMode::from(asked.dry_run) {
+    RunMode::DryRun => {
       println!("\n{}it would have run:{}", ink.yellow, ink.off);
 
       let Ok(commands) = stage.done();
@@ -469,7 +490,7 @@ fn on_the_device(
         println!("  {command}");
       }
     }
-    ::core::option::Option::None => {
+    RunMode::Apply => {
       let Ok(()) = stage.close();
     }
   }
@@ -514,11 +535,9 @@ fn timed(mut timing: Waiting, stage: &str, how: &How) -> Result<(), Never> {
 }
 
 fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked> {
-  let checks = match {
-    ::core::primitive::bool::then_some(asked.only.is_empty() && (asked.list || asked.all), ())
-  } {
-    ::core::option::Option::Some(()) => CHECKS.to_vec(),
-    ::core::option::Option::None => {
+  let checks = match (asked.only.as_slice(), asked.list, asked.all) {
+    ([], Presence::Present, _) | ([], _, true) => CHECKS.to_vec(),
+    _ => {
       let Ok(selected) = select(&asked.only);
       selected
     }
@@ -529,24 +548,22 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
     1.. => {}
   }
 
-  match ::core::primitive::bool::then_some(asked.list, ()) {
-    ::core::option::Option::Some(()) => {
+  match asked.list {
+    Presence::Present => {
       for check in &checks {
         println!("{:<28} {}", check.name, check.about);
       }
 
       return Ok(std::process::ExitCode::SUCCESS);
     }
-    ::core::option::Option::None => {}
+    Presence::Absent => {}
   }
 
-  let someones_machine = asked.stage == DEVICE && !(asked.yes || asked.dry_run);
-
-  match ::core::primitive::bool::then_some(someones_machine, ()) {
-    ::core::option::Option::Some(()) => {
+  match (asked.stage.as_str(), asked.yes, asked.dry_run) {
+    (DEVICE, false, false) => {
       return Err(Unchecked::SomeonesMachine);
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let mut counted: BTreeMap<&'static str, u32> = BTreeMap::new();
@@ -578,10 +595,7 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
       let Ok(()) = stage.close();
     }
     _ => {
-      let Ok(cores) = console_operating_system_linux::Effect::run(
-        console_operating_system_linux::cpu::cores(),
-        &mut console_operating_system_linux::cpu::LocalTopology,
-      );
+      let Ok(cores) = SystemProcessorBudget::run(cores());
       let ran = console_concurrency::map(cores, &checks, |check| here(check));
       let ran_2 = ran.map_err(Unchecked::Concurrently)?;
 
@@ -641,7 +655,7 @@ mod tests {
     assert_eq!(asked.stage, DEVICE);
     assert_eq!(
       (asked.dry_run, asked.yes, asked.all, asked.list),
-      (true, false, false, false)
+      (true, false, false, Presence::Absent)
     );
     assert_eq!(asked.only, ["brightness"]);
 
@@ -655,5 +669,19 @@ mod tests {
     assert_eq!(asked.stage, HERE);
 
     Ok(())
+  }
+}
+
+enum RunMode {
+  DryRun,
+  Apply,
+}
+
+impl ::core::convert::From<bool> for RunMode {
+  fn from(dry_run: bool) -> Self {
+    match dry_run {
+      true => Self::DryRun,
+      false => Self::Apply,
+    }
   }
 }

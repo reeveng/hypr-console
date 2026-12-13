@@ -1,6 +1,7 @@
 //! Reading and querying the xref table of a PDF file.
 
 use crate::answers::ObjectStorage;
+use crate::byte_reader::Advance;
 use crate::crypto::{
   DecryptionError, DecryptionTarget, Decryptor, Password, RetainedPassword, get,
 };
@@ -28,9 +29,10 @@ use crate::{
   ContainsKeyAnswer, End, HasOptionalContentGroupsAnswer, IsRepairedAnswer, ObjectReadMode,
   PdfData, object,
 };
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, index};
 
@@ -122,8 +124,8 @@ fn fallback_xref_map<'a>(
   };
   let Ok(encryption) = trailer.contains_key(ENCRYPT);
 
-  match ::core::primitive::bool::then_some(encryption == ContainsKeyAnswer::Yes, ()) {
-    ::core::option::Option::Some(()) => {
+  match encryption {
+    ContainsKeyAnswer::Yes => {
       let candidate = XRef::new(
         data.clone(),
         map.clone(),
@@ -141,7 +143,7 @@ fn fallback_xref_map<'a>(
         Err(error) => warn!("couldn't reopen rebuilt encrypted xref {:?}", error),
       }
     }
-    ::core::option::Option::None => {}
+    ContainsKeyAnswer::No => {}
   }
 
   Ok((map, input))
@@ -201,31 +203,31 @@ fn scan_xref<'a>(
 
     let Ok(offset) = reader.fixed_offset();
 
-    match ::core::primitive::bool::then_some(offset == position, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(offset == position) {
+      Equality::Equal => {
         let Ok(()) = reader.forward_while(|byte| {
           let Ok(whitespace) = is_white_space_character(byte);
           whitespace == crate::IsWhiteSpaceCharacterAnswer::No
         });
         let Ok(skipped_position) = reader.fixed_offset();
 
-        match ::core::primitive::bool::then_some(skipped_position == offset, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(skipped_position == offset) {
+          Equality::Equal => {
             let Ok(_) = reader.read_byte();
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let Ok(end) = reader.at_end();
 
-    match ::core::primitive::bool::then_some(end == End::Reached, ()) {
-      ::core::option::Option::Some(()) => {
+    match end {
+      End::Reached => {
         break;
       }
-      ::core::option::Option::None => {}
+      End::Pending => {}
     }
   }
 
@@ -278,11 +280,11 @@ fn probe_recovered_dict<'a>(
 ) -> Result<(Option<Dict<'a>>, ContainsKeyAnswer), Never> {
   let Ok(tag) = reader.peek_bytes(2);
 
-  match ::core::primitive::bool::then_some(tag != Some(b"<<"), ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(tag == Some(b"<<")) {
+    Equality::Unequal => {
       return Ok((None, ContainsKeyAnswer::No));
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   let mut probe_reader = reader.clone();
@@ -310,14 +312,13 @@ fn recover_dictionary<'a>(
   last_id: Option<ObjectIdentifier>,
   map: &mut XrefMap,
 ) -> Result<(Option<Dict<'a>>, ContainsKeyAnswer), Never> {
-  match ::core::primitive::bool::then_some(
+  match Equality::from(
     (probe.root_key, probe.type_key) == (ContainsKeyAnswer::No, ContainsKeyAnswer::No),
-    (),
   ) {
-    ::core::option::Option::Some(()) => {
+    Equality::Equal => {
       return Ok((None, ContainsKeyAnswer::No));
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   let Ok(mut reader) = Reader::new(probe.data);
@@ -861,12 +862,12 @@ impl XRef {
     let Ok(container_number) = console_core_number_conversion::wrapped::<_, i32>(container);
     let Ok(id) = ObjectIdentifier::new(container_number, 0);
 
-    match (id == object).then_some(()) {
-      Some(()) => {
+    match Equality::from(id == object) {
+      Equality::Equal => {
         warn!("cycle detected in object stream");
         return Ok(None);
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     let Ok(found) = self.lookup::<Stream<'_>>(id, ctx, ObjectLookupKind::Standalone);
@@ -984,10 +985,11 @@ fn document_fields(xref: &XRef, data: &[u8]) -> Result<DocumentFields, XRefError
   let Ok(pages_id) = root.get_ref(PAGES);
   let pages_ref = pages_id.ok_or(XRefError::Unknown)?;
   let Ok(layer_dictionary) = root.get::<Dict<'_>>(OCPROPERTIES);
-  let has_ocgs = match layer_dictionary {
-    Some(_) => HasOptionalContentGroupsAnswer::Yes,
-    None => HasOptionalContentGroupsAnswer::No,
-  };
+  let has_ocgs = layer_dictionary
+    .as_ref()
+    .map_or(HasOptionalContentGroupsAnswer::No, |_| {
+      HasOptionalContentGroupsAnswer::Yes
+    });
   let Ok(version_name) = root.get::<Name<'_>>(VERSION);
   let version = version_name.and_then(|name| {
     let Ok(version) = PdfVersion::from_bytes(name.as_ref());
@@ -1049,11 +1051,11 @@ pub(crate) fn find_last_xref_pos(data: &[u8]) -> Result<Option<u64>, Never> {
     }
     Ok(None) => return Ok(None),
   };
-  let Ok(matched) = reader.forward_tag(needle);
+  let Ok(matched) = reader.advance_tag(needle);
 
   match matched {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
   }
 
   reader.skip_white_spaces_and_comments();
@@ -1129,18 +1131,18 @@ impl SomeRepr {
         Some(object) => {
           let Ok(found) = object.id();
 
-          match (found == &id).then_some(()) {
-            Some(()) => {
+          match Equality::from(found == &id) {
+            Equality::Equal => {
               let Ok(parsed) = object.get();
               StandaloneObject::Found(parsed)
             }
-            None => StandaloneObject::Invalid,
+            Equality::Unequal => StandaloneObject::Invalid,
           }
         }
-        None => match reader.skip::<IndirectObject<Object<'_>>>(ObjectReadMode::Document) {
-          Some(_) => StandaloneObject::WrongType,
-          None => StandaloneObject::Invalid,
-        },
+        None => reader
+          .skip::<IndirectObject<Object<'_>>>(ObjectReadMode::Document)
+          .as_ref()
+          .map_or(StandaloneObject::Invalid, |_| StandaloneObject::WrongType),
       },
     )
   }
@@ -1281,7 +1283,7 @@ fn populate_xref_impl<'a>(
   position: u64,
   xref_map: &mut XrefMap,
 ) -> Result<Option<&'a [u8]>, Never> {
-  let mut visited = BTreeSet::new();
+  let mut visited = BTreeMap::new();
   let mut work = vec![SectionWork::Read(position)];
   let mut latest_trailer = None;
 
@@ -1320,11 +1322,13 @@ fn populate_xref_impl<'a>(
 fn read_pending_section<'a>(
   data: &'a [u8],
   position: u64,
-  visited: &mut BTreeSet<u64>,
+  visited: &mut BTreeMap<u64, ()>,
 ) -> Result<Option<Section<'a>>, Never> {
-  match visited.insert(position).then_some(()) {
-    Some(()) => {}
-    None => {
+  match visited.entry(position) {
+    Entry::Vacant(next) => {
+      next.insert(());
+    }
+    Entry::Occupied(_) => {
       warn!("circular xref PREV chain detected at offset {}", position);
       return Ok(None);
     }
@@ -1332,15 +1336,16 @@ fn read_pending_section<'a>(
 
   let Ok(visited_count) = console_core_number_conversion::fixed_index(visited.len());
 
-  match (visited_count > u64::from(MAX_XREF_CHAIN_DEPTH)).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(visited_count), &(u64::from(MAX_XREF_CHAIN_DEPTH)))
+  {
+    Some(::core::cmp::Ordering::Greater) => {
       warn!(
         "xref PREV chain exceeds maximum depth of {}",
         MAX_XREF_CHAIN_DEPTH
       );
       return Ok(None);
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let ::core::result::Result::Ok(native) =
@@ -1438,8 +1443,8 @@ fn populate_from_xref_table<'a>(
   let Ok(start) = read_table_start(reader);
 
   match start {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
   }
 
   let Ok(unread) = reader.tail();
@@ -1553,8 +1558,8 @@ fn populate_from_xref_stream<'a>(
         );
 
         match result {
-          Some(()) => {}
-          None => return Ok(None),
+          Advance::Complete => {}
+          Advance::Incomplete => return Ok(None),
         }
       }
     }
@@ -1570,8 +1575,8 @@ fn populate_from_xref_stream<'a>(
       );
 
       match result {
-        Some(()) => {}
-        None => return Ok(None),
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
       }
     }
   }
@@ -1623,7 +1628,7 @@ fn xref_stream_subsection(
   subsection: SubsectionHeader,
   fields: &XrefFields,
   insert_map: &mut XrefMap,
-) -> Result<Option<()>, Never> {
+) -> Result<Advance, Never> {
   for offset in 0..subsection.num_entries {
     let tag = match fields.tag {
       0 => 1,
@@ -1632,7 +1637,7 @@ fn xref_stream_subsection(
 
         match read {
           Some(tag) => tag,
-          None => return Ok(None),
+          None => return Ok(Advance::Incomplete),
         }
       }
     };
@@ -1640,18 +1645,17 @@ fn xref_stream_subsection(
     match tag {
       0 => {
         let width = u16::from(fields.position).saturating_add(u16::from(fields.index));
-        let Ok(advance) = index(width);
-        let Ok(skipped) = reader.skip_bytes(advance);
+        let Ok(skipped) = reader.advance_bytes(u64::from(width));
 
         match skipped {
-          Some(()) => continue,
-          None => return Ok(None),
+          Advance::Complete => continue,
+          Advance::Incomplete => return Ok(Advance::Incomplete),
         }
       }
       1 | 2 => {}
       _unknown => {
         warn!("xref has unknown field type {}", tag);
-        return Ok(None);
+        return Ok(Advance::Incomplete);
       }
     }
 
@@ -1661,12 +1665,12 @@ fn xref_stream_subsection(
     };
     let first = match field {
       Some(first) => first,
-      None => return Ok(None),
+      None => return Ok(Advance::Incomplete),
     };
     let Ok(last) = read_stream_number_or_zero(reader, fields.index);
     let second = match last {
       Some(second) => second,
-      None => return Ok(None),
+      None => return Ok(Advance::Incomplete),
     };
     let object_number = subsection.start.wrapping_add(offset);
     let Ok(object) = console_core_number_conversion::wrapped::<_, i32>(object_number);
@@ -1681,19 +1685,19 @@ fn xref_stream_subsection(
     insert_map.insert(identity, entry);
   }
 
-  Ok(Some(()))
+  Ok(Advance::Complete)
 }
 
-fn read_table_start(reader: &mut Reader<'_>) -> Result<Option<()>, Never> {
+fn read_table_start(reader: &mut Reader<'_>) -> Result<Advance, Never> {
   reader.skip_white_spaces();
-  let Ok(matched) = reader.forward_tag(b"xref");
+  let Ok(matched) = reader.advance_tag(b"xref");
 
   match matched {
-    Some(()) => {
+    Advance::Complete => {
       reader.skip_white_spaces();
-      Ok(Some(()))
+      Ok(Advance::Complete)
     }
-    None => Ok(None),
+    Advance::Incomplete => Ok(Advance::Incomplete),
   }
 }
 
@@ -1704,8 +1708,8 @@ fn read_xref_table_trailer<'a>(
   let Ok(start) = read_table_start(reader);
 
   match start {
-    Some(()) => {}
-    None => return Ok(None),
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
   }
 
   let Ok(unread) = reader.tail();
@@ -1720,26 +1724,23 @@ fn read_xref_table_trailer<'a>(
       None => break,
     };
     let width = XREF_ENTRY_LEN.saturating_mul(u64::from(header.num_entries));
-    let Ok(advanced) = match checked_index(width) {
-      Ok(width_2) => reader.skip_bytes(width_2),
-      Err(_xref_subsection_too_long) => return Ok(None),
-    };
+    let Ok(advanced) = reader.advance_bytes(width);
 
     match advanced {
-      Some(()) => {}
-      None => return Ok(None),
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(None),
     }
   }
 
   reader.skip_white_spaces();
-  let Ok(trailer) = reader.forward_tag(b"trailer");
+  let Ok(trailer) = reader.advance_tag(b"trailer");
 
   match trailer {
-    Some(()) => {
+    Advance::Complete => {
       reader.skip_white_spaces();
       Ok(reader.read_with_context::<Dict<'_>>(ctx))
     }
-    None => Ok(None),
+    Advance::Incomplete => Ok(None),
   }
 }
 

@@ -243,9 +243,11 @@ fn described_in_any_order(tag: &Tag, into: &mut String) -> Result<(), Failure> {
 }
 
 fn opened(path: &Path, into: &mut String) -> Result<Option<TaggedFile>, Failure> {
-  let read = std::fs::File::open(path)
-    .map_err(FileParseError::Open)
-    .and_then(|mut reader| console_core_audio_metadata::read(&mut reader, path));
+  let read = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(path),
+  )
+  .map_err(FileParseError::Open)
+  .and_then(|mut reader| console_core_audio_metadata::read(&mut reader, path));
   let file = match read {
     Ok(file) => file,
     Err(fault) => {

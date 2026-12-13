@@ -380,12 +380,8 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
   let Ok(stride) = cdef_pixel_stride::<BD>(request.destination);
   let mut padding = [[sentinel; 12]; 12];
 
-  match request
-    .edges
-    .contains(CdefEdgeFlags::HAVE_TOP)
-    .then_some(())
-  {
-    Some(()) => {
+  match Membership::from(request.edges.contains(CdefEdgeFlags::HAVE_TOP)) {
+    Membership::Included => {
       let source = WithOffset {
         data: PicOrBuf::Buf(WithStride {
           buf: request.top.data,
@@ -395,22 +391,18 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
       };
       cdef_boundary_rows::<BD>(&mut padding, source, &span, stride)?;
     }
-    None => {}
+    Membership::Excluded => {}
   }
 
   let body = padding.get_mut(2..).ok_or(EINVAL)?;
   cdef_body_padding::<BD>(body, request, &span)?;
 
-  match request
-    .edges
-    .contains(CdefEdgeFlags::HAVE_BOTTOM)
-    .then_some(())
-  {
-    Some(()) => {
+  match Membership::from(request.edges.contains(CdefEdgeFlags::HAVE_BOTTOM)) {
+    Membership::Included => {
       let bottom = padding.get_mut(height.wrapping_add(2)..).ok_or(EINVAL)?;
       cdef_boundary_rows::<BD>(bottom, request.bottom, &span, stride)?;
     }
-    None => {}
+    Membership::Excluded => {}
   }
 
   Ok(padding)
@@ -668,5 +660,19 @@ impl Rav1dCdefDSPContext {
         explicit_value
       }
     })
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

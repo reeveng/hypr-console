@@ -6,6 +6,7 @@
 pub mod system_call;
 
 use crate::document_store::OperationIdentifier;
+use console_core_computer_concepts::Equality;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -182,23 +183,25 @@ impl SingleEffectMachine for Call {
 
 impl State {
   fn submit(&mut self, packet: Packet) -> Result<Option<Effect>, Never> {
-    Ok(match (packet.identifier.0 > self.last.0).then_some(()) {
-      Some(()) => {
-        self.last = packet.identifier;
-        self.slot = Slot::Queued(packet);
-        Some(Effect::Reserved)
-      }
-      None => None,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(packet.identifier.0), &(self.last.0)) {
+        Some(::core::cmp::Ordering::Greater) => {
+          self.last = packet.identifier;
+          self.slot = Slot::Queued(packet);
+          Some(Effect::Reserved)
+        }
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
+      },
+    )
   }
 
   fn receive(&mut self, wire: Packet, queued: Packet) -> Result<Option<Effect>, Never> {
-    Ok(match (wire == queued).then_some(()) {
-      Some(()) => {
+    Ok(match Equality::from(wire == queued) {
+      Equality::Equal => {
         self.slot = Slot::Received(queued);
         Some(Effect::Received)
       }
-      None => None,
+      Equality::Unequal => None,
     })
   }
 
@@ -231,12 +234,12 @@ impl State {
     receipt: Receipt,
   ) -> Result<Option<Effect>, Never> {
     Ok(
-      match (identifier == receipt.packet.identifier).then_some(()) {
-        Some(()) => {
+      match Equality::from(identifier == receipt.packet.identifier) {
+        Equality::Equal => {
           self.slot = Slot::Free;
           Some(Effect::Taken(receipt))
         }
-        None => None,
+        Equality::Unequal => None,
       },
     )
   }

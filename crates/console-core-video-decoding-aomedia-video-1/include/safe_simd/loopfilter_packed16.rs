@@ -1,4 +1,3 @@
-
 #[cfg(target_arch = "x86_64")]
 mod packed16 {
     use super::*;
@@ -317,24 +316,22 @@ mod packed16 {
         ])
     }
 
-
-
-    #[arcane]
-    pub(super) fn apply_h(
-        token: Desktop64,
-        pixels: &mut [u8],
-        window: PackedWindow,
-        levels: [u8; 3],
-    ) -> Rav1dResult {
-        #[cfg(test)]
+  #[arcane]
+  pub(super) fn apply_h(
+    token: Desktop64,
+    pixels: &mut [u8],
+    window: PackedWindow,
+    levels: [u8; 3],
+  ) -> Rav1dResult {
+    #[cfg(test)]
         CALLS.with(|counter| counter.set(counter.get().wrapping_add(1)));
 
-        match (window.stride.unsigned_abs() >= 14).then_some(()) {
-            Some(()) => {}
-            None => return Err(Rav1dError::EINVAL),
-        }
+    match ::core::cmp::PartialOrd::partial_cmp(&(window.stride.unsigned_abs()), &(14)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Less) | None => return Err(Rav1dError::EINVAL),
+    }
 
-        let zero = _mm_setzero_si128();
+    let zero = _mm_setzero_si128();
         let mut low_rows = [zero; 8];
         let mut high_rows = [zero; 8];
 

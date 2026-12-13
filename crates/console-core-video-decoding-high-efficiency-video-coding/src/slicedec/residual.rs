@@ -5,12 +5,14 @@ use super::{
   plane_mut, sample_address,
 };
 use crate::error::{Result, ensure, invalid};
+use crate::params::SyntaxField;
 use crate::places::{read, table_row, window, window_mut, write};
 use crate::spec_tables::{
   CODED_SUB_BLOCK, GT1, GT2, LAST_X_PREFIX, LAST_Y_PREFIX, SIG_COEFF, TRANSFORM_SKIP,
 };
 use crate::tables::{CTX_IDX_MAP, LEVEL_SCALE, SCAN_4, scan_order};
 use crate::transform::{self, CoefficientBounds};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -45,6 +47,20 @@ struct Residual {
 enum SignData {
   Full,
   InferFirst,
+}
+
+enum CoefficientSign {
+  Positive,
+  Negative,
+}
+
+impl From<bool> for CoefficientSign {
+  fn from(negative: bool) -> Self {
+    match negative {
+      true => Self::Negative,
+      false => Self::Positive,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -92,13 +108,13 @@ impl SliceDecoder<'_> {
     let signal_skip = self.pps.transform_skip == PictureTool::Enabled
       && bypass == PictureTool::Disabled
       && block.log2 == 2;
-    let transform = match signal_skip.then_some(()) {
-      Some(()) => {
+    let transform = match SyntaxField::from(signal_skip) {
+      SyntaxField::Present => {
         let Ok(skip) =
           self.dd(TRANSFORM_SKIP.wrapping_add(u64::from(block.component != Component::Luma)));
         ResidualTransform::from(skip == 1)
       }
-      None => ResidualTransform::Inverse,
+      SyntaxField::Absent => ResidualTransform::Inverse,
     };
     let Ok(last) = self.last_coefficient(block);
     let Ok(scan) = self.residual_scan(block);
@@ -313,11 +329,9 @@ impl SliceDecoder<'_> {
     let Ok(positions) = window(syntax.significance, 0..maximum);
 
     for (ordinal, &(x, y)) in (0..maximum).rev().zip(positions.iter().rev()) {
-      let infer_dc =
-        matches!(group.start, GroupStart::Interior) && ordinal == 0 && result.count == 0;
-      let present = match infer_dc.then_some(()) {
-        Some(()) => 1,
-        None => {
+      let present = match (group.start, ordinal, result.count) {
+        (GroupStart::Interior, 0, 0) => 1,
+        (_, _, _) => {
           let local = Point {
             x: u64::from(x),
             y: u64::from(y),
@@ -421,8 +435,8 @@ impl SliceDecoder<'_> {
 
     for (ordinal, &position) in (0..).zip(positions) {
       let Ok((base, threshold)) = flags.base_level(ordinal);
-      let level = match (base == threshold).then_some(()) {
-        Some(()) => {
+      let level = match Equality::from(base == threshold) {
+        Equality::Equal => {
           let remainder = self.coeff_abs_level_remaining(rice)?;
           let level = base.wrapping_add(remainder);
           rice = rice
@@ -430,21 +444,21 @@ impl SliceDecoder<'_> {
             .min(4);
           level
         }
-        None => base,
+        Equality::Unequal => base,
       };
 
-      let unclipped_sign = match (hide && ordinal == count.wrapping_sub(1)).then_some(()) {
-        Some(()) => sum.wrapping_add(level) & 1 == 1,
-        None => {
+      let negative = match (hide, ordinal.cmp(&count.wrapping_sub(1))) {
+        (true, core::cmp::Ordering::Equal) => sum.wrapping_add(level) & 1 == 1,
+        (_, _) => {
           let negative = signs & 0x8000_0000 != 0;
           signs = signs.wrapping_shl(1);
           negative
         }
       };
       sum = sum.wrapping_add(level);
-      let coefficient = match unclipped_sign.then_some(()) {
-        Some(()) => level.wrapping_neg(),
-        None => level,
+      let coefficient = match CoefficientSign::from(negative) {
+        CoefficientSign::Negative => level.wrapping_neg(),
+        CoefficientSign::Positive => level,
       };
       let Ok((x, y)) = read(syntax.significance, u64::from(position));
       let Ok(at) = group.absolute(Point {
@@ -533,12 +547,10 @@ impl Levels {
   fn base_level(&self, ordinal: u64) -> core::result::Result<(i32, i32), Never> {
     let Ok(small) = read(&self.greater_than_one, ordinal);
     let (threshold, extra) = match (ordinal < 8, self.greater_than_two) {
-      (true, Some((first, bit))) => {
-        match ::core::primitive::bool::then_some(ordinal == first, ()) {
-          ::core::option::Option::Some(()) => (3, bit),
-          ::core::option::Option::None => (2, 0),
-        }
-      }
+      (true, Some((first, bit))) => match Equality::from(ordinal == first) {
+        Equality::Equal => (3, bit),
+        Equality::Unequal => (2, 0),
+      },
       (true, None) => (2, 0),
       (false, _) => (1, 0),
     };
@@ -568,13 +580,17 @@ fn group_neighbors(
 ) -> core::result::Result<(u8, u8), Never> {
   let right = origin.x.wrapping_add(1);
   let below = origin.y.wrapping_add(1);
-  let Ok(r) = match ::core::primitive::bool::then_some(right < side, ()) {
-    ::core::option::Option::Some(()) => read(coded, origin.y.wrapping_mul(8).wrapping_add(right)),
-    ::core::option::Option::None => Ok(0),
+  let Ok(r) = match ::core::cmp::PartialOrd::partial_cmp(&(right), &(side)) {
+    Some(::core::cmp::Ordering::Less) => {
+      read(coded, origin.y.wrapping_mul(8).wrapping_add(right))
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(0),
   };
-  let Ok(b) = match ::core::primitive::bool::then_some(below < side, ()) {
-    ::core::option::Option::Some(()) => read(coded, below.wrapping_mul(8).wrapping_add(origin.x)),
-    ::core::option::Option::None => Ok(0),
+  let Ok(b) = match ::core::cmp::PartialOrd::partial_cmp(&(below), &(side)) {
+    Some(::core::cmp::Ordering::Less) => {
+      read(coded, below.wrapping_mul(8).wrapping_add(origin.x))
+    }
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(0),
   };
   Ok((r, b))
 }

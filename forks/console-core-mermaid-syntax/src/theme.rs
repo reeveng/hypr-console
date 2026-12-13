@@ -5771,12 +5771,11 @@ Alice->>Bob: Hello
                     "theme": theme,
                     "themeVariables": { (key): "not-a-color" }
                 }));
-                let actual_error = apply_theme_defaults(&mut config).is_err();
-                let expected_error = error_keys.contains(&key);
-                if actual_error != expected_error {
-                    mismatches.push(format!(
-                        "{theme}.{key}: expected error={expected_error}, actual={actual_error}"
-                    ));
+                match (apply_theme_defaults(&mut config), error_keys.contains(&key)) {
+                    (Err(_), true) | (Ok(_), false) => {}
+                    (actual, expected_error) => mismatches.push(format!(
+                        "{theme}.{key}: expected error={expected_error}, actual={actual:?}"
+                    )),
                 }
             }
         }

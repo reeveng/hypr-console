@@ -294,13 +294,11 @@ impl FontTables {
               return;
             }
           };
-          let Ok(range) = console_core_number_conversion::indices(start..end);
+          let Ok(end_index) = console_core_number_conversion::index(end);
 
-          match ::core::primitive::bool::then_some(blob.get(range).is_none(), ()) {
-            ::core::option::Option::Some(()) => {
-              return;
-            }
-            ::core::option::Option::None => {}
+          match end_index.cmp(&blob.len()) {
+            core::cmp::Ordering::Greater => return,
+            core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
           }
 
           *entry = BlobTableEntry {

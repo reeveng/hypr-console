@@ -36,7 +36,6 @@
 use console_input_keyboard::layout::Kind;
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::process::Command;
 
 type Failure = Box<dyn Error>;
 
@@ -44,7 +43,12 @@ type Failure = Box<dyn Error>;
 fn layers() -> Result<BTreeSet<String>, Failure> {
   let listed = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(env!("CARGO_BIN_EXE_console-keyboard")).arg("--list-layers"),
+    {
+      let Ok(prepared_command) =
+        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-keyboard"));
+      prepared_command
+    }
+    .arg("--list-layers"),
   )?;
 
   assert!(

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_never::Never;
 
-use console_core_scalable_vector_graphics_values::{AspectRatio, Length};
+use console_core_scalable_vector_graphics_values::{Align, AspectFit, AspectRatio, Length};
 
 use super::svgtree::{AId, SvgNode};
 use super::{OptionLog, Options, converter};
@@ -219,12 +219,12 @@ pub(crate) fn convert(
     Some(mode) => mode,
     None => state.opt.image_rendering,
   };
-  let id = match state.parent_markers.is_empty().then_some(()) {
-    Some(()) => {
+  let id = match Emptiness::from(state.parent_markers.is_empty()) {
+    Emptiness::Empty => {
       let Ok(element_id) = node.element_id();
       element_id.to_owned()
     }
-    None => String::new(),
+    Emptiness::Nonempty => String::new(),
   };
 
   let Ok(intrinsic_size) = kind.actual_size();
@@ -334,8 +334,10 @@ pub(crate) fn convert_inner(
   })));
   let Ok(_bounds) = group.calculate_bounding_boxes();
 
-  match plan.aspect.slice.then_some(()) {
-    Some(()) => {
+  let Ok(fit) = plan.aspect.fit();
+
+  match fit {
+    AspectFit::Slice => {
       let Ok(clipped) = clip_sliced_image(group, plan.rect, cache, parent.abs_transform);
 
       match clipped {
@@ -343,7 +345,7 @@ pub(crate) fn convert_inner(
         None => return Ok(None),
       }
     }
-    None => parent.children.push(Node::Group(Box::new(group))),
+    AspectFit::Meet => parent.children.push(Node::Group(Box::new(group))),
   }
 
   Ok(Some(()))
@@ -462,11 +464,9 @@ fn get_image_file_format(
   }
   .to_lowercase();
 
-  match ::core::primitive::bool::then_some(ext == "svg" || ext == "svgz", ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(Some(ImageFormat::Svg));
-    }
-    ::core::option::Option::None => {}
+  match ext.as_str() {
+    "svg" | "svgz" => return Ok(Some(ImageFormat::Svg)),
+    _other_extension => {}
   }
 
   let Ok(image_data_format) = get_image_data_format(data);
@@ -511,13 +511,25 @@ fn fit_view_box(
   aspect: AspectRatio,
 ) -> Result<Option<Size>, Never> {
   let Ok(target) = rect.size();
+  let Ok(fit) = aspect.fit();
 
-  match (
-    aspect.align == console_core_scalable_vector_graphics_values::Align::None,
-    aspect.slice,
-  ) {
-    (true, _) => Ok(Some(target)),
-    (false, true) => size.expand_to(target),
-    (false, false) => size.scale_to(target),
+  match (aspect.align, fit) {
+    (Align::None, _) => Ok(Some(target)),
+    (_, AspectFit::Slice) => size.expand_to(target),
+    (_, AspectFit::Meet) => size.scale_to(target),
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

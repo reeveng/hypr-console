@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use console_architecture::{Architecture, MAP, PAGE};
+use console_architecture::{Architecture, MAP, PAGE, operating_system};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -52,6 +52,27 @@ struct Edge {
   _label: Box<str>,
   #[serde(rename = "type")]
   _kind: Box<str>,
+}
+
+#[test]
+#[ignore = "uses the generated architecture snapshot; run just map-check"]
+fn the_operating_system_map_is_the_one_the_tree_draws() -> Result<(), Failure> {
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let workspace = cargo_metadata::MetadataCommand::new()
+    .current_dir(&root)
+    .no_deps()
+    .other_options(vec![String::from("--offline"), String::from("--locked")])
+    .exec()?;
+  let drawn = operating_system::render(&workspace)?;
+  let held = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(root.join(operating_system::PATH)),
+  )?;
+
+  assert!(
+    held == drawn,
+    "run `just map operating-system` to regenerate the operating-system map"
+  );
+  Ok(())
 }
 
 #[test]

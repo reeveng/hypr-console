@@ -6,14 +6,14 @@ use super::buffer::{GlyphFlags, hb_buffer_t};
 use super::common::TagExt;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_layout::TableIndex;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
-use super::{Language, Script, hb_font_t, hb_mask_t, hb_tag_t, tag};
+use super::ot_shape_plan::ShapePlan;
+use super::{Language, Script, Tag, hb_font_t, hb_mask_t, tag};
 
 use core::mem::{size_of, size_of_val};
 
 pub struct hb_ot_map_t {
   found_script: [bool; 2],
-  chosen_script: [Option<hb_tag_t>; 2],
+  chosen_script: [Option<Tag>; 2],
   global_mask: hb_mask_t,
   features: Vec<feature_map_t>,
   lookups: [Vec<lookup_map_t>; 2],
@@ -23,7 +23,7 @@ pub struct hb_ot_map_t {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct feature_map_t {
-  tag: hb_tag_t,
+  tag: Tag,
 
   index: [Option<u16>; 2],
   stage: [usize; 2],
@@ -66,7 +66,7 @@ pub struct StageMap {
   pub pause_func: Option<pause_func_t>,
 }
 
-pub type pause_func_t = fn(&hb_ot_shape_plan_t, &mut FontFuncsDispatch, &mut hb_buffer_t) -> bool;
+pub type pause_func_t = fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t) -> bool;
 
 impl hb_ot_map_t {
   pub const MAX_BITS: u32 = 8;
@@ -78,7 +78,7 @@ impl hb_ot_map_t {
   }
 
   #[inline]
-  pub fn chosen_script(&self, table_index: TableIndex) -> Option<hb_tag_t> {
+  pub fn chosen_script(&self, table_index: TableIndex) -> Option<Tag> {
     self.chosen_script[table_index]
   }
 
@@ -88,7 +88,7 @@ impl hb_ot_map_t {
   }
 
   #[inline]
-  pub fn get_mask(&self, feature_tag: hb_tag_t) -> (hb_mask_t, u32) {
+  pub fn get_mask(&self, feature_tag: Tag) -> (hb_mask_t, u32) {
     self
       .features
       .binary_search_by_key(&feature_tag, |f| f.tag)
@@ -98,7 +98,7 @@ impl hb_ot_map_t {
   }
 
   #[inline]
-  pub fn get_1_mask(&self, feature_tag: hb_tag_t) -> hb_mask_t {
+  pub fn get_1_mask(&self, feature_tag: Tag) -> hb_mask_t {
     self
       .features
       .binary_search_by_key(&feature_tag, |f| f.tag)
@@ -106,7 +106,7 @@ impl hb_ot_map_t {
   }
 
   #[inline]
-  pub fn get_feature_index(&self, table_index: TableIndex, feature_tag: hb_tag_t) -> Option<u16> {
+  pub fn get_feature_index(&self, table_index: TableIndex, feature_tag: Tag) -> Option<u16> {
     self
       .features
       .binary_search_by_key(&feature_tag, |f| f.tag)
@@ -115,11 +115,7 @@ impl hb_ot_map_t {
   }
 
   #[inline]
-  pub fn get_feature_stage(
-    &self,
-    table_index: TableIndex,
-    feature_tag: hb_tag_t,
-  ) -> Option<usize> {
+  pub fn get_feature_stage(&self, table_index: TableIndex, feature_tag: Tag) -> Option<usize> {
     self
       .features
       .binary_search_by_key(&feature_tag, |f| f.tag)
@@ -177,7 +173,7 @@ pub struct hb_ot_map_builder_t<'a> {
   face: &'a hb_font_t<'a>,
   found_script: [bool; 2],
   script_index: [Option<u16>; 2],
-  chosen_script: [Option<hb_tag_t>; 2],
+  chosen_script: [Option<Tag>; 2],
   lang_index: [Option<u16>; 2],
   current_stage: [usize; 2],
   feature_infos: Vec<feature_info_t>,
@@ -187,7 +183,7 @@ pub struct hb_ot_map_builder_t<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct feature_info_t {
-  tag: hb_tag_t,
+  tag: Tag,
 
   seq: usize,
   max_value: u32,
@@ -249,12 +245,12 @@ impl<'a> hb_ot_map_builder_t<'a> {
   }
 
   #[inline]
-  pub fn chosen_script(&self, table_index: TableIndex) -> Option<hb_tag_t> {
+  pub fn chosen_script(&self, table_index: TableIndex) -> Option<Tag> {
     self.chosen_script[table_index]
   }
 
   #[inline]
-  pub fn has_feature(&self, tag: hb_tag_t) -> bool {
+  pub fn has_feature(&self, tag: Tag) -> bool {
     for (table_index, table) in self.face.layout_tables() {
       match self.script_index[table_index] {
         Some(script_index) => {
@@ -276,7 +272,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
   }
 
   #[inline]
-  pub fn add_feature(&mut self, tag: hb_tag_t, flags: hb_ot_map_feature_flags_t, value: u32) {
+  pub fn add_feature(&mut self, tag: Tag, flags: hb_ot_map_feature_flags_t, value: u32) {
     match !tag.is_null() {
       true => {
         let seq = self.feature_infos.len();
@@ -297,12 +293,12 @@ impl<'a> hb_ot_map_builder_t<'a> {
   }
 
   #[inline]
-  pub fn enable_feature(&mut self, tag: hb_tag_t, flags: hb_ot_map_feature_flags_t, value: u32) {
+  pub fn enable_feature(&mut self, tag: Tag, flags: hb_ot_map_feature_flags_t, value: u32) {
     self.add_feature(tag, flags | F_GLOBAL, value);
   }
 
   #[inline]
-  pub fn disable_feature(&mut self, tag: hb_tag_t) {
+  pub fn disable_feature(&mut self, tag: Tag) {
     self.add_feature(tag, F_GLOBAL, 0);
   }
 
@@ -362,7 +358,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
 
   fn collect_feature_maps(
     &mut self,
-    required_tag: [Option<hb_tag_t>; 2],
+    required_tag: [Option<Tag>; 2],
   ) -> (Vec<feature_map_t>, [usize; 2], hb_mask_t) {
     let mut map_features = Vec::new();
     let mut required_stage = [0; 2];

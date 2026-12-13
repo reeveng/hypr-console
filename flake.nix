@@ -5,7 +5,7 @@
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
-      console = pkgs.callPackage ./nix/package.nix { src = self; };
+      console = pkgs.callPackage ./crates/console-operating-system-linux/distribution/package.nix { src = self; };
       wpewebkit = pkgs.callPackage ./nix/wpewebkit.nix {
         webkitBubblewrapPatch =
           nixpkgs + "/pkgs/by-name/we/webkitgtk_6_0/fix-bubblewrap-paths.patch";
@@ -14,7 +14,7 @@
       chromiumWorker = pkgs.callPackage ./nix/browser-chromium-worker.nix { src = self; };
       browser = pkgs.callPackage ./nix/browser.nix { inherit chromiumWorker webkitWorker; src = self; };
       manifest = import ./nix/manifest.nix ./desktop.conf;
-      nativeGeneration = import ./nix/native-generation.nix {
+      nativeGeneration = import ./crates/console-operating-system-unified-extensible-firmware-interface/distribution/generation.nix {
         inherit pkgs;
         src = self;
         configuration = ./configuration.nix;

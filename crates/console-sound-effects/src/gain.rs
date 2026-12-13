@@ -6,12 +6,12 @@ use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Reader, Writer};
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;

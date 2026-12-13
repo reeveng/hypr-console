@@ -10,6 +10,7 @@
 //! greeter's own, so the dots are where they will be at login.
 
 use console_core_places::LocalPlaces;
+use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -17,7 +18,6 @@ use console_application_settings::login::{
   Drawing, LoginPattern, LoginPatternEffect, LoginPatternEvent,
 };
 use console_core_arguments::{Operands, Subcommand, read_with};
-use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_external_programs::Program;
 use console_core_geometry::Size;
@@ -127,17 +127,19 @@ fn ran(asked: Option<Pattern>) -> Result<Result<(), LoginPatternError>, Never> {
 
   Ok(match asked {
     None => run(&home_3),
-    Some(Pattern::Off) => stored_pattern::remove(&home_3)
-      .map_err(LoginPatternError::Store)
-      .map(|()| {
-        let Ok(explicit_value) = reload_idle();
-        explicit_value
-      }),
+    Some(Pattern::Off) => {
+      console_core_atomic_writes::LocalFiles::run(stored_pattern::remove(&home_3))
+        .map_err(LoginPatternError::Store)
+        .map(|()| {
+          let Ok(explicit_value) = reload_idle();
+          explicit_value
+        })
+    }
   })
 }
 
 fn run(home: &Path) -> Result<(), LoginPatternError> {
-  let worn = LocalPalette::run(Wearing::worn()).map_err(LoginPatternError::Palette);
+  let worn = LocalPalette::run(worn()).map_err(LoginPatternError::Palette);
   let wearing = worn?;
   let connected = Surface::run(Surface::connect());
   let mut surface = connected.map_err(LoginPatternError::Surface)?;
@@ -241,7 +243,8 @@ fn apply_event(
         let Ok(letters) = secret.as_str();
         let hashed = stored_pattern::hashed(letters);
         let hash = hashed.map_err(LoginPatternError::Store)?;
-        let stored = stored_pattern::store(home, &hash);
+        let stored =
+          console_core_atomic_writes::LocalFiles::run(stored_pattern::store(home, &hash));
 
         stored.map_err(LoginPatternError::Store)?;
         let Ok(()) = reload_idle();

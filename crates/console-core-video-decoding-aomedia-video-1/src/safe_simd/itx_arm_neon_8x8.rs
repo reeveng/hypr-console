@@ -31,7 +31,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, arcane, rite};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 use super::itx_arm_neon_common::IDCT_COEFFS;
 
@@ -296,7 +296,7 @@ pub(crate) fn idct_4_q(
   r2: int16x8_t,
   r3: int16x8_t,
 ) -> (int16x8_t, int16x8_t, int16x8_t, int16x8_t) {
-  let coeffs = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
+  let coeffs = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
 
   let (v6_lo, v6_hi) = smull_smlal_q(r1, r3, coeffs, 3, 2);
 
@@ -343,7 +343,7 @@ pub(crate) fn idct_8_q(
 ) {
   let (e0, e1, e2, e3) = idct_4_q(r0, r2, r4, r6);
 
-  let coeffs = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
+  let coeffs = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IDCT_COEFFS[0..8]).unwrap());
 
   let (v2_lo, v2_hi) = smull_smlsl_q(r1, r7, coeffs, 4, 5);
 
@@ -403,8 +403,8 @@ pub(crate) fn iadst_8_q(
   int16x8_t,
   int16x8_t,
 ) {
-  let c0 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IADST8_COEFFS_V0[..]).unwrap());
-  let c1 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&IADST8_COEFFS_V1[..]).unwrap());
+  let c0 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IADST8_COEFFS_V0[..]).unwrap());
+  let c1 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&IADST8_COEFFS_V1[..]).unwrap());
 
   let (lo, hi) = smull_smlal_q(in7, in0, c0, 0, 1);
   let t0a = sqrshrn_pair(lo, hi);
@@ -543,14 +543,14 @@ pub(crate) fn add_to_dst_8x8_8bpc(
     let shifted = vrshrq_n_s16::<4>(row);
 
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
 
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(shifted), dst_u8));
 
     let result = vqmovun_s16(sum);
 
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
   }
 }
@@ -623,14 +623,14 @@ pub(crate) fn inv_txfm_add_8x8_8bpc_neon(
     ::core::option::Option::None => {}
   }
 
-  let v16 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[0..8]).unwrap());
-  let v17 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[8..16]).unwrap());
-  let v18 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[16..24]).unwrap());
-  let v19 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[24..32]).unwrap());
-  let v20 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[32..40]).unwrap());
-  let v21 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[40..48]).unwrap());
-  let v22 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[48..56]).unwrap());
-  let v23 = safe_simd::vld1q_s16(<&[i16; 8]>::try_from(&coeff[56..64]).unwrap());
+  let v16 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[0..8]).unwrap());
+  let v17 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[8..16]).unwrap());
+  let v18 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[16..24]).unwrap());
+  let v19 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[24..32]).unwrap());
+  let v20 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[32..40]).unwrap());
+  let v21 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[40..48]).unwrap());
+  let v22 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[48..56]).unwrap());
+  let v23 = aarch64::vld1q_s16(<&[i16; 8]>::try_from(&coeff[56..64]).unwrap());
 
   coeff[0..64].fill(0);
 
@@ -699,13 +699,13 @@ fn dc_only_8x8_8bpc(dst: &mut [u8], dst_base: usize, dst_stride: isize, coeff: &
     );
 
     let dst_bytes: [u8; 8] = dst[row_off..row_off + 8].try_into().unwrap();
-    let dst_u8 = safe_simd::vld1_u8(&dst_bytes);
+    let dst_u8 = aarch64::vld1_u8(&dst_bytes);
 
     let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v16), dst_u8));
     let result = vqmovun_s16(sum);
 
     let mut out = [0u8; 8];
-    safe_simd::vst1_u8(&mut out, result);
+    aarch64::vst1_u8(&mut out, result);
     dst[row_off..row_off + 8].copy_from_slice(&out);
   }
 }
@@ -1953,35 +1953,35 @@ mod tests {
 
   #[arcane]
   fn test_transpose_8x8h_inner(_token: Arm64, rows_in: &[[i16; 8]; 8]) -> [[i16; 8]; 8] {
-    let r0 = safe_simd::vld1q_s16({
+    let r0 = aarch64::vld1q_s16({
       let [_explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r1 = safe_simd::vld1q_s16({
+    let r1 = aarch64::vld1q_s16({
       let [_, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r2 = safe_simd::vld1q_s16({
+    let r2 = aarch64::vld1q_s16({
       let [_, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r3 = safe_simd::vld1q_s16({
+    let r3 = aarch64::vld1q_s16({
       let [_, _, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r4 = safe_simd::vld1q_s16({
+    let r4 = aarch64::vld1q_s16({
       let [_, _, _, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r5 = safe_simd::vld1q_s16({
+    let r5 = aarch64::vld1q_s16({
       let [_, _, _, _, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r6 = safe_simd::vld1q_s16({
+    let r6 = aarch64::vld1q_s16({
       let [_, _, _, _, _, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
-    let r7 = safe_simd::vld1q_s16({
+    let r7 = aarch64::vld1q_s16({
       let [_, _, _, _, _, _, _, _explicit_part, ..] = &*rows_in;
       _explicit_part
     });
@@ -1989,56 +1989,56 @@ mod tests {
     let (o0, o1, o2, o3, o4, o5, o6, o7) = transpose_8x8h(r0, r1, r2, r3, r4, r5, r6, r7);
 
     let mut rows_out = [[0i16; 8]; 8];
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o0,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o1,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o2,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o3,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o4,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _, _, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o5,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _, _, _, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part
       },
       o6,
     );
-    safe_simd::vst1q_s16(
+    aarch64::vst1q_s16(
       {
         let [_, _, _, _, _, _, _, _explicit_part, ..] = &mut rows_out;
         _explicit_part

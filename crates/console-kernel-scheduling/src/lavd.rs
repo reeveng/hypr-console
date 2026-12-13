@@ -1,5 +1,5 @@
+use console_core_time::Duration;
 use core::cmp::Ordering;
-use core::time::Duration;
 
 use console_core_never::Never;
 

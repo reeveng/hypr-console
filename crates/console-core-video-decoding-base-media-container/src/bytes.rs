@@ -132,9 +132,9 @@ impl<'a> Cursor<'a> {
     let Ok(remaining) = self.remaining();
 
     match u64::from(count).checked_mul(entry_size) {
-      Some(needed) => match ::core::primitive::bool::then_some(needed <= remaining, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => Err(Error::Truncated(self.part)),
+      Some(needed) => match ::core::cmp::PartialOrd::partial_cmp(&(needed), &(remaining)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(()),
+        Some(::core::cmp::Ordering::Greater) | None => Err(Error::Truncated(self.part)),
       },
       None => Err(Error::Truncated(self.part)),
     }

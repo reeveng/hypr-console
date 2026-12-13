@@ -47,6 +47,7 @@ use core::num::ParseIntError;
 use console_core_never::Never;
 use console_core_words::Words;
 
+pub mod alert_settings;
 pub mod charge_limit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

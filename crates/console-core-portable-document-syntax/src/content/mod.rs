@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 pub mod ops;
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::content::ops::TypedInstruction;
 use crate::object;
 use crate::object::dict::InlineImageDict;
@@ -262,8 +263,8 @@ impl<'a> UntypedIter<'a> {
         let Ok(pushed) = self.stack.push(operand);
 
         Ok(match pushed {
-          Some(()) => OperandRead::Consumed,
-          None => OperandRead::Invalid,
+          StackPush::Pushed => OperandRead::Consumed,
+          StackPush::Full => OperandRead::Invalid,
         })
       }
       None => match self.reader.read_without_context::<Operator<'_>>() {
@@ -290,9 +291,9 @@ impl<'a> UntypedIter<'a> {
     };
     let Ok(dict) = inline_dict.get_dict();
 
-    match self.reader.read_white_space() {
-      Some(_) => {}
-      None => return Ok(InlineImageRead::Invalid),
+    match Advance::from(self.reader.read_white_space()) {
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(InlineImageRead::Invalid),
     }
 
     let Ok(unread) = self.reader.tail();
@@ -314,12 +315,11 @@ impl<'a> UntypedIter<'a> {
         Some(marker) => marker,
         None => break,
       };
-      let Ok(position) = index(marker);
-      let Ok(advanced) = self.reader.skip_bytes(position);
+      let Ok(advanced) = self.reader.advance_bytes(marker);
 
       match advanced {
-        Some(()) => {}
-        None => return Ok(InlineImageRead::Invalid),
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(InlineImageRead::Invalid),
       }
 
       let Ok(next_three) = self.reader.peek_bytes(3);
@@ -333,11 +333,11 @@ impl<'a> UntypedIter<'a> {
 
       match delimiter {
         crate::IsWhiteSpaceCharacterAnswer::No => {
-          let Ok(skipped) = self.reader.skip_bytes(3);
+          let Ok(skipped) = self.reader.advance_bytes(3);
 
           match skipped {
-            Some(()) => continue,
-            None => return Ok(InlineImageRead::Invalid),
+            Advance::Complete => continue,
+            Advance::Incomplete => return Ok(InlineImageRead::Invalid),
           }
         }
         crate::IsWhiteSpaceCharacterAnswer::Yes => {}
@@ -355,11 +355,11 @@ impl<'a> UntypedIter<'a> {
       match lookahead {
         Lookahead::Plausible => {}
         Lookahead::Rejected => {
-          let Ok(skipped) = self.reader.skip_bytes(2);
+          let Ok(skipped) = self.reader.advance_bytes(2);
 
           match skipped {
-            Some(()) => continue,
-            None => return Ok(InlineImageRead::Invalid),
+            Advance::Complete => continue,
+            Advance::Incomplete => return Ok(InlineImageRead::Invalid),
           }
         }
       }
@@ -374,15 +374,15 @@ impl<'a> UntypedIter<'a> {
       let Ok(pushed) = self.stack.push(Object::Stream(stream));
 
       match pushed {
-        Some(()) => {}
-        None => return Ok(InlineImageRead::Invalid),
+        StackPush::Pushed => {}
+        StackPush::Full => return Ok(InlineImageRead::Invalid),
       }
 
-      let Ok(terminator) = self.reader.skip_bytes(2);
+      let Ok(terminator) = self.reader.advance_bytes(2);
 
       match terminator {
-        Some(()) => {}
-        None => return Ok(InlineImageRead::Invalid),
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(InlineImageRead::Invalid),
       }
 
       self.reader.skip_white_spaces();
@@ -457,12 +457,11 @@ fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
       Some(boundary) => boundary,
       None => break,
     };
-    let Ok(marker) = index(boundary.position);
-    let Ok(advanced) = reader.skip_bytes(marker);
+    let Ok(advanced) = reader.advance_bytes(boundary.position);
 
     match advanced {
-      Some(()) => {}
-      None => return Ok(Lookahead::Rejected),
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(Lookahead::Rejected),
     }
 
     match boundary.kind {
@@ -474,18 +473,18 @@ fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
           None => return Ok(Lookahead::Rejected),
         };
 
-        match analysis.is_ascii().then_some(()) {
-          Some(()) => return read_image_lookahead(tail),
-          None => return Ok(Lookahead::Rejected),
+        match AsciiRepertoire::from(analysis.is_ascii()) {
+          AsciiRepertoire::Ascii => return read_image_lookahead(tail),
+          AsciiRepertoire::NonAscii => return Ok(Lookahead::Rejected),
         }
       }
       InlineImageBoundary::Begin => {
         let mut probe = reader.clone();
-        let Ok(skipped) = probe.skip_bytes(2);
+        let Ok(skipped) = probe.advance_bytes(2);
 
         match skipped {
-          Some(()) => {}
-          None => return Ok(Lookahead::Rejected),
+          Advance::Complete => {}
+          Advance::Incomplete => return Ok(Lookahead::Rejected),
         }
 
         match probe.read_without_context::<InlineImageDict<'_>>() {
@@ -495,11 +494,11 @@ fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
       }
     }
 
-    let Ok(advanced_2) = reader.read_byte();
+    let Ok(after_boundary) = reader.advance_bytes(1);
 
-    match advanced_2 {
-      Some(_) => {}
-      None => return Ok(Lookahead::Rejected),
+    match after_boundary {
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(Lookahead::Rejected),
     }
   }
 
@@ -586,7 +585,7 @@ impl<'a> TypedIter<'a> {
       Some(op_2) => Some(op_2),
 
       None => {
-        match ::core::primitive::bool::then_some(
+        match Membership::from(
           [
             ::core::convert::AsRef::<[_]>::as_ref(b"m"),
             ::core::convert::AsRef::<[_]>::as_ref(b"l"),
@@ -597,10 +596,9 @@ impl<'a> TypedIter<'a> {
             ::core::convert::AsRef::<[_]>::as_ref(b"re"),
           ]
           .contains(&op.operator.0.deref()),
-          (),
         ) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some(TypedInstruction::Fallback(op.operator)),
+          Membership::Included => None,
+          Membership::Excluded => Some(TypedInstruction::Fallback(op.operator)),
         }
       }
     })
@@ -621,6 +619,11 @@ impl<'b, 'a> Instruction<'b, 'a> {
 
     Ok(operand_iterator)
   }
+}
+
+enum StackPush {
+  Pushed,
+  Full,
 }
 
 pub struct Stack<'a> {
@@ -644,16 +647,16 @@ impl<'a> Stack<'a> {
     })
   }
 
-  fn push(&mut self, operand: Object<'a>) -> Result<Option<()>, console_core_never::Never> {
+  fn push(&mut self, operand: Object<'a>) -> Result<StackPush, console_core_never::Never> {
     let Ok(position) = console_core_number_conversion::index(self.len);
     let target = match self.data.get_mut(position) {
       Some(slot) => slot,
-      None => return Ok(None),
+      None => return Ok(StackPush::Full),
     };
     *target = operand;
     self.len = self.len.saturating_add(1);
 
-    Ok(Some(()))
+    Ok(StackPush::Pushed)
   }
 
   fn clear(&mut self) -> Result<(), console_core_never::Never> {
@@ -849,6 +852,7 @@ impl<'b, 'a> Iterator for OperandIterator<'b, 'a> {
 
 pub(crate) trait OperatorTrait<'b, 'a>: Sized {
   const OPERATOR: &'static str;
+  const OPERATOR_BYTES: &'static [u8] = Self::OPERATOR.as_bytes();
 
   fn from_stack(stack: &'b Stack<'a>) -> Option<Self>;
 }
@@ -957,4 +961,32 @@ mod macros {
   pub(crate) use op_fixed;
   pub(crate) use op_impl;
   pub(crate) use op0;
+}
+
+enum AsciiRepertoire {
+  Ascii,
+  NonAscii,
+}
+
+impl ::core::convert::From<bool> for AsciiRepertoire {
+  fn from(ascii: bool) -> Self {
+    match ascii {
+      true => Self::Ascii,
+      false => Self::NonAscii,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

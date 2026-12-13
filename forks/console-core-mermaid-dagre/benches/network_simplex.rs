@@ -3,7 +3,7 @@ use dugong::graphlib::{Graph, GraphOptions};
 use dugong::rank;
 use dugong::{EdgeLabel, GraphLabel, NodeLabel};
 use std::hint::black_box;
-use std::time::Duration;
+use console_core_time::Duration;
 
 #[derive(Debug, Clone)]
 struct GraphSpec {

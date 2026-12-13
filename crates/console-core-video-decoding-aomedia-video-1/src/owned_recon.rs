@@ -900,6 +900,15 @@ pub(crate) enum ReconstructionStorage {
   Band,
 }
 
+impl From<bool> for ReconstructionStorage {
+  fn from(band_available: bool) -> Self {
+    match band_available {
+      true => Self::Band,
+      false => Self::Picture,
+    }
+  }
+}
+
 pub(crate) fn frame_setup(
   c: &Rav1dContext,
   f: &mut Rav1dFrameData,
@@ -916,11 +925,11 @@ pub(crate) fn frame_setup(
     (None, _) | (_, None) => return Ok(()),
   };
 
-  match (header.frame_type.is_key_or_intra() && !header.allow_intrabc && c.fc.len() <= 1)
-    .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(()),
+  use crate::include::dav1d::headers::Rav1dFrameType;
+
+  match (header.frame_type, header.allow_intrabc, c.fc.len()) {
+    (Rav1dFrameType::Key | Rav1dFrameType::Intra, false, ..=1) => {}
+    (_, _, _) => return Ok(()),
   }
 
   let [luma, chroma_u, chroma_v] = &picture.data;
@@ -933,10 +942,7 @@ pub(crate) fn frame_setup(
     }
   };
 
-  f.reconstruction_storage = match ::core::primitive::bool::then_some(available, ()) {
-    ::core::option::Option::Some(()) => ReconstructionStorage::Band,
-    ::core::option::Option::None => ReconstructionStorage::Picture,
-  };
+  f.reconstruction_storage = ReconstructionStorage::from(available);
   Ok(())
 }
 
@@ -1000,9 +1006,9 @@ pub(crate) fn arm_sbrow(f: &Rav1dFrameData, t: &mut Rav1dTaskContext) -> Rav1dRe
   let tile = f.tile(t.tile_index)?;
   let tiling = &tile.tiling;
 
-  match (tiling.col_end > tiling.col_start && t.b.y >= 0).then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match (tiling.col_end.cmp(&tiling.col_start), t.b.y) {
+    (core::cmp::Ordering::Greater, 0..) => {}
+    (_, _) => return Ok(()),
   }
 
   let row_end = t.b.y.checked_add(f.sb_step).ok_or(Rav1dError::ERANGE)?;

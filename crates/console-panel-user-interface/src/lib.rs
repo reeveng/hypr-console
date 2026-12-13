@@ -42,10 +42,15 @@ pub mod door {
 
 #[cfg(feature = "desktop")]
 pub mod completion;
+
 #[cfg(feature = "desktop")]
-pub mod description;
+pub mod description {
+  pub use console_panel_user_interface_description::*;
+}
+
 #[cfg(feature = "desktop")]
-pub mod fitting;
+use console_panel_user_interface_layout::row_window;
+pub use console_panel_user_interface_layout::{fitting, scrolling, shape};
 #[cfg(feature = "desktop")]
 mod frame_target;
 #[cfg(feature = "desktop")]
@@ -63,13 +68,7 @@ pub mod page;
 #[cfg(feature = "desktop")]
 pub mod pictures;
 #[cfg(feature = "desktop")]
-mod row_window;
-#[cfg(feature = "desktop")]
 pub mod running;
-#[cfg(feature = "desktop")]
-pub mod scrolling;
-#[cfg(feature = "desktop")]
-pub mod shape;
 #[cfg(feature = "desktop")]
 pub mod storefront;
 #[cfg(feature = "desktop")]
@@ -80,6 +79,8 @@ pub mod tab;
 pub mod tasks;
 #[cfg(feature = "desktop")]
 pub mod ui;
+#[cfg(feature = "desktop")]
+mod watch;
 
 #[cfg(feature = "desktop")]
 pub use console_panel_user_interface_activity::activity;
@@ -96,4 +97,8 @@ pub mod whose;
 #[cfg(feature = "desktop")]
 pub mod window;
 #[cfg(feature = "desktop")]
+pub mod workspace;
+#[cfg(feature = "desktop")]
 pub mod zoom;
+#[cfg(not(feature = "desktop"))]
+pub use console_panel_user_interface_layout::zoom;

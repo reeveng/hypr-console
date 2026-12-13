@@ -10,6 +10,7 @@
 //! fails: left works or right works, and a check that presses both and asserts
 //! once tells you neither which failed nor that only one did.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -50,9 +51,9 @@ where
   T: PartialEq<U> + ?Sized,
   U: ?Sized,
 {
-  match ::core::primitive::bool::then_some(got == wanted, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(why()),
+  match Equality::from(got == wanted) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => failed(why()),
   }
 }
 
@@ -61,9 +62,9 @@ where
   T: PartialEq<U> + ?Sized,
   U: ?Sized,
 {
-  match ::core::primitive::bool::then_some(got == than, ()) {
-    ::core::option::Option::Some(()) => failed(why()),
-    ::core::option::Option::None => Ok(()),
+  match Equality::from(got == than) {
+    Equality::Equal => failed(why()),
+    Equality::Unequal => Ok(()),
   }
 }
 
@@ -71,9 +72,9 @@ pub fn more_than<T, U>(got: T, than: U, why: impl FnOnce() -> String) -> CheckRe
 where
   T: PartialOrd<U>,
 {
-  match ::core::primitive::bool::then_some(got > than, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(why()),
+  match ::core::cmp::PartialOrd::partial_cmp(&(got), &(than)) {
+    Some(::core::cmp::Ordering::Greater) => Ok(()),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => failed(why()),
   }
 }
 
@@ -81,9 +82,9 @@ pub fn less_than<T, U>(got: T, than: U, why: impl FnOnce() -> String) -> CheckRe
 where
   T: PartialOrd<U>,
 {
-  match ::core::primitive::bool::then_some(got < than, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(why()),
+  match ::core::cmp::PartialOrd::partial_cmp(&(got), &(than)) {
+    Some(::core::cmp::Ordering::Less) => Ok(()),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => failed(why()),
   }
 }
 
@@ -106,12 +107,12 @@ where
   T: PartialEq<U>,
   U: Copy,
 {
-  match ::core::primitive::bool::then_some(
-    !things.is_empty() && things.iter().all(|thing| *thing == wanted),
-    (),
+  match (
+    things.len(),
+    Equality::from(things.iter().all(|thing| *thing == wanted)),
   ) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => failed(why()),
+    (1.., Equality::Equal) => Ok(()),
+    _ => failed(why()),
   }
 }
 
@@ -168,10 +169,7 @@ impl Check {
       .iter()
       .any(|word| self.name.contains(word.as_str()) || word == self.feature);
 
-    Ok(match ::core::primitive::bool::then_some(any, ()) {
-      ::core::option::Option::Some(()) => Named::Yes,
-      ::core::option::Option::None => Named::No,
-    })
+    Ok(Named::from(any))
   }
 
   pub fn without_the_device(&self) -> Result<Option<Stage>, Never> {
@@ -201,6 +199,15 @@ impl Check {
 pub enum Named {
   Yes,
   No,
+}
+
+impl From<bool> for Named {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]

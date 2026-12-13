@@ -428,13 +428,16 @@ fn hash(frame: &Frame) -> Result<[u8; 16], Error> {
 }
 
 fn submit_fixture_packet(decoder: &mut Decoder, output: &mut Vec<Frame>) -> Result<(), Error> {
-  use std::time::{Duration, Instant};
+  use console_core_time::Duration;
 
   let timeout = Duration::from_secs(30);
-  let deadline = Instant::now()
-    .checked_add(timeout)
-    .ok_or(Error::InvalidData)?;
-  let attempts = (0..timeout.as_nanos()).take_while(|_| Instant::now() < deadline);
+  let deadline = {
+    let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+    clock_reading
+  }
+  .checked_add(timeout)
+  .ok_or(Error::InvalidData)?;
+  let attempts = (0..timeout.as_nanos()).take_while(|_| { let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe(); clock_reading } < deadline);
 
   for _ in attempts {
     match decoder.decode(STREAM) {
@@ -476,16 +479,12 @@ fn parallel_frame_tile_contexts_preserve_frames() -> Result<(), Error> {
     &[0x12, 0],
     "temporal delimiter required for repetition"
   );
-  let mut modes = vec![(8, 1)];
+  let modes: &[(u32, u32)] = cfg_select! {
+    feature = "unchecked" => &[(8, 1), (8, 2), (8, 4)],
+    _ => &[(8, 1)],
+  };
 
-  match cfg!(feature = "unchecked").then_some(()) {
-    Some(()) => {
-      modes.extend([(8, 2), (8, 4)]);
-    }
-    None => {}
-  }
-
-  for (threads, max_frame_delay) in modes {
+  for &(threads, max_frame_delay) in modes {
     let settings = Settings {
       threads,
       max_frame_delay,

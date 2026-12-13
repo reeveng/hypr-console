@@ -18,6 +18,8 @@ use console_music_service::{
   loudness::{self, LocalLoudness},
   tags,
 };
+use console_operating_system_wall_clock_local::SystemWallClock;
+use console_waiting::clock::LiveClock;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -203,7 +205,10 @@ fn publish(
       let Ok(()) = LocalFiles::run(suggestions::local(cache, &pending.songs, &pending.audio));
       let Ok(albums) = albums::groups(&pending.songs);
 
-      let Ok(()) = album_art::local(&albums);
+      let Ok(()) = console_core_atomic_writes::Effect::run(
+        album_art::local(&albums),
+        &mut (LocalPlaces, LocalFiles, album_art::LocalCoverThumbnails),
+      );
     }
   }
 
@@ -221,7 +226,8 @@ fn index(mode: Mode) -> std::io::Result<()> {
     .ok_or_else(|| std::io::Error::other("Music Library cache has no parent"))?;
   let _gate = LocalFiles::run(looking::lock_catalog(cache))?;
   let Ok(known) = LocalFiles::run(looking::load(&at));
-  let Ok(music) = library::folder();
+  let Ok(music) =
+    console_core_atomic_writes::Effect::run(library::folder(), &mut (LocalPlaces, LocalFiles));
   let Ok(songs) = LocalFiles::run(looking::songs(&music, &known));
   let Ok(cleanup) = Reconciliation::observe(&known, &songs);
   let initial = (songs, mode);
@@ -295,7 +301,9 @@ fn decode_argument<T: serde::de::DeserializeOwned>(argument: &str) -> std::io::R
   let Ok(bytes) = console_core_number_conversion::fixed_index(argument.len());
 
   match bytes.cmp(&u64::from(MAX_ARGUMENT_BYTES)) {
-    Ordering::Less | Ordering::Equal => serde_json::from_str(argument).map_err(std::io::Error::other),
+    Ordering::Less | Ordering::Equal => {
+      serde_json::from_str(argument).map_err(std::io::Error::other)
+    }
     Ordering::Greater => Err(std::io::Error::new(
       std::io::ErrorKind::InvalidInput,
       "Music Library lookup argument is too long",
@@ -313,19 +321,32 @@ fn run(words: &[String]) -> std::io::Result<ExitCode> {
     [flag, wanted] => match flag.as_str() {
       "--suggest" => {
         let query = decode_argument(wanted)?;
+        let Ok(waiting) = LiveClock::started();
 
         return console_core_atomic_writes::Effect::run(
-          suggestions::search(&query, std::time::SystemTime::now),
-          &mut (LocalPlaces, LocalFiles, album_art::LocalArtworkProcesses),
+          suggestions::search(&query),
+          &mut suggestions::SearchServices {
+            places: LocalPlaces,
+            files: LocalFiles,
+            processes: album_art::LocalArtworkProcesses,
+            wall_clock: SystemWallClock,
+            waiting,
+          },
         )
         .map(|()| ExitCode::SUCCESS);
       }
       "--cover" => {
         let album = decode_argument(wanted)?;
-        let cover = album_art::LocalArtworkProcesses::run(album_art::fetch(
-          &album,
-          std::time::SystemTime::now,
-        ))?;
+        let cover = console_core_atomic_writes::Effect::run(
+          album_art::fetch(&album),
+          &mut album_art::LookupServices {
+            places: LocalPlaces,
+            files: LocalFiles,
+            processes: album_art::LocalArtworkProcesses,
+            wall_clock: SystemWallClock,
+            thumbnails: album_art::LocalCoverThumbnails,
+          },
+        )?;
 
         return Ok(match cover {
           album_art::Cover::Saved => ExitCode::SUCCESS,

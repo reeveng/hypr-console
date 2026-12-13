@@ -32,13 +32,14 @@ use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError, Weak};
 
 use crate::doing::{self, Carrying, FileAction, Holding, ProgramUse};
 use crate::listing::{self, Entry, Room, Still, Worth};
 use crate::looking::{self, Found};
+use crate::mount_watch;
 use crate::paths::{self, ChildName, InvalidName, NonTextPath};
-use crate::places::{self, Place, WANTED};
+use crate::places::{self, Mount, MountChange, Place, WANTED};
 use crate::standing::{
   self, Closes, Destination, Files, FilesEffect, FilesEvent, HERE_START, LINE, Line, Standing,
   WAYS_START, closes, first_thing,
@@ -56,7 +57,7 @@ use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
   ActionOutcome, Answer, Aside, Confirmation, Handler, Heading, Initial, Page, Picture, Row,
-  Rows, Showing, Subject,
+  Rows, Showing, Subject, TabUpdate,
 };
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -164,6 +165,15 @@ fn remember(view: &str) -> Result<(), Never> {
 struct PositionWriter {
   worker: Mutex<Option<LatestValue<String>>>,
 }
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "page callbacks do not retain the position writer; the card finalizer owns and closes it"
+  )
+)]
+type PositionUpdates = Weak<PositionWriter>;
 
 impl PositionWriter {
   fn start() -> Result<Self, Never> {
@@ -295,9 +305,11 @@ fn home() -> Result<Vec<Place>, Never> {
 
   let wanted = places::wanted_at(&home, &said)?;
 
-  places::existing(wanted, |path| match path.metadata() {
-    Ok(metadata) => metadata.is_dir(),
-    Err(_unavailable) => false,
+  places::existing(wanted, |path| {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&path)) {
+      Ok(metadata) => metadata.is_dir(),
+      Err(_unavailable) => false,
+    }
   })
 }
 
@@ -308,24 +320,6 @@ fn cache_store() -> Result<PathBuf, Never> {
     Some(cache_2) => thumbnails::store(&cache_2),
     None => Ok(PathBuf::new()),
   }
-}
-
-fn plugged_in() -> Result<Vec<Place>, Never> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(Path::new(places::MOUNTS)));
-
-  let said = match held {
-    console_core_atomic_writes::Stored::Text(said) => said,
-
-    console_core_atomic_writes::Stored::Absent => String::new(),
-
-    console_core_atomic_writes::Stored::Failed(fault) => {
-      console_core_logging::warn!("{}: what is plugged in: {fault}", places::MOUNTS);
-
-      String::new()
-    }
-  };
-
-  places::plugged_in(&said)
 }
 
 fn wanting_pictures(showing: &dyn Showing, here: &Path) -> Result<(), Never> {
@@ -1285,26 +1279,84 @@ fn rows(held: &ActorAddress, tab: u32) -> Result<Vec<Row>, Never> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "each page borrows access to the card's single writer until its shutdown callback joins the worker"
-  )
-)]
-fn pages(held: &ActorAddress, writer: &Arc<PositionWriter>) -> Result<Vec<Page>, Never> {
+fn pages(held: &ActorAddress, writer: &PositionUpdates) -> Result<Vec<Page>, Never> {
   let standing = standing_of(held)?;
   let titles = standing::titles(&standing)?;
   let mut pages: Vec<Page> = Vec::new();
 
   for (tab, title) in titles.iter().enumerate() {
     let Ok(tab_2) = console_core_number_conversion::fitted::<_, u32>(tab);
-    let page = page(held, tab_2, title, writer.clone())?;
+    #[cfg_attr(
+      dylint_lib = "explicit081_no_shared_ownership",
+      expect(
+        explicit081_no_shared_ownership,
+        reason = "each page copies a weak reference; the card finalizer remains the position writer's owner"
+      )
+    )]
+    let page = page(held, tab_2, title, Weak::clone(writer))?;
 
     pages.push(page);
   }
 
+  match pages.len() {
+    0 => {
+      let Ok(empty) = Row::placeholder("No folders are available");
+      let Ok(page) = Page::new("Files", Rows::Fixed(vec![empty]));
+      pages.push(page);
+    }
+    1.. => {}
+  }
+
   Ok(pages)
+}
+
+fn update_mount_tabs(
+  held: &ActorAddress,
+  writer: &PositionUpdates,
+  home: &[Place],
+  previous: &mut Vec<Mount>,
+  mounted: Vec<Mount>,
+) -> Result<Option<TabUpdate>, Never> {
+  match MountChange::from(*previous != mounted) {
+    MountChange::Unchanged => return Ok(None),
+    MountChange::Changed => {}
+  }
+
+  let indices: std::collections::BTreeMap<_, _> = previous
+    .iter()
+    .enumerate()
+    .map(|(slot, mount)| {
+      let Ok(index) =
+        console_core_number_conversion::fitted::<_, u32>(home.len().saturating_add(slot));
+      ((mount.id, &mount.place.path), index)
+    })
+    .collect();
+  let mut old_tabs: Vec<_> = (0..home.len())
+    .map(|slot| {
+      let Ok(index) = console_core_number_conversion::fitted::<_, u32>(slot);
+      Some(index)
+    })
+    .collect();
+  old_tabs.extend(
+    mounted
+      .iter()
+      .map(|mount| indices.get(&(mount.id, &mount.place.path)).copied()),
+  );
+  let mut now = home.to_vec();
+  now.extend(mounted.iter().map(|mount| mount.place.clone()));
+  let event = FilesEvent::Places {
+    now,
+    previous: old_tabs.clone(),
+  };
+  let Ok(()) = quietly(held, event);
+  *previous = mounted;
+
+  let Ok(next_pages) = pages(held, writer);
+  old_tabs.resize(next_pages.len(), None);
+
+  Ok(Some(TabUpdate {
+    pages: next_pages.into_iter().zip(old_tabs).collect(),
+  }))
 }
 
 fn carried_many(
@@ -1323,18 +1375,11 @@ fn carried_many(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the page's viewport callback calls the one writer owned and closed by the card"
-  )
-)]
 fn page(
   held: &ActorAddress,
   tab: u32,
   title: &str,
-  writer: Arc<PositionWriter>,
+  writer: PositionUpdates,
 ) -> Result<Page, Never> {
   let reading = held.clone();
   let backing = held.clone();
@@ -1394,7 +1439,10 @@ fn page(
       for effect in effects {
         match effect {
           Effect::Custom(FilesEffect::Remember(view)) => {
-            let Ok(()) = writer.save(view);
+            let Ok(()) = match writer.upgrade() {
+              Some(active) => active.save(view),
+              None => remember(&view),
+            };
           }
           Effect::Custom(
             FilesEffect::ForgetTyping | FilesEffect::Replace(_) | FilesEffect::WantingPictures(_),
@@ -1431,7 +1479,7 @@ fn page(
 fn went_to(standing: &mut Standing, said: &str) -> Result<Option<String>, Never> {
   let path = Path::new(said);
 
-  let metadata = match path.metadata() {
+  let metadata = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&path)) {
     Ok(metadata) => metadata,
     Err(_unavailable) => return Ok(None),
   };
@@ -1548,10 +1596,16 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
     let Ok(operands) = line_2.operands();
     operands.first().cloned()
   });
-  let Ok(mut places) = home();
-  let Ok(plugged) = plugged_in();
-
-  places.extend(plugged);
+  let Ok(home) = home();
+  let mounted = match mount_watch::read() {
+    Ok(mounted) => mounted,
+    Err(fault) => {
+      console_core_logging::warn!("Files: reading removable mounts: {fault}");
+      Vec::new()
+    }
+  };
+  let mut places = home.clone();
+  places.extend(mounted.iter().map(|mount| mount.place.clone()));
 
   let Ok(mut opening) = Standing::of(places);
 
@@ -1569,10 +1623,42 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
   };
   let Ok(position_writer) = PositionWriter::start();
   let writer = Arc::new(position_writer);
-  let saving = writer.clone();
-  let Ok(mut card) = Card::supervised::<Files, _>(opening, move |held| pages(held, &saving));
+  let saving = Arc::downgrade(&writer);
+  let (updates, watch) = match mount_watch::start() {
+    Ok((updates, watch)) => (Some(updates), Some(watch)),
+    Err(fault) => {
+      console_core_logging::warn!("Files: watching removable mounts: {fault}");
+      (None, None)
+    }
+  };
+  let Ok(mut card) = Card::supervised::<Files, _>(opening, move |held| {
+    let Ok(mut initial) = pages(held, &saving);
+    let (notices, first) = match (updates, initial.first_mut()) {
+      (Some(receiver), Some(page)) => (receiver, page),
+      _ => return Ok(initial),
+    };
+    let actor = held.clone();
+    let known_mounts = Mutex::new(mounted);
+    let Ok(first_2) = first.clone().updating_tabs(move || {
+      let mut previous = match known_mounts.try_lock() {
+        Ok(current) => current,
+        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::Poisoned(fault)) => fault.into_inner(),
+      };
+      let Ok(pending) = notices.take();
+      let next = match pending {
+        Some(next) => next,
+        None => return Ok(None),
+      };
+      update_mount_tabs(&actor, &saving, &home, &mut previous, next)
+    });
+    *first = first_2;
+
+    Ok(initial)
+  });
   let done = card.done;
   card.done = Box::new(move || {
+    drop(watch);
     let Ok(()) = writer.close();
 
     done()
@@ -1589,7 +1675,6 @@ mod tests {
   use std::error::Error;
   use std::ffi::OsStr;
   use std::os::unix::ffi::OsStrExt;
-  use std::os::unix::fs::symlink;
 
   #[derive(Default)]
   struct Tasks {
@@ -1723,17 +1808,23 @@ mod tests {
       &target,
       b"original fixture",
     ))?;
-    symlink("original.txt", &source)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link("original.txt", &source),
+    )?;
 
     let Ok(copy) = Holding::many(vec![source.clone()], Carrying::ToCopy);
     pasted(&copy, &copies)?;
     let copied = copies.join("source link");
-    let copied_link = std::fs::read_link(&copied)?;
+    let copied_link = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_link(&copied),
+    )?;
     assert_eq!(copied_link, Path::new("original.txt"));
 
     let Ok(moving) = Holding::many(vec![copied.clone()], Carrying::ToMove);
     pasted(&moving, &moves)?;
-    let moved_link = std::fs::read_link(moves.join("source link"))?;
+    let moved_link = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_link(moves.join("source link")),
+    )?;
     assert_eq!(moved_link, Path::new("original.txt"));
     assert!(
       matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(copied)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
@@ -1741,7 +1832,9 @@ mod tests {
     let original = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(&target),
     )?;
-    let source_link = std::fs::read_link(source)?;
+    let source_link = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_link(source),
+    )?;
     assert_eq!(original, b"original fixture");
     assert_eq!(source_link, Path::new("original.txt"));
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(

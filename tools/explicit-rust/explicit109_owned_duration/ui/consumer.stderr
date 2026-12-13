@@ -1,0 +1,75 @@
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:3:17
+   |
+LL | use std::time::{Duration, Instant};
+   |                 ^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+   = note: `#[deny(explicit109_owned_duration)]` on by default
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:4:9
+   |
+LL | pub use core::time::Duration as Reexported;
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:6:17
+   |
+LL | pub type Span = core::time::Duration;
+   |                 ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:7:18
+   |
+LL | pub const LIMIT: Duration = std::time::Duration::from_secs(2);
+   |                  ^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:7:29
+   |
+LL | pub const LIMIT: Duration = std::time::Duration::from_secs(2);
+   |                             ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:8:17
+   |
+LL | pub const NONE: core::time::Duration = core::time::Duration::ZERO;
+   |                 ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:8:40
+   |
+LL | pub const NONE: core::time::Duration = core::time::Duration::ZERO;
+   |                                        ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:9:20
+   |
+LL | pub const RENAMED: Reexported = <Reexported>::ZERO;
+   |                    ^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: use `console_core_time::Duration` for spans of time
+  --> $DIR/consumer.rs:9:34
+   |
+LL | pub const RENAMED: Reexported = <Reexported>::ZERO;
+   |                                  ^^^^^^^^^^
+   |
+   = help: import the duration through `console_core_time`
+
+error: aborting due to 9 previous errors
+

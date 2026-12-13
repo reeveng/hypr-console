@@ -100,13 +100,13 @@ impl StatusItem {
 
   pub fn reading(
     self,
-    observe_charge: impl FnOnce() -> Result<String, Never>,
+    observe_charge: impl FnOnce() -> Result<Charge, Never>,
   ) -> Result<Reading, Never> {
     match self {
       StatusItem::Battery => {
-        let Ok(said) = observe_charge();
+        let Ok(reading) = observe_charge();
 
-        battery(&said)
+        battery_charge(reading)
       }
       StatusItem::Bluetooth => {
         let Ok(radio) = radio();
@@ -193,6 +193,10 @@ fn number<T: std::str::FromStr>(said: &str) -> Result<Option<T>, Never> {
 pub fn battery(said: &str) -> Result<Reading, Never> {
   let Ok(reading) = Charge::of(said);
 
+  battery_charge(reading)
+}
+
+pub fn battery_charge(reading: Charge) -> Result<Reading, Never> {
   let told = reading.percent.and_then(|percent| {
     let Ok(told) = whole(percent);
 
@@ -358,8 +362,8 @@ pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
       .any(|(type_, state)| type_ == kind && state == "connected")
   };
 
-  match ::core::primitive::bool::then_some(connected("wifi"), ()) {
-    ::core::option::Option::Some(()) => {
+  match Membership::from(connected("wifi")) {
+    Membership::Included => {
       let strength = wifi
         .lines()
         .find(|line| line.starts_with('*'))
@@ -379,12 +383,12 @@ pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
 
       return Reading::new(bars, Tone::Plain);
     }
-    ::core::option::Option::None => {}
+    Membership::Excluded => {}
   }
 
-  match ::core::primitive::bool::then_some(connected("ethernet"), ()) {
-    ::core::option::Option::Some(()) => Reading::new("\u{f0200}", Tone::Plain),
-    ::core::option::Option::None => Reading::new("\u{f05aa}", Tone::Secondary),
+  match Membership::from(connected("ethernet")) {
+    Membership::Included => Reading::new("\u{f0200}", Tone::Plain),
+    Membership::Excluded => Reading::new("\u{f05aa}", Tone::Secondary),
   }
 }
 
@@ -436,9 +440,9 @@ pub fn sound(said: &str) -> Result<Reading, Never> {
     None => return Volume::Unavailable.reading(),
   };
 
-  match said.contains("[MUTED]").then_some(()) {
-    Some(()) => return Volume::Silent.reading(),
-    None => {}
+  match Membership::from(said.contains("[MUTED]")) {
+    Membership::Included => return Volume::Silent.reading(),
+    Membership::Excluded => {}
   }
 
   let Ok(percent) = whole_u32(volume * 100.0);
@@ -965,5 +969,19 @@ mod tests {
       Some(String::from(SILENT))
     );
     assert_eq!(nothing, None);
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

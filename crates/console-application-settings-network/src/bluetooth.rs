@@ -43,6 +43,7 @@ use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
 use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages;
+use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::{Address, Separator};
 use console_core_never::Never;
 
@@ -146,9 +147,9 @@ pub fn listed(device: &Device) -> Result<Listed, Never> {
 
 pub fn naming(device: &Device) -> Result<Named, Never> {
   Ok(match Address::read(&device.alias, Separator::Hyphen) {
-    Ok(named) => match ::core::primitive::bool::then_some(named == device.address, ()) {
-      ::core::option::Option::Some(()) => Named::Itself,
-      ::core::option::Option::None => Named::Alias,
+    Ok(named) => match Equality::from(named == device.address) {
+      Equality::Equal => Named::Itself,
+      Equality::Unequal => Named::Alias,
     },
     Err(_a_name_of_its_own) => Named::Alias,
   })

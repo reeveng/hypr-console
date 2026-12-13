@@ -33,8 +33,10 @@ which stable cannot do; `rust-toolchain.toml` pins the nightly and the
    diagnostic and a relevant fixture when the intended rewrite is unclear.
 2. Decide what each path means before choosing the syntax. Use `Option` for
    expected absence, a typed `Err` for failure, and a domain enum for outcomes
-   callers act on. Use exhaustive `match` on named variants for branching and
-   put it in the initializer when a binding needs to handle separate cases.
+   callers act on. Keep operation outcomes in those types when storing them
+   in fields or bindings (EXPLICIT110). Use exhaustive `match` on named
+   variants for branching and put it in the initializer when a binding needs
+   to handle separate cases.
    For a foreign non-exhaustive enum, query the specific case you need, such
    as `error.kind() == ErrorKind::NotFound`. Bind an infallible
    `Result<T, Never>` with `let Ok(value) = compute();`. Put error propagation
@@ -104,13 +106,20 @@ packages and owned forks against the base revision. It uses the same default
 and all-features audit as `just explicit-gate`. CI runs the audit so commits can
 be made without a local Dylint build.
 
+When a change edits the lint suite, CI applies those lint sources to its
+temporary base checkout before auditing. Both revisions are measured with the
+same rules, so existing calls can be reported separately from newly added ones.
+
 `just unsafe-rust` checks the repository’s Rust sources with the compiler lexer.
 It covers source gated by features or target architecture as well as standalone
-packages, build scripts, benchmarks, and lint fixtures. `console-kernel` is
-the only crate outside the inventory. CI checks the
+packages, build scripts, benchmarks, and lint fixtures. The kernel crates
+`console-kernel` and `console-operating-system-unified-extensible-firmware-interface` are outside the inventory. CI checks the
 exception list against the base revision and rejects additions. After removing
 an exception, refresh the list with
 `just unsafe-rust --inventory > tools/unsafe-rust-baseline.txt`.
+The Linux Vulkan adapter has a separate inventory for its driver calls, memory
+mapping, and DMA buffer import. The same check rejects growth in that inventory.
+Refresh it with `just unsafe-rust --inventory-vulkan > tools/unsafe-rust-vulkan-baseline.txt`.
 Compiler-level `forbid(unsafe_code)` still checks local macro expansions
 when the crate is built.
 
@@ -230,6 +239,54 @@ process, and login boundaries.
     EXPLICIT105  a machine handler waiting for external work
     EXPLICIT106  an import renamed with `as`
     EXPLICIT107  filesystem archive extraction needs a confined destination and expanded-output budgets
+    EXPLICIT108  host operations go through the packages that own them
+    EXPLICIT109  use the duration owned by console-core-time
+    EXPLICIT110  store operation outcomes as named states or typed results
+
+EXPLICIT110 checks boolean fields and bindings named for operation outcomes,
+including atomic flags. It also checks bindings, assignments, and struct
+initializers that store the result of `Result::is_ok`, `Result::is_err`, or
+`ExitStatus::success`. Branch on the outcome directly or keep it in a result
+or state that carries its data. EXPLICIT007 covers boolean function returns.
+
+### Host operation ownership
+
+EXPLICIT108 checks resolved calls, function references, and public re-exports
+of restricted host APIs. Its diagnostic points to the workspace API to use.
+Code can pass around standard-library values such as `Path` and `File` and
+configure an `OpenOptions` to pass to the filesystem provider.
+
+| Host boundary | Workspace API |
+| --- | --- |
+| Files and directories | `console-core-atomic-writes`, with `console-core-directory-listing` for recursive traversal |
+| Executable selection | `console-core-external-programs` and `console-core-internal-programs` |
+| Child execution and capture | `console-core-processes` and `console-program-lifetime` |
+| Unix sockets | `console-operating-system-linux::unix_stream` and `unix_datagram` |
+| Environment locations and temporary paths | `console-core-places` for user and session locations, `console-core-external-programs` for executable `PATH`, and `console-core-temporary-directories` for `TMPDIR` and directory creation |
+| Clocks and sleeping | `console-core-time` and `console-waiting` for monotonic time and scheduled polling. `console-operating-system-wall-clock` for the shared wall-clock effect, and `console-operating-system-wall-clock-local` for its hosted provider |
+| Threads and queues | `console-concurrency` and `console-program-lifetime`, with `console-core-parallel-execution::Workers` for an injected executor. Request a worker limit through `console-operating-system-processor-budget` and run it with the target-selected provider from `console-operating-system-processor-budget-local` |
+| Entropy | `console-core-randomness` |
+| Library diagnostics | `console-core-logging`, with `Effect::Print` for output through the program contract |
+| Program arguments | Read at the executable entry point and parse with `console-core-arguments` |
+
+EXPLICIT026 covers dynamic and service-specific environment reads. EXPLICIT087
+covers unbounded reads. Use `console-core-bounded-reads` for streams and
+`console-core-atomic-writes` for bounded file reads. Provider code that needs a
+raw operation for a documented reason can use a local `expect` as for other
+Explicit Rust rules.
+
+Run the ownership check for one package with the existing merge audit.
+
+```sh
+just explicit-gate --package PACKAGE --rules explicit108_owned_host_operations --selected-rules-only
+```
+
+### Duration ownership
+
+EXPLICIT109 rejects imports, re-exports, and paths that name the standard
+library's duration. Store and exchange spans as `console_core_time::Duration`.
+The alias works directly with standard-library and foreign APIs. State,
+requests, and effects carry durations, and drivers supply clock observations.
 
 ## Security checks from CVE patterns
 

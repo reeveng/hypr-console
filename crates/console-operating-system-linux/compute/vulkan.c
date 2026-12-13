@@ -19,6 +19,27 @@ enum { MAX_PATH_BYTES = 4095, MAX_FAULT_BYTES = 1024, CACHED_PIPELINES = 2 * MAX
 enum { CACHED_READBACK_WORDS = 64 * 1024 };
 _Static_assert(CACHED_PIPELINES <= 32, "pipeline cache usage must fit in a uint32_t");
 
+enum transfer_outcome {
+    TRANSFER_COMPLETE,
+    TRANSFER_FAILED,
+};
+
+enum compute_outcome {
+    COMPUTE_COMPLETE,
+    COMPUTE_INVALID_PATHS,
+    COMPUTE_INVALID_PLAN,
+    COMPUTE_SHADER_UNAVAILABLE,
+    COMPUTE_DISPATCH_FAILED,
+    COMPUTE_STREAM_READ_FAILED,
+};
+
+enum submission_state {
+    SUBMISSION_IDLE,
+    SUBMISSION_PENDING,
+    SUBMISSION_COMPLETE,
+    SUBMISSION_DEVICE_LOST,
+};
+
 struct adapter {
     VkPhysicalDevice device;
     uint32_t family;
@@ -164,7 +185,7 @@ struct gpu {
     VkFence fence;
     struct cached_pipeline shaders[CACHED_PIPELINES];
     uint32_t next_shader;
-    int in_flight;
+    enum submission_state submission;
     int export_enabled;
     struct arena arena;
     VkDeviceSize arena_bound_bytes;
@@ -178,7 +199,7 @@ struct session {
 };
 
 static void close_gpu(struct gpu *gpu) {
-    if (!gpu->device || gpu->in_flight) return;
+    if (!gpu->device || gpu->submission == SUBMISSION_PENDING) return;
     vkDestroyCommandPool(gpu->device, gpu->commands, NULL);
     vkDestroyFence(gpu->device, gpu->fence, NULL);
     for (uint32_t i = 0; i < CACHED_PIPELINES; ++i) {
@@ -451,7 +472,7 @@ static VkResult export_fd(VkDevice device, VkDeviceMemory memory, int *fd) {
     return get_fd(device, &info, fd);
 }
 
-static int send_frame(int fd) {
+static enum transfer_outcome send_frame(int fd) {
     char tag = 'D';
     struct iovec bytes = {.iov_base = &tag, .iov_len = sizeof(tag)};
     union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(fd))]; } control = {0};
@@ -462,7 +483,8 @@ static int send_frame(int fd) {
     descriptor->cmsg_type = SCM_RIGHTS;
     descriptor->cmsg_len = CMSG_LEN(sizeof(fd));
     memcpy(CMSG_DATA(descriptor), &fd, sizeof(fd));
-    return sendmsg(STDOUT_FILENO, &message, MSG_NOSIGNAL) == sizeof(tag);
+    return sendmsg(STDOUT_FILENO, &message, MSG_NOSIGNAL) == sizeof(tag)
+        ? TRANSFER_COMPLETE : TRANSFER_FAILED;
 }
 
 static VkResult prepare_arena(struct gpu *gpu, struct arena *arena, VkDeviceSize bytes,
@@ -500,8 +522,8 @@ cleanup:
     return result;
 }
 
-static int read_words(uint32_t *words, size_t count);
-static int write_words(uint32_t *words, size_t count);
+static enum transfer_outcome read_words(uint32_t *words, size_t count);
+static enum transfer_outcome write_words(uint32_t *words, size_t count);
 
 static VkResult dispatch(struct session *live, struct batch *batch, int stream,
                          const char **operation) {
@@ -545,7 +567,8 @@ static VkResult dispatch(struct session *live, struct batch *batch, int stream,
     VkBuffer buffer = arena->buffer;
     void *mapped = arena->mapped;
     const size_t input_bytes = batch->input_words * sizeof(uint32_t);
-    if (!read_words(mapped, batch->input_words) || (!stream && fgetc(stdin) != EOF) || ferror(stdin)) {
+    if (read_words(mapped, batch->input_words) != TRANSFER_COMPLETE ||
+        (!stream && fgetc(stdin) != EOF) || ferror(stdin)) {
         *operation = "Input does not match the compute plan";
         result = VK_ERROR_INITIALIZATION_FAILED;
         goto cleanup;
@@ -609,31 +632,36 @@ static VkResult dispatch(struct session *live, struct batch *batch, int stream,
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &command,
     };
     VK_TRY(vkQueueSubmit(gpu->queue, 1, &submit, gpu->fence));
-    gpu->in_flight = 1;
+    gpu->submission = SUBMISSION_PENDING;
     result = vkWaitForFences(device, 1, &gpu->fence, VK_TRUE, 30ull * 1000 * 1000 * 1000);
-    gpu->in_flight = result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST;
+    switch (result) {
+        case VK_SUCCESS: gpu->submission = SUBMISSION_COMPLETE; break;
+        case VK_ERROR_DEVICE_LOST: gpu->submission = SUBMISSION_DEVICE_LOST; break;
+        default: break;
+    }
     if (result != VK_SUCCESS) {
         *operation = "vkWaitForFences";
         goto cleanup;
     }
-    int wrote;
+    enum transfer_outcome output;
     if (batch->export) {
         VK_TRY(export_fd(device, sharing, &fd));
-        wrote = send_frame(fd);
+        output = send_frame(fd);
     } else {
         VK_TRY(vkInvalidateMappedMemoryRanges(device, 1, &mapping));
         uint32_t count = batch->result_words;
-        wrote = (!stream || write_words(&count, 1)) &&
-                write_words((uint32_t *)mapped + batch->result_at, count);
+        output = stream ? write_words(&count, 1) : TRANSFER_COMPLETE;
+        if (output == TRANSFER_COMPLETE)
+            output = write_words((uint32_t *)mapped + batch->result_at, count);
     }
-    if (!wrote) {
+    if (output != TRANSFER_COMPLETE) {
         *operation = "Could not write compute output";
         result = VK_ERROR_INITIALIZATION_FAILED;
     }
 
 cleanup:
     if (fd >= 0) close(fd);
-    if (!gpu->in_flight) {
+    if (gpu->submission != SUBMISSION_PENDING) {
         close_arena(device, &temporary);
         vkDestroyBuffer(device, shared, NULL);
         vkFreeMemory(device, sharing, NULL);
@@ -674,19 +702,20 @@ done:
     return code;
 }
 
-static int read_words(uint32_t *words, size_t count) {
-    if (fread(words, sizeof(*words), count, stdin) != count) return 0;
+static enum transfer_outcome read_words(uint32_t *words, size_t count) {
+    if (fread(words, sizeof(*words), count, stdin) != count) return TRANSFER_FAILED;
     #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
     for (size_t i = 0; i < count; ++i) {
         words[i] = little_endian((const unsigned char *)&words[i]);
     }
     #endif
-    return 1;
+    return TRANSFER_COMPLETE;
 }
 
-static int read_plan(struct batch *batch) {
+static enum compute_outcome read_plan(struct batch *batch) {
     uint32_t header[6];
-    if (!read_words(header, 6) || (header[0] != 0x31555047u && header[0] != 0x32555047u)) return 0;
+    if (read_words(header, 6) != TRANSFER_COMPLETE ||
+        (header[0] != 0x31555047u && header[0] != 0x32555047u)) return COMPUTE_INVALID_PLAN;
     batch->export = header[0] == 0x32555047u; /* GPU2 replies with a DMA-BUF descriptor. */
     batch->arena_words = header[1];
     batch->input_words = header[2];
@@ -697,18 +726,19 @@ static int read_plan(struct batch *batch) {
         batch->input_words > batch->arena_words || batch->result_at > batch->arena_words ||
         batch->result_words > batch->arena_words - batch->result_at ||
         (batch->export && !batch->result_words) ||
-        !batch->pass_count || batch->pass_count > MAX_PASSES) return 0;
+        !batch->pass_count || batch->pass_count > MAX_PASSES) return COMPUTE_INVALID_PLAN;
 
     for (uint32_t i = 0; i < batch->pass_count; ++i) {
         struct pass *pass = &batch->passes[i];
-        if (!read_words(&pass->shader, 1) || pass->shader >= batch->shader_count ||
-            !read_words(pass->groups, 3) || !pass->groups[0] || !pass->groups[1] || !pass->groups[2] ||
-            !read_words(pass->push, PUSH_WORDS)) return 0;
+        if (read_words(&pass->shader, 1) != TRANSFER_COMPLETE || pass->shader >= batch->shader_count ||
+            read_words(pass->groups, 3) != TRANSFER_COMPLETE ||
+            !pass->groups[0] || !pass->groups[1] || !pass->groups[2] ||
+            read_words(pass->push, PUSH_WORDS) != TRANSFER_COMPLETE) return COMPUTE_INVALID_PLAN;
     }
-    return 1;
+    return COMPUTE_COMPLETE;
 }
 
-static int write_words(uint32_t *words, size_t count) {
+static enum transfer_outcome write_words(uint32_t *words, size_t count) {
     #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
     for (size_t i = 0; i < count; ++i) {
         const uint32_t word = words[i];
@@ -716,22 +746,24 @@ static int write_words(uint32_t *words, size_t count) {
         for (size_t j = 0; j < sizeof(word); ++j) byte[j] = (unsigned char)(word >> (j * 8));
     }
     #endif
-    return fwrite(words, sizeof(*words), count, stdout) == count && fflush(stdout) == 0;
+    if (fwrite(words, sizeof(*words), count, stdout) != count || fflush(stdout) != 0)
+        return TRANSFER_FAILED;
+    return TRANSFER_COMPLETE;
 }
 
-static int read_paths(struct batch *batch, const char *paths[MAX_SHADERS],
-                      char storage[MAX_SHADERS][MAX_PATH_BYTES + 1]) {
-    if (!read_words(&batch->shader_count, 1) ||
-        !batch->shader_count || batch->shader_count > MAX_SHADERS) return 0;
+static enum compute_outcome read_paths(struct batch *batch, const char *paths[MAX_SHADERS],
+                                       char storage[MAX_SHADERS][MAX_PATH_BYTES + 1]) {
+    if (read_words(&batch->shader_count, 1) != TRANSFER_COMPLETE ||
+        !batch->shader_count || batch->shader_count > MAX_SHADERS) return COMPUTE_INVALID_PATHS;
     for (uint32_t i = 0; i < batch->shader_count; ++i) {
         uint32_t length;
-        if (!read_words(&length, 1) || !length || length > MAX_PATH_BYTES ||
+        if (read_words(&length, 1) != TRANSFER_COMPLETE || !length || length > MAX_PATH_BYTES ||
             fread(storage[i], 1, length, stdin) != length ||
-            memchr(storage[i], '\0', length)) return 0;
+            memchr(storage[i], '\0', length)) return COMPUTE_INVALID_PATHS;
         storage[i][length] = '\0';
         paths[i] = storage[i];
     }
-    return 1;
+    return COMPUTE_COMPLETE;
 }
 
 static void report_fault(const char *fault, int stream) {
@@ -740,16 +772,18 @@ static void report_fault(const char *fault, int stream) {
         return;
     }
     uint32_t header[] = {UINT32_MAX, (uint32_t)strlen(fault)};
-    if (write_words(header, 2)) {
+    if (write_words(header, 2) == TRANSFER_COMPLETE) {
         fwrite(fault, 1, strlen(fault), stdout);
         fflush(stdout);
     }
 }
 
-static int run_batch(struct session *live, struct batch *batch,
-                     const char *paths[MAX_SHADERS], int stream) {
+static enum compute_outcome run_batch(struct session *live, struct batch *batch,
+                                      const char *paths[MAX_SHADERS], int stream) {
     char fault[MAX_FAULT_BYTES] = {0};
-    if (!read_plan(batch) || (batch->export && !stream)) {
+    enum compute_outcome outcome = read_plan(batch);
+    if (outcome != COMPUTE_COMPLETE || (batch->export && !stream)) {
+        outcome = COMPUTE_INVALID_PLAN;
         snprintf(fault, sizeof(fault), "Invalid compute plan");
         goto done;
     }
@@ -758,6 +792,7 @@ static int run_batch(struct session *live, struct batch *batch,
         struct shader_code *shader = &batch->shaders[i];
         shader->words = read_shader(paths[i], &shader->bytes);
         if (!shader->words) {
+            outcome = COMPUTE_SHADER_UNAVAILABLE;
             snprintf(fault, sizeof(fault), "Could not load shader %s", paths[i]);
             goto done;
         }
@@ -766,6 +801,7 @@ static int run_batch(struct session *live, struct batch *batch,
     const char *operation = NULL;
     const VkResult result = dispatch(live, batch, stream, &operation);
     if (result != VK_SUCCESS) {
+        outcome = COMPUTE_DISPATCH_FAILED;
         snprintf(fault, sizeof(fault), "%s failed with Vulkan result %d", operation, result);
         goto done;
     }
@@ -773,48 +809,49 @@ static int run_batch(struct session *live, struct batch *batch,
 
 done:
     for (uint32_t i = 0; i < batch->shader_count; ++i) free(batch->shaders[i].words);
-    if (!fault[0]) return 1;
-    report_fault(fault, stream);
-    return 0;
+    if (outcome != COMPUTE_COMPLETE) report_fault(fault, stream);
+    return outcome;
 }
 
-static int run_stream(struct session *live) {
+static enum compute_outcome run_stream(struct session *live) {
     char storage[MAX_SHADERS][MAX_PATH_BYTES + 1];
     const char *paths[MAX_SHADERS];
     int next;
     while ((next = fgetc(stdin)) != EOF) {
         ungetc(next, stdin);
         struct batch batch = {0};
-        if (!read_paths(&batch, paths, storage)) {
+        const enum compute_outcome paths_read = read_paths(&batch, paths, storage);
+        if (paths_read != COMPUTE_COMPLETE) {
             report_fault("Invalid compute shader paths", 1);
-            return 0;
+            return paths_read;
         }
-        if (!run_batch(live, &batch, paths, 1)) return 0;
+        const enum compute_outcome batch_outcome = run_batch(live, &batch, paths, 1);
+        if (batch_outcome != COMPUTE_COMPLETE) return batch_outcome;
     }
-    return !ferror(stdin);
+    return ferror(stdin) ? COMPUTE_STREAM_READ_FAILED : COMPUTE_COMPLETE;
 }
 
 int main(int argc, char **argv) {
     struct session live = {0};
-    int success;
+    enum compute_outcome outcome;
     if (argc == 2 && strcmp(argv[1], "--stream") == 0) {
         const char *reuse = getenv("CONSOLE_VULKAN_REUSE_ARENA");
         live.reuse_arena = reuse && strcmp(reuse, "1") == 0;
-        success = run_stream(&live);
+        outcome = run_stream(&live);
     } else if (argc >= 2 && argc - 1 <= MAX_SHADERS) {
         struct batch batch = {.shader_count = (uint32_t)(argc - 1)};
         const char *paths[MAX_SHADERS];
         for (uint32_t i = 0; i < batch.shader_count; ++i) paths[i] = argv[i + 1];
-        success = run_batch(&live, &batch, paths, 0);
+        outcome = run_batch(&live, &batch, paths, 0);
     } else {
         fprintf(stderr, "Usage: %s --stream | SHADER.spv [SHADER.spv ...]\n", argv[0]);
         return EXIT_FAILURE;
     }
 
     // A timed-out submission can still own Vulkan resources. Let the process exit.
-    if (!live.gpu.in_flight) {
+    if (live.gpu.submission != SUBMISSION_PENDING) {
         close_gpu(&live.gpu);
         if (live.instance) vkDestroyInstance(live.instance, NULL);
     }
-    return success ? EXIT_SUCCESS : EXIT_FAILURE;
+    return outcome == COMPUTE_COMPLETE ? EXIT_SUCCESS : EXIT_FAILURE;
 }

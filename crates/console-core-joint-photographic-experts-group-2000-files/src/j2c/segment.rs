@@ -4,7 +4,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_number_conversion::{fixed_index, index, indices, wrapped};
 
-use super::build::{CodeBlock, Layer, Precinct, Segment};
+use super::build::{BlockInclusion, CodeBlock, Layer, Precinct, Segment};
 use super::codestream::markers::{EPH, SOP};
 use super::codestream::{CodeBlockStyle, ComponentInfo, Header};
 use super::decode::DecompositionStorage;
@@ -13,7 +13,9 @@ use super::tag_tree::TagPosition;
 use super::tile::{Tile, TilePart};
 use crate::error::{DecodeError, DecodingError, MarkerError, Result, TileError};
 use crate::reader::BitReader;
-use crate::states::{EphMarkers, ReaderEnd, SopMarkers, ValidationMode};
+use crate::states::{
+  EphMarkers, PassTermination, ReaderEnd, SelectiveBypass, SopMarkers, ValidationMode,
+};
 
 pub(crate) const MAX_BITPLANE_COUNT: u8 = 32;
 const MAX_CODING_PASSES: u8 =
@@ -218,14 +220,16 @@ fn resolve_segments(
       x: code_block.x_idx,
       y: code_block.y_idx,
     };
-    let included = match code_block.has_been_included.then_some(()) {
-      Some(()) => {
-        ({
-          let checked_value = read_packet_bits(reader, 1)?;
-          checked_value
-        }) == 1
+    let inclusion = match code_block.inclusion {
+      BlockInclusion::Included => {
+        let value = read_packet_bits(reader, 1)?;
+
+        match value {
+          1 => BlockInclusion::Included,
+          _ => BlockInclusion::Excluded,
+        }
       }
-      None => {
+      BlockInclusion::Excluded => {
         let Ok(tag) = precinct.code_inclusion_tree.read(
           position,
           reader,
@@ -233,15 +237,22 @@ fn resolve_segments(
           &mut storage.tag_tree_nodes,
         );
         let value = tag.ok_or(DecodingError::UnexpectedEof)?;
-        value <= layer_limit
+
+        match value.cmp(&layer_limit) {
+          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => BlockInclusion::Included,
+          core::cmp::Ordering::Greater => BlockInclusion::Excluded,
+        }
       }
     };
 
-    let Ok(()) = crate::log::trace(format_args!("code-block inclusion: {included}"));
+    let Ok(()) = crate::log::trace(format_args!(
+      "code-block inclusion: {}",
+      matches!(inclusion, BlockInclusion::Included),
+    ));
 
-    match included.then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match inclusion {
+      BlockInclusion::Included => {}
+      BlockInclusion::Excluded => continue,
     }
 
     let Ok(layer_span) = indices(code_block.layers.clone());
@@ -251,9 +262,9 @@ fn resolve_segments(
       .and_then(|layers| layers.get_mut(layer_index))
       .ok_or(DecodingError::InvalidPrecinct)?;
 
-    match code_block.has_been_included.then_some(()) {
-      Some(()) => {}
-      None => {
+    match code_block.inclusion {
+      BlockInclusion::Included => {}
+      BlockInclusion::Excluded => {
         let Ok(tag) = precinct.zero_bitplane_tree.read(
           position,
           reader,
@@ -267,7 +278,7 @@ fn resolve_segments(
       }
     }
 
-    code_block.has_been_included |= included;
+    code_block.inclusion = BlockInclusion::Included;
     resolve_layer(code_block, layer, reader, &mut storage.segments, &style)?;
   }
 
@@ -294,18 +305,22 @@ fn resolve_layer<'a>(
     .checked_add(added_passes)
     .ok_or(DecodingError::TooManyCodingPasses)?;
 
-  match (cumulative <= MAX_CODING_PASSES).then_some(()) {
-    Some(()) => {}
-    None => return Err(DecodeError::Decoding(DecodingError::TooManyCodingPasses)),
+  match ::core::cmp::PartialOrd::partial_cmp(&(cumulative), &(MAX_CODING_PASSES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
+      return Err(DecodeError::Decoding(DecodingError::TooManyCodingPasses));
+    }
   }
 
   let mode = match (
     style.termination_on_each_pass,
     style.selective_arithmetic_coding_bypass,
   ) {
-    (true, _) => SegmentMode::EachPass,
-    (false, true) => SegmentMode::Bypass,
-    (false, false) => SegmentMode::OnePerLayer(block.non_empty_layer_count),
+    (PassTermination::AfterEachPass, _) => SegmentMode::EachPass,
+    (PassTermination::AtSegmentEnd, SelectiveBypass::Enabled) => SegmentMode::Bypass,
+    (PassTermination::AtSegmentEnd, SelectiveBypass::Disabled) => {
+      SegmentMode::OnePerLayer(block.non_empty_layer_count)
+    }
   };
   let Ok(start) = fixed_index(segments.len());
   let Ok(mut segment) = mode.index(previous_passes);

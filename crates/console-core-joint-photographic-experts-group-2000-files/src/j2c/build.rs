@@ -291,7 +291,7 @@ fn build_code_blocks(
         x_idx,
         y_idx,
         rect: area,
-        has_been_included: false,
+        inclusion: BlockInclusion::Excluded,
         missing_bit_planes: 0,
         l_block: 3,
         number_of_coding_passes: 0,
@@ -368,11 +368,17 @@ pub(crate) struct CodeBlock {
   pub(crate) x_idx: u32,
   pub(crate) y_idx: u32,
   pub(crate) layers: Range<u64>,
-  pub(crate) has_been_included: bool,
+  pub(crate) inclusion: BlockInclusion,
   pub(crate) missing_bit_planes: u8,
   pub(crate) number_of_coding_passes: u8,
   pub(crate) l_block: u32,
   pub(crate) non_empty_layer_count: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum BlockInclusion {
+  Excluded,
+  Included,
 }
 
 pub(crate) struct Segment<'a> {

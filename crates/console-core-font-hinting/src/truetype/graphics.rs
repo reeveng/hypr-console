@@ -5,9 +5,10 @@ use super::{
   round::RoundState,
   zone::{Zone, ZonePointer},
 };
+use console_core_never::Never;
 use core::ops::{Deref, DerefMut};
 
-use crate::{BackwardCompatibility, GlyphKind, LinearMetrics};
+use crate::{BackwardCompatibility, GlyphKind, InterpolationProgress, LinearMetrics};
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub enum CoordAxis {
@@ -21,6 +22,13 @@ pub enum CoordAxis {
 pub enum DropoutControl {
   Enabled,
   Disabled,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CompatibilityPhase {
+  Disabled,
+  BeforeInterpolation,
+  AfterInterpolation,
 }
 
 #[derive(Debug)]
@@ -71,6 +79,20 @@ pub struct GraphicsState<'a> {
 }
 
 impl GraphicsState<'_> {
+  pub(super) fn compatibility_phase(&self) -> Result<CompatibilityPhase, Never> {
+    Ok(
+      match (self.backward_compatibility, self.did_iup_x, self.did_iup_y) {
+        (BackwardCompatibility::Disabled, _, _) => CompatibilityPhase::Disabled,
+        (
+          BackwardCompatibility::Enabled,
+          InterpolationProgress::Applied,
+          InterpolationProgress::Applied,
+        ) => CompatibilityPhase::AfterInterpolation,
+        (BackwardCompatibility::Enabled, _, _) => CompatibilityPhase::BeforeInterpolation,
+      },
+    )
+  }
+
   pub fn unscaled_to_pixels(&self) -> Result<i32, console_core_never::Never> {
     Ok(match self.glyph_kind {
       GlyphKind::Composite => i32::wrapping_shl(1, 16_u32),

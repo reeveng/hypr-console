@@ -3,6 +3,12 @@ use crate::{Error, Stream, colors};
 #[cfg(not(feature = "std"))]
 use kurbo::common::FloatFuncs;
 
+#[derive(Clone, Copy)]
+enum ChannelUnit {
+  Number,
+  Percentage,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(
   dylint_lib = "explicit065_checked_constructors",
@@ -115,12 +121,12 @@ impl core::str::FromStr for Color {
     let Ok(()) = s.skip_spaces();
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(calc_char_pos) = s.calc_char_pos();
         return Err(Error::UnexpectedData(calc_char_pos));
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     Ok(color)
@@ -171,17 +177,21 @@ impl Stream<'_> {
   fn parse_rgb(&mut self) -> Result<Color, Error> {
     self.consume_byte(b'(')?;
     let red = self.parse_number()?;
-    let Ok(percent) = self.take_prefix(&[(b"%", ())]);
+    let Ok(percent) = self.take_prefix(&[(b"%", ChannelUnit::Percentage)]);
     let Ok(()) = self.skip_spaces();
     let Ok(()) = self.parse_list_separator();
-    let rgb = match percent {
-      Some(()) => {
+    let unit = match percent {
+      Some(unit) => unit,
+      None => ChannelUnit::Number,
+    };
+    let rgb = match unit {
+      ChannelUnit::Percentage => {
         let green = self.parse_list_number_or_percent()?;
         let blue = self.parse_list_number_or_percent()?;
 
         [(red / 100.0) * 255.0, green * 255.0, blue * 255.0]
       }
-      None => {
+      ChannelUnit::Number => {
         let green = self.parse_list_number()?;
         let blue = self.parse_list_number()?;
 
@@ -381,9 +391,13 @@ fn hsl_to_rgb(hsl: Hsl) -> Result<Color, console_core_never::Never> {
     saturation: Ratio(saturation),
     lightness: Ratio(lightness),
   } = hsl;
-  let high = match (lightness <= 0.5).then_some(()) {
-    Some(()) => lightness * (saturation + 1.0),
-    None => lightness + saturation - (lightness * saturation),
+  let high = match ::core::cmp::PartialOrd::partial_cmp(&(lightness), &(0.5)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+      lightness * (saturation + 1.0)
+    }
+    Some(::core::cmp::Ordering::Greater) | None => {
+      lightness + saturation - (lightness * saturation)
+    }
   };
   let range = ChannelRange {
     low: Ratio(lightness * 2.0 - high),
@@ -403,29 +417,33 @@ fn hsl_to_rgb(hsl: Hsl) -> Result<Color, console_core_never::Never> {
 fn hue_to_rgb(range: &ChannelRange, Hue(mut hue): Hue) -> Result<f32, console_core_never::Never> {
   let (t1, t2) = (range.low.0, range.high.0);
 
-  match ::core::primitive::bool::then_some(hue < 0.0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(hue), &(0.0)) {
+    Some(::core::cmp::Ordering::Less) => {
       hue += 6.0;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(hue >= 6.0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(hue), &(6.0)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       hue -= 6.0;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
-  Ok(match ::core::primitive::bool::then_some(hue < 1.0, ()) {
-    ::core::option::Option::Some(()) => (t2 - t1) * hue + t1,
-    ::core::option::Option::None => match ::core::primitive::bool::then_some(hue < 3.0, ()) {
-      ::core::option::Option::Some(()) => t2,
-      ::core::option::Option::None => match ::core::primitive::bool::then_some(hue < 4.0, ()) {
-        ::core::option::Option::Some(()) => (t2 - t1) * (4.0 - hue) + t1,
-        ::core::option::Option::None => t1,
-      },
-    },
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(hue), &(1.0)) {
+    Some(::core::cmp::Ordering::Less) => (t2 - t1) * hue + t1,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(hue), &(3.0)) {
+        Some(::core::cmp::Ordering::Less) => t2,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(hue), &(4.0)) {
+            Some(::core::cmp::Ordering::Less) => (t2 - t1) * (4.0 - hue) + t1,
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => t1,
+          }
+        }
+      }
+    }
   })
 }
 

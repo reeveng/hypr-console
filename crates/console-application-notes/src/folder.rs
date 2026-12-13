@@ -524,7 +524,7 @@ mod tests {
       console_core_atomic_writes::filesystem::open_read_only(&old.at),
     )?;
 
-    older.set_modified(SystemTime::UNIX_EPOCH)?;
+    filesystem::set_file_modified(SystemTime::UNIX_EPOCH).run(&mut &older)?;
 
     let notes = LocalFiles::run(listed(&folder))?;
     let seen: Vec<(String, String)> = notes

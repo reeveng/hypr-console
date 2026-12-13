@@ -141,20 +141,15 @@ mod tests {
       "fixture value",
     )?;
 
-    let valid_features = [0, 1, 3, 6];
+    for index in 0..10 {
+      let name = feat.find(index);
 
-    for i in 0..10 {
-      let is_valid = valid_features.contains(&i);
-      let name = feat.find(i);
-
-      match ::core::primitive::bool::then_some(is_valid, ()) {
-        ::core::option::Option::Some(()) => {
+      match index {
+        0 | 1 | 3 | 6 => {
           let fixture_value = crate::test_support::fixture_value(name, "fixture value")?;
-          assert_eq!(fixture_value.feature(), Ok(i));
+          assert_eq!(fixture_value.feature(), Ok(index));
         }
-        ::core::option::Option::None => {
-          assert!(name.is_none());
-        }
+        _ => assert!(name.is_none()),
       }
     }
 

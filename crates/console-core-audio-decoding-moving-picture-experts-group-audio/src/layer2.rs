@@ -342,15 +342,15 @@ fn read_allocations(
   for (at, band) in (0u32..).zip(bands.iter_mut()).take(limit) {
     let quantization = quantization(plan.info, at)?;
 
-    match ::core::primitive::bool::then_some(at < plan.bound, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(at), &(plan.bound)) {
+      Some(::core::cmp::Ordering::Less) => {
         for lane in band.class.iter_mut().take(channels) {
           let class = allocation(bs, quantization)?;
 
           *lane = class;
         }
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let class = allocation(bs, quantization)?;
 
         band.class = [class; 2];
@@ -366,20 +366,16 @@ fn read_selections(bs: &mut BitReaderLtr<'_>, plan: &Plan, bands: &mut [Band; 32
   let Ok(limit) = index(plan.info.sblimit);
 
   for band in bands.iter_mut().take(limit) {
-    for (class, selection) in band
+    for (_class, selection) in band
       .class
       .iter()
       .zip(band.selection.iter_mut())
       .take(channels)
+      .filter(|(class, _)| class.is_some())
     {
-      match class {
-        None => {}
-        Some(_) => {
-          let code: u32 = bs.field(2)?;
+      let code: u32 = bs.field(2)?;
 
-          *selection = code;
-        }
-      }
+      *selection = code;
     }
   }
 
@@ -425,18 +421,16 @@ fn read_scale_factors(
       .zip(band.selection)
       .zip(band.scale.iter_mut());
 
-    for ((class, selection), scale) in lanes.take(channels) {
-      match class {
-        None => {}
-        Some(_) => {
-          let [first, second, third] = read_codes(bs, selection)?;
-          let first_2 = layer12::scale_factor(first)?;
-          let second_2 = layer12::scale_factor(second)?;
-          let third_2 = layer12::scale_factor(third)?;
+    for ((_class, selection), scale) in lanes
+      .take(channels)
+      .filter(|((class, _), _)| class.is_some())
+    {
+      let [first, second, third] = read_codes(bs, selection)?;
+      let first_2 = layer12::scale_factor(first)?;
+      let second_2 = layer12::scale_factor(second)?;
+      let third_2 = layer12::scale_factor(third)?;
 
-          *scale = [first_2, second_2, third_2];
-        }
-      }
+      *scale = [first_2, second_2, third_2];
     }
   }
 
@@ -559,9 +553,11 @@ fn read_samples(
     for (at, (band, (left_2, right_2))) in subbands {
       let place = [group, plan.channels];
 
-      let read = match ::core::primitive::bool::then_some(at < plan.bound, ()) {
-        ::core::option::Option::Some(()) => read_group(bs, band, [left_2, right_2], place),
-        ::core::option::Option::None => read_shared_group(bs, band, [left_2, right_2], place),
+      let read = match ::core::cmp::PartialOrd::partial_cmp(&(at), &(plan.bound)) {
+        Some(::core::cmp::Ordering::Less) => read_group(bs, band, [left_2, right_2], place),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          read_shared_group(bs, band, [left_2, right_2], place)
+        }
       };
 
       read?;

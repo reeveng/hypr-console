@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use console_core_computer_concepts::Equality;
 use console_core_font_database::{Database, ID};
 use console_core_scalable_vector_graphics_values::FontFamily;
 
@@ -117,25 +118,19 @@ impl FontResolver<'_> {
 
       let Ok(id) = console_core_font_database.query(&query);
 
-      match id {
-        ::core::option::Option::None => {
-          console_core_logging::warn!(
-            "No match for '{}' font-family.",
-            font
-              .families
-              .iter()
-              .map(|f| f.to_string())
-              .collect::<Vec<_>>()
-              .join(", ")
-          );
-        }
-        ::core::option::Option::Some(_) => {}
-      }
+      id.or_else(|| {
+        console_core_logging::warn!(
+          "No match for '{}' font-family.",
+          font
+            .families
+            .iter()
+            .map(|f| f.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+        );
 
-      {
-        let explicit_value = id;
-        explicit_value
-      }
+        None
+      })
     })
   }
 
@@ -162,21 +157,20 @@ impl FontResolver<'_> {
       let Ok(faces) = console_core_font_database.faces();
 
       for face in faces {
-        match ::core::primitive::bool::then_some(excluded.contains(&face.id), ()) {
-          ::core::option::Option::Some(()) => continue,
-          ::core::option::Option::None => {}
+        match Membership::from(excluded.contains(&face.id)) {
+          Membership::Included => continue,
+          Membership::Excluded => {}
         }
 
-        match ::core::primitive::bool::then_some(
-          base_face.style != face.style
-            && base_face.weight != face.weight
-            && base_face.stretch != face.stretch,
-          (),
+        match (
+          Equality::from(base_face.style == face.style),
+          Equality::from(base_face.weight == face.weight),
+          Equality::from(base_face.stretch == face.stretch),
         ) {
-          ::core::option::Option::Some(()) => {
+          (Equality::Unequal, Equality::Unequal, Equality::Unequal) => {
             continue;
           }
-          ::core::option::Option::None => {}
+          (_, _, _) => {}
         }
 
         match console_core_font_database.glyph_coverage(face.id, c) {
@@ -265,4 +259,18 @@ pub(crate) fn convert(
   text.abs_stroke_bounding_box = stroke_bounds;
 
   Ok(Some(()))
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

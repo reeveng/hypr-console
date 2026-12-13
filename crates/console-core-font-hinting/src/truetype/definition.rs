@@ -1,6 +1,7 @@
 //! Management of function and instruction definitions.
 
 use super::{error::HintErrorKind, program::Program};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use core::ops::Range;
 
@@ -65,14 +66,12 @@ impl DefinitionMap<'_> {
         let Ok(value) = console_core_number_conversion::index(index);
         value
       }) {
-        Some(definition) => {
-          let active = matches!(definition.status, DefinitionStatus::Active);
-
-          match ::core::primitive::bool::then_some(!active || definition.key == key, ()) {
-            ::core::option::Option::Some(()) => Some(index),
-            ::core::option::Option::None => None,
+        Some(definition) => match (definition.status, Equality::from(definition.key == key)) {
+          (DefinitionStatus::Inactive, _) | (DefinitionStatus::Active, Equality::Equal) => {
+            Some(index)
           }
-        }
+          (DefinitionStatus::Active, Equality::Unequal) => None,
+        },
         None => None,
       },
       Err(_not_an_index) => None,
@@ -123,28 +122,13 @@ impl DefinitionMap<'_> {
       Err(_not_an_index) => None,
     };
 
-    match direct {
-      Some(definition) => {
-        let active = matches!(definition.status, DefinitionStatus::Active);
-
-        match ::core::primitive::bool::then_some(active && definition.key == key, ()) {
-          ::core::option::Option::Some(()) => return Ok(definition),
-          ::core::option::Option::None => {}
-        }
-      }
-      None => {}
-    }
-
-    for definition in defs.iter().rev() {
-      let active = matches!(definition.status, DefinitionStatus::Active);
-
-      match ::core::primitive::bool::then_some(active && definition.key == key, ()) {
-        ::core::option::Option::Some(()) => return Ok(definition),
-        ::core::option::Option::None => {}
-      }
-    }
-
-    Err(HintErrorKind::InvalidDefinition(key))
+    let matches_key = |definition: &&Definition| {
+      definition.status == DefinitionStatus::Active && definition.key == key
+    };
+    direct
+      .filter(matches_key)
+      .or_else(|| defs.iter().rev().find(matches_key))
+      .ok_or(HintErrorKind::InvalidDefinition(key))
   }
 
   #[cfg(test)]

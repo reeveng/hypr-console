@@ -162,12 +162,12 @@ impl LineSegment<f64> {
     let Ok(along) = self.displacement();
     let Ok(from_start) = Vector2::<f64>::between([self.start, point]);
     let length_squared = along.x.mul_add(along.x, along.y * along.y);
-    let fraction = match (length_squared > 0.0).then_some(()) {
-      Some(()) => {
+    let fraction = match ::core::cmp::PartialOrd::partial_cmp(&(length_squared), &(0.0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(product) = from_start.dot(along);
         (product / length_squared).clamp(0.0, 1.0)
       }
-      None => 0.0,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0.0,
     };
     let nearest = Point {
       x: fraction.mul_add(along.x, self.start.x),

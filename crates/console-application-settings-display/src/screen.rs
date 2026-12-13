@@ -32,7 +32,7 @@
 //! backlight costs no one anything, and one panel here goes dark at full.
 
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
@@ -99,14 +99,8 @@ pub trait BacklightControl {
 
 impl BacklightControl for LocalFiles {
   fn write_level(&mut self, at: &Path, level: i64) -> io::Result<()> {
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "the backlight is a kernel knob rather than a file: there is nothing beside it to write and nothing to rename over, and what it holds is whatever was last written to it"
-      )
-    )]
-    std::fs::write(at, format!("{level}\n"))
+    let mut attribute = filesystem::open_kernel_attribute(at).run(self)?;
+    attribute.write_all(format!("{level}\n").as_bytes())
   }
 }
 

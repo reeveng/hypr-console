@@ -19,7 +19,8 @@ use console_core_audio_decoding_interfaces::errors::{Result, unsupported_error};
 use console_core_audio_decoding_interfaces::formats::Packet;
 use console_core_audio_decoding_interfaces::support_codec;
 use console_core_audio_decoding_interfaces::units::Duration;
-use console_core_byte_streams::{BitReaderLtr, FiniteBitStream, FlagBit, ReadBitsLtr};
+use console_core_byte_streams::{BitReaderLtr, FiniteBitStream, ReadBitsLtr};
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::index;
 
 use crate::config::{Configuration, map_channels};
@@ -213,10 +214,10 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
   }
 
   match align {
-    FlagBit::One => {
+    Bit::One => {
       let Ok(()) = bs.realign();
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   bs.ignore_bits(count.saturating_mul(8))?;

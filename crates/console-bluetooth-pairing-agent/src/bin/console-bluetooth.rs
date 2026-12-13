@@ -62,8 +62,8 @@
 //! and the pairing says it wanted a PIN rather than going ahead with a guessable
 //! one.
 
+use console_core_time::Duration;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_bluetooth_client::adapter::{self, Discovery, Power};
 use console_bluetooth_client::agent::PinCode;

@@ -21,10 +21,9 @@
 
 pub mod pool;
 
+use console_core_time::Duration;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
 
 use console_events::wire::{self, Message};
 use console_program_contract::{Change, EventGroup};
@@ -72,7 +71,9 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
 {
   let at = socket("door")?;
   let handed = serve_at(&at)?;
-  let mut stat = File::open("/proc/self/stat")?;
+  let mut stat = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only("/proc/self/stat"),
+  )?;
   let was = getrlimit(Resource::Nofile);
 
   setrlimit(
@@ -84,15 +85,21 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   )?;
 
   let mut spent: Vec<File> = (0..FEW)
-    .map_while(|_slot| match File::open("/dev/null") {
-      Ok(null) => Some(null),
-      Err(_out_of_descriptors) => None,
+    .map_while(|_slot| {
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::open_read_only("/dev/null"),
+      ) {
+        Ok(null) => Some(null),
+        Err(_out_of_descriptors) => None,
+      }
     })
     .collect();
 
   drop(spent.pop());
 
-  let queued = UnixStream::connect(&at)?;
+  let queued = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   let before = on_the_processor(&mut stat)?;
   let Ok(patience) = Schedule::of(REFUSING);
   let Ok(_refused_all_along) =
@@ -141,7 +148,9 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
     "the program let in heard {told:?}"
   );
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }

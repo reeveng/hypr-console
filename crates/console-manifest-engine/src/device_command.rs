@@ -6,11 +6,11 @@
 //! command gives it time to release before a caller can repeat the chord.
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::Duration;
 
 use console_bus::connection::Bus;
 use console_bus::connection::{Connector, Effect, LocalBus};
@@ -25,6 +25,79 @@ use console_input_gamepad::front;
 use console_repository::RelativePath;
 use console_waiting::clock::{Clock, LiveClock};
 
+use crate::machine::LocalCommands;
+use crate::migration_files::{self, HomeMove, Move, MovePaths};
+
+enum CompositeDevices {
+  Found,
+  Absent,
+}
+
+impl From<bool> for CompositeDevices {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Found,
+      false => Self::Absent,
+    }
+  }
+}
+
+enum DeviceClaim {
+  Claimed,
+  Unclaimed,
+}
+
+impl From<bool> for DeviceClaim {
+  fn from(claimed: bool) -> Self {
+    match claimed {
+      true => Self::Claimed,
+      false => Self::Unclaimed,
+    }
+  }
+}
+
+enum Visit {
+  New,
+  Seen,
+}
+
+impl From<bool> for Visit {
+  fn from(new: bool) -> Self {
+    match new {
+      true => Self::New,
+      false => Self::Seen,
+    }
+  }
+}
+
+enum ThemePath {
+  BeneathRoot,
+  OutsideRoot,
+}
+
+impl From<bool> for ThemePath {
+  fn from(beneath_root: bool) -> Self {
+    match beneath_root {
+      true => Self::BeneathRoot,
+      false => Self::OutsideRoot,
+    }
+  }
+}
+
+enum IconEntry {
+  Directory,
+  File,
+}
+
+impl From<bool> for IconEntry {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::File,
+    }
+  }
+}
+
 #[must_use]
 pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
   let (verb, arguments) = match words.split_first() {
@@ -34,14 +107,14 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
 
   let result = match (verb.as_str(), arguments) {
     ("device-session", [owner, program, arguments_2 @ ..]) => {
-      let mut child = Command::new(program);
+      let Ok(mut child) = console_core_external_programs::command_for(program);
       child.args(arguments_2);
       let Ok(status) = in_session(owner, child);
       return Ok(Some(status));
     }
     ("device-confirm", [label, question]) => {
       let Ok(program) = InternalProgram::Confirm.path();
-      let mut card = Command::new(program);
+      let Ok(mut card) = console_core_external_programs::command_for(program);
       card.env(CONFIRM_DOES, label).arg(question);
       let Ok(status) = in_session("-", card);
       return Ok(Some(status));
@@ -56,14 +129,19 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
     }
     ("device-inspect", arguments_3) => inspect(arguments_3),
     ("device-progress", arguments_4) => device_progress(arguments_4),
-    ("migration-move-home", [old, new]) => {
-      crate::migration_files::move_home(crate::migration_files::HomeMove { old, new })
-    }
-    ("migration-move-pictures", [old, new]) => {
-      crate::migration_files::move_pictures(Path::new(old), Path::new(new))
-    }
+    ("migration-move-home", [old, new]) => migration_files::move_home(HomeMove { old, new })
+      .run(&mut (LocalPlaces, LocalFiles, LocalCommands))
+      .map(|outcome| match outcome {
+        Move::Done => println!("  {old} -> {new}"),
+        Move::Skipped => {}
+      }),
+    ("migration-move-pictures", [old, new]) => migration_files::move_pictures(MovePaths {
+      from: Path::new(old),
+      to: Path::new(new),
+    })
+    .run(&mut (LocalFiles, LocalCommands)),
     ("migration-sweep", [into, patterns @ ..]) => {
-      crate::migration_files::sweep(Path::new(into), patterns)
+      migration_files::sweep(Path::new(into), patterns).run(&mut (LocalFiles, LocalCommands))
     }
     ("device-repeat-chord", [count, capabilities @ ..]) => {
       let capabilities_2: Vec<_> = capabilities.iter().map(String::as_str).collect();
@@ -191,9 +269,9 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
   let write = |amount: &str, label: &str| {
     let permille: u16 = amount.parse().map_err(|_| InvalidRequest::ProgressValue)?;
 
-    match ::core::primitive::bool::then_some(permille <= updating::WHOLE, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(io::Error::from(InvalidRequest::ProgressRange)),
+    match permille.cmp(&updating::WHOLE) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Greater => return Err(io::Error::from(InvalidRequest::ProgressRange)),
     }
 
     let Ok(()) = console_notifications::LocalNotifications::run(updating::wrote(&Progress {
@@ -216,7 +294,7 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
     ("write", [amount, label]) => write(amount, label),
     ("then", [amount, label, program, words @ ..]) => {
       write(amount, label)?;
-      let mut command = Command::new(program);
+      let Ok(mut command) = console_core_external_programs::command_for(program);
       command.args(words);
       let Err(fault) = console_core_external_programs::Effect::run(
         console_core_external_programs::replace_process(),
@@ -247,9 +325,9 @@ fn runtime_file(operation: &str, at: &Path) -> io::Result<()> {
 
   match result {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
     },
   }
 }
@@ -297,8 +375,9 @@ fn boot_menu() -> io::Result<()> {
   let mounts = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(crate::snapshot::MOUNTS),
   )?;
-  let Ok(observed) = crate::snapshot::root_in(&mounts);
-  let root = observed.ok_or_else(|| io::Error::other("root mount is missing"))?;
+  let Ok(observed) = crate::snapshot::root_in(mounts.as_bytes());
+  let root_bytes = observed.ok_or_else(|| io::Error::other("root mount is missing"))?;
+  let root = std::str::from_utf8(root_bytes).map_err(io::Error::other)?;
   let left = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read(VARIABLE),
   ) {
@@ -341,14 +420,14 @@ fn holders_with(
   for process in processes.flatten() {
     let name = process.file_name();
 
-    match name
-      .to_str()
-      .and_then(|name_2| match name_2.parse::<u32>() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_invalid_integer_) => ::core::option::Option::None,
-      }) {
-      Some(_) => {}
+    let process_number = match name.to_str() {
+      Some(text) => text.parse::<u32>(),
       None => continue,
+    };
+
+    match process_number {
+      Ok(_number) => {}
+      Err(_not_a_process_number) => continue,
     }
 
     let opened = match filesystem::read_directory(process.path().join("fd")).run(files) {
@@ -364,10 +443,7 @@ fn holders_with(
         Err(_descriptor_target_unavailable) => continue 'descriptors,
       };
 
-      match target.starts_with("/dev/input").then_some(()) {
-        Some(()) => devices.push(target),
-        None => {}
-      }
+      devices.extend(target.starts_with("/dev/input").then_some(target));
     }
 
     match devices.len() {
@@ -411,8 +487,8 @@ fn claimed_gamepad() -> io::Result<()> {
     })
     .peekable();
 
-  match composites.peek() {
-    Some(_) => {
+  match CompositeDevices::from(composites.peek().is_some()) {
+    CompositeDevices::Found => {
       let mut system = Bus::system().run(&mut LocalBus).map_err(io::Error::other)?;
 
       for object in composites {
@@ -440,7 +516,7 @@ fn claimed_gamepad() -> io::Result<()> {
         }));
       }
     }
-    None => {}
+    CompositeDevices::Absent => {}
   }
 
   let devices = console_core_atomic_writes::LocalFiles::run(
@@ -450,12 +526,10 @@ fn claimed_gamepad() -> io::Result<()> {
   let Ok(nodes) = controller_nodes(&devices);
 
   for node in nodes {
-    let status = match ::core::primitive::bool::then_some(
-      claimed.contains(format!("/dev/input/{node}").as_str()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => "claimed",
-      ::core::option::Option::None => "unclaimed",
+    let status = match DeviceClaim::from(claimed.contains(format!("/dev/input/{node}").as_str()))
+    {
+      DeviceClaim::Claimed => "claimed",
+      DeviceClaim::Unclaimed => "unclaimed",
     };
     println!("{node} {status}");
   }
@@ -520,7 +594,7 @@ fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> 
 }
 
 fn missing_icons(root: &Path, theme: &str, icons: &[&str]) -> io::Result<()> {
-  let canonical = root.canonicalize()?;
+  let canonical = LocalFiles::run(filesystem::canonicalize(&root))?;
   let initial_themes = ThemeWalk {
     pending: VecDeque::from([theme.to_owned(), "hicolor".to_owned()]),
     seen: BTreeSet::new(),
@@ -572,19 +646,19 @@ impl ThemeWalk {
       Err(_invalid_theme_name) => return Ok(()),
     };
 
-    match self.seen.insert(theme.to_owned()).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match Visit::from(self.seen.insert(theme.to_owned())) {
+      Visit::New => {}
+      Visit::Seen => return Ok(()),
     }
 
-    let at = match root.join(name).canonicalize() {
+    let at = match LocalFiles::run(filesystem::canonicalize(&root.join(name))) {
       Ok(resolved) => resolved,
       Err(_unavailable_theme) => return Ok(()),
     };
 
-    match at.starts_with(root).then_some(()) {
-      Some(()) => self.directories.push_back(at.clone()),
-      None => return Ok(()),
+    match ThemePath::from(at.starts_with(root)) {
+      ThemePath::BeneathRoot => self.directories.push_back(at.clone()),
+      ThemePath::OutsideRoot => return Ok(()),
     }
 
     let index = match console_core_atomic_writes::LocalFiles::run(
@@ -621,14 +695,14 @@ struct IconWalk {
 
 impl IconWalk {
   fn visit(&mut self, root: &Path, directory: &Path) -> Result<(), Never> {
-    let real = match directory.canonicalize() {
+    let real = match LocalFiles::run(filesystem::canonicalize(&directory)) {
       Ok(resolved) => resolved,
       Err(_directory_unavailable) => return Ok(()),
     };
 
-    match (real.starts_with(root) && self.walked.insert(real.clone())).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match Visit::from(real.starts_with(root) && self.walked.insert(real.clone())) {
+      Visit::New => {}
+      Visit::Seen => return Ok(()),
     }
 
     let entries = match console_core_atomic_writes::LocalFiles::run(
@@ -647,14 +721,14 @@ impl IconWalk {
   }
 
   fn inspect(&mut self, path: PathBuf) -> Result<(), Never> {
-    let directory = match path.metadata() {
-      Ok(metadata) => metadata.is_dir().then_some(()),
-      Err(_metadata_unavailable) => None,
+    let directory = match LocalFiles::run(filesystem::metadata(&path)) {
+      Ok(metadata) => IconEntry::from(metadata.is_dir()),
+      Err(_metadata_unavailable) => IconEntry::File,
     };
 
     match directory {
-      Some(()) => self.directories.push_back(path),
-      None => match path.extension().and_then(|extension| extension.to_str()) {
+      IconEntry::Directory => self.directories.push_back(path),
+      IconEntry::File => match path.extension().and_then(|extension| extension.to_str()) {
         Some("svg" | "png") => {
           self.found.extend(
             path

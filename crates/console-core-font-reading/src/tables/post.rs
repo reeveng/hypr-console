@@ -150,16 +150,13 @@ impl<'a> FontRead<'a> for PString<'a> {
       .get(1..)
       .and_then(|tail| tail.get(..count))
       .ok_or(ReadError::OutOfBounds)?;
-    let fault = ReadError::MalformedData("Must be valid ascii");
+    let invalid_ascii = || ReadError::MalformedData("Must be valid ascii");
 
-    match ::core::primitive::bool::then_some(!pstring.is_ascii(), ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(fault);
-      }
-      ::core::option::Option::None => {}
-    }
+    pstring.is_ascii().then_some(()).ok_or_else(invalid_ascii)?;
 
-    std::str::from_utf8(pstring).map(PString).map_err(|_| fault)
+    std::str::from_utf8(pstring)
+      .map(PString)
+      .map_err(|_invalid| invalid_ascii())
   }
 }
 

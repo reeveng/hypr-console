@@ -14,6 +14,7 @@ default = ["host"]
 host = ["dep:console-core-logging", "dep:console-core-processes", "dep:console-waiting"]
 
 [dependencies]
+console-core-time.workspace = true
 console-core-logging = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-processes = { workspace = true, optional = true }

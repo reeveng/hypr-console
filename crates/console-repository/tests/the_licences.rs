@@ -19,6 +19,7 @@
 //! saying is one nothing holds any more, and the list says what is in the
 //! tree rather than what once was.
 
+use console_core_computer_concepts::Equality;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -28,12 +29,16 @@ use console_repository::{LocalFiles, RelativePath, root};
 
 const COPYLEFT: [&str; 2] = ["AGPL-3.0-or-later", "AGPL-3.0-only"];
 
-const NOT_OURS: [(&str, &str); 2] = [
+const NOT_OURS: [(&str, &str); 3] = [
   (
     "crates/console-input-keyboard/Cargo.toml",
     "GPL-3.0-or-later",
   ),
   ("crates/console-resume/Cargo.toml", "GPL-3.0"),
+  (
+    "crates/console-kernel-paravirtual-devices/Cargo.toml",
+    "AGPL-3.0-or-later AND MIT",
+  ),
 ];
 
 const INHERITED: [&str; 2] = ["license.workspace = true", "license = { workspace = true }"];
@@ -91,12 +96,9 @@ fn licence(manifest: &str) -> Result<Licence, Never> {
 
 fn package(manifest: &str) -> Result<Package, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(
-      manifest.lines().any(|line| line.trim() == PACKAGE),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Package::Yes,
-      ::core::option::Option::None => Package::No,
+    match Membership::from(manifest.lines().any(|line| line.trim() == PACKAGE)) {
+      Membership::Included => Package::Yes,
+      Membership::Excluded => Package::No,
     },
   )
 }
@@ -148,16 +150,14 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
     let Ok(kept) = not_ours(path);
 
     let Ok(found) = match (licence, package, kept) {
-      (Licence::Declared(said), _, Some(kept_2)) => {
-        match ::core::primitive::bool::then_some(said == kept_2, ()) {
-          ::core::option::Option::Some(()) => Ok(None),
-          ::core::option::Option::None => fault(path, &said, ExpectedLicence(kept_2)).map(Some),
-        }
-      }
+      (Licence::Declared(said), _, Some(kept_2)) => match Equality::from(said == kept_2) {
+        Equality::Equal => Ok(None),
+        Equality::Unequal => fault(path, &said, ExpectedLicence(kept_2)).map(Some),
+      },
       (Licence::Declared(said), _, None) => {
-        match ::core::primitive::bool::then_some(COPYLEFT.contains(&said.as_str()), ()) {
-          ::core::option::Option::Some(()) => Ok(None),
-          ::core::option::Option::None => fault(path, &said, ExpectedLicence(&wanted)).map(Some),
+        match Membership::from(COPYLEFT.contains(&said.as_str())) {
+          Membership::Included => Ok(None),
+          Membership::Excluded => fault(path, &said, ExpectedLicence(&wanted)).map(Some),
         }
       }
       (Licence::Unsaid, Package::Yes, _) => {
@@ -212,4 +212,18 @@ fn a_licence_is_read_from_the_line_that_says_it() {
   );
   assert_eq!(licence("[package]\nname = \"a\"\n"), Ok(Licence::Unsaid));
   assert_eq!(package("[workspace]\nmembers = []\n"), Ok(Package::No));
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

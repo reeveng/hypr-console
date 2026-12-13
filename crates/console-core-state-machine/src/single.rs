@@ -1,7 +1,7 @@
 //! A machine whose initializer and each request can emit at most one effect.
 //! The driver receives that effect inline with the next state.
 
-use crate::{EffectDependencies, Never};
+use crate::{EffectDependencies, Never, portable};
 
 pub trait SingleEffectMachine {
   type Input;
@@ -36,10 +36,33 @@ pub trait SingleEffectMachine {
       turn = next;
     }
 
-    match turn.effect {
-      Some(_) => Err(turn),
-      None => Ok(turn.state),
+    let SingleTransition { state, effect } = turn;
+
+    match effect {
+      Some(pending) => Err(SingleTransition {
+        state,
+        effect: Some(pending),
+      }),
+      None => Ok(state),
     }
+  }
+
+  #[doc = "Run each requested effect through a portable interpreter. Put provider"]
+  #[doc = "failures in the reply so the machine handles them like any other request."]
+  fn run_portable_effects<Context, Work>(
+    turn: SingleTransition<Self::State, Self::Effect>,
+    limit: u32,
+    context: &mut Context,
+    interpret: impl Fn(Self::Effect) -> Work,
+  ) -> Result<Self::State, SingleTransition<Self::State, Self::Effect>>
+  where
+    Work: portable::Effect<Self::Request, Never, Context>,
+  {
+    Self::run_effects(turn, limit, context, |services, effect| {
+      let Ok(reply) = interpret(effect).run(services);
+
+      reply
+    })
   }
 }
 
@@ -99,11 +122,13 @@ mod tests {
   fn a_limited_run_keeps_the_pending_effect_and_resumes_in_order() -> Result<(), &'static str> {
     let Ok(first) = Countdown::initialize(&2, None);
     let mut performed = 0_u8;
-    let decrement = |count: &mut u8, Decrement(left)| {
-      *count = count.saturating_add(1);
-      left.saturating_sub(1)
+    let decrement = |Decrement(left)| {
+      move |count: &mut u8| {
+        *count = count.saturating_add(1);
+        Ok(left.saturating_sub(1))
+      }
     };
-    let pending = match Countdown::run_effects(first, 1, &mut performed, decrement) {
+    let pending = match Countdown::run_portable_effects(first, 1, &mut performed, decrement) {
       Err(pending) => pending,
       Ok(_) => return Err("countdown stopped early"),
     };
@@ -112,13 +137,13 @@ mod tests {
     assert_eq!(pending.state, 1);
     assert_eq!(pending.effect, Some(Decrement(1)));
 
-    let settled = Countdown::run_effects(pending, 1, &mut performed, decrement)
+    let settled = Countdown::run_portable_effects(pending, 1, &mut performed, decrement)
       .map_err(|_| "countdown did not settle")?;
     assert_eq!(performed, 2);
     assert_eq!(settled, 0);
 
     let Ok(finished) = Countdown::initialize(&0, None);
-    let finished_state = Countdown::run_effects(finished, 0, &mut performed, decrement)
+    let finished_state = Countdown::run_portable_effects(finished, 0, &mut performed, decrement)
       .map_err(|_| "finished countdown requested an effect")?;
     assert_eq!(finished_state, 0);
     assert_eq!(performed, 2);

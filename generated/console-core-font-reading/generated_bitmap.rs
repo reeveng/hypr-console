@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, bytemuck :: AnyBitPattern)]
@@ -890,23 +888,26 @@ impl ReadArgs for IndexSubtable1<'_> {
 }
 
 impl<'a> FontReadWithArgs<'a> for IndexSubtable1<'a> {
-    fn read_with_args(
-        data: FontData<'a>,
-        args: &(GlyphId16, GlyphId16),
-    ) -> Result<Self, ReadError> {
-        let (last_glyph_index, first_glyph_index) = *args;
+  fn read_with_args(
+    data: FontData<'a>,
+    args: &(GlyphId16, GlyphId16),
+  ) -> Result<Self, ReadError> {
+    let (last_glyph_index, first_glyph_index) = *args;
 
-        let Ok(value_34) = data.len();
+    let Ok(value_34) = data.len();
 
-        match ::core::primitive::bool::then_some(value_34 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_34), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    }
 
-        Ok(Self {
-            data,
-            last_glyph_index,
-            first_glyph_index,
-        })
+    Ok(Self {
+      data,
+      last_glyph_index,
+      first_glyph_index,
+    })
     }
 }
 
@@ -1059,15 +1060,18 @@ impl<'a> MinByteRange<'a> for IndexSubtable2<'a> {
 }
 
 impl<'a> FontRead<'a> for IndexSubtable2<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_37) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_37) = data.len();
 
-        match ::core::primitive::bool::then_some(value_37 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_37), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1204,23 +1208,26 @@ impl ReadArgs for IndexSubtable3<'_> {
 }
 
 impl<'a> FontReadWithArgs<'a> for IndexSubtable3<'a> {
-    fn read_with_args(
-        data: FontData<'a>,
-        args: &(GlyphId16, GlyphId16),
-    ) -> Result<Self, ReadError> {
-        let (last_glyph_index, first_glyph_index) = *args;
+  fn read_with_args(
+    data: FontData<'a>,
+    args: &(GlyphId16, GlyphId16),
+  ) -> Result<Self, ReadError> {
+    let (last_glyph_index, first_glyph_index) = *args;
 
-        let Ok(value_39) = data.len();
+    let Ok(value_39) = data.len();
 
-        match ::core::primitive::bool::then_some(value_39 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_39), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    }
 
-        Ok(Self {
-            data,
-            last_glyph_index,
-            first_glyph_index,
-        })
+    Ok(Self {
+      data,
+      last_glyph_index,
+      first_glyph_index,
+    })
     }
 }
 
@@ -1359,15 +1366,18 @@ impl<'a> MinByteRange<'a> for IndexSubtable4<'a> {
 }
 
 impl<'a> FontRead<'a> for IndexSubtable4<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_41) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_41) = data.len();
 
-        match ::core::primitive::bool::then_some(value_41 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_41), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]
@@ -1547,15 +1557,18 @@ impl<'a> MinByteRange<'a> for IndexSubtable5<'a> {
 }
 
 impl<'a> FontRead<'a> for IndexSubtable5<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_46) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_46) = data.len();
 
-        match ::core::primitive::bool::then_some(value_46 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_46), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

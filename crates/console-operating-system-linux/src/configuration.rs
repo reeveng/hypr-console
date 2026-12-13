@@ -101,19 +101,21 @@ impl AsRef<Path> for Leaf<'_> {
 
 #[must_use]
 fn map_io(kind: io::ErrorKind) -> Result<Error, Never> {
-  Ok(match (
-    kind.cmp(&io::ErrorKind::StorageFull),
-    kind.cmp(&io::ErrorKind::QuotaExceeded),
-    kind.cmp(&io::ErrorKind::InvalidData),
-  ) {
-    (Ordering::Equal, _, _) | (_, Ordering::Equal, _) => Error::Full,
-    (_, _, Ordering::Equal) => Error::InvalidData,
-    (
-      Ordering::Less | Ordering::Greater,
-      Ordering::Less | Ordering::Greater,
-      Ordering::Less | Ordering::Greater,
-    ) => Error::Unavailable,
-  })
+  Ok(
+    match (
+      kind.cmp(&io::ErrorKind::StorageFull),
+      kind.cmp(&io::ErrorKind::QuotaExceeded),
+      kind.cmp(&io::ErrorKind::InvalidData),
+    ) {
+      (Ordering::Equal, _, _) | (_, Ordering::Equal, _) => Error::Full,
+      (_, _, Ordering::Equal) => Error::InvalidData,
+      (
+        Ordering::Less | Ordering::Greater,
+        Ordering::Less | Ordering::Greater,
+        Ordering::Less | Ordering::Greater,
+      ) => Error::Unavailable,
+    },
+  )
 }
 
 #[must_use]

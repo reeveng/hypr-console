@@ -501,7 +501,13 @@ function take(element: PageElement, mode: HintMode) {
   )
   pipe(link, Option.match({
     onSome: (url) => {
-      void ask({ say: "open", url }).then(() => note("It is in a new tab, behind this one"))
+      void ask({ say: "open", url }).then((outcome) => {
+        if (outcome?.state === "completed") {
+          note("It is in a new tab, behind this one")
+        } else {
+          note("The link could not be opened")
+        }
+      })
     },
     onNone: () => Match.value(element.localName).pipe(
       Match.when(() => editable(element), () => {

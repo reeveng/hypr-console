@@ -12,9 +12,7 @@ mod setup;
 mod stored;
 
 use std::env;
-use std::fs::DirBuilder;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -24,8 +22,8 @@ use console_core_atomic_writes::whole;
 use console_core_number_conversion::{Float, whole_u64};
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
-use console_core_time::WallClock;
 use console_operating_system_linux::Effect;
+use console_operating_system_wall_clock::WallClock;
 
 const APP_ID: &str = "console-habits";
 const DEFAULT_INTERVAL: u64 = 60;
@@ -89,14 +87,6 @@ trait PrivateDirectories {
   fn create_private(&mut self, path: &Path) -> io::Result<()>;
 }
 
-struct LocalPrivateDirectories;
-
-impl PrivateDirectories for LocalPrivateDirectories {
-  fn create_private(&mut self, path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)
-  }
-}
-
 #[must_use]
 fn private_directory<Dependency: PrivateDirectories>(
   path: &Path,
@@ -108,7 +98,7 @@ fn private_directory<Dependency: PrivateDirectories>(
 fn now<'clock, Dependency: WallClock + ?Sized>()
 -> impl Effect<u64, console_core_never::Never, &'clock Dependency> {
   |clock: &mut &'clock Dependency| {
-    let Ok(unix_time) = console_core_time::wall_time().run(clock);
+    let Ok(unix_time) = console_operating_system_wall_clock::wall_time().run(clock);
     let Ok(elapsed) = unix_time.since_epoch_or_zero();
     Ok(elapsed.as_secs())
   }
@@ -117,11 +107,11 @@ fn now<'clock, Dependency: WallClock + ?Sized>()
 fn seconds(minutes: &str) -> Result<u64> {
   let minutes_2 = minutes.parse::<f64>()?;
 
-  match bool::then_some(!(0.25..=10.0).contains(&minutes_2), ()) {
-    Some(()) => {
+  match RangeMembership::from((0.25..=10.0).contains(&minutes_2)) {
+    RangeMembership::Outside => {
       return Err(Box::from("choose an interval between 0.25 and 10 minutes"));
     }
-    None => {}
+    RangeMembership::Within => {}
   }
 
   let Ok(seconds) = whole_u64(minutes_2 * 60.0);
@@ -154,7 +144,7 @@ fn run(arguments: &[String]) -> Result<()> {
     }
     ["interval", minutes] => {
       let interval = seconds(minutes)?;
-      private_directory(&paths.state).run(&mut LocalPrivateDirectories)?;
+      LocalFiles::run(filesystem::create_private_folders(&paths.state))?;
       LocalFiles::run(whole(
         &paths.state.join("interval-seconds"),
         interval.to_string().as_bytes(),
@@ -182,6 +172,20 @@ fn main() -> ExitCode {
     Err(fault) => {
       console_core_logging::warn!("{fault}");
       ExitCode::FAILURE
+    }
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
     }
   }
 }

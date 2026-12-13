@@ -9,6 +9,7 @@
 //! several drawing threads can discover installed faces once and pass each
 //! thread a copy of that catalog. The thread owns its layout and glyph caches.
 
+use console_core_computer_concepts::Equality;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -100,9 +101,9 @@ pub(super) fn paint(canvas: &mut Canvas<'_>, words: &Text, ink: Color) -> Result
   };
   let Ok(length) = fitted::<_, u16>(words.said.len());
 
-  match (length <= CACHEABLE_TEXT_BYTES).then_some(()) {
-    Some(()) => {}
-    None => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(CACHEABLE_TEXT_BYTES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
       let Ok(layout) = layout(&words.said, &words.font, words.weight, words.width);
 
       return layout.draw(canvas, at, ink);
@@ -268,9 +269,9 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
   ) -> Result<&Value, Error> {
     self.transient = Value::default();
 
-    match self.current.contains_key(&key).then_some(()) {
-      Some(()) => return Ok(self.current.entry(key).or_default()),
-      None => {}
+    match Membership::from(self.current.contains_key(&key)) {
+      Membership::Included => return Ok(self.current.entry(key).or_default()),
+      Membership::Excluded => {}
     }
 
     let value = match self.previous.remove(&key) {
@@ -283,21 +284,22 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
     };
     let Ok(bytes) = cost(&value);
 
-    match (bytes > self.limit).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(bytes), &(self.limit)) {
+      Some(::core::cmp::Ordering::Greater) => {
         self.transient = value;
 
         return Ok(&self.transient);
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match (self.used.saturating_add(bytes) > self.limit).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.used.saturating_add(bytes)), &(self.limit))
+    {
+      Some(::core::cmp::Ordering::Greater) => {
         self.previous = core::mem::take(&mut self.current);
         self.used = 0;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     self.used = self.used.saturating_add(bytes);
@@ -364,9 +366,9 @@ fn build_layout(
     Weight::Bold => console_core_text_layout::Weight::BOLD,
   };
 
-  let family = match (font.family == ICONS).then_some(()) {
-    Some(()) => Family::Name(&system.icon_family),
-    None => Family::Name(&font.family),
+  let family = match Equality::from(font.family == ICONS) {
+    Equality::Equal => Family::Name(&system.icon_family),
+    Equality::Unequal => Family::Name(&font.family),
   };
   let Ok(database) = system.fonts.db();
   let face = database.query(&Query {
@@ -791,22 +793,22 @@ impl TextSystem {
   fn prepare_grid(&mut self, grid: &RasterGrid) -> Result<(), Never> {
     let Ok(key) = grid.scale_key();
 
-    match self.raster_scales.contains(&key).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match Membership::from(self.raster_scales.contains(&key)) {
+      Membership::Included => return Ok(()),
+      Membership::Excluded => {}
     }
 
     let Ok(count) = fitted::<_, u8>(self.raster_scales.len());
 
-    match (count >= CACHED_RASTER_SCALES).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(count), &(CACHED_RASTER_SCALES)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let Ok(glyphs) = GlyphCache::new();
         let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
         self.glyphs = glyphs;
         self.surfaces = surfaces;
         self.raster_scales.clear();
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     self.raster_scales.push(key);
@@ -884,12 +886,9 @@ fn raster_image(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    image_3.placement.width == 0 || image_3.placement.height == 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match (image_3.placement.width, image_3.placement.height) {
+    (0, _) | (_, 0) => return Ok(None),
+    (1.., 1..) => {}
   }
 
   let Ok(bytes) = fitted::<_, u64>(image_3.data.len());
@@ -1163,9 +1162,9 @@ mod tests {
         (_, Err(_above_mask)) => return Ok(0),
       };
 
-      match (x < self.mask.placement.width && y < self.mask.placement.height).then_some(()) {
-        Some(()) => {}
-        None => return Ok(0),
+      match Membership::from(x < self.mask.placement.width && y < self.mask.placement.height) {
+        Membership::Included => {}
+        Membership::Excluded => return Ok(0),
       }
 
       let Ok(offset) = index(
@@ -1177,6 +1176,20 @@ mod tests {
         Some(&sample) => sample,
         None => 0,
       })
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
     }
   }
 }

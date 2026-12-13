@@ -1,7 +1,7 @@
 //! FLAC stream information, comments and picture blocks before the audio frames.
 
+use console_core_time::Duration;
 use std::io::{Read, Seek};
-use std::time::Duration;
 
 use crate::Contents;
 use crate::bytes::{Cursor, Source};

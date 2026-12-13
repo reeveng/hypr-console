@@ -56,11 +56,23 @@ pub enum Request {
   Reload,
   Stop,
   Read(u64),
-  Find { text: String, backward: bool },
+  Find {
+    text: String,
+    direction: FindDirection,
+  },
   Zoom(u16),
-  Upload { chooser: u64, location: String },
+  Upload {
+    chooser: u64,
+    location: String,
+  },
   ClosePopup,
   Visible(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindDirection {
+  Next,
+  Previous,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,11 +200,11 @@ pub fn encoded_request(request: &Request) -> Result<String, Never> {
     Request::Reload => "reload".to_string(),
     Request::Stop => "stop".to_string(),
     Request::Read(id) => format!("read {id}"),
-    Request::Find { text, backward } => {
+    Request::Find { text, direction } => {
       let Ok(text_2) = address_line(text);
-      let verb = match backward.then_some(()) {
-        Some(()) => "find-back",
-        None => "find",
+      let verb = match direction {
+        FindDirection::Next => "find",
+        FindDirection::Previous => "find-back",
       };
 
       format!("{verb} {text}", text = text_2)
@@ -249,9 +261,13 @@ pub fn decoded_request(line: &str) -> Result<Option<Request>, Never> {
       Err(_invalid_id) => None,
     },
     ("find" | "find-back", "") => None,
-    ("find" | "find-back", text) => Some(Request::Find {
+    ("find", text) => Some(Request::Find {
       text: text.to_string(),
-      backward: verb == "find-back",
+      direction: FindDirection::Next,
+    }),
+    ("find-back", text) => Some(Request::Find {
+      text: text.to_string(),
+      direction: FindDirection::Previous,
     }),
     ("zoom", percent) => match percent.parse() {
       ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
@@ -491,7 +507,11 @@ mod tests {
       Request::Read(3),
       Request::Find {
         text: "some words".to_string(),
-        backward: true,
+        direction: FindDirection::Next,
+      },
+      Request::Find {
+        text: "other words".to_string(),
+        direction: FindDirection::Previous,
       },
       Request::Zoom(90),
       Request::Upload {

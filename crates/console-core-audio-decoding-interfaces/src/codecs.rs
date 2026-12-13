@@ -253,15 +253,6 @@ pub enum VerificationOutcome {
   Failed,
 }
 
-impl From<bool> for VerificationOutcome {
-  fn from(passed: bool) -> Self {
-    match passed {
-      true => Self::Passed,
-      false => Self::Failed,
-    }
-  }
-}
-
 #[derive(Copy, Clone, Debug, Default)]
 pub struct FinalizeResult {
   pub verification: VerificationOutcome,

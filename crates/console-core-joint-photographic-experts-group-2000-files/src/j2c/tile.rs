@@ -22,7 +22,7 @@ pub(crate) struct Tile<'a> {
   pub(crate) rect: IntRect,
   pub(crate) progression_order: ProgressionOrder,
   pub(crate) num_layers: u8,
-  pub(crate) mct: bool,
+  pub(crate) mct: crate::states::ComponentTransform,
 }
 
 #[derive(Clone, Debug)]
@@ -198,20 +198,16 @@ pub(crate) fn parse<'a>(
     }
   }
 
-  match ::core::primitive::bool::then_some(
-    main_header.validation == crate::ValidationMode::Strict && {
-      let checked_value = reader.read_marker()?;
-      checked_value
-    } != markers::EOC,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::MarkerError,
-      >>::from(MarkerError::Expected("EOC")));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(main_header.validation == crate::ValidationMode::Strict && {
+    let checked_value = reader.read_marker()?;
+    checked_value
+  } != markers::EOC))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
+        MarkerError::Expected("EOC"),
+      )
+    })?;
 
   Ok(tiles)
 }
@@ -224,14 +220,13 @@ fn parse_tile_part<'a>(
 ) -> Result<()> {
   let reader_marker = reader.read_marker()?;
 
-  match ::core::primitive::bool::then_some(reader_marker != markers::SOT, ()) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::MarkerError,
-      >>::from(MarkerError::Expected("SOT")));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(reader_marker != markers::SOT))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
+        MarkerError::Expected("SOT"),
+      )
+    })?;
 
   let tile_part_header = (match sot_marker(reader) {
     Ok(value) => value,
@@ -242,13 +237,13 @@ fn parse_tile_part<'a>(
     console_core_number_conversion::wrapped::<u16, u32>(tile_part_header.tile_index);
   let Ok(num_tiles) = main_header.size_data.num_tiles();
 
-  match ::core::primitive::bool::then_some(tile_index >= num_tiles, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(tile_index), &(num_tiles)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       return Err(<crate::error::DecodeError as ::core::convert::From<
         crate::error::TileError,
       >>::from(TileError::InvalidIndex));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   let data_len = match tile_part_header.tile_part_length {
@@ -280,16 +275,13 @@ fn parse_tile_part<'a>(
     let marker = match peek_marker {
       Some(marker) => marker,
       None => {
-        return match ::core::primitive::bool::then_some(
-          main_header.validation == crate::ValidationMode::Strict,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        return match main_header.validation {
+          crate::ValidationMode::Strict => {
             Err(<crate::error::DecodeError as ::core::convert::From<
               crate::error::MarkerError,
             >>::from(MarkerError::Invalid))
           }
-          ::core::option::Option::None => Ok(()),
+          crate::ValidationMode::Lenient => Ok(()),
         };
       }
     };
@@ -416,16 +408,13 @@ fn parse_tile_part<'a>(
   let remaining_bytes = match data_len.checked_sub(offset.wrapping_sub(start)) {
     Some(len) => len,
     None => {
-      return match ::core::primitive::bool::then_some(
-        main_header.validation == crate::ValidationMode::Strict,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      return match main_header.validation {
+        crate::ValidationMode::Strict => {
           Err(<crate::error::DecodeError as ::core::convert::From<
             crate::error::TileError,
           >>::from(TileError::Invalid))
         }
-        ::core::option::Option::None => Ok(()),
+        crate::ValidationMode::Lenient => Ok(()),
       };
     }
   };
@@ -485,13 +474,12 @@ impl<'a> ComponentTile<'a> {
   ) -> core::result::Result<Self, console_core_never::Never> {
     let tile_rect = tile.rect;
 
-    let rect = match ::core::primitive::bool::then_some(
-      component_info.size_info.horizontal_resolution == 1
-        && component_info.size_info.vertical_resolution == 1,
-      (),
+    let rect = match (
+      component_info.size_info.horizontal_resolution,
+      component_info.size_info.vertical_resolution,
     ) {
-      ::core::option::Option::Some(()) => tile_rect,
-      ::core::option::Option::None => {
+      (1, 1) => tile_rect,
+      _ => {
         let Ok(horizontal_resolution) = console_core_number_conversion::wrapped::<u8, u32>(
           component_info.size_info.horizontal_resolution,
         );
@@ -565,9 +553,9 @@ impl<'a> ResolutionTile<'a> {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(levels) = component_tile.component_info.num_resolution_levels();
 
-    match (resolution < levels).then_some(()) {
-      Some(()) => Self::from_level(component_tile, resolution).map(Some),
-      None => Ok(None),
+    match ::core::cmp::PartialOrd::partial_cmp(&(resolution), &(levels)) {
+      Some(::core::cmp::Ordering::Less) => Self::from_level(component_tile, resolution).map(Some),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(None),
     }
   }
 
@@ -683,8 +671,8 @@ impl<'a> ResolutionTile<'a> {
     let mut numerator_x = 0;
     let mut numerator_y = 0;
 
-    match ::core::primitive::bool::then_some(self.decomposition_level > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.decomposition_level), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(decomposition_level) =
           console_core_number_conversion::wrapped::<u8, u32>(self.decomposition_level);
         numerator_x = u64::wrapping_mul(
@@ -702,7 +690,7 @@ impl<'a> ResolutionTile<'a> {
           },
         );
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let Ok(decomposition_level) =
@@ -865,9 +853,13 @@ impl<'a> ResolutionTile<'a> {
       .parameters
       .code_block_width;
 
-    let xcb_2 = match ::core::primitive::bool::then_some(self.resolution > 0, ()) {
-      ::core::option::Option::Some(()) => u8::min(xcb, u8::wrapping_sub(precinct_exponent_x, 1)),
-      ::core::option::Option::None => u8::min(xcb, precinct_exponent_x),
+    let xcb_2 = match ::core::cmp::PartialOrd::partial_cmp(&(self.resolution), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
+        u8::min(xcb, u8::wrapping_sub(precinct_exponent_x, 1))
+      }
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        u8::min(xcb, precinct_exponent_x)
+      }
     };
 
     Ok(2_u32.pow(
@@ -886,9 +878,13 @@ impl<'a> ResolutionTile<'a> {
       .parameters
       .code_block_height;
 
-    let ycb_2 = match ::core::primitive::bool::then_some(self.resolution > 0, ()) {
-      ::core::option::Option::Some(()) => u8::min(ycb, u8::wrapping_sub(precinct_exponent_y, 1)),
-      ::core::option::Option::None => u8::min(ycb, precinct_exponent_y),
+    let ycb_2 = match ::core::cmp::PartialOrd::partial_cmp(&(self.resolution), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
+        u8::min(ycb, u8::wrapping_sub(precinct_exponent_y, 1))
+      }
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        u8::min(ycb, precinct_exponent_y)
+      }
     };
 
     Ok(2_u32.pow(
@@ -952,14 +948,15 @@ impl PrecinctAxis {
 
     let scale = 1u32.wrapping_shl(u32::from(input.delta));
     let origin = input.resolution_origin.wrapping_mul(scale);
-    let adjust =
-      !input.tile_origin.is_multiple_of(step.get()) && origin.is_multiple_of(step.get());
-    let first_reference = match adjust.then_some(()) {
-      Some(()) => match input.tile_origin.checked_next_multiple_of(step.get()) {
+    let first_reference = match (
+      input.tile_origin.wrapping_rem(step.get()),
+      origin.wrapping_rem(step.get()),
+    ) {
+      (1.., 0) => match input.tile_origin.checked_next_multiple_of(step.get()) {
         Some(next) => next,
         None => return Ok(None),
       },
-      None => input.tile_origin,
+      _ => input.tile_origin,
     };
 
     Ok(Some(Self {
@@ -1152,7 +1149,7 @@ mod tests {
       global_coding_style: CodingStyleDefault {
         progression_order: ProgressionOrder::LayerResolutionComponentPosition,
         num_layers: 0,
-        mct: false,
+        mct: crate::states::ComponentTransform::Disabled,
         component_parameters: coding,
       },
       component_infos: vec![],

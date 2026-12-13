@@ -11,6 +11,7 @@ name = "console_core_audio_decoding_free_lossless_audio_codec"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
 console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers = { path = "../console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers" }
 console-core-byte-streams.workspace = true

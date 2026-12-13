@@ -20,11 +20,13 @@
 //! declines to put anything back, because the failure that matters here is not a
 //! desktop that did not come back -- it is one that was taken away.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Writer};
 use console_core_never::Never;
+use console_core_places::Locations;
 
 use crate::{LocalName, Unresumed};
 
@@ -35,15 +37,20 @@ pub enum Already {
   CannotTell,
 }
 
-pub(crate) fn mark() -> Result<Option<PathBuf>, Never> {
-  let Ok(said) = LocalPlaces::run(console_core_places::runtime());
+#[must_use]
+pub fn mark<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
+  |places: &mut Places| mark_with(places)
+}
+
+fn mark_with(places: &mut impl Locations) -> Result<Option<PathBuf>, Never> {
+  let Ok(said) = console_core_places::runtime().run(places);
 
   let runtime = match said {
     Some(runtime) => runtime,
     None => return Ok(None),
   };
 
-  let Ok(named) = console_core_places::LocalPlaces::run(console_compositor::instance());
+  let Ok(named) = console_compositor::instance().run(places);
 
   let instance = match named {
     Some(instance) => instance,
@@ -58,42 +65,31 @@ pub(crate) fn mark() -> Result<Option<PathBuf>, Never> {
   Ok(Some(runtime.join(crate::APPLICATION).join(component)))
 }
 
-pub fn check() -> Result<Already, Never> {
-  let Ok(mark) = mark();
-
-  let at = match mark {
-    Some(at) => at,
-    None => return Ok(Already::CannotTell),
-  };
-
-  Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    ) {
+#[must_use]
+pub fn check<Files: FileSystem>(at: &Path) -> impl Effect<Already, Never, Files> {
+  move |files: &mut Files| {
+    Ok(match filesystem::metadata(at).run(files) {
       Ok(_mark) => Already::Restore,
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => Already::NotYet,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Already::CannotTell,
       },
-    },
-  )
+    })
+  }
 }
 
-pub fn mark_resumed() -> Result<(), Unresumed> {
-  let Ok(mark) = mark();
+#[must_use]
+pub fn mark_resumed<Files: FileSystem + Writer>(at: &Path) -> impl Effect<(), Unresumed, Files> {
+  move |files: &mut Files| {
+    match at.parent() {
+      Some(above) => filesystem::create_folders(above)
+        .run(files)
+        .map_err(|fault| Unresumed::Making(above.to_path_buf(), fault))?,
+      None => {}
+    }
 
-  let at = match mark {
-    Some(at) => at,
-    None => return Ok(()),
-  };
-
-  match at.parent() {
-    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      above,
-    ))
-    .map_err(|fault| Unresumed::Making(above.to_path_buf(), fault))?,
-    None => {}
+    console_core_atomic_writes::whole(at, b"")
+      .run(files)
+      .map_err(Unresumed::Unwritten)
   }
-
-  LocalFiles::run(console_core_atomic_writes::whole(&at, b"")).map_err(Unresumed::Unwritten)
 }

@@ -59,6 +59,7 @@ use crate::xkb::span::SpanResult2;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
 use EvalError::*;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_words::Words;
@@ -1361,10 +1362,7 @@ fn flag(
 ) -> Result<BooleanValue, Spanned<EvalError>> {
   match operand {
     Some(expr) => eval_boolean(interner, meaning_cache, expr),
-    None => Ok(match not {
-      Some(_) => BooleanValue::Off,
-      None => BooleanValue::On,
-    }),
+    None => Ok(not.as_ref().map_or(BooleanValue::On, |_| BooleanValue::Off)),
   }
 }
 
@@ -1668,7 +1666,8 @@ pub(crate) fn eval_real_mods(
     meaning_cache,
   };
   evaluate(&mut names, expr).span_map(|tree| {
-    let Ok((mask, _)) = tree.eval_real(None);
+    let Ok(evaluation) = tree.eval_real(None);
+    let Ok(mask) = evaluation.mask();
     mask
   })
 }
@@ -1693,7 +1692,8 @@ pub(crate) fn eval_virtual_mods(
 ) -> Result<Spanned<ModifierMask>, Spanned<EvalError>> {
   let mut names = ModifierNames::Virtual(vmods);
   let res = evaluate(&mut names, expr)?;
-  let Ok((mask, _)) = res.val.eval_virtual();
+  let Ok(evaluation) = res.val.eval_virtual();
+  let Ok(mask) = evaluation.mask();
   Ok(mask.spanned2(res.span))
 }
 
@@ -1716,15 +1716,15 @@ pub(crate) fn eval_filter(
 ) -> Result<Spanned<Filter>, Spanned<EvalError>> {
   let Ok(meaning) = meaning_of(interner, meaning_cache, expr.val);
 
-  match ::core::primitive::bool::then_some(meaning == Some(Meaning::Any), ()) {
-    ::core::option::Option::Some(()) => Ok(
+  match Equality::from(meaning == Some(Meaning::Any)) {
+    Equality::Equal => Ok(
       Filter {
         predicate: Predicate::AnyOf,
         mask: ModifierMask(!0).spanned2(expr.span),
       }
       .spanned2(expr.span),
     ),
-    ::core::option::Option::None => eval_filter_call(interner, meaning_cache, expr),
+    Equality::Unequal => eval_filter_call(interner, meaning_cache, expr),
   }
 }
 
@@ -2335,10 +2335,12 @@ fn handle_action_global<T: ActionParameters>(
   };
   let value = match &var.expr {
     Some(operand) => ActionParameterValue::Expr(&operand.val).spanned2(operand.span),
-    None => ActionParameterValue::Boolean(match var.not {
-      Some(_) => BooleanValue::Off,
-      None => BooleanValue::On,
-    })
+    None => ActionParameterValue::Boolean(
+      var
+        .not
+        .as_ref()
+        .map_or(BooleanValue::On, |_| BooleanValue::Off),
+    )
     .spanned2(span),
   };
   let Ok(meaning) = context
@@ -3229,10 +3231,11 @@ fn unnamed_key_field(expr: Option<Spanned<&Expr>>) -> Result<KeyFieldName, Never
     None => Ok(None),
   };
 
-  Ok(match call {
-    Some(_) => KeyFieldName::Actions,
-    None => KeyFieldName::Symbols,
-  })
+  Ok(
+    call
+      .as_ref()
+      .map_or(KeyFieldName::Symbols, |_| KeyFieldName::Actions),
+  )
 }
 
 fn key_field<'k>(
@@ -3263,10 +3266,9 @@ fn key_field<'k>(
 }
 
 fn unindexed(field: &KeyField<'_>, span: Span) -> Result<(), Spanned<EvalError>> {
-  match field.index {
-    Some(_) => Err(UnknownKeyField.spanned2(span)),
-    None => Ok(()),
-  }
+  field
+    .index
+    .map_or(Ok(()), |_| Err(UnknownKeyField.spanned2(span)))
 }
 
 fn key_type_named(
@@ -3280,12 +3282,10 @@ fn key_type_named(
 
   match built_in {
     Some(kind) => Ok(KeyTypeRef::BuiltIn(kind)),
-    None => {
-      match ::core::primitive::bool::then_some(key_types.key_types.contains_key(&name.val), ()) {
-        ::core::option::Option::Some(()) => Ok(KeyTypeRef::Named(name)),
-        ::core::option::Option::None => Err(UnknownKeyType.spanned2(name.span)),
-      }
-    }
+    None => match Membership::from(key_types.key_types.contains_key(&name.val)) {
+      Membership::Included => Ok(KeyTypeRef::Named(name)),
+      Membership::Excluded => Err(UnknownKeyType.spanned2(name.span)),
+    },
   }
 }
 
@@ -3308,10 +3308,11 @@ fn key_repeats(
         (None, _) => Err(UnknownKeyRepeatingValue.spanned2(name.span)),
       }
     }
-    None => Ok(match not {
-      Some(_) => KeyRepeat::Disabled,
-      None => KeyRepeat::Enabled,
-    }),
+    None => Ok(
+      not
+        .as_ref()
+        .map_or(KeyRepeat::Enabled, |_| KeyRepeat::Disabled),
+    ),
   }
 }
 
@@ -3440,9 +3441,9 @@ pub(crate) fn eval_symbols_field(
       let value = expr.ok_or(MissingKeyRadiogroupValue.spanned2(span))?;
       let Ok(meaning) = meaning_of(interner, meaning_cache, value.val);
 
-      match ::core::primitive::bool::then_some(meaning == Some(Meaning::None), ()) {
-        ::core::option::Option::Some(()) => SymbolsField::RadioGroup(None),
-        ::core::option::Option::None => {
+      match Equality::from(meaning == Some(Meaning::None)) {
+        Equality::Equal => SymbolsField::RadioGroup(None),
+        Equality::Unequal => {
           let evaluated = eval_radio_group_or_0(interner, value)?;
           SymbolsField::RadioGroup(evaluated.val)
         }
@@ -3451,4 +3452,18 @@ pub(crate) fn eval_symbols_field(
     None => return Err(UnknownKeyField.spanned2(span)),
   };
   Ok(symbols.spanned2(span))
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

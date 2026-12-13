@@ -1,3 +1,18 @@
+export const Command = {
+  completed: { state: "completed" },
+  failed: { state: "failed" },
+  unavailable: { state: "unavailable" },
+  alreadyClosed: { state: "already-closed" },
+  started: { state: "started" },
+} as const
+
+export type Completion =
+  | typeof Command.completed
+  | (typeof Command.failed & { readonly exitCode?: number })
+
+export type CommandOutcome = Completion | typeof Command.unavailable
+  | typeof Command.alreadyClosed | typeof Command.started
+
 export interface Bookmark {
   readonly id: string
   readonly title: string
@@ -43,19 +58,19 @@ interface Arguments {
 
 export interface Answers {
   engines: readonly { readonly name: string; readonly here: boolean }[]
-  ask: boolean
+  ask: Completion
   find: { readonly many: number }
-  show: boolean
-  unfind: boolean
+  show: CommandOutcome
+  unfind: Completion
   tabs: readonly { readonly id: number; readonly title?: string; readonly host: string; readonly here: boolean }[]
-  go: boolean
-  new: boolean
-  close: boolean
-  reopen: boolean
-  open: boolean
-  address: boolean
-  menu: boolean
-  keyboard: boolean
+  go: Completion
+  new: Completion
+  close: CommandOutcome
+  reopen: Completion
+  open: Completion
+  address: CommandOutcome
+  menu: CommandOutcome
+  keyboard: CommandOutcome
 }
 
 export type Message = {
@@ -97,10 +112,10 @@ export interface BrowserApi {
   }
   readonly sessions: { restore(): Promise<unknown> }
   readonly around: {
-    address(): Promise<boolean>
-    menu(): Promise<boolean>
-    keyboard(): Promise<boolean>
-    bookmarks(bookmarks: readonly Bookmark[]): Promise<boolean>
+    address(): Promise<CommandOutcome>
+    menu(): Promise<CommandOutcome>
+    keyboard(): Promise<CommandOutcome>
+    bookmarks(bookmarks: readonly Bookmark[]): Promise<Completion>
   }
   readonly bookmarks: {
     getTree(): Promise<readonly BookmarkNode[]>

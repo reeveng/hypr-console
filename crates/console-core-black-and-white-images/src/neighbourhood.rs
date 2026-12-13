@@ -10,6 +10,7 @@
 
 use alloc::vec::Vec;
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
 
@@ -47,18 +48,17 @@ impl Neighbourhood {
     let lower = core::iter::once(None).chain(taps.iter().map(Some));
 
     for ((bit, tap), below) in (0u32..).zip(&taps).zip(lower) {
-      let rolled = match below {
-        Some(below_2) => {
-          below_2.source == tap.source
-            && below_2.at.x == tap.at.x.saturating_add(1)
-            && below_2.at.y == tap.at.y
-        }
-        None => false,
+      let shifted_tap = Tap {
+        source: tap.source,
+        at: Point {
+          x: tap.at.x.saturating_add(1),
+          y: tap.at.y,
+        },
       };
 
-      match ::core::primitive::bool::then_some(rolled, ()) {
-        ::core::option::Option::Some(()) => keep |= 1u32.wrapping_shl(bit),
-        ::core::option::Option::None => fresh.push((bit, *tap)),
+      match Equality::from(below == Some(&shifted_tap)) {
+        Equality::Equal => keep |= 1u32.wrapping_shl(bit),
+        Equality::Unequal => fresh.push((bit, *tap)),
       }
     }
 

@@ -17,10 +17,15 @@ fn success_requires_two_distinct_completions_after_submission() {
   assert_eq!(queued.second, sectors.second);
 
   let mut state = start.state;
-  let mut submitted = false;
-  let mut first = false;
-  let mut second = false;
-  let mut failed = None;
+  enum Expected {
+    Submitting,
+    WaitingForBoth,
+    WaitingForFirst,
+    WaitingForSecond,
+    Complete,
+    Failed(Fault),
+  }
+  let mut expected = Expected::Submitting;
 
   for _ in 0..5 {
     let request = match kani::any::<u8>() % 6 {
@@ -32,23 +37,29 @@ fn success_requires_two_distinct_completions_after_submission() {
       _ => Request::Failed(Fault::Timeout),
     };
 
-    match (failed, first && second, &request) {
-      (None, false, Request::Submitted) => submitted = true,
-      (None, false, Request::Received(Slot::First)) => first |= submitted,
-      (None, false, Request::Received(Slot::Second)) => second |= submitted,
-      (None, false, Request::Failed(fault)) => failed = Some(*fault),
-      _ => {}
-    }
+    expected = match (expected, &request) {
+      (Expected::Submitting, Request::Submitted) => Expected::WaitingForBoth,
+      (Expected::WaitingForBoth, Request::Received(Slot::First)) => Expected::WaitingForSecond,
+      (Expected::WaitingForBoth, Request::Received(Slot::Second)) => Expected::WaitingForFirst,
+      (Expected::WaitingForFirst, Request::Received(Slot::First))
+      | (Expected::WaitingForSecond, Request::Received(Slot::Second)) => Expected::Complete,
+      (terminal @ (Expected::Complete | Expected::Failed(_)), _) => terminal,
+      (_, Request::Failed(fault)) => Expected::Failed(*fault),
+      (unchanged, _) => unchanged,
+    };
 
     let Ok(result) = Batch::handle(state, request);
     state = result.state;
     assert!(result.effect.is_none());
-    assert_eq!(state == State::Complete, first && second);
     assert_eq!(
-      failed,
-      match state {
-        State::Failed(fault) => Some(fault),
-        _ => None,
+      state,
+      match expected {
+        Expected::Submitting => State::Submitting,
+        Expected::WaitingForBoth => State::Reading(Completions::Waiting),
+        Expected::WaitingForFirst => State::Reading(Completions::Second),
+        Expected::WaitingForSecond => State::Reading(Completions::First),
+        Expected::Complete => State::Complete,
+        Expected::Failed(fault) => State::Failed(fault),
       },
     );
   }

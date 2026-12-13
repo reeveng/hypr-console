@@ -1,15 +1,14 @@
+use console_core_computer_concepts::Equality;
 use std::collections::HashMap;
 
 use console_core_cascading_style_sheets::{
-  AttributeOperator, Declaration, Matching, PseudoClass,
+  AttributeOperator, Declaration, DeclarationImportance, Matching, PseudoClass,
 };
 use console_core_extensible_markup::Error;
 use console_core_never::Never;
 use console_core_scalable_vector_graphics_values::FontShorthand;
 
-use super::{
-  AId, Attribute, DeclarationImportance, Document, EId, NodeData, NodeId, NodeKind, ShortRange,
-};
+use super::{AId, Attribute, Document, EId, HrefCycle, NodeData, NodeId, NodeKind, ShortRange};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
@@ -91,11 +90,11 @@ fn parse<'input>(
     let Ok(attribute) = node.attribute("id");
 
     match attribute {
-      Some(id) => match ::core::primitive::bool::then_some(!id_map.contains_key(id), ()) {
-        ::core::option::Option::Some(()) => {
+      Some(id) => match Membership::from(id_map.contains_key(id)) {
+        Membership::Excluded => {
           id_map.insert(id, node);
         }
-        ::core::option::Option::None => {}
+        Membership::Included => {}
       },
       None => {}
     }
@@ -125,12 +124,9 @@ fn parse<'input>(
     Some(child) => {
       let Ok(tag_name) = child.tag_name();
 
-      match ::core::primitive::bool::then_some(tag_name != Some(EId::Svg), ()) {
-        ::core::option::Option::Some(()) => {
-          return Err(console_core_extensible_markup::Error::NoRootNode);
-        }
-        ::core::option::Option::None => {}
-      }
+      (!(tag_name != Some(EId::Svg)))
+        .then_some(())
+        .ok_or_else(|| console_core_extensible_markup::Error::NoRootNode)?;
     }
     None => return Err(console_core_extensible_markup::Error::NoRootNode),
   }
@@ -164,34 +160,21 @@ fn parse<'input>(
 pub(crate) fn parse_tag_name(
   node: console_core_extensible_markup::Node,
 ) -> core::result::Result<Option<EId>, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(
-    {
-      let Ok(is_element) = node.is_element();
-      !(is_element == console_core_extensible_markup::NodeMatch::Matches)
-    },
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
-  }
+  let Ok(is_element) = node.is_element();
 
-  match ::core::primitive::bool::then_some(
-    {
-      let Ok(tag_name) = node.tag_name();
-      let Ok(namespace) = tag_name.namespace();
-      !matches!(namespace, None | Some(SVG_NS))
-    },
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
+  match is_element {
+    console_core_extensible_markup::NodeMatch::Different => return Ok(None),
+    console_core_extensible_markup::NodeMatch::Matches => {}
   }
 
   let Ok(tag_name) = node.tag_name();
+  let Ok(namespace) = tag_name.namespace();
+
+  match namespace {
+    None | Some(SVG_NS) => {}
+    Some(_) => return Ok(None),
+  }
+
   let Ok(name) = tag_name.name();
   let Ok(e_id) = EId::from_str(name);
 
@@ -484,7 +467,7 @@ impl<'input> ElementAttributes<'_, 'input> {
   }
 
   fn write_declaration(&mut self, declaration: &Declaration) -> Result<(), Never> {
-    let importance = DeclarationImportance::from(declaration.important);
+    let importance = declaration.importance;
     let value = declaration.value;
 
     match declaration.name {
@@ -627,11 +610,8 @@ fn append_attribute<'input>(
 
   let Ok(allows_inherit_value) = aid.allows_inherit_value();
 
-  match ::core::primitive::bool::then_some(
-    matches!(allows_inherit_value, crate::AllowsInheritValueAnswer::Yes) && &*value == "inherit",
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (allows_inherit_value, &*value) {
+    (crate::AllowsInheritValueAnswer::Yes, "inherit") => {
       return Ok(
         match {
           let Ok(explicit_value) = resolve_inherit(parent_id, aid, doc);
@@ -642,15 +622,12 @@ fn append_attribute<'input>(
         },
       );
     }
-    ::core::option::Option::None => {}
+    (_, _) => {}
   }
 
   let Ok(()) = doc.append_attribute(aid, value, importance);
 
-  Ok(match ::core::primitive::bool::then_some(true, ()) {
-    ::core::option::Option::Some(()) => crate::AppendAttributeAnswer::Yes,
-    ::core::option::Option::None => crate::AppendAttributeAnswer::No,
-  })
+  Ok(crate::AppendAttributeAnswer::Yes)
 }
 
 #[cfg_attr(
@@ -802,6 +779,11 @@ fn resolve_href<'a, 'input: 'a>(
   Ok(id_map.get(link_id).copied())
 }
 
+enum UseTarget {
+  Svg,
+  Unsupported,
+}
+
 fn resolve_svg_use_target<'a, 'input: 'a>(
   node: console_core_extensible_markup::Node<'a, 'input>,
   origin: console_core_extensible_markup::Node<'a, 'input>,
@@ -815,17 +797,17 @@ fn resolve_svg_use_target<'a, 'input: 'a>(
   let Ok(tag_name) = parse_tag_name(link);
   let Ok(descendants) = link.descendants();
 
-  match ::core::primitive::bool::then_some(link == node || link == origin, ()) {
-    ::core::option::Option::Some(()) => {
+  match HrefCycle::from(link == node || link == origin) {
+    HrefCycle::Cyclic => {
       let Ok(()) = log_recursive_use(node);
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    HrefCycle::Acyclic => {}
   }
 
-  match tag_name {
-    Some(_) => {}
-    None => return Ok(None),
+  match tag_name.map_or(UseTarget::Unsupported, |_| UseTarget::Svg) {
+    UseTarget::Svg => {}
+    UseTarget::Unsupported => return Ok(None),
   }
 
   let points_back = descendants.skip(1).any(|child| {
@@ -841,12 +823,12 @@ fn resolve_svg_use_target<'a, 'input: 'a>(
     }
   });
 
-  match ::core::primitive::bool::then_some(points_back, ()) {
-    ::core::option::Option::Some(()) => {
+  match HrefCycle::from(points_back) {
+    HrefCycle::Cyclic => {
       let Ok(()) = log_recursive_use(node);
       Ok(None)
     }
-    ::core::option::Option::None => Ok(Some(link)),
+    HrefCycle::Acyclic => Ok(Some(link)),
   }
 }
 
@@ -1141,9 +1123,9 @@ fn find_recursive_link(
         Ok(None) => continue 'over_child_2,
       };
 
-      match ::core::primitive::bool::then_some(linked == node, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(child.id)),
-        ::core::option::Option::None => {}
+      match Equality::from(linked == node) {
+        Equality::Equal => return Ok(Some(child.id)),
+        Equality::Unequal => {}
       }
 
       let Ok(mut references) = linked.descendants();
@@ -1200,4 +1182,18 @@ fn fix_recursive_fe_image(doc: &mut Document) -> Result<(), console_core_never::
   }
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

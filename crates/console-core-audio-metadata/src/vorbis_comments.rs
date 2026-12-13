@@ -7,6 +7,7 @@ use crate::fault::Malformed;
 use crate::keys;
 use crate::picture;
 use crate::tag::{Tag, TagType};
+use crate::xiph;
 
 #[derive(Clone, Copy)]
 enum Attachment {
@@ -54,16 +55,9 @@ fn attachment(tag: &mut Tag, (key, value): (&str, &str)) -> Result<(), Malformed
 
 pub(crate) fn read(content: &[u8]) -> Result<Tag, Malformed> {
   let Ok(mut reader) = Cursor::new(content);
-  let vendor_length = reader.u32_le()?;
-
-  reader.skip(u64::from(vendor_length))?;
-
-  let count = reader.u32_le()?;
   let Ok(mut tag) = Tag::new(TagType::VorbisComments);
 
-  for _comment in 0..count {
-    let size = reader.u32_le()?;
-    let bytes = reader.take(u64::from(size))?;
+  xiph::comments(&mut reader, &mut tag, |collected, bytes| {
     let text = crate::text::utf8(bytes)?;
 
     match text.split_once('=') {
@@ -72,14 +66,16 @@ pub(crate) fn read(content: &[u8]) -> Result<Tag, Malformed> {
 
         match known {
           Some(key_2) => {
-            let Ok(()) = tag.push_text(key_2, value.to_string());
+            let Ok(()) = collected.push_text(key_2, value.to_string());
           }
-          None => attachment(&mut tag, (key, value))?,
+          None => attachment(collected, (key, value))?,
         }
       }
       None => {}
     }
-  }
+
+    Ok(())
+  })?;
 
   Ok(tag)
 }

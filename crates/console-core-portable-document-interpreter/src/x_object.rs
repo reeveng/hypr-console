@@ -126,10 +126,9 @@ impl<'a> FormXObject<'a> {
       None => return Ok(None),
     };
     let Ok(group) = dict.get::<Dict<'_>>(GROUP);
-    let composition = match group {
-      Some(_) => FormComposition::TransparencyGroup,
-      None => FormComposition::Direct,
-    };
+    let composition = group.as_ref().map_or(FormComposition::Direct, |_| {
+      FormComposition::TransparencyGroup
+    });
 
     Ok(Some(Self {
       decoded,
@@ -347,10 +346,7 @@ fn xobject_oc(
   let oc_dict = match content_entry {
     Some(oc_dict) => oc_dict,
     None => {
-      return Ok(match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::OptionalContent::Begun,
-        ::core::option::Option::None => crate::OptionalContent::Absent,
-      });
+      return Ok(crate::OptionalContent::Absent);
     }
   };
 
@@ -365,10 +361,7 @@ fn xobject_oc(
     }
   }
 
-  Ok(match ::core::primitive::bool::then_some(true, ()) {
-    ::core::option::Option::Some(()) => crate::OptionalContent::Begun,
-    ::core::option::Option::None => crate::OptionalContent::Absent,
-  })
+  Ok(crate::OptionalContent::Begun)
 }
 
 pub(crate) enum ImageSource {
@@ -512,11 +505,9 @@ impl<'a> ImageXObject<'a> {
       None => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(width == 0 || height == 0, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match (width, height) {
+      (0, _) | (_, 0) => return Ok(None),
+      (1.., 1..) => {}
     }
 
     Ok(Some(Self {
@@ -569,29 +560,23 @@ impl<'a> ImageXObject<'a> {
 
     let Ok(contains_key) = dict.contains_key(SMASK_IN_DATA);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        matches!(contains_key, ContainsKeyAnswer::Yes)
-          || matches!(
-            {
-              let Ok(explicit_value) = dict.contains_key(SMASK);
-              explicit_value
-            },
-            ContainsKeyAnswer::Yes
-          )
-          || matches!(
-            {
-              let Ok(explicit_value) = dict.contains_key(MASK);
-              explicit_value
-            },
-            ContainsKeyAnswer::Yes
-          ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::Masking::Masked,
-        ::core::option::Option::None => crate::Masking::Unmasked,
-      },
-    )
+    Ok(crate::Masking::from(
+      matches!(contains_key, ContainsKeyAnswer::Yes)
+        || matches!(
+          {
+            let Ok(explicit_value) = dict.contains_key(SMASK);
+            explicit_value
+          },
+          ContainsKeyAnswer::Yes
+        )
+        || matches!(
+          {
+            let Ok(explicit_value) = dict.contains_key(MASK);
+            explicit_value
+          },
+          ContainsKeyAnswer::Yes
+        ),
+    ))
   }
 }
 
@@ -899,8 +884,8 @@ fn decode_byte_raster(
   );
 
   match length {
-    Some(()) => {}
-    None => return Ok(None),
+    ImageLength::Usable => {}
+    ImageLength::Invalid => return Ok(None),
   }
 
   match polarity {
@@ -940,15 +925,16 @@ fn decode_byte_raster(
         .color_space
         .convert_u8(&context.decoded.data, &mut output);
 
-      converted.map(|()| {
-        ImageData::Rgb(RgbData {
+      match converted {
+        crate::color::SampleWrite::Written => Some(ImageData::Rgb(RgbData {
           data: output,
           width,
           height: rows,
           interpolation,
           scale_factors,
-        })
-      })
+        })),
+        crate::color::SampleWrite::Unavailable => None,
+      }
     }
   })
 }
@@ -988,8 +974,8 @@ fn decode_float_raster(
   );
 
   match length {
-    Some(()) => {}
-    None => return Ok(None),
+    ImageLength::Usable => {}
+    ImageLength::Invalid => return Ok(None),
   }
 
   layout.dimensions.height = *height;
@@ -1056,13 +1042,12 @@ fn decode_mask_bytes(
 ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
   let Ok(default_decode) = color_space.default_decode_arr(bits_per_component);
   let Ok(inverted_default) = color_space.inverted_default_decode_arr(bits_per_component);
-  let fast_path = bits_per_component == 8
-    && (decode_arr == default_decode.as_slice() || decode_arr == inverted_default.as_slice());
-
-  let mut data = match ::core::primitive::bool::then_some(fast_path, ()) {
-    ::core::option::Option::Some(()) => {
-      let decode_polarity = SamplePolarity::from(decode_arr == inverted_default.as_slice());
-
+  let mut data = match (
+    bits_per_component,
+    decode_arr == default_decode.as_slice(),
+    SamplePolarity::from(decode_arr == inverted_default.as_slice()),
+  ) {
+    (8, true, decode_polarity) | (8, false, decode_polarity @ SamplePolarity::Inverted) => {
       match (&polarity, decode_polarity) {
         (SamplePolarity::Inverted, SamplePolarity::Normal)
         | (SamplePolarity::Normal, SamplePolarity::Inverted) => {
@@ -1075,7 +1060,7 @@ fn decode_mask_bytes(
 
       decoded_data.into_owned()
     }
-    ::core::option::Option::None => {
+    _ => {
       let Ok(packed_components) = get_components(
         &decoded_data,
         Size {
@@ -1120,10 +1105,11 @@ fn decode_mask_bytes(
   };
 
   let Ok(valid_length) = fix_image_length(&mut data, width, height, 0, color_space);
-  (match valid_length {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  });
+
+  match valid_length {
+    ImageLength::Usable => {}
+    ImageLength::Invalid => return Ok(None),
+  }
 
   Ok(Some(data))
 }
@@ -1187,13 +1173,16 @@ fn alpha_plane(
   let Ok(gray) = ColorSpace::device_gray();
   let Ok(length) = fix_image_length(&mut data, context.width, height, 0, &gray);
 
-  Ok(length.map(|()| LumaData {
-    data,
-    width: context.width,
-    height: *height,
-    interpolation: obj.interpolation,
-    scale_factors: context.scale_factors,
-  }))
+  Ok(match length {
+    ImageLength::Usable => Some(LumaData {
+      data,
+      width: context.width,
+      height: *height,
+      interpolation: obj.interpolation,
+      scale_factors: context.scale_factors,
+    }),
+    ImageLength::Invalid => None,
+  })
 }
 
 #[cfg_attr(
@@ -1242,10 +1231,7 @@ fn color_key_alpha(
       .zip(bounds)
       .any(|(sample, [minimum, maximum])| sample > maximum || sample < minimum);
 
-    mask.push(match ::core::primitive::bool::then_some(visible, ()) {
-      ::core::option::Option::Some(()) => 255,
-      ::core::option::Option::None => 0,
-    });
+    mask.push(u8::from(visible).wrapping_mul(255));
   }
 
   Ok(Some(mask))
@@ -1405,6 +1391,11 @@ impl CacheKey for ImageXObject<'_> {
   }
 }
 
+enum ImageLength {
+  Usable,
+  Invalid,
+}
+
 #[must_use]
 fn fix_image_length<T: Copy>(
   data: &mut Vec<T>,
@@ -1412,12 +1403,12 @@ fn fix_image_length<T: Copy>(
   height: &mut u32,
   filler: T,
   color_space: &ColorSpace,
-) -> Result<Option<()>, Never> {
+) -> Result<ImageLength, Never> {
   let Ok(components) = color_space.num_components();
   let row =
     match core::num::NonZeroU64::new(u64::from(width).saturating_mul(u64::from(components))) {
       Some(row) => row,
-      None => return Ok(None),
+      None => return Ok(ImageLength::Invalid),
     };
   let expected = row.get().saturating_mul(u64::from(*height));
   let Ok(sample_count) = console_core_number_conversion::fixed_index(data.len());
@@ -1430,7 +1421,7 @@ fn fix_image_length<T: Copy>(
     core::cmp::Ordering::Less => {
       *height = match u32::try_from(sample_count.div_ceil(row.get())) {
         Ok(complete_rows) => complete_rows,
-        Err(_too_many_rows) => return Ok(None),
+        Err(_too_many_rows) => return Ok(ImageLength::Invalid),
       };
       let partial_row = sample_count.wrapping_rem(row.get());
 
@@ -1442,7 +1433,7 @@ fn fix_image_length<T: Copy>(
             ::console_core_number_conversion::fixed_index(
               match console_core_number_conversion::checked_index(fill_count) {
                 Ok(length) => length,
-                Err(_row_exceeds_address_space) => return Ok(None),
+                Err(_row_exceeds_address_space) => return Ok(ImageLength::Invalid),
               },
             );
           data.extend(iter::repeat_n(
@@ -1457,8 +1448,8 @@ fn fix_image_length<T: Copy>(
   }
 
   Ok(match *height {
-    0 => None,
-    1.. => Some(()),
+    0 => ImageLength::Invalid,
+    1.. => ImageLength::Usable,
   })
 }
 
@@ -1576,15 +1567,9 @@ pub fn image_size_ok(
   width: u32,
   height: u32,
 ) -> core::result::Result<crate::ImageSize, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      width > 0
-        && height > 0
-        && u64::wrapping_mul(u64::from(width), u64::from(height)) <= u64::wrapping_shl(1, 28_u32),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::ImageSize::Decodable,
-      ::core::option::Option::None => crate::ImageSize::TooLarge,
-    },
-  )
+  Ok(crate::ImageSize::from(
+    width > 0
+      && height > 0
+      && u64::wrapping_mul(u64::from(width), u64::from(height)) <= u64::wrapping_shl(1, 28_u32),
+  ))
 }

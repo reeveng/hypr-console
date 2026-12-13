@@ -146,7 +146,7 @@ fn main() -> ExitCode {
       let answer = confirmed.clone();
 
       let Ok(stores) = Handler::call(move |_| {
-        let _confirmation_is_reported_only_once = answer.try_send(());
+        let _confirmation_is_reported_only_once = answer.try_send(ExitCode::SUCCESS);
 
         ActionOutcome::Close
       });
@@ -164,7 +164,7 @@ fn main() -> ExitCode {
   let Ok(()) = surface::show(build, WIDE, None);
 
   match chose.try_iter().next() {
-    Some(()) => ExitCode::SUCCESS,
+    Some(exit) => exit,
     None => ExitCode::FAILURE,
   }
 }

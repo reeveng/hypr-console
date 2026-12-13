@@ -4,6 +4,7 @@ mod profiles;
 mod reader;
 mod schedule;
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -86,12 +87,14 @@ struct PageCounts {
 
 impl PageCounts {
   fn add(&mut self, count: Count) -> Result<(), Never> {
-    let better_title =
-      !count.title.is_empty() && (self.title.is_empty() || count.title < self.title);
-
-    match better_title.then_some(()) {
-      Some(()) => self.title = count.title,
-      None => {}
+    match (
+      count.title.len(),
+      self.title.len(),
+      count.title.cmp(&self.title),
+    ) {
+      (0, _, _) => {}
+      (_, 0, _) | (_, _, std::cmp::Ordering::Less) => self.title = count.title,
+      (_, _, std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {}
     }
 
     self.month = self.month.saturating_add(count.visits);
@@ -207,9 +210,9 @@ fn read(
 
   let sqlite = match LocalPrograms::run(Program::Sqlite3.provide()) {
     Ok(command) => command,
-    Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(History::NoReader),
-      None => {
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(History::NoReader),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         console_core_logging::warn!("Habits could not start the system SQLite reader: {fault}");
         return Ok(History::Unreadable);
       }
@@ -231,12 +234,12 @@ fn read(
     let mut current = collected.lock().map_err(|_| ScanPoisoned)?;
     let Ok(()) = current.record(outcome);
 
-    match (current.finished < profile_count && !current.pages.is_empty()).then_some(()) {
-      Some(()) => {
+    match (current.finished.cmp(&profile_count), current.pages.len()) {
+      (std::cmp::Ordering::Less, 1..) => {
         let Ok(partial) = current.snapshot(Coverage::Loading);
         let Ok(()) = publish(partial);
       }
-      None => {}
+      (std::cmp::Ordering::Equal | std::cmp::Ordering::Greater, _) | (_, 0) => {}
     }
 
     Ok::<(), ScanPoisoned>(())
@@ -250,9 +253,9 @@ fn read(
   match collected.into_inner() {
     Ok(current) => match current.successful {
       0 => Ok(History::Unreadable),
-      count => match (count == profile_count).then_some(()) {
-        Some(()) => current.snapshot(Coverage::Complete),
-        None => current.snapshot(Coverage::Incomplete),
+      count => match Equality::from(count == profile_count) {
+        Equality::Equal => current.snapshot(Coverage::Complete),
+        Equality::Unequal => current.snapshot(Coverage::Incomplete),
       },
     },
     Err(_poisoned) => {

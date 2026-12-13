@@ -13,16 +13,17 @@
 //! choosing it is theirs; it is read by root, so a link there is refused rather
 //! than followed.
 
+use console_core_time::Duration;
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::fs::Permissions;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{
-  Ungone, Unwritten, gone, read_prefix, whole_with_folders_and_permissions,
+  Effect, Reader, Ungone, Unwritten, Writer, gone, read_prefix,
+  whole_with_folders_and_permissions,
 };
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -183,12 +184,19 @@ pub fn at(home: &Path) -> Result<PathBuf, Never> {
   Ok(ours.join(FILE_NAME))
 }
 
-pub fn stored(home: &Path) -> Result<StoredPattern, PatternStoreError> {
+#[must_use]
+pub fn stored<Dependency: Reader>(
+  home: &Path,
+) -> impl Effect<StoredPattern, PatternStoreError, Dependency> {
+  move |files: &mut Dependency| read(home, files)
+}
+
+fn read(home: &Path, files: &mut impl Reader) -> Result<StoredPattern, PatternStoreError> {
   let Ok(path) = at(home);
 
   use rustix::io::Errno;
 
-  let bytes = match LocalFiles::run(read_prefix(&path, MAX_HASH_FILE.saturating_add(1))) {
+  let bytes = match read_prefix(&path, MAX_HASH_FILE.saturating_add(1)).run(files) {
     Ok(bytes) => bytes,
     Err(why) => match Errno::from_io_error(&why) {
       Some(Errno::NOENT) => return Ok(StoredPattern::Absent),
@@ -241,30 +249,55 @@ fn validate_hash(hash: &str) -> Result<(), InvalidHash> {
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
     });
 
-  match valid.then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(InvalidHash),
+  match HashSyntax::from(valid) {
+    HashSyntax::Valid => Ok(()),
+    HashSyntax::Invalid => Err(InvalidHash),
   }
 }
 
-pub fn store(home: &Path, hash: &Hash) -> Result<(), PatternStoreError> {
-  let Ok(path) = at(home);
-
-  let line = format!("{}\n", hash.0);
-
-  LocalFiles::run(whole_with_folders_and_permissions(
-    &path,
-    line.as_bytes(),
-    Permissions::from_mode(THEIRS_ALONE),
-  ))
-  .map_err(PatternStoreError::Writing)
+enum HashSyntax {
+  Valid,
+  Invalid,
 }
 
-pub fn remove(home: &Path) -> Result<(), PatternStoreError> {
-  let Ok(path) = at(home);
+impl From<bool> for HashSyntax {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
 
-  LocalFiles::run(gone(&path))
-    .map_err(|Ungone(path_2, why)| PatternStoreError::Removing(path_2, why))
+#[must_use]
+pub fn store<'pattern, Dependency: Writer>(
+  home: &'pattern Path,
+  hash: &'pattern Hash,
+) -> impl Effect<(), PatternStoreError, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(path) = at(home);
+
+    let line = format!("{}\n", hash.0);
+
+    whole_with_folders_and_permissions(
+      &path,
+      line.as_bytes(),
+      Permissions::from_mode(THEIRS_ALONE),
+    )
+    .run(files)
+    .map_err(PatternStoreError::Writing)
+  }
+}
+
+#[must_use]
+pub fn remove<Dependency: Writer>(home: &Path) -> impl Effect<(), PatternStoreError, Dependency> {
+  move |files: &mut Dependency| {
+    let Ok(path) = at(home);
+
+    gone(&path)
+      .run(files)
+      .map_err(|Ungone(path_2, why)| PatternStoreError::Removing(path_2, why))
+  }
 }
 
 pub fn matches(letters: &str, hash: &Hash) -> Result<Matched, Never> {
@@ -350,6 +383,7 @@ fn crypted(letters: &str, setting: &CStr) -> Result<String, PatternStoreError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::LocalFiles;
   use std::error::Error;
 
   #[test]
@@ -396,7 +430,10 @@ mod tests {
       console_core_temporary_directories::fresh("login-stored-nobody"),
     )?;
 
-    assert!(matches!(stored(&home), Ok(StoredPattern::Absent)));
+    assert!(matches!(
+      LocalFiles::run(stored(&home)),
+      Ok(StoredPattern::Absent)
+    ));
 
     Ok(())
   }
@@ -406,10 +443,10 @@ mod tests {
     let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("login-stored-empty"),
     )?;
-    store(&home, &Hash(String::new()))?;
+    LocalFiles::run(store(&home, &Hash(String::new())))?;
 
     assert!(matches!(
-      stored(&home),
+      LocalFiles::run(stored(&home)),
       Err(PatternStoreError::InvalidHash(_))
     ));
     Ok(())
@@ -419,7 +456,8 @@ mod tests {
   fn a_pattern_is_refused_during_the_cooldown_even_when_it_matches() -> Result<(), Box<dyn Error>>
   {
     let hash = hashed("abcd")?;
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut attempts = PatternAttempts::default();
 
     for _ in 0..ATTEMPTS_BEFORE_DELAY {
@@ -450,53 +488,39 @@ mod tests {
     )?;
     let kept_one = hashed("gbn")?;
 
-    store(&home, &kept_one)?;
+    LocalFiles::run(store(&home, &kept_one))?;
 
-    assert!(matches!(stored(&home), Ok(StoredPattern::Hash(read)) if read == kept_one));
+    assert!(matches!(
+      LocalFiles::run(stored(&home)),
+      Ok(StoredPattern::Hash(read)) if read == kept_one
+    ));
 
-    remove(&home)?;
+    LocalFiles::run(remove(&home))?;
 
-    assert!(matches!(stored(&home), Ok(StoredPattern::Absent)));
+    assert!(matches!(
+      LocalFiles::run(stored(&home)),
+      Ok(StoredPattern::Absent)
+    ));
 
     Ok(())
   }
 
   #[test]
   fn a_link_where_the_pattern_goes_is_not_followed() -> Result<(), Box<dyn Error>> {
+    use console_core_atomic_writes::filesystem::{create_private_folders, symbolic_link};
+
     let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("login-stored-linked"),
     )?;
     let Ok(path) = at(&home);
     let folder = path.parent().ok_or("the pattern's path has no folder")?;
-    let parent = rustix::fs::open(
-      &home,
-      rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
-      rustix::fs::Mode::empty(),
-    )?;
-    let relative = folder.strip_prefix(&home)?;
-    let mut current = parent;
+    LocalFiles::run(create_private_folders(folder))?;
+    LocalFiles::run(symbolic_link("/etc/hostname", &path))?;
 
-    for component in relative.iter() {
-      rustix::fs::mkdirat(
-        &current,
-        component,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR | rustix::fs::Mode::XUSR,
-      )?;
-      let opened = rustix::fs::openat(
-        &current,
-        component,
-        rustix::fs::OFlags::RDONLY
-          | rustix::fs::OFlags::DIRECTORY
-          | rustix::fs::OFlags::NOFOLLOW
-          | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-      )?;
-      current = opened;
-    }
-
-    rustix::fs::symlinkat("/etc/hostname", &current, FILE_NAME)?;
-
-    assert!(matches!(stored(&home), Err(PatternStoreError::NotAFile(_))));
+    assert!(matches!(
+      LocalFiles::run(stored(&home)),
+      Err(PatternStoreError::NotAFile(_))
+    ));
 
     Ok(())
   }

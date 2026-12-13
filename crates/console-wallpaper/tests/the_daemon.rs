@@ -1,6 +1,6 @@
+use console_core_time::Duration;
 use std::error::Error;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -14,7 +14,8 @@ use console_program_runtime::{Limit, Subscribed, Wake, execute};
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::covered::Covered;
 use console_wallpaper::keeping::{
-  Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect, WallpaperEvent,
+  Chosen, Going, Input, Observation, PinnedFile, Rendered, SceneAction, SceneOutcome, Sun,
+  WallpaperEffect, WallpaperEvent,
 };
 use console_wallpaper::units::UnixSeconds;
 use console_weather_client::conditions::{self, Weather};
@@ -61,6 +62,7 @@ fn observation(seconds: UnixSeconds, elapsed: u64, wanted: Wanted) -> Result<Scr
       pinned_file: PinnedFile::Missing,
       rules: Default::default(),
       covered: Covered::No,
+      scene: None,
     }),
   )
 }
@@ -219,6 +221,7 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
         .into_iter()
         .collect(),
       covered: Covered::No,
+      scene: None,
     }),
   ));
   let Ok(configured) = painting("my-photo", 1);
@@ -411,6 +414,7 @@ fn an_imported_picture_can_be_pinned_without_a_catalog_entry() -> Result<(), Fai
       pinned_file: PinnedFile::Available,
       rules: Default::default(),
       covered: Covered::No,
+      scene: None,
     }),
   )];
   let Ok(pinned) = painting("my-photo", 0);
@@ -425,6 +429,108 @@ fn an_imported_picture_can_be_pinned_without_a_catalog_entry() -> Result<(), Fai
 
   let finished = console_program_runtime::Effect::run(
     execute::<Sun, _>(&input, Limit::Turns(10)),
+    &mut simulation,
+  )?;
+
+  assert_eq!(finished.exit, Exit::Success);
+  simulation.finish()?;
+
+  Ok(())
+}
+
+fn scene_reading(elapsed: u64, scene: Option<&str>) -> Result<WallpaperEvent, Never> {
+  Ok(WallpaperEvent::Observed(Observation {
+    seconds: SUNSET,
+    elapsed: Duration::from_secs(elapsed),
+    at: AT,
+    wanted: Wanted::default(),
+    pinned_file: PinnedFile::Missing,
+    rules: Default::default(),
+    covered: Covered::No,
+    scene: scene.map(PathBuf::from),
+  }))
+}
+
+fn scene_change(
+  id: JobId,
+  action: SceneAction,
+  outcome: SceneOutcome,
+  delay: Duration,
+) -> Result<Script, Never> {
+  Ok(Script {
+    effect: Effect::Custom(WallpaperEffect::ChangeScene { id, action }),
+    replies: vec![After {
+      delay,
+      event: Event::Custom(WallpaperEvent::SceneChanged { id, outcome }),
+    }],
+  })
+}
+
+#[test]
+fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Failure> {
+  let first = Some("/scenes/sea");
+  let second = Some("/scenes/forest");
+  let Ok(opening) = scene_reading(0, first);
+  let Ok((weather, _)) = attempt(1, Duration::from_secs(30), ExitStatus::Success);
+  let Ok(script) = [
+    plain(Effect::Subscribe(COMPOSITOR)),
+    locate(),
+    custom(WallpaperEffect::Observe, opening),
+    Ok(weather),
+    scene_change(
+      JobId(1),
+      SceneAction::Start,
+      SceneOutcome::Failed,
+      Duration::ZERO,
+    ),
+    scene_change(
+      JobId(2),
+      SceneAction::Restart,
+      SceneOutcome::Applied,
+      Duration::from_secs(3),
+    ),
+    scene_change(
+      JobId(3),
+      SceneAction::Restart,
+      SceneOutcome::Applied,
+      Duration::ZERO,
+    ),
+    scene_change(
+      JobId(4),
+      SceneAction::Stop,
+      SceneOutcome::Applied,
+      Duration::ZERO,
+    ),
+    plain(Effect::Unsubscribe(COMPOSITOR)),
+  ]
+  .into_iter()
+  .collect::<Result<Vec<_>, Never>>();
+  let Ok(mut simulation) = Simulation::new(script, Subscribed::No);
+
+  for (elapsed, selection) in [(1, first), (3, second), (5, second), (6, None)] {
+    let Ok(reading) = scene_reading(elapsed, selection);
+    simulation.schedule(
+      Duration::from_secs(elapsed),
+      Wake::Event(Event::Custom(reading)),
+    )?;
+  }
+
+  simulation.schedule(
+    Duration::from_secs(2),
+    Wake::Event(Event::Custom(WallpaperEvent::SceneChanged {
+      id: JobId(1),
+      outcome: SceneOutcome::Applied,
+    })),
+  )?;
+  simulation.schedule(Duration::from_secs(7), Wake::Stop(Exit::Success))?;
+
+  let input = Input {
+    going: Going::KeepGoing,
+    pictures: &[],
+    rule_directory: None,
+  };
+  let finished = console_program_runtime::Effect::run(
+    execute::<Sun, _>(&input, Limit::Turns(40)),
     &mut simulation,
   )?;
 

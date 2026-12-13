@@ -20,6 +20,7 @@ use crate::xkb::meaning::MeaningCache;
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -353,9 +354,9 @@ fn next_map(
   };
   let (default, ty, name) = snooped;
 
-  match ::core::primitive::bool::then_some(ty.val == wanted.key.ty, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(ty.val == wanted.key.ty) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       let Ok(()) = tables.diagnostics.push(
         tables.map,
         DiagnosticKind::UnexpectedItemType,
@@ -397,12 +398,10 @@ fn next_map(
 
   Ok(match (default, wanted.desired_map) {
     (Some(_), MapName::Default) => ControlFlow::Break(Some(at)),
-    (Some(_) | None, desired) => {
-      match ::core::primitive::bool::then_some(desired == map_name, ()) {
-        ::core::option::Option::Some(()) => ControlFlow::Break(Some(at)),
-        ::core::option::Option::None => ControlFlow::Continue(()),
-      }
-    }
+    (Some(_) | None, desired) => match Equality::from(desired == map_name) {
+      Equality::Equal => ControlFlow::Break(Some(at)),
+      Equality::Unequal => ControlFlow::Continue(()),
+    },
   })
 }
 

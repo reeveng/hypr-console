@@ -154,15 +154,6 @@ pub(crate) struct ReaderText {
   pub(crate) body: String,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this scalar stores a signed vertical scroll delta in logical pixels"
-  )
-)]
-pub(crate) struct ScrollPixels(pub f64);
-
 pub struct Article {
   title: String,
   text: String,
@@ -269,7 +260,7 @@ impl Article {
 
   pub fn scroll(
     &mut self,
-    ScrollPixels(delta): ScrollPixels,
+    console_panel_user_interface::scrolling::LogicalPixels(delta): console_panel_user_interface::scrolling::LogicalPixels,
     height: u32,
   ) -> Result<(), console_core_never::Never> {
     let Ok(leading) = self.leading();

@@ -28,9 +28,10 @@
 //! one thing kept: a zone's name in the defaults, which is still not an
 //! address. With nothing chosen the clock's zone answers, as it always has.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored};
@@ -541,7 +542,7 @@ mod tests {
   #[test]
   fn an_answer_is_kept_rather_than_asked_for_twice() {
     let Ok(mut kept) = CachedLocation::none();
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     assert_eq!(
       LocalTimezone::run(kept.here(now)),
@@ -552,7 +553,7 @@ mod tests {
   #[test]
   fn an_answer_old_enough_is_asked_for_again() {
     let Ok(mut kept) = CachedLocation::none();
-    let now = Instant::now();
+    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
     let Ok(first) = LocalTimezone::run(kept.here(now));
 
     let later = match now.checked_add(KEEP_FOR) {

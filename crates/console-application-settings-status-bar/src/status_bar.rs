@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use std::path::{Path, PathBuf};
 
@@ -171,12 +172,10 @@ mod tests {
 
     for tab in SettingsTab::EVERY {
       let Ok(title) = tab.title();
-      let expected = match ::core::primitive::bool::then_some(
-        { matches!(tab.indicator(), Ok(Some(_indicator))) && tab != SettingsTab::Battery },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Switch::On,
-        ::core::option::Option::None => Switch::Off,
+      let Ok(indicator) = tab.indicator();
+      let expected = match (tab, indicator) {
+        (SettingsTab::Battery, _) | (_, None) => Switch::Off,
+        (_, Some(_indicator)) => Switch::On,
       };
       let setting = row(&title)?;
       assert_eq!(setting.control, Some(Control::Switch(expected)), "{tab:?}");
@@ -255,9 +254,9 @@ mod tests {
 
 fn position_row(at: &Path, current: Placement, placement: Placement) -> Result<Row, Never> {
   let at_2 = at.to_path_buf();
-  let aside = match (current == placement).then_some(()) {
-    Some(()) => NOW,
-    None => "",
+  let aside = match Equality::from(current == placement) {
+    Equality::Equal => NOW,
+    Equality::Unequal => "",
   };
   let Ok(name) = placement.name();
   let Ok(icon) = placement.icon();

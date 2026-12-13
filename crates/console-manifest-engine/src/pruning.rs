@@ -32,7 +32,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -47,6 +46,34 @@ use crate::machine;
 use crate::machines;
 use crate::manifest::{Configuration, Manifest, Reading, Section, Written};
 use crate::unapplied::Unapplied;
+
+enum ManifestContent {
+  Matches,
+  Differs,
+}
+
+impl From<bool> for ManifestContent {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Matches,
+      false => Self::Differs,
+    }
+  }
+}
+
+enum AtticContents {
+  Matches,
+  Differs,
+}
+
+impl From<bool> for AtticContents {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Matches,
+      false => Self::Differs,
+    }
+  }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Left {
@@ -228,9 +255,9 @@ pub fn status(
     content == held
   });
 
-  Ok(match ::core::primitive::bool::then_some(shipped, ()) {
-    ::core::option::Option::Some(()) => Standing::Left,
-    ::core::option::Option::None => Standing::Edited,
+  Ok(match ManifestContent::from(shipped) {
+    ManifestContent::Matches => Standing::Left,
+    ManifestContent::Differs => Standing::Edited,
   })
 }
 
@@ -243,20 +270,18 @@ impl<'a> AtticEntry<'a> {
       Err(_relative) => on,
     };
 
-    match ::core::primitive::bool::then_some(
-      relative.file_name().is_some()
-        && relative
-          .components()
-          .all(|part| matches!(part, Component::Normal(_)))
-        && !relative.as_os_str().as_encoded_bytes().contains(&0),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self(relative)),
-      ::core::option::Option::None => Err(Unapplied::Pruning(
+    (relative.file_name().is_some()
+      && relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+      && !relative.as_os_str().as_encoded_bytes().contains(&0))
+    .then(|| Self(relative))
+    .ok_or_else(|| {
+      Unapplied::Pruning(
         on.to_path_buf(),
         "the path must name a file beneath the attic".to_string(),
-      )),
-    }
+      )
+    })
   }
 }
 
@@ -378,17 +403,17 @@ fn status_of(
     Left::Enabled(unit) => {
       let Ok((enabled, _active)) = machine::unit_state(unit);
 
-      match ::core::primitive::bool::then_some(enabled == "enabled", ()) {
-        ::core::option::Option::Some(()) => Standing::Left,
-        ::core::option::Option::None => Standing::Gone,
+      match enabled.as_str() {
+        "enabled" => Standing::Left,
+        _ => Standing::Gone,
       }
     }
     Left::Masked(unit) => {
       let Ok((enabled, _active)) = machine::unit_state(unit);
 
-      match ::core::primitive::bool::then_some(enabled == "masked", ()) {
-        ::core::option::Option::Some(()) => Standing::Left,
-        ::core::option::Option::None => Standing::Gone,
+      match enabled.as_str() {
+        "masked" => Standing::Left,
+        _ => Standing::Gone,
       }
     }
   })
@@ -472,9 +497,9 @@ fn versions(root: &Path, recorded: &[Recorded], declared: &str) -> Result<Vec<Ve
     'files: for entry in files {
       let Ok(same) = whoevers(entry);
 
-      match ::core::primitive::bool::then_some(same == declared, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue 'files,
+      match AtticContents::from(same == declared) {
+        AtticContents::Matches => {}
+        AtticContents::Differs => continue 'files,
       }
 
       let source = format!("files/{}", entry.trim_start_matches('/'));
@@ -503,10 +528,13 @@ fn shown(
   )]
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(git)
-      .arg("-C")
-      .arg(root)
-      .args(["show", &format!("{}:{path}", commit.0)]),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(git);
+      prepared_command
+    }
+    .arg("-C")
+    .arg(root)
+    .args(["show", &format!("{}:{path}", commit.0)]),
   );
 
   Ok(match said {

@@ -6,20 +6,25 @@
   )
 )]
 
-use console_core_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::io::{self, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Command, Stdio};
 
 use console_concurrency::for_each;
+use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_time::Duration;
 use console_night_light::NightShift;
+use console_operating_system_linux::descriptor_wait::{self, LocalPolling, Wake};
+use console_operating_system_linux::unix_datagram::{self, LocalDatagrams};
+use console_operating_system_linux::unix_stream::{self, LocalSocket};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
+use console_program_lifetime::{Detached, Effect, LocalChildren, let_go};
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{PollFd, PollFlags};
 
 type Failure = Box<dyn Error + Send + Sync>;
 const LIMIT: Duration = Duration::from_secs(5);
@@ -47,12 +52,12 @@ fn preference(home: &Path, value: &str) -> io::Result<()> {
   .map_err(io::Error::other)
 }
 
-fn daemon(binary: &Path, home: &Path) -> Result<Command, Never> {
-  let mut command = Command::new(binary);
+fn command(binary: &Path, home: &Path) -> Result<Command, Never> {
+  let Ok(mut command) = console_core_external_programs::command_for(binary);
   command
-    .arg("daemon")
     .env("HOME", home)
     .env("XDG_RUNTIME_DIR", home)
+    .env_remove("NOTIFY_SOCKET")
     .env_remove("WAYLAND_SOCKET")
     .env_remove("WAYLAND_DISPLAY");
 
@@ -67,20 +72,31 @@ fn validates_options_and_skips_wayland_when_ordinary_is_selected() -> Result<(),
   preference(&home, "ordinary\n")?;
 
   let Ok(executable) = binary();
-  let Ok(mut ordinary) = daemon(&executable, &home);
-  let status = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    &mut ordinary,
-  )?;
+  let Ok(mut condition) = command(&executable, &home);
+  let disabled = console_program_lifetime::capture_output().run(condition.arg("switched-on"))?;
+  assert!(!disabled.status.success());
+  assert!(disabled.stdout.is_empty() && disabled.stderr.is_empty());
+
+  let Ok(mut ordinary) = command(&executable, &home);
+  let status = console_program_lifetime::wait_for_exit().run(ordinary.arg("daemon"))?;
   assert!(status.success());
-  let Ok(mut invalid_run) = daemon(&executable, &home);
-  let invalid = console_program_lifetime::Effect::run(
-    console_program_lifetime::capture_output(),
-    invalid_run.args(["--temperature", "bad"]),
-  )?;
+  let Ok(mut invalid_run) = command(&executable, &home);
+  let invalid = console_program_lifetime::capture_output().run(invalid_run.args([
+    "daemon",
+    "--temperature",
+    "bad",
+  ]))?;
   let complaint = String::from_utf8(invalid.stderr)?;
   assert!(!invalid.status.success());
   assert!(complaint.contains("--temperature expects"));
+
+  let Ok(written) = NightShift::On.written();
+  preference(&home, written)?;
+  let Ok(mut enabled_condition) = command(&executable, &home);
+  let enabled =
+    console_program_lifetime::capture_output().run(enabled_condition.arg("switched-on"))?;
+  assert!(enabled.status.success());
+  assert!(enabled.stdout.is_empty() && enabled.stderr.is_empty());
 
   Ok(())
 }
@@ -93,10 +109,7 @@ enum Control {
 
 #[test]
 fn manages_output_hotplug_and_reports_an_existing_ctm_owner() -> Result<(), Failure> {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let Ok(executable) = binary();
   let results = for_each(cores, &[Control::Available, Control::Busy], |control| {
     exercise(&executable, *control)
@@ -109,15 +122,12 @@ fn manages_output_hotplug_and_reports_an_existing_ctm_owner() -> Result<(), Fail
   Ok(())
 }
 
-struct Running(Child);
+struct Running(Detached);
 
 impl Drop for Running {
   fn drop(&mut self) {
-    let _exited = self.0.kill();
-    let _collected = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut self.0,
-    );
+    let _exited = LocalChildren::run(self.0.kill());
+    let _collected = LocalChildren::run(self.0.wait());
   }
 }
 
@@ -270,34 +280,37 @@ fn exercise(binary_path: &Path, control: Control) -> Result<(), Failure> {
   )?;
   let Ok(written) = setting.written();
   preference(&home, written)?;
-  let listener = UnixListener::bind(home.join("wayland-warm"))?;
+  let readiness_path = home.join("notify");
+  let readiness = LocalDatagrams::run(unix_datagram::bind(&readiness_path))?;
+  readiness.set_nonblocking(true)?;
+  let listener = LocalSocket::run(unix_stream::bind(home.join("wayland-warm")))?;
   listener.set_nonblocking(true)?;
-  let Ok(mut command) = daemon(binary_path, &home);
-  let spawned = command
-    .args(["--gamma", "50"])
+  let Ok(mut daemon) = command(binary_path, &home);
+  daemon
+    .args(["daemon", "--gamma", "50"])
     .env("WAYLAND_DISPLAY", "wayland-warm")
-    .stderr(Stdio::piped())
-    .spawn()?;
+    .env("NOTIFY_SOCKET", &readiness_path)
+    .stderr(Stdio::piped());
+  let spawned = let_go().run(&mut daemon)?;
   let mut child = Running(spawned);
-  let mut ready = [PollFd::new(&listener, PollFlags::IN)];
-  let can_accept = poll(
-    &mut ready,
-    Some(&Timespec {
-      tv_sec: 5,
-      tv_nsec: 0,
-    }),
-  )
-  .map(|count| count == 1)?;
-  assert!(can_accept);
-  let (stream, _) = listener.accept()?;
+  let mut pending = [PollFd::new(&listener, PollFlags::IN)];
+  let can_accept = descriptor_wait::wait(&mut pending, Some(LIMIT)).run(&mut LocalPolling)?;
+  assert_eq!(can_accept, Wake::Ready);
+  let (stream, _) = LocalSocket::run(unix_stream::accept(&listener))?;
   stream.set_read_timeout(Some(LIMIT))?;
   stream.set_write_timeout(Some(LIMIT))?;
   let mut wire = Wire(stream);
   let display_objects = handshake(&mut wire, control)?;
 
   match control {
-    Control::Available => hotplug(&mut wire, display_objects),
-    Control::Busy => refused(&mut child.0),
+    Control::Available => hotplug(&mut wire, display_objects, &readiness),
+    Control::Busy => {
+      refused(&mut child.0)?;
+      let wake = notification(&readiness, Duration::ZERO)?;
+      assert_eq!(wake, Wake::TimedOut);
+
+      Ok(())
+    }
   }
 }
 
@@ -337,9 +350,21 @@ fn hotplug(
     manager,
     first,
   }: DisplayObjects,
+  readiness: &UnixDatagram,
 ) -> Result<(), Failure> {
   wire.matrix(manager, &[first])?;
+  let blocked = notification(readiness, Duration::ZERO)?;
+  assert_eq!(blocked, Wake::TimedOut);
   wire.sync()?;
+  let ready = notification(readiness, LIMIT)?;
+  assert_eq!(ready, Wake::Ready);
+  let mut message = [0; 32];
+  let received =
+    console_operating_system_linux::run_shared(unix_datagram::receive(&mut message), readiness)
+      .and_then(|length| u32::try_from(length).map_err(io::Error::other))?;
+  assert_eq!(received, 7);
+  assert_eq!(message.first_chunk(), Some(b"READY=1"));
+
   wire.announce(registry, &NEXT_OUTPUT)?;
   let second = wire.bind(registry, &NEXT_OUTPUT)?;
   wire.matrix(manager, &[first, second])?;
@@ -350,19 +375,26 @@ fn hotplug(
 }
 
 #[cfg(test)]
-fn refused(child: &mut Child) -> Result<(), Failure> {
+fn notification(socket: &UnixDatagram, within: Duration) -> io::Result<Wake> {
+  let mut pending = [PollFd::new(socket, PollFlags::IN)];
+
+  descriptor_wait::wait(&mut pending, Some(within)).run(&mut LocalPolling)
+}
+
+#[cfg(test)]
+fn refused(child: &mut Detached) -> Result<(), Failure> {
   let Ok(schedule) = Schedule::of(LIMIT);
   let Ok(mut clock) = LiveClock::started();
   let ended = console_waiting::Effect::run(
-    until_some_handed_result(schedule, child, Child::try_wait),
+    until_some_handed_result(schedule, child, |running| {
+      LocalChildren::run(running.try_wait())
+    }),
     &mut clock,
   )?;
   let status = ended.ok_or("console-warm did not exit after CTM was blocked")?;
   let mut stderr = String::new();
-  let pipe = child
-    .stderr
-    .take()
-    .ok_or("console-warm stderr was not captured")?;
+  let Ok(stderr_pipe) = child.take_stderr();
+  let pipe = stderr_pipe.ok_or("console-warm stderr was not captured")?;
   let mut report = pipe.take(16_384);
   #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",

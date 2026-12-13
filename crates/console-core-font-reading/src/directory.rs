@@ -2,10 +2,10 @@
 
 use crate::font::TableOrder;
 use crate::table_ref::MinByteRange;
-use crate::{FontData, FontRead, ReadError};
+use crate::{FontData, FontRead, Presence, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use font_types::{BigEndian, Compatible, FixedSize, MajorMinor, Tag};
+use font_types::{BigEndian, Compatibility, Compatible, FixedSize, MajorMinor, Tag};
 
 #[derive(Clone, Copy, Debug, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]
@@ -143,10 +143,11 @@ impl<'a> TableDirectory<'a> {
       _incomplete => false,
     });
 
-    Ok(match out_of_order {
-      Some(_) => TableOrder::Unsorted,
-      None => TableOrder::Sorted,
-    })
+    Ok(
+      out_of_order
+        .as_ref()
+        .map_or(TableOrder::Sorted, |_| TableOrder::Unsorted),
+    )
   }
 
   pub fn sfnt_version_byte_range(&self) -> Result<Range<u64>, Never> {
@@ -236,10 +237,9 @@ impl<'a> FontRead<'a> for TTCHeader<'a> {
     let offsets_end = u64::from(count).wrapping_mul(4).saturating_add(12);
     let offsets = data.read_array(12..offsets_end)?;
     let Ok(version) = header_2.version.get();
-    let Ok(has_signature) = version.compatibility((2u16, 0u16));
-    let has_signature_2 = matches!(has_signature, font_types::Compatibility::Compatible);
-    let (signature, end) = match ::core::primitive::bool::then_some(has_signature_2, ()) {
-      ::core::option::Option::Some(()) => {
+    let Ok(signature_version) = version.compatibility((2u16, 0u16));
+    let (signature, end) = match signature_version {
+      Compatibility::Compatible => {
         let tag = data.read_at(offsets_end)?;
         let length = data.read_at(offsets_end.saturating_add(4))?;
         let offset = data.read_at(offsets_end.saturating_add(8))?;
@@ -253,7 +253,7 @@ impl<'a> FontRead<'a> for TTCHeader<'a> {
           offsets_end.saturating_add(12),
         )
       }
-      ::core::option::Option::None => (None, offsets_end),
+      Compatibility::Incompatible => (None, offsets_end),
     };
     let minimum = minimum(data, end)?;
 
@@ -324,42 +324,25 @@ impl<'a> TTCHeader<'a> {
   }
 
   pub fn dsig_tag_byte_range(&self) -> Result<Range<u64>, Never> {
-    let start = match self.signature {
-      Some(_) => self.offsets_end.saturating_add(0),
-      None => self.offsets_end,
-    };
-    let end = match self.signature {
-      Some(_) => start.saturating_add(4),
-      None => start,
-    };
-
-    Ok(start..end)
+    self.signature_byte_range(0)
   }
 
   pub fn dsig_length_byte_range(&self) -> Result<Range<u64>, Never> {
-    let start = match self.signature {
-      Some(_) => self.offsets_end.saturating_add(4),
-      None => self.offsets_end,
-    };
-    let end = match self.signature {
-      Some(_) => start.saturating_add(4),
-      None => start,
-    };
-
-    Ok(start..end)
+    self.signature_byte_range(4)
   }
 
   pub fn dsig_offset_byte_range(&self) -> Result<Range<u64>, Never> {
-    let start = match self.signature {
-      Some(_) => self.offsets_end.saturating_add(8),
-      None => self.offsets_end,
-    };
-    let end = match self.signature {
-      Some(_) => start.saturating_add(4),
-      None => start,
-    };
+    self.signature_byte_range(8)
+  }
 
-    Ok(start..end)
+  fn signature_byte_range(&self, field_offset: u64) -> Result<Range<u64>, Never> {
+    Ok(match Presence::from(self.signature.is_some()) {
+      Presence::Present => {
+        let start = self.offsets_end.saturating_add(field_offset);
+        start..start.saturating_add(4)
+      }
+      Presence::Absent => self.offsets_end..self.offsets_end,
+    })
   }
 }
 

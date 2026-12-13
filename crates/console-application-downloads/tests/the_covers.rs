@@ -1,74 +1,73 @@
 use std::error::Error;
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
-use std::thread::JoinHandle;
-use std::time::Duration;
 
 use console_application_downloads::covers::{self, Fetched};
+use console_core_time::Duration;
+use console_operating_system_linux::latch::{self, LocalWakeups, Ready};
+use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n a picture the server chose";
 
-type Serving = JoinHandle<Result<(), std::io::Error>>;
+type Serving = Fiber<File, (), io::Error>;
 
-fn answering(status: &'static str) -> Result<(String, Serving), std::io::Error> {
+fn answering(status: &'static str) -> io::Result<(String, Serving)> {
   let listening = TcpListener::bind("127.0.0.1:0")?;
+  listening.set_nonblocking(true)?;
   let local = listening.local_addr()?;
   let port = local.port();
-
-  let serving = std::thread::spawn(move || {
-    let mut asked = connected(listening)?;
-    timeout(&asked)?;
-    requested(&mut asked)?;
-
-    let head = format!(
-      "HTTP/1.1 {status}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-      PICTURE.len()
-    );
-
-    asked.write_all(head.as_bytes())?;
-    asked.write_all(PICTURE)?;
-
-    Ok(())
-  });
+  let stop = LocalWakeups::run(latch::pipe())?;
+  let serving = LocalThreads::run(Fiber::start(stop.saying, move || {
+    match answer(&listening, stop.waiting.as_fd(), status) {
+      Ok(()) => Exit::Success(()),
+      Err(fault) => Exit::Failure(Cause::Fail(fault)),
+    }
+  }))?;
 
   Ok((format!("http://127.0.0.1:{port}/cover.png"), serving))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit021_no_sleeping",
-  expect(
-    explicit021_no_sleeping,
-    reason = "the loopback fixture retries a nonblocking accept at ten-millisecond intervals for at most two seconds"
-  )
-)]
-fn connected(listening: TcpListener) -> std::io::Result<TcpStream> {
-  listening.set_nonblocking(true)?;
+fn answer(listening: &TcpListener, stop: BorrowedFd<'_>, status: &str) -> io::Result<()> {
+  let can_accept = LocalWakeups::run(latch::wait(
+    stop,
+    Some(listening.as_fd()),
+    Some(Duration::from_secs(2)),
+  ))?;
+  let (mut asked, _from) = match can_accept {
+    Ready::Readable => listening.accept()?,
+    Ready::Stopped => return Ok(()),
+    Ready::Elapsed => return Err(io::Error::from(io::ErrorKind::TimedOut)),
+  };
+  asked.set_nonblocking(true)?;
+  let ready = LocalWakeups::run(latch::wait(
+    stop,
+    Some(asked.as_fd()),
+    Some(Duration::from_secs(2)),
+  ))?;
 
-  for _ in 0..200 {
-    match listening.accept() {
-      Ok((stream, _from)) => return Ok(stream),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
-        core::cmp::Ordering::Equal => std::thread::sleep(Duration::from_millis(10)),
-        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Err(fault),
-      },
-    }
+  match ready {
+    Ready::Readable => requested(&mut asked)?,
+    Ready::Stopped => return Ok(()),
+    Ready::Elapsed => return Err(io::Error::from(io::ErrorKind::TimedOut)),
   }
 
-  Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
-}
+  let head = format!(
+    "HTTP/1.1 {status}\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    PICTURE.len()
+  );
+  asked.write_all(head.as_bytes())?;
 
-fn timeout(stream: &TcpStream) -> std::io::Result<()> {
-  let duration = Some(Duration::from_secs(2));
-  stream.set_read_timeout(duration)?;
-  stream.set_write_timeout(duration)
+  asked.write_all(PICTURE)
 }
 
 #[cfg_attr(
   dylint_lib = "explicit057_no_unbounded_wait",
   expect(
     explicit057_no_unbounded_wait,
-    reason = "the fixture sets a two-second read timeout before reading the client's bounded request"
+    reason = "the fixture switches the socket to nonblocking mode before reading the client's bounded request"
   )
 )]
 fn requested(asked: &mut TcpStream) -> std::io::Result<()> {
@@ -87,21 +86,12 @@ fn into(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unma
   Ok(folder.join("cover.part"))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the server is limited to one bounded accept, read and response with per-operation timeouts"
-  )
-)]
 fn finished(serving: Serving) -> Result<(), Box<dyn Error>> {
-  let served = serving
-    .join()
-    .map_err(|_panicked| "the server gave up before it answered")?;
-
-  served?;
-
-  Ok(())
+  match serving.join() {
+    Exit::Success(()) => Ok(()),
+    Exit::Failure(Cause::Fail(fault)) => Err(Box::new(fault)),
+    Exit::Failure(cause) => Err(Box::from(cause.to_string())),
+  }
 }
 
 #[test]

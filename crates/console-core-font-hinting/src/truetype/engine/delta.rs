@@ -8,7 +8,22 @@ use super::{
   super::{graphics::CoordAxis, zone::PointTouch},
   Engine, F26Dot6, OpResult,
 };
+use console_core_computer_concepts::Equality;
 use read_fonts::tables::glyf::bytecode::Opcode;
+
+enum DeltaMovement {
+  Move,
+  Keep,
+}
+
+impl From<PointTouch> for DeltaMovement {
+  fn from(touch: PointTouch) -> Self {
+    match touch {
+      PointTouch::Touched => Self::Move,
+      PointTouch::Untouched => Self::Keep,
+    }
+  }
+}
 
 impl Engine<'_> {
   pub(super) fn op_deltap(&mut self, opcode: Opcode) -> OpResult {
@@ -27,14 +42,12 @@ impl Engine<'_> {
     let Ok(stack_len) = self.value_stack.len();
     let n_2 = n.min(stack_len.wrapping_div(2));
     let bias = u32::wrapping_add(
-      match ::core::primitive::bool::then_some(opcode == Opcode::DELTAP2, ()) {
-        ::core::option::Option::Some(()) => 16,
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(opcode == Opcode::DELTAP3, ()) {
-            ::core::option::Option::Some(()) => 32,
-            ::core::option::Option::None => 0,
-          }
-        }
+      match Equality::from(opcode == Opcode::DELTAP2) {
+        Equality::Equal => 16,
+        Equality::Unequal => match Equality::from(opcode == Opcode::DELTAP3) {
+          Equality::Equal => 32,
+          Equality::Unequal => 0,
+        },
       },
       {
         let Ok(value) = console_core_number_conversion::wrapped::<_, u32>(gs.delta_base);
@@ -49,18 +62,17 @@ impl Engine<'_> {
       let point_ix = self.value_stack.pop_index()?;
       let mut b = self.value_stack.pop()?;
 
-      match ::core::primitive::bool::then_some(
-        point_ix
-          >= ({
-            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(point_count);
-            value
-          }),
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(point_ix),
+        &({
+          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(point_count);
+          value
+        }),
       ) {
-        ::core::option::Option::Some(()) => {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           continue;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
       let mut c = u32::wrapping_shr(
@@ -72,15 +84,15 @@ impl Engine<'_> {
       );
       c = u32::wrapping_add(c, bias);
 
-      match ::core::primitive::bool::then_some(ppem == c, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(ppem == c) {
+        Equality::Equal => {
           b = i32::wrapping_sub(b & 0xF, 8);
 
-          match ::core::primitive::bool::then_some(b >= 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(b), &(0)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
               b = i32::wrapping_add(b, 1);
             }
-            ::core::option::Option::None => {}
+            Some(::core::cmp::Ordering::Less) | None => {}
           }
 
           b = i32::wrapping_mul(
@@ -99,24 +111,24 @@ impl Engine<'_> {
 
           let composite_vertical =
             matches!(gs.glyph_kind, crate::GlyphKind::Composite) && gs.freedom_vector.y != 0;
-          let should_move = match (back_compat, did_iup, composite_vertical) {
-            (crate::BackwardCompatibility::Disabled, _, _) => true,
-            (crate::BackwardCompatibility::Enabled, true, _) => false,
-            (crate::BackwardCompatibility::Enabled, false, true) => true,
+          let movement = match (back_compat, did_iup, composite_vertical) {
+            (crate::BackwardCompatibility::Disabled, _, _)
+            | (crate::BackwardCompatibility::Enabled, false, true) => DeltaMovement::Move,
+            (crate::BackwardCompatibility::Enabled, true, _) => DeltaMovement::Keep,
             (crate::BackwardCompatibility::Enabled, false, false) => {
               let Ok(zone) = gs.zp0();
               let touch = zone.point_touch(point_ix, CoordAxis::Y)?;
 
-              matches!(touch, PointTouch::Touched)
+              DeltaMovement::from(touch)
             }
           };
 
-          match should_move.then_some(()) {
-            Some(()) => gs.move_point(gs.zp0, point_ix, distance)?,
-            None => {}
+          match movement {
+            DeltaMovement::Move => gs.move_point(gs.zp0, point_ix, distance)?,
+            DeltaMovement::Keep => {}
           }
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 
@@ -131,14 +143,12 @@ impl Engine<'_> {
     let Ok(stack_len) = self.value_stack.len();
     let n_2 = n.min(stack_len.wrapping_div(2));
     let bias = u32::wrapping_add(
-      match ::core::primitive::bool::then_some(opcode == Opcode::DELTAC2, ()) {
-        ::core::option::Option::Some(()) => 16,
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(opcode == Opcode::DELTAC3, ()) {
-            ::core::option::Option::Some(()) => 32,
-            ::core::option::Option::None => 0,
-          }
-        }
+      match Equality::from(opcode == Opcode::DELTAC2) {
+        Equality::Equal => 16,
+        Equality::Unequal => match Equality::from(opcode == Opcode::DELTAC3) {
+          Equality::Equal => 32,
+          Equality::Unequal => 0,
+        },
       },
       {
         let Ok(value) = console_core_number_conversion::wrapped::<_, u32>(gs.delta_base);
@@ -158,15 +168,15 @@ impl Engine<'_> {
       );
       c = u32::wrapping_add(c, bias);
 
-      match ::core::primitive::bool::then_some(ppem == c, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(ppem == c) {
+        Equality::Equal => {
           b = i32::wrapping_sub(b & 0xF, 8);
 
-          match ::core::primitive::bool::then_some(b >= 0, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(b), &(0)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
               b = i32::wrapping_add(b, 1);
             }
-            ::core::option::Option::None => {}
+            Some(::core::cmp::Ordering::Less) | None => {}
           }
 
           b = i32::wrapping_mul(
@@ -190,7 +200,7 @@ impl Engine<'_> {
             },
           )?;
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 

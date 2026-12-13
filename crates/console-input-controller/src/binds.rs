@@ -96,15 +96,17 @@
 //! which is what makes that last one converge on a machine already holding a
 //! hundred copies rather than merely stopping the next one arriving.
 
-use console_compositor::events::CompositorEvent;
 use console_compositor::{BindingFlag, Script};
+use console_compositor::{events::CompositorEvent, socket::Connection};
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::shell;
 use console_core_never::Never;
 use console_input_bindings::bound::{Binding, Input, Played};
 use console_input_bindings::keys;
+use console_operating_system_linux::Effect;
 
 use crate::actions::{ButtonPress, LockBehavior, MappedTask, RepeatMode, Table};
-use crate::effect::{CompositorAction, Effect};
+use crate::effect::{self, CompositorAction};
 
 const NATIVE: &str = " [dispatcher]";
 const WORKSPACE_POSITION: &str = " [workspace position]";
@@ -197,13 +199,18 @@ pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
       let Ok(does) = job.action.does(ButtonPress::Down);
 
       let action = match does {
-        Some(Effect::Run(arguments)) => {
+        Some(effect::Effect::Run(arguments)) => {
           let Ok(words) = shell::join(&arguments);
 
           BindingAction::Run(words)
         }
-        Some(Effect::Dispatch(action)) => BindingAction::Dispatch(action),
-        Some(Effect::Frame(_) | Effect::Tell(_) | Effect::Using(_) | Effect::Reconnected(_))
+        Some(effect::Effect::Dispatch(action)) => BindingAction::Dispatch(action),
+        Some(
+          effect::Effect::Frame(_)
+          | effect::Effect::Tell(_)
+          | effect::Effect::Using(_)
+          | effect::Effect::Reconnected(_),
+        )
         | None => continue 'over_binds,
       };
 
@@ -274,14 +281,19 @@ pub enum Holding {
 }
 
 pub fn current_binds() -> Result<Holding, Never> {
-  Ok(
-    match console_compositor::LocalCompositor::run(console_compositor::ask(
-      console_compositor::Binds,
-    )) {
-      Ok(these) => Holding::These(these),
-      Err(fault) => Holding::HyprctlError(fault.to_string()),
-    },
-  )
+  console_compositor::LocalCompositor::run(current_binds_with())
+}
+
+#[must_use]
+pub fn current_binds_with<Dependency: Connection>() -> impl Effect<Holding, Never, Dependency> {
+  |compositor: &mut Dependency| {
+    Ok(
+      match console_compositor::ask(console_compositor::Binds).run(compositor) {
+        Ok(these) => Holding::These(these),
+        Err(fault) => Holding::HyprctlError(fault.to_string()),
+      },
+    )
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,26 +312,18 @@ pub fn holds(one: &KeyBinding, held: &[console_compositor::BoundKey]) -> Result<
   let mut outdated = false;
 
   for there in held.iter().filter(|there| there.held == one.held) {
-    match ::core::primitive::bool::then_some(there.about == description, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(there.about == description) {
+      Equality::Equal => {
         current = current.saturating_add(1);
       }
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(
-          there.about == one.about
-            || former.as_deref() == Some(there.about.as_str())
-            || replaced.as_ref().is_some_and(|previous| {
-              there.about.as_str() == previous
-                || there.about.strip_suffix(NATIVE) == Some(previous.as_str())
-                || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
-            }),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            outdated = true;
-          }
-          ::core::option::Option::None => {}
-        }
+      Equality::Unequal => {
+        outdated |= there.about == one.about
+          || former.as_deref() == Some(there.about.as_str())
+          || replaced.as_ref().is_some_and(|previous| {
+            there.about.as_str() == previous
+              || there.about.strip_suffix(NATIVE) == Some(previous.as_str())
+              || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
+          });
       }
     }
   }
@@ -361,9 +365,9 @@ fn former_description(description: &str) -> Result<Option<String>, Never> {
   };
   let Ok(print) = keys::bind(&[], "print");
 
-  Ok(match (Some(key) == print.as_deref()).then_some(()) {
-    Some(()) => Some(format!("screenshot {ON} {key}")),
-    None => None,
+  Ok(match Equality::from(Some(key) == print.as_deref()) {
+    Equality::Equal => Some(format!("screenshot {ON} {key}")),
+    Equality::Unequal => None,
   })
 }
 
@@ -479,22 +483,27 @@ fn dropped(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindComma
   )
 }
 
-pub fn send(sent: &[BindCommand]) -> Result<Went, Never> {
-  let mut went = Went::Through;
+#[must_use]
+pub fn send<Dependency: Connection>(
+  sent: &[BindCommand],
+) -> impl Effect<Went, Never, Dependency> {
+  move |compositor: &mut Dependency| {
+    let mut went = Went::Through;
 
-  for one in sent {
-    let Ok(said) = one.command();
-    let Ok(done) = console_compositor::LocalCompositor::run(said.run());
+    for one in sent {
+      let Ok(said) = one.command();
+      let Ok(done) = said.run().run(compositor);
 
-    let Ok(through) = complained(done, &said);
+      let Ok(through) = complained(done, &said);
 
-    went = match (went, through) {
-      (Went::Through, Went::Through) => Went::Through,
-      (_, _) => Went::Nowhere,
-    };
+      went = match (went, through) {
+        (Went::Through, Went::Through) => Went::Through,
+        (_, _) => Went::Nowhere,
+      };
+    }
+
+    Ok(went)
   }
-
-  Ok(went)
 }
 
 fn complained(said: console_compositor::DispatchResult, about: &Script) -> Result<Went, Never> {

@@ -11,8 +11,8 @@ extern crate alloc;
 
 #[cfg(feature = "desktop")]
 pub mod card;
-#[cfg(all(feature = "desktop", target_os = "linux"))]
-mod linux;
+#[cfg(feature = "desktop")]
+mod local;
 pub mod month;
 
 #[cfg(feature = "desktop")]

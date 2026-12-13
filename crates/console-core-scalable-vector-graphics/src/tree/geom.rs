@@ -1,7 +1,8 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_paths::Point;
 pub use console_core_paths::{FloatRectangle, NonZeroRect, Size, Transform};
-use console_core_scalable_vector_graphics_values::{Align, AspectRatio};
+use console_core_scalable_vector_graphics_values::{Align, AspectFit, AspectRatio};
 use float_cmp::ApproxEqUlps;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,36 +90,21 @@ impl ViewBox {
     let Ok(vr_height) = vr.height();
     let sy = height / vr_height;
 
-    let (sx_2, sy_2) =
-      match ::core::primitive::bool::then_some(self.aspect.align == Align::None, ()) {
-        ::core::option::Option::Some(()) => (sx, sy),
-        ::core::option::Option::None => {
-          let s = match ::core::primitive::bool::then_some(self.aspect.slice, ()) {
-            ::core::option::Option::Some(()) => {
-              match ::core::cmp::PartialOrd::partial_cmp(
-                &::core::convert::identity(sx),
-                &::core::convert::identity(sy),
-              ) {
-                ::core::option::Option::Some(::core::cmp::Ordering::Less) => sy,
-                ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-                | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-                | ::core::option::Option::None => sx,
-              }
-            }
-            ::core::option::Option::None => match ::core::cmp::PartialOrd::partial_cmp(
-              &::core::convert::identity(sx),
-              &::core::convert::identity(sy),
-            ) {
-              ::core::option::Option::Some(::core::cmp::Ordering::Greater) => sy,
-              ::core::option::Option::Some(::core::cmp::Ordering::Less)
-              | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-              | ::core::option::Option::None => sx,
-            },
-          };
+    let (sx_2, sy_2) = match Equality::from(self.aspect.align == Align::None) {
+      Equality::Equal => (sx, sy),
+      Equality::Unequal => {
+        use core::cmp::Ordering;
 
-          (s, s)
-        }
-      };
+        let Ok(fit) = self.aspect.fit();
+        let s = match (fit, sx.partial_cmp(&sy)) {
+          (AspectFit::Slice, Some(Ordering::Less))
+          | (AspectFit::Meet, Some(Ordering::Greater)) => sy,
+          (_, _) => sx,
+        };
+
+        (s, s)
+      }
+    };
 
     let x = -({
       let Ok(explicit_value) = vr.x();
@@ -201,18 +187,12 @@ impl BBox {
     let max = f32::MAX.to_bits();
     let min = f32::MIN.to_bits();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.minimum.x.to_bits() == max
-          && self.minimum.y.to_bits() == max
-          && self.maximum.x.to_bits() == min
-          && self.maximum.y.to_bits() == min,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsDefaultAnswer::Yes,
-        ::core::option::Option::None => crate::IsDefaultAnswer::No,
-      },
-    )
+    Ok(crate::IsDefaultAnswer::from(
+      self.minimum.x.to_bits() == max
+        && self.minimum.y.to_bits() == max
+        && self.maximum.x.to_bits() == min
+        && self.maximum.y.to_bits() == min,
+    ))
   }
 
   pub fn expand(&self, region: impl Into<Self>) -> Result<Self, Never> {

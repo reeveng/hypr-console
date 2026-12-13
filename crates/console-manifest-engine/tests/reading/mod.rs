@@ -49,12 +49,28 @@ pub use console_manifest_engine::manifest::Section;
 use console_manifest_engine::manifest::{BuildName, LiveFile};
 use console_repository::sources::{LocalSources, Spelled, Word, spells, under};
 
+enum Finding {
+  Excused,
+  Unexcused,
+}
+
+impl From<bool> for Finding {
+  fn from(excused: bool) -> Self {
+    match excused {
+      true => Self::Excused,
+      false => Self::Unexcused,
+    }
+  }
+}
+
 pub type Failure = Box<dyn std::error::Error>;
 
 pub fn root() -> Result<PathBuf, Never> {
   let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
 
-  match from.canonicalize() {
+  match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&from),
+  ) {
     Ok(found) => Ok(found),
     Err(_not_reached_from_here) => Ok(from),
   }
@@ -170,9 +186,9 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
       .and_then(|name| name.to_str())
       .ok_or("a crate named in UTF-8")?;
 
-    match ::core::primitive::bool::then_some(excused_2.contains(named), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match Finding::from(excused_2.contains(named)) {
+      Finding::Excused => continue,
+      Finding::Unexcused => {}
     }
 
     let Ok(inside) = LocalSources::run(under(&crate_.join("src")));

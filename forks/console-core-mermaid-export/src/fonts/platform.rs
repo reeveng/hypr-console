@@ -17,8 +17,12 @@ pub(super) struct PlatformCandidate {
 }
 
 pub(super) struct PlatformCatalog {
-    collection: Mutex<Collection>,
-    invalid: std::sync::atomic::AtomicBool,
+    collection: Mutex<CatalogState>,
+}
+
+enum CatalogState {
+    Open(Collection),
+    Failed,
 }
 
 impl PlatformCatalog {
@@ -29,23 +33,8 @@ impl PlatformCatalog {
         let collection = platform_call(|| Collection::new(CollectionOptions::default()))?;
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
         Ok(Self {
-            collection: Mutex::new(collection),
-            invalid: std::sync::atomic::AtomicBool::new(false),
+            collection: Mutex::new(CatalogState::Open(collection)),
         })
-    }
-
-    fn call<T>(&self, call: impl FnOnce() -> T) -> Result<T, NativeFontError> {
-        if self.invalid.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(NativeFontError::Measurement(
-                "platform font collection failed previously".to_owned(),
-            ));
-        }
-        let result = platform_call(call);
-        if result.is_err() {
-            self.invalid
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        result
     }
 
     pub fn default_path(&self, control: &OperationControl) -> Result<PathBuf, NativeFontError> {
@@ -89,16 +78,16 @@ impl PlatformCatalog {
             NativeFontError::Measurement("platform font collection is poisoned".to_owned())
         })?;
         let families = if let Some(name) = name {
-            let family = self.call(|| collection.family_by_name(name))?;
+            let family = collection.call(|open| open.family_by_name(name))?;
             control.terminal_checkpoint_at(OperationPhase::Layout)?;
             family.into_iter().collect::<Vec<_>>()
         } else if let Some(generic) = generic {
-            let ids = self.call(|| collection.generic_families(generic).collect::<Vec<_>>())?;
+            let ids = collection.call(|open| open.generic_families(generic).collect::<Vec<_>>())?;
             control.terminal_checkpoint_at(OperationPhase::Layout)?;
             let mut families = Vec::new();
             for id in ids {
                 control.terminal_checkpoint_at(OperationPhase::Layout)?;
-                if let Some(family) = self.call(|| collection.family(id))? {
+                if let Some(family) = collection.call(|open| open.family(id))? {
                     families.push(family);
                 }
                 control.terminal_checkpoint_at(OperationPhase::Layout)?;
@@ -143,8 +132,8 @@ impl PlatformCatalog {
             std::iter::once(character.script()).chain(character.script_extension().iter());
         for script in scripts {
             let script = fontique::Script::from_bytes(script.as_iso15924_tag().to_be_bytes());
-            for id in self.call(|| {
-                collection
+            for id in collection.call(|open| {
+                open
                     .fallback_families(FallbackKey::new(script, None))
                     .collect::<Vec<_>>()
             })? {
@@ -159,7 +148,7 @@ impl PlatformCatalog {
             GenericFamily::SansSerif,
             GenericFamily::Serif,
         ] {
-            for id in self.call(|| collection.generic_families(generic).collect::<Vec<_>>())? {
+            for id in collection.call(|open| open.generic_families(generic).collect::<Vec<_>>())? {
                 if !ids.contains(&id) {
                     ids.push(id);
                 }
@@ -169,7 +158,7 @@ impl PlatformCatalog {
         let mut candidates = Vec::new();
         for id in ids {
             control.terminal_checkpoint_at(OperationPhase::Layout)?;
-            let family = self.call(|| collection.family(id))?;
+            let family = collection.call(|open| open.family(id))?;
             if let Some(family) = family {
                 let font = family.match_font(
                     width(base.stretch),
@@ -187,6 +176,26 @@ impl PlatformCatalog {
             control.terminal_checkpoint_at(OperationPhase::Layout)?;
         }
         Ok(candidates)
+    }
+}
+
+impl CatalogState {
+    fn call<T>(&mut self, work: impl FnOnce(&mut Collection) -> T) -> Result<T, NativeFontError> {
+        let open = match self {
+            Self::Open(collection) => collection,
+            Self::Failed => {
+                return Err(NativeFontError::Measurement(
+                    "platform font collection failed previously".to_owned(),
+                ));
+            }
+        };
+        match platform_call(|| work(open)) {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                *self = Self::Failed;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -554,8 +563,7 @@ mod tests {
             initial_system_faces: BTreeSet::new(),
             discovery: Some(super::super::resolver::DiscoveryProvider::Platform {
                 catalog: Arc::new(PlatformCatalog {
-                    collection: Mutex::new(collection),
-                    invalid: AtomicBool::new(false),
+                    collection: Mutex::new(CatalogState::Open(collection)),
                 }),
                 explicit: Arc::new(Database::new()),
             }),

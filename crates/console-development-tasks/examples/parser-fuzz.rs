@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 
 use cargo_metadata::{Message, MetadataCommand, TargetKind};
 use console_concurrency::{Cores, for_each};
@@ -28,12 +28,8 @@ const COVERAGE: [&str; 5] = [
 fn main() -> ExitCode {
   let words: Vec<_> = env::args_os().skip(1).collect();
 
-  match words
-    .iter()
-    .any(|word| word == "-h" || word == "--help")
-    .then_some(())
-  {
-    Some(()) => {
+  match words.iter().find(|word| *word == "-h" || *word == "--help") {
+    Some(_help) => {
       println!("{HELP}");
 
       return ExitCode::SUCCESS;
@@ -138,11 +134,11 @@ impl Selection {
 
           Ok(Next::Option)
         }
-        Some(_) | None => match text.starts_with('-').then_some(()) {
-          Some(()) => Err(Box::new(io::Error::other(format!(
+        Some(_) | None => match PrefixMatch::from(text.starts_with('-')) {
+          PrefixMatch::Found => Err(Box::new(io::Error::other(format!(
             "unknown argument {word:?}. {HELP}"
           )))),
-          None => {
+          PrefixMatch::Missing => {
             self.targets.push(text.to_owned());
 
             Ok(Next::Option)
@@ -205,37 +201,31 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
     .map(|target| target.name.clone())
     .collect();
 
-  match available.is_empty().then_some(()) {
-    Some(()) => {
-      return Err(Box::new(io::Error::other(
-        "Cargo metadata did not name any fuzz targets",
-      )));
-    }
-    None => {}
-  }
+  (!(available.is_empty())).then_some(()).ok_or_else(|| {
+    Box::new(io::Error::other(
+      "Cargo metadata did not name any fuzz targets",
+    ))
+  })?;
 
-  match names.is_empty().then_some(()) {
-    Some(()) => return Ok(available.into_iter().collect()),
-    None => {}
+  match Emptiness::from(names.is_empty()) {
+    Emptiness::Empty => return Ok(available.into_iter().collect()),
+    Emptiness::Nonempty => {}
   }
 
   let mut seen = BTreeSet::new();
   let mut selected = Vec::new();
 
   for name in names {
-    match available.get(&name) {
-      Some(_) => {}
-      None => {
-        return Err(Box::new(io::Error::other(format!(
-          "unknown target {name}. Available targets: {}",
-          available.into_iter().collect::<Vec<_>>().join(", ")
-        ))));
-      }
-    }
+    let _available = available.get(&name).ok_or_else(|| {
+      io::Error::other(format!(
+        "unknown target {name}. Available targets: {}",
+        available.iter().cloned().collect::<Vec<_>>().join(", ")
+      ))
+    })?;
 
-    match seen.insert(name.clone()).then_some(()) {
-      Some(()) => selected.push(name),
-      None => {}
+    match TargetSelection::from(seen.insert(name.clone())) {
+      TargetSelection::New => selected.push(name),
+      TargetSelection::Repeated => {}
     }
   }
 
@@ -255,15 +245,12 @@ fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
     &mut rustc,
   )?;
 
-  match compiler.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(Box::new(io::Error::other(format!(
-        "rustc -vV exited with {}",
-        compiler.status
-      ))));
-    }
-  }
+  (compiler.status.success()).then_some(()).ok_or_else(|| {
+    Box::new(io::Error::other(format!(
+      "rustc -vV exited with {}",
+      compiler.status
+    )))
+  })?;
 
   let version = std::str::from_utf8(&compiler.stdout)?;
   let triple = version
@@ -295,14 +282,11 @@ fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
   let observed = executables(BufReader::new(pipe));
   let status = console_program_lifetime::LocalChildren::run(cargo.wait())?;
 
-  match status.success().then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(Box::new(io::Error::other(format!(
-        "building fuzz targets exited with {status}"
-      ))));
-    }
-  }
+  (status.success()).then_some(()).ok_or_else(|| {
+    Box::new(io::Error::other(format!(
+      "building fuzz targets exited with {status}"
+    )))
+  })?;
 
   let mut executables = observed?;
   let mut jobs = Vec::new();
@@ -343,9 +327,9 @@ fn flags(sanitizer: Sanitizer) -> Result<String, env::VarError> {
     .filter(|flag| !flag.is_empty())
     .collect();
 
-  match flags.is_empty().then_some(()) {
-    Some(()) => flags.extend(spaced.split_whitespace()),
-    None => {}
+  match Emptiness::from(flags.is_empty()) {
+    Emptiness::Empty => flags.extend(spaced.split_whitespace()),
+    Emptiness::Nonempty => {}
   }
 
   flags.extend(COVERAGE);
@@ -444,7 +428,7 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
   let mut prefix = OsString::from("-artifact_prefix=");
   prefix.push(&artifacts);
   prefix.push(OsStr::new("/"));
-  let mut command = Command::new(&job.executable);
+  let Ok(mut command) = console_core_external_programs::command_for(&job.executable);
   command
     .current_dir(&plan.suite)
     .arg(format!("-runs={}", plan.runs))
@@ -452,21 +436,23 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
     .arg(prefix)
     .arg(recorded);
 
-  let has_fixtures = match console_core_atomic_writes::LocalFiles::run(
+  let fixture_directory = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(&fixtures),
   ) {
-    Ok(entry) => entry.is_dir().then_some(()),
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => None,
-      None => return Err(Box::new(fault)),
+    Ok(entry) => FixtureDirectory::from(entry.is_dir()),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => FixtureDirectory::Unavailable,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(Box::new(fault));
+      }
     },
   };
 
-  match has_fixtures {
-    Some(()) => {
+  match fixture_directory {
+    FixtureDirectory::Available => {
       command.arg(fixtures);
     }
-    None => {}
+    FixtureDirectory::Unavailable => {}
   }
 
   let status = console_program_lifetime::Effect::run(
@@ -474,9 +460,9 @@ fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
     &mut command,
   )?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Box::new(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(Box::new(io::Error::other(format!(
       "{} exited with {status}",
       job.name
     )))),
@@ -502,12 +488,12 @@ fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Fail
 
   match LocalFiles::run(whole_without_overwriting(&destination, &bytes)) {
     Ok(()) => Ok(()),
-    Err(Unwritten::Moving(at, fault)) => {
-      match (fault.kind() == io::ErrorKind::AlreadyExists).then_some(()) {
-        Some(()) => Ok(()),
-        None => Err(Box::new(Unwritten::Moving(at, fault))),
+    Err(Unwritten::Moving(at, fault)) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(Box::new(Unwritten::Moving(at, fault)))
       }
-    }
+    },
     Err(fault) => Err(Box::new(fault)),
   }
 }
@@ -525,9 +511,9 @@ fn campaigns(plan: &Plan, jobs: &[Job]) -> Result<(), Failure> {
     })
     .collect();
 
-  match failures.is_empty().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Box::new(io::Error::other(format!(
+  match Emptiness::from(failures.is_empty()) {
+    Emptiness::Empty => Ok(()),
+    Emptiness::Nonempty => Err(Box::new(io::Error::other(format!(
       "failed fuzz targets: {}",
       failures.join(", ")
     )))),
@@ -601,6 +587,62 @@ fn run(words: Vec<OsString>) -> Result<(), Failure> {
     Ok(State::Finished(result)) => result,
     Ok(State::Building | State::Running) | Err(SingleTransition { .. }) => {
       Err(Box::new(io::Error::other("parser fuzzing did not finish")))
+    }
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+enum TargetSelection {
+  New,
+  Repeated,
+}
+
+impl From<bool> for TargetSelection {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::New,
+      false => Self::Repeated,
+    }
+  }
+}
+
+enum FixtureDirectory {
+  Available,
+  Unavailable,
+}
+
+impl From<bool> for FixtureDirectory {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Available,
+      false => Self::Unavailable,
+    }
+  }
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
     }
   }
 }

@@ -1,5 +1,6 @@
 //! Linux camera capabilities and the frame stream they grant.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::io::{self, BufReader};
@@ -8,9 +9,8 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::program_lifetime::{BoundToParent, alongside};
 use console_actor::{Actor, Scope, boot};
 use console_concurrency::{HostWorkers, Workers};
 use console_core_external_programs::Program;
@@ -19,6 +19,8 @@ use console_core_iteration::{Step, iterate};
 use console_core_pixel_buffers::StridedPixels;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 use console_core_time::monotonic_time;
+use console_operating_system_process_supervision_local::{BoundToParent, LocalSupervision};
+use console_program_lifetime::supervision;
 use console_waiting::clock::SystemMonotonicClock;
 use rustix::fs::{Mode, OFlags, open};
 use rustix::ioctl::{Getter, ioctl, opcode};
@@ -160,7 +162,10 @@ fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
   let caps = unsafe { ioctl(fd, Getter::<QUERY_CAPABILITIES, QueryCapabilities>::new()) }?;
   let Ok(flags) = device_flags(&caps);
 
-  match (flags & STREAMING, flags & (VIDEO_CAPTURE | VIDEO_CAPTURE_MPLANE)) {
+  match (
+    flags & STREAMING,
+    flags & (VIDEO_CAPTURE | VIDEO_CAPTURE_MPLANE),
+  ) {
     (0, _) | (_, 0) => return Ok(None),
     _ => {}
   }
@@ -359,7 +364,7 @@ fn capture_frames(
   let (output, child_output) = UnixStream::pair()?;
   output.set_read_timeout(Some(FRAME_TIMEOUT))?;
   capture.stdout(Stdio::from(OwnedFd::from(child_output)));
-  let started = crate::Effect::run(alongside(), capture);
+  let started = LocalSupervision::run(supervision::alongside(capture));
   capture.stdout(Stdio::null());
   let process = started?;
   Ok((process, output))

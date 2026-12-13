@@ -1,5 +1,7 @@
 //! Reads sizes for the selected package with one worker and one current selection.
 
+use console_core_computer_concepts::Equality;
+use console_core_operation_slots::{InsertError, OperationSlot};
 use std::io;
 use std::path::PathBuf;
 
@@ -125,7 +127,10 @@ fn formatted(bytes: u64) -> Result<String, Never> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Ticket(u64);
+pub struct Ticket {
+  lookup: Lookup,
+  generation: u64,
+}
 
 #[derive(Default)]
 enum Display {
@@ -135,15 +140,26 @@ enum Display {
   Ready(Query, String),
 }
 
-#[derive(Default)]
 pub struct State {
   display: Display,
-  estimate: Option<Read>,
-  installed: Option<Read>,
-  serial: u64,
+  estimate: OperationSlot<Query>,
+  installed: OperationSlot<Query>,
 }
 
-#[derive(Clone, Copy)]
+impl Default for State {
+  fn default() -> Self {
+    let Ok(estimate) = OperationSlot::vacant((), 0);
+    let Ok(installed) = OperationSlot::vacant((), 0);
+
+    Self {
+      display: Display::Closed,
+      estimate,
+      installed,
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Lookup {
   Estimate,
   Installed,
@@ -164,9 +180,9 @@ impl State {
       Display::Looking(query) | Display::Ready(query, _) => Some(query),
     };
 
-    match (current == selection.as_ref()).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Equality::from(current == selection.as_ref()) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         self.display = match selection {
           Some(query) => Display::Looking(query),
           None => Display::Closed,
@@ -182,52 +198,52 @@ impl State {
       Display::Looking(query) => query,
       Display::Closed | Display::Ready(_, _) => return Ok(None),
     };
-    let Ok(kind) = query.kind();
-    let worker = match kind {
+    let Ok(lookup) = query.kind();
+    let worker = match lookup {
       Lookup::Estimate => &mut self.estimate,
       Lookup::Installed => &mut self.installed,
     };
+    let generation = match worker.insert_with(|_generation| query.clone()) {
+      Ok(generation) => generation,
+      Err(InsertError::Occupied) => return Ok(None),
+      Err(InsertError::Exhausted) => {
+        let Ok(unavailable) = query.unavailable();
+        self.display = Display::Ready(query.clone(), unavailable.to_owned());
 
-    match worker {
-      Some(_) => return Ok(None),
-      None => {}
-    }
-
-    self.serial = self.serial.wrapping_add(1);
-    let read = Read {
-      ticket: Ticket(self.serial),
-      query: query.clone(),
+        return Ok(None);
+      }
     };
-    *worker = Some(read.clone());
-    Ok(Some(read))
+
+    Ok(Some(Read {
+      ticket: Ticket { lookup, generation },
+      query: query.clone(),
+    }))
   }
 
   fn finished(&mut self, ticket: Ticket, outcome: Option<String>) -> Result<(), Never> {
-    let estimate = self.estimate.as_ref().map(|read| read.ticket);
-    let installed = self.installed.as_ref().map(|read| read.ticket);
-    let finished = match (estimate == Some(ticket), installed == Some(ticket)) {
-      (true, _) => self.estimate.take(),
-      (false, true) => self.installed.take(),
-      (false, false) => None,
+    let worker = match ticket.lookup {
+      Lookup::Estimate => &mut self.estimate,
+      Lookup::Installed => &mut self.installed,
     };
-    let active = match finished {
-      Some(read) => read,
+    let Ok(finished) = worker.remove(ticket.generation, ());
+    let completed = match finished {
+      Some(query) => query,
       None => return Ok(()),
     };
 
     match &self.display {
-      Display::Looking(wanted) => match (*wanted == active.query).then_some(()) {
-        Some(()) => {
+      Display::Looking(wanted) => match Equality::from(*wanted == completed) {
+        Equality::Equal => {
           let text = match outcome {
             Some(text) => text,
             None => {
-              let Ok(unavailable) = active.query.unavailable();
+              let Ok(unavailable) = completed.unavailable();
               unavailable.to_owned()
             }
           };
-          self.display = Display::Ready(active.query, text);
+          self.display = Display::Ready(completed, text);
         }
-        None => {}
+        Equality::Unequal => {}
       },
       Display::Closed | Display::Ready(_, _) => {}
     }
@@ -236,7 +252,6 @@ impl State {
   }
 }
 
-#[derive(Clone)]
 pub struct Read {
   pub ticket: Ticket,
   pub query: Query,

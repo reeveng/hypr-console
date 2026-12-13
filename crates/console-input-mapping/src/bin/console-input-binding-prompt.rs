@@ -32,14 +32,15 @@
 //! shortcuts while the prompt is open. The keycode identifies the physical key,
 //! and the seat's modifier state includes layout options such as Caps as Super.
 
+use console_core_time::Duration;
+use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::cmp::Ordering;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_input_event_devices::{AbsoluteAxisCode, KeyCode};
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
-use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_number_conversion::fitted;
@@ -683,7 +684,7 @@ impl std::fmt::Display for Unraised {
 
 fn raised(part: Part, parts: Vec<Part>) -> Result<(), Unraised> {
   let Ok(asked) = question(&part);
-  let wearing = LocalPalette::run(Wearing::worn()).map_err(Unraised::Palette)?;
+  let wearing = LocalPalette::run(worn()).map_err(Unraised::Palette)?;
   let mut surface = Surface::run(Surface::connect()).map_err(Unraised::Surface)?;
   let keyboard = match part.on {
     Input::Keyboard => Keyboard::Takes,

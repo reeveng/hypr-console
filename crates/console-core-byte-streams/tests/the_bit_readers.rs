@@ -14,9 +14,10 @@ use console_core_byte_streams::vlc::{
   BitOrder, Codebook, CodebookBuilder, CodebookEntry, Entry8x16, Entry16x16, Entry32x32,
 };
 use console_core_byte_streams::{
-  BitReaderLtr, BitReaderRtl, BitStreamLtr, BufReader, FiniteBitStream, FlagBit, ReadBitsLtr,
-  ReadBitsRtl, ReadBytes,
+  BitReaderLtr, BitReaderRtl, BitStreamLtr, BufReader, FiniteBitStream, ReadBitsLtr, ReadBitsRtl,
+  ReadBytes,
 };
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 
 mod noise;
@@ -122,7 +123,7 @@ fn ltr_flags<B: ReadBitsLtr>(bits: &mut B) -> Result<String, Failure> {
 struct Reads<B> {
   field: fn(&mut B, u32) -> std::io::Result<u32>,
   wide: fn(&mut B, u32) -> std::io::Result<u64>,
-  flag: fn(&mut B) -> std::io::Result<FlagBit>,
+  flag: fn(&mut B) -> std::io::Result<Bit>,
   skip: fn(&mut B, u32) -> std::io::Result<()>,
 }
 
@@ -324,20 +325,20 @@ fn a_left_to_right_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
   assert_eq!(
     seen,
     [
-      FlagBit::One,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::Zero
+      Bit::One,
+      Bit::One,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::One,
+      Bit::One,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::One,
+      Bit::Zero,
+      Bit::One,
+      Bit::Zero
     ]
   );
 
@@ -373,20 +374,20 @@ fn a_right_to_left_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
   assert_eq!(
     seen,
     [
-      FlagBit::One,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::Zero,
-      FlagBit::One,
-      FlagBit::Zero
+      Bit::One,
+      Bit::One,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::One,
+      Bit::One,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::Zero,
+      Bit::One,
+      Bit::Zero,
+      Bit::One,
+      Bit::Zero
     ]
   );
 

@@ -156,15 +156,19 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
       bytes
     })
   });
-  let copy_chroma = input.p.layout != Rav1dPixelLayout::I400 && !data.chroma_scaling_from_luma;
+  let chroma_copy = match (input.p.layout, data.chroma_scaling_from_luma) {
+    (Rav1dPixelLayout::I400, _) | (_, true) => ChromaCopy::Skip,
+    (_, false) => ChromaCopy::Copy,
+  };
 
-  match (output_pitch == input_pitch
-    && (!copy_chroma || output_chroma_pitch == input_chroma_pitch))
+  let chroma_pitch_matches = match chroma_copy {
+    ChromaCopy::Skip => true,
+    ChromaCopy::Copy => output_chroma_pitch == input_chroma_pitch,
+  };
+
+  (output_pitch == input_pitch && chroma_pitch_matches)
     .then_some(())
-  {
-    Some(()) => {}
-    None => return Err(EINVAL),
-  }
+    .ok_or_else(|| EINVAL)?;
 
   let GrainBD { grain_lut, scaling } = grain;
   let [y_lookup, cb_lookup, cr_lookup] = &mut **scaling;
@@ -183,9 +187,9 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
   ];
 
   for (plane, curve, lookup) in chroma {
-    match (curve.is_empty() && !data.chroma_scaling_from_luma).then_some(()) {
-      Some(()) => {}
-      None => {
+    match (curve, data.chroma_scaling_from_luma) {
+      ([], false) => {}
+      (_, _) => {
         let layout = input.p.layout.try_into().map_err(|_monochrome| EINVAL)?;
         let generate = dsp.generate_grain_uv.checked(layout)?;
         generate.call(layout, lookup, y_grain, data, plane, output_depth)?;
@@ -201,8 +205,8 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
     [_, ..] => {}
   }
 
-  match copy_chroma.then_some(()) {
-    Some(()) => {
+  match chroma_copy {
+    ChromaCopy::Copy => {
       for (curve, output, source) in [
         (cb_curve, cb_output, cb_source),
         (cr_curve, cr_output, cr_source),
@@ -213,10 +217,15 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
         }
       }
     }
-    None => {}
+    ChromaCopy::Skip => {}
   }
 
   Ok(())
+}
+
+enum ChromaCopy {
+  Copy,
+  Skip,
 }
 
 struct GrainRow {

@@ -19,6 +19,7 @@ use console_core_places::{Base, Locations};
 use console_operating_system_linux::gio::Gio;
 use console_operating_system_linux::program_runtime::commands::check_output;
 use console_package_manager::catalogue::{PackageServices, desktop_fields};
+use console_package_manager::flatpak::Reference;
 use console_package_manager::user::{Activation, Profile, ProfileEntry};
 
 use crate::catalogue::{self, Package, Source};
@@ -80,6 +81,12 @@ pub enum Removal {
   Required,
 }
 
+enum LaunchRoute<'a> {
+  Flatpak(&'a Reference),
+  Desktop(&'a Path),
+  Terminal(&'a Path),
+}
+
 impl Local {
   pub fn footprint(&self) -> Result<crate::footprint::Query, Infallible> {
     Ok(match &self.entry {
@@ -121,36 +128,15 @@ impl Local {
   pub fn launch_label<Dependency: ApplicationLauncher>(
     &self,
   ) -> impl Effect<Option<&'static str>, Infallible, Dependency> {
-    move |programs: &mut Dependency| self.launch_label_with(programs)
-  }
+    move |programs: &mut Dependency| {
+      let Ok(route) = self.launch_route(programs);
 
-  fn launch_label_with(
-    &self,
-    programs: &mut impl ApplicationLauncher,
-  ) -> Result<Option<&'static str>, Infallible> {
-    match matches!(&self.package.source, Source::Flatpak(_)).then_some(()) {
-      Some(()) => return Ok(Some("Open")),
-      None => {}
+      Ok(match route {
+        Some(LaunchRoute::Desktop(_) | LaunchRoute::Flatpak(_)) => Some("Open"),
+        Some(LaunchRoute::Terminal(_)) => Some("Run in terminal"),
+        None => None,
+      })
     }
-
-    Ok(
-      match bool::then_some(
-        self.launcher.is_some()
-          && service::available().run(&mut programs.desktop_launcher())
-            == Ok(Availability::Available),
-        (),
-      ) {
-        Some(()) => Some("Open"),
-        None => match bool::then_some(
-          self.executable.is_some()
-            && has(Program::Alacritty).run(programs) == Ok(Installed::Yes),
-          (),
-        ) {
-          Some(()) => Some("Run in terminal"),
-          None => None,
-        },
-      },
-    )
   }
 
   #[must_use]
@@ -160,25 +146,50 @@ impl Local {
     move |programs: &mut Dependency| self.launch_with(programs)
   }
 
-  fn launch_with(&self, programs: &mut impl ApplicationLauncher) -> io::Result<()> {
+  fn launch_route(
+    &self,
+    programs: &mut impl ApplicationLauncher,
+  ) -> Result<Option<LaunchRoute<'_>>, Infallible> {
     match &self.package.source {
-      Source::Flatpak(reference) => {
-        let command = reference.launch().run(programs)?;
-        return programs.start_flatpak(command, self.package.title.clone());
-      }
+      Source::Flatpak(reference) => return Ok(Some(LaunchRoute::Flatpak(reference))),
       Source::Nix(_) | Source::Pacman(_) | Source::Aur(_) | Source::Mise { .. } => {}
     }
 
-    let desktop = match self.launcher.as_ref() {
+    match self.launcher.as_deref() {
       Some(launcher) => {
-        let availability = service::available().run(&mut programs.desktop_launcher());
-        (availability == Ok(Availability::Available)).then_some(launcher)
+        let Ok(availability) = service::available().run(&mut programs.desktop_launcher());
+
+        match availability {
+          Availability::Available => return Ok(Some(LaunchRoute::Desktop(launcher))),
+          Availability::Unavailable => {}
+        }
+      }
+      None => {}
+    }
+
+    Ok(match self.executable.as_deref() {
+      Some(executable) => {
+        let Ok(available) = has(Program::Alacritty).run(programs);
+
+        match available {
+          Installed::Yes => Some(LaunchRoute::Terminal(executable)),
+          Installed::No => None,
+        }
       }
       None => None,
-    };
+    })
+  }
 
-    match desktop {
-      Some(launcher) => {
+  fn launch_with(&self, programs: &mut impl ApplicationLauncher) -> io::Result<()> {
+    let Ok(route) = self.launch_route(programs);
+
+    match route {
+      Some(LaunchRoute::Flatpak(reference)) => {
+        let command = reference.launch().run(programs)?;
+
+        programs.start_flatpak(command, self.package.title.clone())
+      }
+      Some(LaunchRoute::Desktop(launcher)) => {
         let mut bins: Vec<_> = self
           .entry
           .iter()
@@ -194,35 +205,19 @@ impl Local {
         }
 
         let path = std::env::join_paths(bins).map_err(io::Error::other)?;
-        service::launch(launcher.as_path(), Some(path.as_os_str()))
-          .run(&mut programs.desktop_launcher())?;
-        return Ok(());
+        service::launch(launcher, Some(path.as_os_str())).run(&mut programs.desktop_launcher())
       }
-      None => {}
-    }
-
-    let terminal = match self.executable.as_ref() {
-      Some(executable) => {
-        let Ok(available) = has(Program::Alacritty).run(programs);
-        (available == Installed::Yes).then_some(executable)
-      }
-      None => None,
-    };
-
-    match terminal {
-      Some(executable) => {
+      Some(LaunchRoute::Terminal(executable)) => {
         let Ok(mut command) = Program::Alacritty.command();
         command.args(["--hold", "-e"]).arg(executable);
         let response = programs.capture(&mut command)?;
-        check_output(response)?;
-        return Ok(());
-      }
-      None => {}
-    }
 
-    Err(io::Error::other(
-      "This package has no app launcher or runnable command.",
-    ))
+        check_output(response)
+      }
+      None => Err(io::Error::other(
+        "This package has no app launcher or runnable command.",
+      )),
+    }
   }
 }
 
@@ -312,10 +307,7 @@ fn desktop(
         .iter()
         .any(|key| values.get(key) == Some(&"true"));
 
-    match visible.then_some(()) {
-      Some(()) => launchers.push(path),
-      None => {}
-    }
+    launchers.extend(visible.then_some(path));
   }
 
   launchers.sort_by_key(|path| {
@@ -343,10 +335,8 @@ fn binary(
       Err(_file_unavailable) => continue,
     };
 
-    match (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(()) {
-      Some(()) => executables.push(path),
-      None => {}
-    }
+    let executable = metadata.is_file() && metadata.permissions().mode() & 0o111 != 0;
+    executables.extend(executable.then_some(path));
   }
 
   executables.sort_by_key(|path| path.file_name() != Some(OsStr::new(attribute)));
@@ -375,11 +365,11 @@ fn files_in(
     let entries = match filesystem::read_directory(&directory).run(filesystem) {
       Ok(entries) => entries,
       Err(fault) => {
-        let absent = (fault.kind() == io::ErrorKind::NotFound).then_some(());
-
-        match absent {
-          Some(()) => {}
-          None => console_core_logging::warn!("could not read {}: {fault}", directory.display()),
+        match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => {}
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+            console_core_logging::warn!("could not read {}: {fault}", directory.display());
+          }
         }
 
         continue;

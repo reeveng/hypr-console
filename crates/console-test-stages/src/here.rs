@@ -274,10 +274,7 @@ impl Here {
       .iter()
       .any(|out| out.kind == kind && out.code == code && out.value == value);
 
-    Ok(match ::core::primitive::bool::then_some(found, ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    })
+    Ok(Ready::from(found))
   }
 
   pub fn fresh(&mut self) -> Result<(), Never> {

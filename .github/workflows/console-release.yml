@@ -41,7 +41,7 @@ jobs:
           mkdir -p target
           docker run --rm --volume "$PWD:/build" --workdir /build \
             --env CARGO_BUILD_JOBS=4 --env RUSTUP_TOOLCHAIN archlinux:base-devel bash -euc '
-              pacman -Syu --needed --noconfirm git libxcrypt pam rustup wayland
+              pacman -Syu --needed --noconfirm git libxcrypt pam rustup seatd wayland
               pacman -Scc --noconfirm
               rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
               git config --global --add safe.directory /build

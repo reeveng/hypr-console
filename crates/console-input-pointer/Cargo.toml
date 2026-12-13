@@ -10,6 +10,7 @@ name = "console-point"
 path = "src/bin/point.rs"
 
 [dependencies]
+console-core-time.workspace = true
 console-wayland = { path = "../console-wayland" }
 console-compositor.workspace = true
 console-core-geometry.workspace = true

@@ -177,9 +177,9 @@ impl ReadArgs for U8Or16 {
 impl ComputeSize for U8Or16 {
   fn compute_size(max_entry_index: &u16) -> Result<u64, ReadError> {
     Ok(
-      match ::core::primitive::bool::then_some(*max_entry_index < 256, ()) {
-        ::core::option::Option::Some(()) => 1,
-        ::core::option::Option::None => 2,
+      match ::core::cmp::PartialOrd::partial_cmp(&(*max_entry_index), &(256)) {
+        Some(::core::cmp::Ordering::Less) => 1,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 2,
       },
     )
   }
@@ -391,9 +391,9 @@ impl<'a> PatchMapFormat1<'a> {
 
 impl FeatureMap<'_> {
   pub fn entry_records_size(&self, max_entry_index: u16) -> Result<u64, ReadError> {
-    let entry_width = match ::core::primitive::bool::then_some(max_entry_index < 256, ()) {
-      ::core::option::Option::Some(()) => 2,
-      ::core::option::Option::None => 4,
+    let entry_width = match ::core::cmp::PartialOrd::partial_cmp(&(max_entry_index), &(256)) {
+      Some(::core::cmp::Ordering::Less) => 2,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 4,
     };
     let mut num_bytes = 0u64;
     let Ok(feature_records) = self.feature_records();
@@ -444,11 +444,11 @@ impl Iterator for GidToEntryIter<'_> {
       }
     };
 
-    match ::core::primitive::bool::then_some(cur_gid >= self.glyph_count, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(cur_gid), &(self.glyph_count)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let index = ::core::primitive::u64::wrapping_sub(

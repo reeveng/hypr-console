@@ -18,6 +18,7 @@
 //! compositor hands a surface of our own is the keysym itself, so that is what
 //! is matched on here and the panel still on GTK converts at its own edge.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -57,6 +58,17 @@ pub enum Navigation {
 }
 
 const SHIFT: u32 = 1;
+
+#[doc = "Recognize Shift+H and Shift+L by physical key position."]
+pub fn tab_shortcut(press: PhysicalKeyPress) -> Result<Option<TabMotion>, Never> {
+  let Ok(physical) = fitted::<u32, u16>(press.code);
+
+  Ok(match (press.depressed_modifiers, KeyCode(physical)) {
+    (SHIFT, KeyCode::KEY_H) => Some(TabMotion::Previous(1)),
+    (SHIFT, KeyCode::KEY_L) => Some(TabMotion::Next),
+    _ => None,
+  })
+}
 
 pub struct NavigationKeys;
 
@@ -164,16 +176,14 @@ impl Navigation {
           Self::Ready | Self::AfterG(_) => 1,
         };
         let Ok(count) = fitted::<u32, i32>(repeat);
-        let step = match (code == KeyCode::KEY_J).then_some(()) {
-          Some(()) => count,
-          None => count.saturating_neg(),
+        let step = match Equality::from(code == KeyCode::KEY_J) {
+          Equality::Equal => count,
+          Equality::Unequal => count.saturating_neg(),
         };
         Some(NavigationEffect::Apply(Meaning::Step(step)))
       }
       (_, 0, KeyCode::KEY_H) => Some(NavigationEffect::Apply(Meaning::Nudge(-1))),
       (_, 0, KeyCode::KEY_L) => Some(NavigationEffect::Apply(Meaning::Nudge(1))),
-      (_, SHIFT, KeyCode::KEY_H) => Some(NavigationEffect::Tab(TabMotion::Previous(1))),
-      (_, SHIFT, KeyCode::KEY_L) => Some(NavigationEffect::Tab(TabMotion::Next)),
       (_, 0, _) => {
         let Ok(entered) = digit(code);
 
@@ -191,7 +201,10 @@ impl Navigation {
           }
         }
       }
-      (_, _, _) => ordinary,
+      (_, _, _) => {
+        let Ok(motion) = tab_shortcut(press);
+        motion.map(NavigationEffect::Tab).or(ordinary)
+      }
     })
   }
 }
@@ -254,9 +267,9 @@ pub fn meaning(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
     Driving::Panel => driven(key),
     Driving::Question => Ok(match key {
       Keysym::Escape => Meaning::Abandon,
-      key_2 => match ::core::primitive::bool::then_some(MORE.contains(&key_2), ()) {
-        ::core::option::Option::Some(()) => Meaning::More,
-        ::core::option::Option::None => Meaning::None,
+      key_2 => match Membership::from(MORE.contains(&key_2)) {
+        Membership::Included => Meaning::More,
+        Membership::Excluded => Meaning::None,
       },
     }),
     Driving::Search => sought(key),
@@ -278,9 +291,9 @@ fn sought(key: Keysym) -> Result<Meaning, Never> {
     Keysym::Up => Meaning::Step(-1),
     Keysym::Page_Down => Meaning::Tab(1),
     Keysym::Page_Up => Meaning::Tab(-1),
-    key_2 => match ::core::primitive::bool::then_some(MORE.contains(&key_2), ()) {
-      ::core::option::Option::Some(()) => Meaning::More,
-      ::core::option::Option::None => Meaning::None,
+    key_2 => match Membership::from(MORE.contains(&key_2)) {
+      Membership::Included => Meaning::More,
+      Membership::Excluded => Meaning::None,
     },
   })
 }
@@ -295,9 +308,9 @@ fn driven(key: Keysym) -> Result<Meaning, Never> {
     Keysym::Right => Meaning::Nudge(1),
     Keysym::Page_Down => Meaning::Tab(1),
     Keysym::Page_Up => Meaning::Tab(-1),
-    key_2 => match ::core::primitive::bool::then_some(MORE.contains(&key_2), ()) {
-      ::core::option::Option::Some(()) => Meaning::More,
-      ::core::option::Option::None => Meaning::None,
+    key_2 => match Membership::from(MORE.contains(&key_2)) {
+      Membership::Included => Meaning::More,
+      Membership::Excluded => Meaning::None,
     },
   })
 }
@@ -380,6 +393,45 @@ mod tests {
 
     assert_eq!(effect, Some(NavigationEffect::Tab(TabMotion::Previous(3))));
     assert_eq!(state, Navigation::Ready);
+  }
+
+  #[test]
+  fn shifted_tab_shortcuts_follow_the_physical_keys() {
+    for (code, symbol, modifiers, expected) in [
+      (KeyCode::KEY_L, Keysym::L, SHIFT, Some(TabMotion::Next)),
+      (KeyCode::KEY_L, Keysym::I, SHIFT, Some(TabMotion::Next)),
+      (
+        KeyCode::KEY_H,
+        Keysym::M,
+        SHIFT,
+        Some(TabMotion::Previous(1)),
+      ),
+      (KeyCode::KEY_L, Keysym::L, 0, None),
+      (
+        KeyCode::KEY_L,
+        Keysym::L,
+        SHIFT | console_draw_surface::KeyPress::CONTROL,
+        None,
+      ),
+      (KeyCode::KEY_J, Keysym::L, SHIFT, None),
+    ] {
+      let Ok(press) = key(code, symbol, modifiers);
+
+      assert_eq!(tab_shortcut(press), Ok(expected));
+
+      let Ok(result) = NavigationKeys::handle(
+        Navigation::Ready,
+        NavigationInput::Press {
+          key: press,
+          driving: Driving::Panel,
+        },
+      );
+
+      match expected {
+        Some(motion) => assert_eq!(result.effect, Some(NavigationEffect::Tab(motion))),
+        None => assert!(!matches!(result.effect, Some(NavigationEffect::Tab(_)))),
+      }
+    }
   }
 
   #[test]
@@ -574,5 +626,19 @@ mod tests {
   fn a_key_the_panel_has_no_use_for_belongs_to_whatever_else_is_listening() {
     assert_eq!(meaning(Keysym::a, Driving::Panel), Ok(Meaning::None));
     assert_eq!(meaning(Keysym::F1, Driving::Panel), Ok(Meaning::None));
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

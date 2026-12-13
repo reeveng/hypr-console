@@ -2,7 +2,7 @@ use crate::entities::decode_entities_minimal_cow;
 use crate::model::{Bounds, LayoutNode};
 use crate::text::{MERMAID_CREATE_TEXT_DEFAULT_WIDTH_PX, TextMeasurer, TextStyle};
 use std::fmt::Write as _;
-use std::time::Duration;
+use console_core_time::Duration;
 
 use super::super::SvgDiagramId;
 use super::super::timing::RenderTiming;

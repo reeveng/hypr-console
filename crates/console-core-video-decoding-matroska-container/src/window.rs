@@ -85,9 +85,11 @@ impl Header {
 
     Ok(match self.size {
       Size::Known(size) => {
-        match ::core::primitive::bool::then_some(start.saturating_add(size) > limit, ()) {
-          ::core::option::Option::Some(()) => ElementBounds::Overrun,
-          ::core::option::Option::None => ElementBounds::Within,
+        match ::core::cmp::PartialOrd::partial_cmp(&(start.saturating_add(size)), &(limit)) {
+          Some(::core::cmp::Ordering::Greater) => ElementBounds::Overrun,
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+            ElementBounds::Within
+          }
         }
       }
       Size::Unknown => ElementBounds::Within,
@@ -156,17 +158,24 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       .min(span.start.saturating_add(WINDOW))
       .min(self.len);
 
-    match ::core::primitive::bool::then_some(span.start < end, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(&[]),
+    match ::core::cmp::PartialOrd::partial_cmp(&(span.start), &(end)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(&[]);
+      }
     }
 
     let Ok(held_len) = width(&self.held);
-    let covered = span.start >= self.start && end <= self.start.saturating_add(held_len);
+    let held_end = self.start.saturating_add(held_len);
 
-    match ::core::primitive::bool::then_some(covered, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => self.fill(span.start)?,
+    match (span.start.cmp(&self.start), end.cmp(&held_end)) {
+      (
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Equal,
+      ) => {}
+      (core::cmp::Ordering::Less, _) | (_, core::cmp::Ordering::Greater) => {
+        self.fill(span.start)?
+      }
     }
 
     let Ok(from) = index(span.start.saturating_sub(self.start));
@@ -179,22 +188,22 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   }
 
   pub(crate) fn read_vec(&mut self, span: Span) -> Result<Vec<u8>, Error> {
-    match ::core::primitive::bool::then_some(span.end > self.len, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(span.end), &(self.len)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return Err(Error::Io(SourceError::from(SourceErrorKind::UnexpectedEof)));
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let wanted = span.end.saturating_sub(span.start);
 
-    match ::core::primitive::bool::then_some(wanted <= HALF_WINDOW, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(wanted), &(HALF_WINDOW)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
         let held = self.peek(span)?;
 
         Ok(held.to_vec())
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Greater) | None => {
         let mut read = Vec::new();
 
         resize_read_buffer(&mut read, wanted)?;
@@ -212,9 +221,11 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
   }
 
   pub(crate) fn header(&mut self, span: Span) -> Result<Option<Header>, Error> {
-    match ::core::primitive::bool::then_some(span.start < span.end, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+    match ::core::cmp::PartialOrd::partial_cmp(&(span.start), &(span.end)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(None);
+      }
     }
 
     let bytes = self.peek(Span {
@@ -238,12 +249,12 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
     let header_len = u64::from(id_len.saturating_add(size_len));
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        span.start.saturating_add(header_len) > span.end,
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(span.start.saturating_add(header_len)),
+        &(span.end),
       ) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(Header {
+        Some(::core::cmp::Ordering::Greater) => None,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Some(Header {
           id,
           at: span.start,
           size,
@@ -266,9 +277,9 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       let chunk = peeked.to_vec();
       let Ok(chunk_len) = width(&chunk);
 
-      match ::core::primitive::bool::then_some(chunk_len < ID_WIDTH, ()) {
-        ::core::option::Option::Some(()) => return Ok(None),
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(chunk_len), &(ID_WIDTH)) {
+        Some(::core::cmp::Ordering::Less) => return Ok(None),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       let found = self.first_plausible(

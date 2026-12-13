@@ -20,6 +20,7 @@
 //! inside of a literal that spans lines is read as code; it is prose in there
 //! either way, and the floor under [`crate::A_HABIT`] is what absorbs the rest.
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
@@ -166,14 +167,18 @@ enum Walk {
   Past,
 }
 
+impl From<bool> for Walk {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Past,
+      false => Self::Into,
+    }
+  }
+}
+
 fn walk_decision(at: &Path) -> Result<Walk, Never> {
   Ok(match at.file_name().and_then(OsStr::to_str) {
-    Some(named) => {
-      match ::core::primitive::bool::then_some(named == TARGET || named.starts_with('.'), ()) {
-        ::core::option::Option::Some(()) => Walk::Past,
-        ::core::option::Option::None => Walk::Into,
-      }
-    }
+    Some(named) => Walk::from(named == TARGET || named.starts_with('.')),
     None => Walk::Past,
   })
 }
@@ -206,21 +211,18 @@ fn source_paths(
   for entry in listing {
     let at = entry.map_err(|unlisted| Unread::Listing(unlisted.directory, unlisted.fault))?;
 
-    match ::core::primitive::bool::then_some(
-      at.extension().and_then(OsStr::to_str) == Some(RUST),
-      (),
-    ) {
-      ::core::option::Option::None => continue,
-      ::core::option::Option::Some(()) => {}
+    match Equality::from(at.extension().and_then(OsStr::to_str) == Some(RUST)) {
+      Equality::Unequal => continue,
+      Equality::Equal => {}
     }
 
     let metadata = filesystem::metadata(&at)
       .run(files)
       .map_err(|fault| Unread::Listing(at.clone(), fault))?;
 
-    match ::core::primitive::bool::then_some(metadata.is_dir(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => found.push(at),
+    match DirectoryKind::from(metadata.is_dir()) {
+      DirectoryKind::Directory => {}
+      DirectoryKind::Other => found.push(at),
     }
   }
 
@@ -233,14 +235,14 @@ pub fn words_of_code(said: &str) -> Result<Vec<String>, Never> {
   let mut found = Vec::new();
 
   for line in said.lines() {
-    match ::core::primitive::bool::then_some(line.trim_start().starts_with(HEAD), ()) {
-      ::core::option::Option::Some(()) => {
+    match PrefixMatch::from(line.trim_start().starts_with(HEAD)) {
+      PrefixMatch::Found => {
         let Ok(words) = words_of_a_sentence(line);
 
         found.extend(words);
       }
 
-      ::core::option::Option::None => {
+      PrefixMatch::Missing => {
         for part in line.split(QUOTE).step_by(2) {
           let Ok(words) = identifiers(part);
 
@@ -258,15 +260,15 @@ pub fn words_of_prose(said: &str) -> Result<Vec<String>, Never> {
   let mut fenced = Fenced::No;
 
   for line in said.lines() {
-    match ::core::primitive::bool::then_some(line.trim_start().starts_with(FENCE), ()) {
-      ::core::option::Option::Some(()) => {
+    match PrefixMatch::from(line.trim_start().starts_with(FENCE)) {
+      PrefixMatch::Found => {
         fenced = match fenced {
           Fenced::No => Fenced::Yes,
           Fenced::Yes => Fenced::No,
         };
       }
 
-      ::core::option::Option::None => match fenced {
+      PrefixMatch::Missing => match fenced {
         Fenced::No => {
           let Ok(words) = words_of_a_sentence(line);
 
@@ -329,11 +331,11 @@ pub fn split(said: &str) -> Result<Vec<String>, Never> {
       Starting::No => {}
     }
 
-    match ::core::primitive::bool::then_some(letter == UNDER, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(letter == UNDER) {
+      Equality::Equal => {
         found.push(std::mem::take(&mut held));
       }
-      ::core::option::Option::None => held.push(letter.to_ascii_lowercase()),
+      Equality::Unequal => held.push(letter.to_ascii_lowercase()),
     }
   }
 
@@ -351,18 +353,30 @@ pub fn split(said: &str) -> Result<Vec<String>, Never> {
   )
 }
 
+enum Countability {
+  Counted,
+  Skipped,
+}
+
+impl From<bool> for Countability {
+  fn from(counted: bool) -> Self {
+    match counted {
+      true => Self::Counted,
+      false => Self::Skipped,
+    }
+  }
+}
+
 fn countable_word(word: &str) -> Result<Option<String>, Never> {
   let Ok(long) = fitted::<_, u32>(word.len());
+  let countable = Countability::from(
+    long >= SHORTEST && word.chars().all(|letter| letter.is_ascii_alphabetic()),
+  );
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      long >= SHORTEST && word.chars().all(|letter| letter.is_ascii_alphabetic()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Some(word.to_string()),
-      ::core::option::Option::None => None,
-    },
-  )
+  Ok(match countable {
+    Countability::Counted => Some(word.to_string()),
+    Countability::Skipped => None,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,17 +385,49 @@ enum Starting {
   No,
 }
 
+impl From<bool> for Starting {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::No,
+      false => Self::Yes,
+    }
+  }
+}
+
 fn word_start(held: &str, letter: char) -> Result<Starting, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(letter.is_ascii_uppercase(), ()) {
-      ::core::option::Option::Some(()) => match held.chars().last() {
-        Some(last) => match ::core::primitive::bool::then_some(last.is_ascii_uppercase(), ()) {
-          ::core::option::Option::Some(()) => Starting::No,
-          ::core::option::Option::None => Starting::Yes,
-        },
-        None => Starting::No,
-      },
-      ::core::option::Option::None => Starting::No,
+  Ok(match letter {
+    'A'..='Z' => match held.chars().last() {
+      Some(last) => Starting::from(last.is_ascii_uppercase()),
+      None => Starting::No,
     },
-  )
+    _ => Starting::No,
+  })
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

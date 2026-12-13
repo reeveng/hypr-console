@@ -18,6 +18,15 @@ pub enum Part {
   P8x8,
 }
 
+impl From<bool> for Part {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::P16x8,
+      false => Self::P8x16,
+    }
+  }
+}
+
 fn rectangle(origin: Point<u8>, size: Size<u8>) -> Result<Rectangle<u8>, Never> {
   Ok(Rectangle { origin, size })
 }
@@ -132,6 +141,13 @@ impl SubPart {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub enum ReferenceSelection {
+  #[default]
+  ActiveLists,
+  FirstReferenceOnly,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct MbTypeInfo {
   pub kind: MbKind,
 
@@ -142,7 +158,7 @@ pub struct MbTypeInfo {
 
   pub pred: [u8; 2],
 
-  pub ref0: bool,
+  pub references: ReferenceSelection,
 }
 
 pub fn intra_mb_type(
@@ -164,9 +180,9 @@ pub fn intra_mb_type(
         ::core::primitive::u32::wrapping_div(u32::wrapping_sub(t, 1), 4),
         3,
       );
-      let luma = match ::core::primitive::bool::then_some(t >= 13, ()) {
-        ::core::option::Option::Some(()) => 15,
-        ::core::option::Option::None => 0,
+      let luma = match ::core::cmp::PartialOrd::partial_cmp(&(t), &(13)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => 15,
+        Some(::core::cmp::Ordering::Less) | None => 0,
       };
       m.i16_cbp = {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(
@@ -194,7 +210,7 @@ pub fn p_mb_type(t: u32) -> core::result::Result<Option<MbTypeInfo>, console_cor
     2 => Part::P8x16,
     3 => Part::P8x8,
     4 => {
-      m.ref0 = true;
+      m.references = ReferenceSelection::FirstReferenceOnly;
       Part::P8x8
     }
     _ => return Ok(None),
@@ -240,10 +256,7 @@ pub fn b_mb_type(t: u32) -> core::result::Result<Option<MbTypeInfo>, console_cor
         None => return Ok(None),
       };
       m.pred = [a, b];
-      m.part = match ::core::primitive::bool::then_some(t.is_multiple_of(2), ()) {
-        ::core::option::Option::Some(()) => Part::P16x8,
-        ::core::option::Option::None => Part::P8x16,
-      };
+      m.part = Part::from(t.is_multiple_of(2));
     }
     22 => m.part = Part::P8x8,
     _ => return Ok(None),
@@ -252,11 +265,31 @@ pub fn b_mb_type(t: u32) -> core::result::Result<Option<MbTypeInfo>, console_cor
   Ok(Some(m))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubMbPrediction {
+  Direct,
+  Explicit(u8),
+}
+
+impl Default for SubMbPrediction {
+  fn default() -> Self {
+    Self::Explicit(0)
+  }
+}
+
+impl SubMbPrediction {
+  pub fn list_mask(self) -> Result<u8, console_core_never::Never> {
+    Ok(match self {
+      Self::Direct => 0,
+      Self::Explicit(mask) => mask,
+    })
+  }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SubMbInfo {
   pub shape: SubPart,
-  pub pred: u8,
-  pub direct: bool,
+  pub prediction: SubMbPrediction,
 }
 
 pub fn p_sub_mb_type(
@@ -272,36 +305,31 @@ pub fn p_sub_mb_type(
 
   Ok(Some(SubMbInfo {
     shape,
-    pred: PRED_L0,
-    direct: false,
+    prediction: SubMbPrediction::Explicit(PRED_L0),
   }))
 }
 
 pub fn b_sub_mb_type(
   t: u32,
 ) -> core::result::Result<Option<SubMbInfo>, console_core_never::Never> {
-  let (shape, pred, direct) = match t {
-    0 => (SubPart::S8x8, PRED_BI, true),
-    1 => (SubPart::S8x8, PRED_L0, false),
-    2 => (SubPart::S8x8, PRED_L1, false),
-    3 => (SubPart::S8x8, PRED_BI, false),
-    4 => (SubPart::S8x4, PRED_L0, false),
-    5 => (SubPart::S4x8, PRED_L0, false),
-    6 => (SubPart::S8x4, PRED_L1, false),
-    7 => (SubPart::S4x8, PRED_L1, false),
-    8 => (SubPart::S8x4, PRED_BI, false),
-    9 => (SubPart::S4x8, PRED_BI, false),
-    10 => (SubPart::S4x4, PRED_L0, false),
-    11 => (SubPart::S4x4, PRED_L1, false),
-    12 => (SubPart::S4x4, PRED_BI, false),
+  let (shape, prediction) = match t {
+    0 => (SubPart::S8x8, SubMbPrediction::Direct),
+    1 => (SubPart::S8x8, SubMbPrediction::Explicit(PRED_L0)),
+    2 => (SubPart::S8x8, SubMbPrediction::Explicit(PRED_L1)),
+    3 => (SubPart::S8x8, SubMbPrediction::Explicit(PRED_BI)),
+    4 => (SubPart::S8x4, SubMbPrediction::Explicit(PRED_L0)),
+    5 => (SubPart::S4x8, SubMbPrediction::Explicit(PRED_L0)),
+    6 => (SubPart::S8x4, SubMbPrediction::Explicit(PRED_L1)),
+    7 => (SubPart::S4x8, SubMbPrediction::Explicit(PRED_L1)),
+    8 => (SubPart::S8x4, SubMbPrediction::Explicit(PRED_BI)),
+    9 => (SubPart::S4x8, SubMbPrediction::Explicit(PRED_BI)),
+    10 => (SubPart::S4x4, SubMbPrediction::Explicit(PRED_L0)),
+    11 => (SubPart::S4x4, SubMbPrediction::Explicit(PRED_L1)),
+    12 => (SubPart::S4x4, SubMbPrediction::Explicit(PRED_BI)),
     _ => return Ok(None),
   };
 
-  Ok(Some(SubMbInfo {
-    shape,
-    pred,
-    direct,
-  }))
+  Ok(Some(SubMbInfo { shape, prediction }))
 }
 
 #[rustfmt::skip]

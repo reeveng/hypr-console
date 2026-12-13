@@ -1,5 +1,5 @@
 use merman_model::runtime::{OperationTimer, OperationTiming};
-use std::time::Duration;
+use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RenderTiming {

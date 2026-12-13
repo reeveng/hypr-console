@@ -221,6 +221,20 @@ mod mixed_parity_tests {
         output: &[u8],
         input: &[u8],
     ) -> Result<(), Never> {
+        enum PixelMembership {
+            InsideBlock,
+            Padding,
+        }
+
+        impl From<bool> for PixelMembership {
+            fn from(inside: bool) -> Self {
+                match inside {
+                    true => Self::InsideBlock,
+                    false => Self::Padding,
+                }
+            }
+        }
+
         for (ordinal, (&decoded, &original)) in (0u32..).zip(output.iter().zip(input)) {
             let position = ordinal.checked_sub(cell.offset);
             let inside = position.is_some_and(|relative| {
@@ -230,9 +244,9 @@ mod mixed_parity_tests {
                     .is_some_and(|(row, column)| row < extent.height && column < extent.width)
             });
 
-            match ::core::primitive::bool::then_some(inside, ()) {
-                ::core::option::Option::Some(()) => {}
-                ::core::option::Option::None => assert_eq!(decoded, original, "write outside block at {ordinal}"),
+            match PixelMembership::from(inside) {
+                PixelMembership::InsideBlock => {}
+                PixelMembership::Padding => assert_eq!(decoded, original, "write outside block at {ordinal}"),
             }
         }
 
@@ -282,9 +296,9 @@ mod mixed_parity_tests {
         let Ok(_lock) = crate::src::safe_simd::token_test_lock();
         let Ok(avx2) = crate::src::cpu::summon_avx2();
 
-        match avx2 {
-            None => return Ok(()),
-            Some(_) => {}
+        match TransformDispatch::from(avx2.is_some()) {
+            TransformDispatch::Fallback => return Ok(()),
+            TransformDispatch::Applied => {}
         }
 
         let Ok(extent) = tx.extent();
@@ -337,9 +351,10 @@ mod mixed_parity_tests {
         let error = Cell::new(None);
         let report = for_each_token_permutation(CompileTimePolicy::WarnStderr, |_| {
             let Ok(token) = crate::src::cpu::summon_avx2();
-            let (dispatch, count) = match token {
-                Some(_) => (TransformDispatch::Applied, &live_cells),
-                None => (TransformDispatch::Fallback, &declined_cells),
+            let dispatch = TransformDispatch::from(token.is_some());
+            let count = match dispatch {
+                TransformDispatch::Applied => &live_cells,
+                TransformDispatch::Fallback => &declined_cells,
             };
 
             match check_permutation(tx, &dispatch) {
@@ -376,9 +391,9 @@ mod mixed_parity_tests {
         let Ok(_lock) = crate::src::safe_simd::token_test_lock();
         let Ok(avx2) = crate::src::cpu::summon_avx2();
 
-        match avx2 {
-            Some(_) => {}
-            None => return Ok(()),
+        match TransformDispatch::from(avx2.is_some()) {
+            TransformDispatch::Applied => {}
+            TransformDispatch::Fallback => return Ok(()),
         }
 
         for pattern in PERMUTATION_PATTERNS {

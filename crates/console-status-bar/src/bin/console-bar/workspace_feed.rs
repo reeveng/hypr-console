@@ -15,8 +15,8 @@ use super::{Cannot, surfaces};
 )]
 pub(super) fn scoped<Requirements>(
   requirements: &mut Requirements,
-  open: impl FnOnce(&mut Requirements) -> Result<Watch, ipc::Error>,
-  start: impl FnOnce(&Context<&Option<Watch>>) -> io::Result<surfaces::Direct>,
+  open: impl FnOnce(&mut Requirements) -> Result<Option<Watch>, ipc::Error>,
+  start: impl FnOnce(&mut Requirements, &Context<&Option<Watch>>) -> io::Result<surfaces::Direct>,
   run: impl FnOnce(
     &mut Requirements,
     Context<(&Option<Watch>, &mut surfaces::Worker)>,
@@ -25,7 +25,7 @@ pub(super) fn scoped<Requirements>(
   let Ok(layer) = Layer::scoped(
     |input: &mut Requirements| {
       let workspace = match open(input) {
-        Ok(watch) => Some(watch),
+        Ok(watch) => watch,
         Err(fault) => {
           console_core_logging::debug!("console-bar: workspace feed unavailable: {fault}");
 
@@ -39,8 +39,8 @@ pub(super) fn scoped<Requirements>(
   );
 
   let Ok(compositor) = Layer::scoped(
-    |(_, context): &mut (&mut Requirements, Context<&Option<Watch>>)| {
-      start(context).map_err(Cannot::Pipe)
+    |(input, context): &mut (&mut Requirements, Context<&Option<Watch>>)| {
+      start(input, context).map_err(Cannot::Pipe)
     },
     |worker: surfaces::Direct, _exit: &Exit<(), Cannot>| {
       worker.close().map_err(Cannot::CompositorWorker)

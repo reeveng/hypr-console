@@ -1,6 +1,6 @@
 //! Supervise scoped async connection attempts using the shared retry policy.
 
-use core::time::Duration;
+use console_core_time::Duration;
 use std::sync::Arc;
 
 use console_core_never::Never;

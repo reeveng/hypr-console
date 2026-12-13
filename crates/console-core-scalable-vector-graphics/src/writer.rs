@@ -1,4 +1,5 @@
 use console_core_bytes::{base64, hex};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_paths::StrictNum;
 use std::fmt::Display;
@@ -218,9 +219,9 @@ fn write_filter_image_target<'a>(
   };
   let Ok(id) = child.id();
 
-  match written.insert(id).then_some(()) {
-    Some(()) => write_element(child, ElementDestination::Drawing, opt, xml),
-    None => Ok(()),
+  match SetInsertion::from(written.insert(id)) {
+    SetInsertion::Inserted => write_element(child, ElementDestination::Drawing, opt, xml),
+    SetInsertion::AlreadyPresent => Ok(()),
   }
 }
 
@@ -450,9 +451,9 @@ fn write_filters(
           )?;
           xml.write_svg_attribute(
             AId::PreserveAlpha,
-            match ::core::primitive::bool::then_some(matrix.preserve_alpha, ()) {
-              ::core::option::Option::Some(()) => "true",
-              ::core::option::Option::None => "false",
+            match PreserveAlphaAnswer::from(matrix.preserve_alpha) {
+              PreserveAlphaAnswer::Yes => "true",
+              PreserveAlphaAnswer::No => "false",
             },
           )?;
 
@@ -522,9 +523,9 @@ fn write_filters(
           xml.write_svg_attribute(AId::Seed, &turbulence.seed)?;
           xml.write_svg_attribute(
             AId::StitchTiles,
-            match ::core::primitive::bool::then_some(turbulence.stitch_tiles, ()) {
-              ::core::option::Option::Some(()) => "stitch",
-              ::core::option::Option::None => "noStitch",
+            match StitchTilesAnswer::from(turbulence.stitch_tiles) {
+              StitchTilesAnswer::Yes => "stitch",
+              StitchTilesAnswer::No => "noStitch",
             },
           )?;
           xml.write_svg_attribute(
@@ -759,11 +760,11 @@ fn write_defs(
     let Ok(id) = mask.id();
     xml.write_id_attribute(id, opt)?;
 
-    match ::core::primitive::bool::then_some(mask.kind == MaskType::Alpha, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(mask.kind == MaskType::Alpha) {
+      Equality::Equal => {
         xml.write_svg_attribute(AId::MaskType, "alpha")?;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     xml.write_units(
@@ -1007,50 +1008,7 @@ fn write_element(
           TextRendering::OptimizeLegibility => {}
         }
 
-        match ::core::primitive::bool::then_some(
-          text.rotate.iter().any(|r| {
-            !::core::matches!(
-              ::core::primitive::f32::classify(*r),
-              ::core::num::FpCategory::Zero
-            )
-          }),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            xml.write_numbers(AId::Rotate, &text.rotate)?;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          text.dx.iter().any(|dx| {
-            !::core::matches!(
-              ::core::primitive::f32::classify(*dx),
-              ::core::num::FpCategory::Zero
-            )
-          }),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            xml.write_numbers(AId::Dx, &text.dx)?;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          text.dy.iter().any(|dy| {
-            !::core::matches!(
-              ::core::primitive::f32::classify(*dy),
-              ::core::num::FpCategory::Zero
-            )
-          }),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            xml.write_numbers(AId::Dy, &text.dy)?;
-          }
-          ::core::option::Option::None => {}
-        }
+        write_text_positioning(text, xml)?;
 
         xml.set_preserve_whitespaces(
           console_core_extensible_markup_writer::Whitespace::Preserve,
@@ -1070,6 +1028,28 @@ fn write_element(
       }
     },
   };
+
+  Ok(())
+}
+
+fn write_text_positioning(
+  text: &Text,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  for (attribute, samples) in [
+    (AId::Rotate, text.rotate.as_slice()),
+    (AId::Dx, text.dx.as_slice()),
+    (AId::Dy, text.dy.as_slice()),
+  ] {
+    let nonzero = samples
+      .iter()
+      .any(|sample| sample.classify() != core::num::FpCategory::Zero);
+
+    match crate::Presence::from(nonzero) {
+      crate::Presence::Present => xml.write_numbers(attribute, samples)?,
+      crate::Presence::Absent => {}
+    }
+  }
 
   Ok(())
 }
@@ -1163,25 +1143,22 @@ fn write_group_element(
     0 => {}
   }
 
-  match ::core::primitive::bool::then_some(g.opacity != Opacity::ONE, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(g.opacity == Opacity::ONE) {
+    Equality::Unequal => {
       xml.write_svg_attribute(AId::Opacity, &g.opacity.get())?;
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   xml.write_transform(AId::Transform, g.transform, opt)?;
 
-  match ::core::primitive::bool::then_some(
-    g.blend_mode != BlendMode::Normal || g.isolation == crate::IsolateAnswer::Yes,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      let isolation =
-        match ::core::primitive::bool::then_some(g.isolation == crate::IsolateAnswer::Yes, ()) {
-          ::core::option::Option::Some(()) => "isolate",
-          ::core::option::Option::None => "auto",
-        };
+  match (g.blend_mode, g.isolation) {
+    (BlendMode::Normal, crate::IsolateAnswer::No) => {}
+    (_, _) => {
+      let isolation = match g.isolation {
+        crate::IsolateAnswer::Yes => "isolate",
+        crate::IsolateAnswer::No => "auto",
+      };
       xml.write_attribute_fmt(
         {
           let Ok(explicit_value) = AId::Style.to_str();
@@ -1190,7 +1167,6 @@ fn write_group_element(
         format_args!("mix-blend-mode:{};isolation:{}", g.blend_mode, isolation),
       )?;
     }
-    ::core::option::Option::None => {}
   }
 
   write_elements(g, ElementDestination::Drawing, opt, xml)?;
@@ -1364,8 +1340,8 @@ impl XmlWriterExt for XmlWriter {
     units: Units,
     def: Units,
   ) -> Result<(), console_core_extensible_markup_writer::Error> {
-    match ::core::primitive::bool::then_some(units != def, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(units == def) {
+      Equality::Unequal => {
         self.write_attribute(
           {
             let Ok(explicit_value) = id.to_str();
@@ -1374,7 +1350,7 @@ impl XmlWriterExt for XmlWriter {
           &units,
         )?;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     };
 
     Ok(())
@@ -1729,10 +1705,7 @@ fn node_xlink(node: &Node) -> Result<crate::HasXlinkAnswer, Never> {
       .any(|primitive| matches!(primitive.kind, filter::Kind::Image(_))),
   };
 
-  Ok(match linked.then_some(()) {
-    Some(()) => crate::HasXlinkAnswer::Yes,
-    None => crate::HasXlinkAnswer::No,
-  })
+  Ok(HasXlinkAnswer::from(linked))
 }
 
 fn has_xlink(
@@ -1740,10 +1713,9 @@ fn has_xlink(
 ) -> core::result::Result<crate::HasXlinkAnswer, console_core_never::Never> {
   let Ok(mut nodes) = TreeNodes::new(root, TreeWalk::ChildrenThenReferences);
 
-  match nodes.find(|node| matches!(node_xlink(node), Ok(crate::HasXlinkAnswer::Yes))) {
-    Some(_) => Ok(crate::HasXlinkAnswer::Yes),
-    None => Ok(crate::HasXlinkAnswer::No),
-  }
+  Ok(HasXlinkAnswer::from(nodes.any(|node| {
+    matches!(node_xlink(node), Ok(HasXlinkAnswer::Yes))
+  })))
 }
 
 fn write_base_grad(
@@ -1803,11 +1775,11 @@ fn write_path(
 
   xml.write_visibility(path.visible)?;
 
-  match ::core::primitive::bool::then_some(path.paint_order == PaintOrder::StrokeAndFill, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(path.paint_order == PaintOrder::StrokeAndFill) {
+    Equality::Equal => {
       xml.write_svg_attribute(AId::PaintOrder, "stroke")?;
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   match path.rendering_mode {
@@ -2185,11 +2157,11 @@ fn write_span(
     FontStyle::Oblique => xml.write_svg_attribute(AId::FontStyle, "oblique")?,
   }
 
-  match ::core::primitive::bool::then_some(span.font.weight != 400, ()) {
-    ::core::option::Option::Some(()) => {
+  match span.font.weight {
+    400 => {}
+    _ => {
       xml.write_svg_attribute(AId::FontWeight, &span.font.weight)?;
     }
-    ::core::option::Option::None => {}
   }
 
   let stretch = match span.font.stretch {
@@ -2213,30 +2185,24 @@ fn write_span(
 
   xml.write_visibility(span.visibility)?;
 
-  match ::core::primitive::bool::then_some(
-    !::core::matches!(
-      ::core::primitive::f32::classify(span.letter_spacing.0),
-      ::core::num::FpCategory::Zero
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match ::core::primitive::f32::classify(span.letter_spacing.0) {
+    ::core::num::FpCategory::Nan
+    | ::core::num::FpCategory::Infinite
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Normal => {
       xml.write_svg_attribute(AId::LetterSpacing, &span.letter_spacing.0)?;
     }
-    ::core::option::Option::None => {}
+    ::core::num::FpCategory::Zero => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    !::core::matches!(
-      ::core::primitive::f32::classify(span.word_spacing.0),
-      ::core::num::FpCategory::Zero
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match ::core::primitive::f32::classify(span.word_spacing.0) {
+    ::core::num::FpCategory::Nan
+    | ::core::num::FpCategory::Infinite
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Normal => {
       xml.write_svg_attribute(AId::WordSpacing, &span.word_spacing.0)?;
     }
-    ::core::option::Option::None => {}
+    ::core::num::FpCategory::Zero => {}
   }
 
   match span.text_length {
@@ -2246,14 +2212,11 @@ fn write_span(
     None => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    span.length_adjust == LengthAdjust::SpacingAndGlyphs,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(span.length_adjust == LengthAdjust::SpacingAndGlyphs) {
+    Equality::Equal => {
       xml.write_svg_attribute(AId::LengthAdjust, "spacingAndGlyphs")?;
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   match span.small_caps {
@@ -2263,11 +2226,11 @@ fn write_span(
     crate::SmallCapsAnswer::No => {}
   }
 
-  match ::core::primitive::bool::then_some(span.paint_order == PaintOrder::StrokeAndFill, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(span.paint_order == PaintOrder::StrokeAndFill) {
+    Equality::Equal => {
       xml.write_svg_attribute(AId::PaintOrder, "stroke fill")?;
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   match span.apply_kerning {

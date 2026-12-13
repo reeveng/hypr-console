@@ -35,9 +35,9 @@ struct WorkBudget(NonZeroU8);
 impl WorkBudget {
   fn within(units: u8) -> Result<Self, InvalidBudget> {
     match NonZeroU8::new(units) {
-      Some(count) => match ::core::primitive::bool::then_some(count.get() <= MAX_SLICE, ()) {
-        ::core::option::Option::Some(()) => Ok(Self(count)),
-        ::core::option::Option::None => Err(InvalidBudget),
+      Some(count) => match ::core::cmp::PartialOrd::partial_cmp(&(count.get()), &(MAX_SLICE)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(Self(count)),
+        Some(::core::cmp::Ordering::Greater) | None => Err(InvalidBudget),
       },
       None => Err(InvalidBudget),
     }
@@ -75,12 +75,10 @@ impl Pending {
       }
     }
 
-    Ok(
-      match ::core::primitive::bool::then_some(self.0.iter().all(|units| *units == 0), ()) {
-        ::core::option::Option::Some(()) => Progress::Complete,
-        ::core::option::Option::None => Progress::Yield,
-      },
-    )
+    Ok(match self.0 {
+      [0, 0, 0, 0, 0, 0] => Progress::Complete,
+      _remaining => Progress::Yield,
+    })
   }
 }
 

@@ -129,8 +129,8 @@ pub(crate) fn round_f32(
 
 #[inline(always)]
 pub(crate) fn pow2i(exp: i32) -> core::result::Result<f32, console_core_never::Never> {
-  Ok(match ::core::primitive::bool::then_some(exp >= 0, ()) {
-    ::core::option::Option::Some(()) => {
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(exp), &(0)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       match console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
         1_u32,
         match console_core_number_conversion::wrapped::<_, u32>(exp) {
@@ -140,7 +140,7 @@ pub(crate) fn pow2i(exp: i32) -> core::result::Result<f32, console_core_never::N
         Ok(converted) => converted,
       }
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Less) | None => {
       1.0
         / (match console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
           1_u32,

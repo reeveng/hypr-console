@@ -14,6 +14,7 @@ use console_panel_user_interface::ui::canvas::Interaction;
 use console_panel_user_interface::ui::theme;
 
 use crate::catalogue::{Package, Source};
+use crate::maintenance::InventoryRead;
 use crate::{
   Action, Availability, ChangeStatus, DetailPage, LaunchStatus, Operation, Page,
   ProfileAvailability, SearchStatus, Shop,
@@ -257,12 +258,12 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
     (PageView::InstalledSearch, _, _, [_, ..]) => no_installed_matches,
     (PageView::Installed | PageView::InstalledSearch | PageView::Browse, _, _, _) => {
       match (reading, shop.nix_available, shop.profile_available) {
-        (Some(()), _, _) => (
+        (InventoryRead::Pending, _, _) => (
           "Reading installed packages",
           "The store is loading your library.",
           None,
         ),
-        (_, Installed::Yes, ProfileAvailability::Unavailable) => (
+        (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Unavailable) => (
           "Installed packages are unavailable",
           "Try refreshing the list.",
           Some(Link {
@@ -270,7 +271,8 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
             action: Action::Refresh,
           }),
         ),
-        _ => match page {
+        (InventoryRead::Idle, Installed::No, _)
+        | (InventoryRead::Idle, Installed::Yes, ProfileAvailability::Ready) => match page {
           PageView::InstalledSearch => no_installed_matches,
           PageView::Browse | PageView::Search | PageView::Installed => (
             "Your shelf is empty",
@@ -304,10 +306,9 @@ fn entry<'a>(
     Page::Browse => {
       let Ok(local) = shop.local(item);
 
-      match local {
-        Some(_) => "✓",
-        None => console_panel_user_interface::marks::INTO,
-      }
+      local
+        .as_ref()
+        .map_or(console_panel_user_interface::marks::INTO, |_| "✓")
     }
   };
   Ok(Entry {

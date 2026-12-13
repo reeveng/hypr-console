@@ -1,0 +1,27 @@
+[package]
+name = "console-operating-system-file-watching-linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Directory and recursive file watches using Linux inotify."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-core-atomic-writes.workspace = true
+console-core-directory-listing.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-time.workspace = true
+console-operating-system-file-watching.workspace = true
+console-operating-system-linux-interprocess-communication.workspace = true
+console-operating-system-unix.workspace = true
+rustix.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+console-core-temporary-directories.workspace = true
+
+[lints]
+workspace = true

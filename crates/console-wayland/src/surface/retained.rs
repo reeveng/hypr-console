@@ -1,8 +1,9 @@
 //! Device pixels for the latest scene and the damage a released buffer missed.
 
-use std::collections::VecDeque;
+use console_core_computer_concepts::Equality;
 use std::io;
 use std::num::NonZeroU32;
+use std::{cmp::Ordering, collections::VecDeque};
 
 use console_core_geometry::{Point, Size};
 use console_core_number_conversion::{fitted, fixed_index, index};
@@ -17,6 +18,20 @@ use super::{Part, on_the_device};
 
 const HISTORY: u8 = 8;
 const PIXEL: u32 = 4;
+
+enum AreaBounds {
+  Within,
+  Outside,
+}
+
+impl From<bool> for AreaBounds {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
@@ -38,9 +53,9 @@ impl Area {
       .zip(after.as_chunks::<4>().0.chunks(width.max(1)))
       .enumerate()
     {
-      match (old == new).then_some(()) {
-        Some(()) => continue,
-        None => {}
+      match Equality::from(old == new) {
+        Equality::Equal => continue,
+        Equality::Unequal => {}
       }
 
       match old.iter().zip(new).position(|(a, b)| a != b) {
@@ -97,14 +112,16 @@ impl Area {
   }
 
   fn rows(self, size: Size<u32>) -> io::Result<Rows> {
-    match (self.left < self.right
-      && self.top < self.bottom
-      && self.right <= size.width
-      && self.bottom <= size.height)
-      .then_some(())
-    {
-      Some(()) => {}
-      None => return invalid_pixels(),
+    let bounds = AreaBounds::from(
+      self.left < self.right
+        && self.top < self.bottom
+        && self.right <= size.width
+        && self.bottom <= size.height,
+    );
+
+    match bounds {
+      AreaBounds::Within => {}
+      AreaBounds::Outside => return invalid_pixels(),
     }
 
     let pixel = u64::from(PIXEL);
@@ -341,14 +358,16 @@ impl Patch {
   }
 
   pub fn crop(&self, area: Area) -> io::Result<Self> {
-    match (area.left >= self.area.left
-      && area.top >= self.area.top
-      && area.right <= self.area.right
-      && area.bottom <= self.area.bottom)
-      .then_some(())
-    {
-      Some(()) => {}
-      None => return invalid_pixels(),
+    let bounds = AreaBounds::from(
+      area.left >= self.area.left
+        && area.top >= self.area.top
+        && area.right <= self.area.right
+        && area.bottom <= self.area.bottom,
+    );
+
+    match bounds {
+      AreaBounds::Within => {}
+      AreaBounds::Outside => return invalid_pixels(),
     }
 
     let Ok(size) = self.tile_size();
@@ -408,9 +427,9 @@ fn require_size(size: Size<u32>, pixels: &[u8]) -> io::Result<()> {
     .saturating_mul(u64::from(PIXEL));
   let Ok(length) = index(bytes);
 
-  match (pixels.len() == length && length != 0).then_some(()) {
-    Some(()) => Ok(()),
-    None => invalid_pixels(),
+  match (length, pixels.len().cmp(&length)) {
+    (1.., core::cmp::Ordering::Equal) => Ok(()),
+    (_, _) => invalid_pixels(),
   }
 }
 
@@ -493,11 +512,11 @@ impl SingleEffectMachine for History {
         state.current = Revision(state.current.0.wrapping_add(1));
         let Ok(history_limit) = index(HISTORY);
 
-        match (state.recent.len() == history_limit).then_some(()) {
-          Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(state.recent.len()), &(history_limit)) {
+          Some(::core::cmp::Ordering::Equal) => {
             let _oldest = state.recent.pop_front();
           }
-          None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {}
         }
 
         state.recent.push_back(change);
@@ -528,9 +547,9 @@ impl History {
     };
     let Ok(steps) = index(since);
 
-    Ok(match (steps <= self.recent.len()).then_some(()) {
-      Some(()) => {
-        self
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(steps), &(self.recent.len())) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => self
           .recent
           .iter()
           .rev()
@@ -539,10 +558,10 @@ impl History {
           .fold(Change::Clean, |total, change| {
             let Ok(combined) = total.union(change);
             combined
-          })
-      }
-      None => Change::Full,
-    })
+          }),
+        Some(::core::cmp::Ordering::Greater) | None => Change::Full,
+      },
+    )
   }
 }
 
@@ -652,26 +671,89 @@ impl Retained {
     Ok(BufferRevision(Some(self.history.current)))
   }
 
-  pub(super) fn paint(
+  #[doc = "Repaint the supplied area in the retained frame. The painter receives the full pixel buffer and confines writes to the area."]
+  pub fn paint(
     &mut self,
     area: Area,
     paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
   ) -> io::Result<()> {
+    self.paint_with(area, &mut (), |pixels, ()| paint(pixels))
+  }
+
+  #[doc = "Repaint the supplied area with a mutable drawing dependency."]
+  pub fn paint_with<Dependency>(
+    &mut self,
+    area: Area,
+    dependency: &mut Dependency,
+    paint: impl FnOnce(&mut [u8], &mut Dependency) -> Result<(), Never>,
+  ) -> io::Result<()> {
     let _rows = area.rows(self.size)?;
-    let Ok(()) = paint(&mut self.pixels);
-    let Ok(()) = self.invalidate(Change::Partial(area));
+    let Ok(()) = paint(&mut self.pixels, dependency);
+    let full = Area {
+      left: 0,
+      top: 0,
+      right: self.size.width,
+      bottom: self.size.height,
+    };
+    let change = match Equality::from(area == full) {
+      Equality::Equal => Change::Full,
+      Equality::Unequal => Change::Partial(area),
+    };
+    let Ok(()) = self.invalidate(change);
+
+    Ok(())
+  }
+
+  #[doc = "Repaint the entire retained frame, reusing its allocation when possible."]
+  pub fn repaint(
+    &mut self,
+    size: Size<u32>,
+    paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
+  ) -> io::Result<()> {
+    self.repaint_with(size, &mut (), |pixels, ()| paint(pixels))
+  }
+
+  #[doc = "Repaint the entire retained frame with a mutable drawing dependency."]
+  pub fn repaint_with<Dependency>(
+    &mut self,
+    size: Size<u32>,
+    dependency: &mut Dependency,
+    paint: impl FnOnce(&mut [u8], &mut Dependency) -> Result<(), Never>,
+  ) -> io::Result<()> {
+    let bytes = u64::from(size.width)
+      .saturating_mul(u64::from(size.height))
+      .saturating_mul(u64::from(PIXEL));
+
+    match (bytes, bytes.cmp(&u64::from(i32::MAX.cast_unsigned()))) {
+      (0, _) | (_, Ordering::Greater) => return invalid_pixels(),
+      (_, Ordering::Less | Ordering::Equal) => {}
+    }
+
+    let Ok(length) = index(bytes);
+    self
+      .pixels
+      .try_reserve_exact(
+        length
+          .saturating_sub(self.pixels.len())
+          .min(const { 2_147_483_647 }),
+      )
+      .map_err(io::Error::other)?;
+    self.pixels.resize(length.min(const { 2_147_483_647 }), 0);
+    let Ok(()) = paint(&mut self.pixels, dependency);
+    self.size = size;
+    let Ok(()) = self.invalidate(Change::Full);
 
     Ok(())
   }
 
   pub fn replace(&mut self, size: Size<u32>, pixels: Vec<u8>) -> io::Result<()> {
     require_size(size, &pixels)?;
-    let change = match (size == self.size).then_some(()) {
-      Some(()) => {
+    let change = match Equality::from(size == self.size) {
+      Equality::Equal => {
         let Ok(damage) = Area::between(size, &self.pixels, &pixels);
         damage.map_or(Change::Clean, Change::Partial)
       }
-      None => Change::Full,
+      Equality::Unequal => Change::Full,
     };
 
     self.size = size;

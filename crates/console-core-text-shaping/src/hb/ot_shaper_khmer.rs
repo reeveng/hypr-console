@@ -3,13 +3,13 @@ use super::font_funcs::FontFuncsDispatch;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::ot_shaper_indic::ot_category_t;
 use super::ot_shaper_syllabic::*;
 use super::unicode::CharExt;
 use super::unicode::Codepoint;
-use super::{GlyphInfo, hb_mask_t, hb_tag_t};
+use super::{GlyphInfo, Tag, hb_mask_t};
 use alloc::boxed::Box;
 
 pub const KHMER_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
@@ -38,66 +38,66 @@ impl GlyphInfo {
   );
 }
 
-const KHMER_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
+const KHMER_FEATURES: &[(Tag, hb_ot_map_feature_flags_t)] = &[
   (
     {
-      let Ok(value) = hb_tag_t::new(b"pref");
+      let Ok(value) = Tag::new(b"pref");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"blwf");
+      let Ok(value) = Tag::new(b"blwf");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"abvf");
+      let Ok(value) = Tag::new(b"abvf");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"pstf");
+      let Ok(value) = Tag::new(b"pstf");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"cfar");
+      let Ok(value) = Tag::new(b"cfar");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"pres");
+      let Ok(value) = Tag::new(b"pres");
       value
     },
     F_GLOBAL_MANUAL_JOINERS,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"abvs");
+      let Ok(value) = Tag::new(b"abvs");
       value
     },
     F_GLOBAL_MANUAL_JOINERS,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"blws");
+      let Ok(value) = Tag::new(b"blws");
       value
     },
     F_GLOBAL_MANUAL_JOINERS,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"psts");
+      let Ok(value) = Tag::new(b"psts");
       value
     },
     F_GLOBAL_MANUAL_JOINERS,
@@ -126,7 +126,7 @@ struct KhmerShapePlan {
 }
 
 impl KhmerShapePlan {
-  fn new(plan: &hb_ot_shape_plan_t) -> Self {
+  fn new(plan: &ShapePlan) -> Self {
     let mut mask_array = [0; KHMER_FEATURES.len()];
     for (i, feature) in KHMER_FEATURES.iter().enumerate() {
       mask_array[i] = match feature.1 & F_GLOBAL != 0 {
@@ -145,7 +145,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"locl");
+      let Ok(value) = Tag::new(b"locl");
       value
     },
     F_PER_SYLLABLE,
@@ -153,7 +153,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   );
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ccmp");
+      let Ok(value) = Tag::new(b"ccmp");
       value
     },
     F_PER_SYLLABLE,
@@ -171,11 +171,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
   }
 }
 
-fn setup_syllables(
-  _: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn setup_syllables(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   buffer.allocate_var(GlyphInfo::SYLLABLE_VAR);
 
   super::ot_shaper_khmer_machine::find_syllables_khmer(buffer);
@@ -192,7 +188,7 @@ fn setup_syllables(
 }
 
 fn reorder_khmer(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -322,7 +318,7 @@ fn reorder_consonant_syllable(
 fn override_features(planner: &mut hb_ot_shape_planner_t) {
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"clig");
+      let Ok(value) = Tag::new(b"clig");
       value
     },
     F_NONE,
@@ -330,7 +326,7 @@ fn override_features(planner: &mut hb_ot_shape_planner_t) {
   );
 
   planner.ot_map.disable_feature({
-    let Ok(value) = hb_tag_t::new(b"liga");
+    let Ok(value) = Tag::new(b"liga");
     value
   });
 }
@@ -356,7 +352,7 @@ fn compose(_: &hb_ot_shape_normalize_context_t, a: Codepoint, b: Codepoint) -> O
   crate::hb::unicode::compose(a, b)
 }
 
-fn setup_masks(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn setup_masks(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   buffer.allocate_var(GlyphInfo::KHMER_CATEGORY_VAR);
 
   for info in buffer.info_slice_mut() {

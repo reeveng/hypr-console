@@ -9,17 +9,18 @@ pub const MIN_KELVIN: u32 = 1_000;
 pub const MAX_KELVIN: u32 = 20_000;
 
 pub fn white_balance(kelvin: u32) -> Result<[f64; 3], Never> {
-  let hundreds = f64::from(kelvin.clamp(MIN_KELVIN, MAX_KELVIN)) / 100.0;
-  let [red, green, blue] = match (hundreds <= 66.0).then_some(()) {
-    Some(()) => [
+  let bounded = kelvin.clamp(MIN_KELVIN, MAX_KELVIN);
+  let hundreds = f64::from(bounded) / 100.0;
+  let [red, green, blue] = match bounded {
+    ..=6_600 => [
       255.0,
       99.4708025861 * hundreds.ln() - 161.1195681661,
-      match (hundreds <= 19.0).then_some(()) {
-        Some(()) => 0.0,
-        None => 138.5177312231 * (hundreds - 10.0).ln() - 305.0447927307,
+      match bounded {
+        ..=1_900 => 0.0,
+        1_901.. => 138.5177312231 * (hundreds - 10.0).ln() - 305.0447927307,
       },
     ],
-    None => [
+    6_601.. => [
       329.698727446 * (hundreds - 60.0).powf(-0.1332047592),
       288.1221695283 * (hundreds - 60.0).powf(-0.0755148492),
       255.0,

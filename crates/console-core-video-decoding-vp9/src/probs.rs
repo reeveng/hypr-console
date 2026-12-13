@@ -322,9 +322,9 @@ pub fn merge_prob(previous: u8, tally: Tally, update: Update) -> Result<u8, Neve
 }
 
 fn leaf_or_subtotal(node: i8, counts: &[u32], subtotals: &[u32; 32]) -> Result<u32, Never> {
-  match ::core::primitive::bool::then_some(node.is_positive(), ()) {
-    ::core::option::Option::Some(()) => read(subtotals, u64::from(node.unsigned_abs())),
-    ::core::option::Option::None => read(counts, u64::from(node.unsigned_abs())),
+  match node {
+    1.. => read(subtotals, u64::from(node.unsigned_abs())),
+    ..=0 => read(counts, u64::from(node.unsigned_abs())),
   }
 }
 
@@ -341,10 +341,10 @@ pub fn merge_probs(
     let Ok(node) = fixed_index(pair);
     let place = node.wrapping_mul(2);
 
-    match ::core::primitive::bool::then_some(place < start, ()) {
-      ::core::option::Option::Some(()) => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(place), &(start)) {
+      Some(::core::cmp::Ordering::Less) => {}
 
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let Ok(left) = leaf_or_subtotal(*near, counts, &subtotals);
         let Ok(right) = leaf_or_subtotal(*far, counts, &subtotals);
         let Ok(previous) = read(probabilities, node);
@@ -577,18 +577,14 @@ mod tests {
     let Ok(near) = read(tree, node);
     let Ok(far) = read(tree, node.wrapping_add(1));
 
-    let left = match ::core::primitive::bool::then_some(near.is_positive(), ()) {
-      ::core::option::Option::Some(()) => {
-        recursion(tree, u64::from(near.unsigned_abs()), probabilities, counts)
-      }
-      ::core::option::Option::None => read(counts, u64::from(near.unsigned_abs())),
+    let left = match near {
+      1.. => recursion(tree, u64::from(near.unsigned_abs()), probabilities, counts),
+      ..=0 => read(counts, u64::from(near.unsigned_abs())),
     };
 
-    let right = match ::core::primitive::bool::then_some(far.is_positive(), ()) {
-      ::core::option::Option::Some(()) => {
-        recursion(tree, u64::from(far.unsigned_abs()), probabilities, counts)
-      }
-      ::core::option::Option::None => read(counts, u64::from(far.unsigned_abs())),
+    let right = match far {
+      1.. => recursion(tree, u64::from(far.unsigned_abs()), probabilities, counts),
+      ..=0 => read(counts, u64::from(far.unsigned_abs())),
     };
 
     let (Ok(zeros), Ok(ones)) = (left, right);

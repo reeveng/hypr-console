@@ -2,6 +2,7 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{ChannelValue, ImageRefMut};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, nearest_f32_from_u64, toward_zero_u64};
 use console_core_scalable_vector_graphics::filter::{ComponentTransfer, TransferFunction};
@@ -72,9 +73,9 @@ fn interpolated(
   let Ok(segments) = nearest_f32_from_u64(final_step);
   let Ok(ordinal) = toward_zero_u64(f64::from((channel * segments).floor()));
 
-  match ::core::primitive::bool::then_some(ordinal.min(final_step) == final_step, ()) {
-    ::core::option::Option::Some(()) => return Ok(Some(ChannelValue(*last))),
-    ::core::option::Option::None => {}
+  match Equality::from(ordinal.min(final_step) == final_step) {
+    Equality::Equal => return Ok(Some(ChannelValue(*last))),
+    Equality::Unequal => {}
   }
 
   let Ok(location) = index(ordinal);

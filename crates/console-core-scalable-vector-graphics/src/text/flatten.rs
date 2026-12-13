@@ -37,20 +37,21 @@ fn effective_variations(
 ) -> ::core::result::Result<Vec<FontVariation>, ::console_core_never::Never> {
   let mut variations = span.variations.clone();
 
-  match ::core::primitive::bool::then_some(
-    span.font_optical_sizing == crate::FontOpticalSizing::Auto
-      && !variations.iter().any(|v| &v.tag == b"opsz")
-      && matches!(
-        cache.optical_size_axis(glyph.font),
-        Ok(crate::Presence::Present)
-      ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      let Ok(font_variation) = FontVariation::new(*b"opsz", glyph.font_size());
-      variations.push(font_variation);
+  let has_optical_size = crate::Presence::from(variations.iter().any(|v| &v.tag == b"opsz"));
+
+  match (span.font_optical_sizing, has_optical_size) {
+    (crate::FontOpticalSizing::Auto, crate::Presence::Absent) => {
+      let Ok(axis) = cache.optical_size_axis(glyph.font);
+
+      match axis {
+        crate::Presence::Present => {
+          let Ok(font_variation) = FontVariation::new(*b"opsz", glyph.font_size());
+          variations.push(font_variation);
+        }
+        crate::Presence::Absent => {}
+      }
     }
-    ::core::option::Option::None => {}
+    (_, _) => {}
   }
 
   ::core::result::Result::Ok(variations)
@@ -395,10 +396,9 @@ impl DatabaseExt for Database {
         ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
       }?;
 
-      match font.axes().get_by_tag(OPSZ) {
-        Some(_) => Some(crate::Presence::Present),
-        None => Some(crate::Presence::Absent),
-      }
+      Some(crate::Presence::from(
+        font.axes().get_by_tag(OPSZ).is_some(),
+      ))
     });
 
     match axis.flatten() {

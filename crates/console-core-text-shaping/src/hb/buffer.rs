@@ -13,6 +13,7 @@ use crate::{
 use alloc::{string::String, vec::Vec};
 use core::cmp::min;
 use core::convert::TryFrom;
+use core::fmt;
 use read_fonts::types::{F2Dot14, GlyphId, GlyphId16};
 
 const CONTEXT_LENGTH: usize = 5;
@@ -475,6 +476,38 @@ pub const HB_BUFFER_CLUSTER_LEVEL_CHARACTERS: u32 = 2;
 pub const HB_BUFFER_CLUSTER_LEVEL_GRAPHEMES: u32 = 3;
 pub const HB_BUFFER_CLUSTER_LEVEL_DEFAULT: u32 = HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BufferState {
+  Ready,
+  Failed(BufferLimit),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BufferLimit {
+  Length,
+  Operations,
+  LookupNesting,
+}
+
+pub(crate) enum VariableAllocation {
+  Allocated,
+  Occupied,
+}
+
+impl fmt::Display for BufferLimit {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str(match self {
+      Self::Length => "the shaping buffer length limit was exceeded",
+      Self::Operations => "the shaping operation limit was exceeded",
+      Self::LookupNesting => "the shaping lookup nesting limit was exceeded",
+    })
+  }
+}
+
+impl core::error::Error for BufferLimit {}
+
 pub struct hb_buffer_t {
   pub flags: BufferFlags,
   pub cluster_level: hb_buffer_cluster_level_t,
@@ -485,8 +518,7 @@ pub struct hb_buffer_t {
   pub script: Option<Script>,
   pub language: Option<Language>,
 
-  /// Allocations successful.
-  pub successful: bool,
+  state: BufferState,
   /// Whether we have an output buffer going on.
   pub(crate) have_output: bool,
   pub have_separate_output: bool,
@@ -526,6 +558,17 @@ impl hb_buffer_t {
 
   pub const MAX_OPS_DEFAULT: i32 = 0x1FFF_FFFF;
 
+  pub(crate) fn state(&self) -> BufferState {
+    self.state
+  }
+
+  pub(crate) fn record_limit(&mut self, limit: BufferLimit) {
+    match self.state {
+      BufferState::Ready => self.state = BufferState::Failed(limit),
+      BufferState::Failed(_) => {}
+    }
+  }
+
   /// Creates a new `Buffer`.
   pub fn new() -> Self {
     hb_buffer_t {
@@ -539,7 +582,7 @@ impl hb_buffer_t {
       direction: Direction::Invalid,
       script: None,
       language: None,
-      successful: true,
+      state: BufferState::Ready,
       have_output: false,
       have_positions: false,
       idx: 0,
@@ -569,16 +612,16 @@ impl hb_buffer_t {
   }
 
   #[inline]
-  pub fn try_allocate_var(&mut self, shape: buffer_var_shape) -> bool {
+  pub fn try_allocate_var(&mut self, shape: buffer_var_shape) -> VariableAllocation {
     let bits = shape.bits();
     match self.allocated_var_bits & bits != 0 {
       true => {
-        return false;
+        return VariableAllocation::Occupied;
       }
       false => {}
     }
     self.allocated_var_bits |= bits;
-    true
+    VariableAllocation::Allocated
   }
 
   #[inline]
@@ -673,7 +716,7 @@ impl hb_buffer_t {
     self.script = None;
     self.language = None;
 
-    self.successful = true;
+    self.state = BufferState::Ready;
     self.have_output = false;
     self.have_positions = false;
 
@@ -721,11 +764,11 @@ impl hb_buffer_t {
   }
 
   fn add(&mut self, codepoint: u32, cluster: u32) {
-    match !self.ensure(self.len + 1) {
-      true => {
+    match self.ensure(self.len + 1) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
     self.info[self.len] = GlyphInfo {
       glyph_id: codepoint,
@@ -868,18 +911,18 @@ impl hb_buffer_t {
     }
   }
 
-  pub fn sync(&mut self) -> bool {
+  pub fn sync(&mut self) {
     debug_assert!(self.have_output);
     debug_assert!(self.idx <= self.len);
 
-    match !self.successful {
-      true => {
+    match self.state {
+      BufferState::Failed(_) => {
         self.have_output = false;
         self.out_len = 0;
         self.idx = 0;
-        return false;
+        return;
       }
-      false => {}
+      BufferState::Ready => {}
     }
 
     self.next_glyphs(self.len - self.idx);
@@ -900,7 +943,6 @@ impl hb_buffer_t {
     self.have_output = false;
     self.out_len = 0;
     self.idx = 0;
-    true
   }
 
   pub fn clear_output(&mut self) {
@@ -925,11 +967,11 @@ impl hb_buffer_t {
   }
 
   pub fn replace_glyphs(&mut self, num_in: usize, num_out: usize, glyph_data: &[u32]) {
-    match !self.make_room_for(num_in, num_out) {
-      true => {
+    match self.make_room_for(num_in, num_out) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     debug_assert!(self.idx + num_in <= self.len);
@@ -950,11 +992,11 @@ impl hb_buffer_t {
   pub fn replace_glyph(&mut self, glyph_index: u32) {
     match self.have_separate_output || self.out_len != self.idx {
       true => {
-        match !self.make_room_for(1, 1) {
-          true => {
+        match self.make_room_for(1, 1) {
+          Err(_limit_recorded_in_buffer) => {
             return;
           }
-          false => {}
+          Ok(()) => {}
         }
 
         self.set_out_info(self.out_len, self.info[self.idx]);
@@ -970,11 +1012,11 @@ impl hb_buffer_t {
   }
 
   pub fn output_glyph(&mut self, glyph_index: u32) {
-    match !self.make_room_for(0, 1) {
-      true => {
+    match self.make_room_for(0, 1) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     match self.idx == self.len && self.out_len == 0 {
@@ -1001,11 +1043,11 @@ impl hb_buffer_t {
   }
 
   pub fn output_info(&mut self, glyph_info: GlyphInfo) {
-    match !self.make_room_for(0, 1) {
-      true => {
+    match self.make_room_for(0, 1) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     self.set_out_info(self.out_len, glyph_info);
@@ -1014,11 +1056,11 @@ impl hb_buffer_t {
 
   /// Copies glyph at idx to output but doesn't advance idx.
   pub fn copy_glyph(&mut self) {
-    match !self.make_room_for(0, 1) {
-      true => {
+    match self.make_room_for(0, 1) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     self.set_out_info(self.out_len, self.info[self.idx]);
@@ -1034,11 +1076,11 @@ impl hb_buffer_t {
       true => {
         match self.have_separate_output || self.out_len != self.idx {
           true => {
-            match !self.ensure(self.out_len + 1) {
-              true => {
+            match self.ensure(self.out_len + 1) {
+              Err(_limit_recorded_in_buffer) => {
                 return;
               }
-              false => {}
+              Ok(()) => {}
             }
 
             let i = self.out_len;
@@ -1063,11 +1105,11 @@ impl hb_buffer_t {
       true => {
         match self.have_separate_output || self.out_len != self.idx {
           true => {
-            match !self.ensure(self.out_len + n) {
-              true => {
+            match self.ensure(self.out_len + n) {
+              Err(_limit_recorded_in_buffer) => {
                 return;
               }
-              false => {}
+              Ok(()) => {}
             }
 
             for i in 0..n {
@@ -1119,7 +1161,7 @@ impl hb_buffer_t {
     });
     match self.max_ops < 0 {
       true => {
-        self.successful = false;
+        self.record_limit(BufferLimit::Operations);
       }
       false => {}
     }
@@ -1172,7 +1214,7 @@ impl hb_buffer_t {
     });
     match self.max_ops < 0 {
       true => {
-        self.successful = false;
+        self.record_limit(BufferLimit::Operations);
       }
       false => {}
     }
@@ -1279,7 +1321,7 @@ impl hb_buffer_t {
     });
     match self.max_ops < 0 {
       true => {
-        self.successful = false;
+        self.record_limit(BufferLimit::Operations);
       }
       false => {}
     }
@@ -1573,21 +1615,19 @@ impl hb_buffer_t {
     );
   }
 
-  pub fn move_to(&mut self, i: usize) -> bool {
+  pub fn move_to(&mut self, i: usize) -> Result<(), BufferLimit> {
     match !self.have_output {
       true => {
         debug_assert!(i <= self.len);
         self.idx = i;
-        return true;
+        return Ok(());
       }
       false => {}
     }
 
-    match !self.successful {
-      true => {
-        return false;
-      }
-      false => {}
+    match self.state {
+      BufferState::Failed(limit) => return Err(limit),
+      BufferState::Ready => {}
     }
 
     debug_assert!(i <= self.out_len + (self.len - self.idx));
@@ -1595,12 +1635,7 @@ impl hb_buffer_t {
     match self.out_len < i {
       true => {
         let count = i - self.out_len;
-        match !self.make_room_for(count, count) {
-          true => {
-            return false;
-          }
-          false => {}
-        }
+        self.make_room_for(count, count)?;
 
         for j in 0..count {
           self.set_out_info(self.out_len + j, self.info[self.idx + j]);
@@ -1613,10 +1648,8 @@ impl hb_buffer_t {
         true => {
           let count = self.out_len - i;
 
-          match self.idx < count && !self.shift_forward(count - self.idx) {
-            true => {
-              return false;
-            }
+          match self.idx < count {
+            true => self.shift_forward(count - self.idx)?,
             false => {}
           }
 
@@ -1633,41 +1666,36 @@ impl hb_buffer_t {
       },
     }
 
-    true
+    Ok(())
   }
 
   #[must_use]
   #[inline(always)]
-  pub fn ensure(&mut self, size: usize) -> bool {
+  pub fn ensure(&mut self, size: usize) -> Result<(), BufferLimit> {
     match size <= self.info.len() {
-      true => true,
+      true => Ok(()),
       false => self.enlarge(size),
     }
   }
 
   #[must_use]
-  fn enlarge(&mut self, size: usize) -> bool {
+  fn enlarge(&mut self, size: usize) -> Result<(), BufferLimit> {
     match size > self.max_len {
       true => {
-        self.successful = false;
-        return false;
+        self.record_limit(BufferLimit::Length);
+        return Err(BufferLimit::Length);
       }
       false => {}
     }
 
     self.info.resize(size, GlyphInfo::default());
     self.pos.resize(size, GlyphPosition::default());
-    true
+    Ok(())
   }
 
   #[must_use]
-  fn make_room_for(&mut self, num_in: usize, num_out: usize) -> bool {
-    match !self.ensure(self.out_len + num_out) {
-      true => {
-        return false;
-      }
-      false => {}
-    }
+  fn make_room_for(&mut self, num_in: usize, num_out: usize) -> Result<(), BufferLimit> {
+    self.ensure(self.out_len + num_out)?;
 
     match !self.have_separate_output && self.out_len + num_out > self.idx + num_in {
       true => {
@@ -1681,17 +1709,12 @@ impl hb_buffer_t {
       false => {}
     }
 
-    true
+    Ok(())
   }
 
-  fn shift_forward(&mut self, count: usize) -> bool {
+  fn shift_forward(&mut self, count: usize) -> Result<(), BufferLimit> {
     debug_assert!(self.have_output);
-    match !self.ensure(self.len + count) {
-      true => {
-        return false;
-      }
-      false => {}
-    }
+    self.ensure(self.len + count)?;
 
     self.max_ops -= ({
       let Ok(migrated_value) =
@@ -1700,8 +1723,8 @@ impl hb_buffer_t {
     });
     match self.max_ops < 0 {
       true => {
-        self.successful = false;
-        return false;
+        self.record_limit(BufferLimit::Operations);
+        return Err(BufferLimit::Operations);
       }
       false => {}
     }
@@ -1722,7 +1745,7 @@ impl hb_buffer_t {
     self.len += count;
     self.idx += count;
 
-    true
+    Ok(())
   }
 
   fn clear_context(&mut self, side: usize) {
@@ -1905,11 +1928,11 @@ impl hb_buffer_t {
   }
 
   fn push_str(&mut self, text: &str) {
-    match !self.ensure(self.len + text.chars().count()) {
-      true => {
+    match self.ensure(self.len + text.chars().count()) {
+      Err(_limit_recorded_in_buffer) => {
         return;
       }
-      false => {}
+      Ok(()) => {}
     }
 
     for (i, c) in text.char_indices() {
@@ -2089,6 +2112,11 @@ impl UnicodeBuffer {
     UnicodeBuffer(hb_buffer_t::new())
   }
 
+  /// Reports the first limit reached since this buffer was cleared.
+  pub fn state(&self) -> Result<BufferState, console_core_never::Never> {
+    Ok(self.0.state())
+  }
+
   /// Returns the length of the data of the buffer.
   ///
   /// This corresponds to the number of unicode codepoints contained in the
@@ -2099,7 +2127,7 @@ impl UnicodeBuffer {
   }
 
   /// Ensures that the buffer can hold at least `size` codepoints.
-  pub fn reserve(&mut self, size: usize) -> bool {
+  pub fn reserve(&mut self, size: usize) -> Result<(), BufferLimit> {
     self.0.ensure(size)
   }
 
@@ -2145,18 +2173,13 @@ impl UnicodeBuffer {
 
   /// Appends glyph infos to a buffer.
   #[inline]
-  pub fn push_glyph_infos(&mut self, infos: &[GlyphInfo]) -> bool {
+  pub fn push_glyph_infos(&mut self, infos: &[GlyphInfo]) -> Result<(), BufferLimit> {
     let len = infos.len();
-    match !self.0.ensure(self.0.len + len) {
-      true => {
-        return false;
-      }
-      false => {}
-    }
+    self.0.ensure(self.0.len + len)?;
 
     self.0.info[self.0.len..self.0.len + len].copy_from_slice(infos);
     self.0.len += len;
-    true
+    Ok(())
   }
 
   /// Appends a character to a buffer with the given cluster value.
@@ -2284,6 +2307,11 @@ impl Default for UnicodeBuffer {
 pub struct GlyphBuffer(pub(crate) hb_buffer_t);
 
 impl GlyphBuffer {
+  /// Reports whether a shaping limit was reached while producing these glyphs.
+  pub fn state(&self) -> Result<BufferState, console_core_never::Never> {
+    Ok(self.0.state())
+  }
+
   /// Returns the length of the data of the buffer.
   ///
   /// When called before shaping this is the number of unicode codepoints
@@ -2490,5 +2518,24 @@ impl core::fmt::Debug for GlyphBuffer {
       .field("glyph_positions", &self.glyph_positions())
       .field("glyph_infos", &self.glyph_infos())
       .finish()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn buffer_limit_is_retained_until_clear() {
+    let mut buffer = UnicodeBuffer::new();
+    assert_eq!(
+      buffer.reserve(hb_buffer_t::MAX_LEN_DEFAULT.saturating_add(1)),
+      Err(BufferLimit::Length)
+    );
+    buffer.0.record_limit(BufferLimit::Operations);
+    assert_eq!(buffer.state(), Ok(BufferState::Failed(BufferLimit::Length)));
+
+    buffer.clear();
+    assert_eq!(buffer.state(), Ok(BufferState::Ready));
   }
 }

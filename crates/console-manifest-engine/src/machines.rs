@@ -43,6 +43,34 @@ use console_core_never::Never;
 
 use crate::unapplied::Unapplied;
 
+enum SectionName {
+  Joined,
+  Single,
+}
+
+impl From<bool> for SectionName {
+  fn from(joined: bool) -> Self {
+    match joined {
+      true => Self::Joined,
+      false => Self::Single,
+    }
+  }
+}
+
+enum SectionHeading {
+  AlreadyWritten,
+  New,
+}
+
+impl From<bool> for SectionHeading {
+  fn from(already_written: bool) -> Self {
+    match already_written {
+      true => Self::AlreadyWritten,
+      false => Self::New,
+    }
+  }
+}
+
 pub const AT: &str = "machines.conf";
 
 pub const MATCHES: &str = "matches";
@@ -66,6 +94,15 @@ pub enum Fits {
   Another,
 }
 
+impl From<bool> for Fits {
+  fn from(fits: bool) -> Self {
+    match fits {
+      true => Self::ThisMachine,
+      false => Self::Another,
+    }
+  }
+}
+
 pub fn every(said: &str) -> Result<Vec<Machine>, Unapplied> {
   let mut every: Vec<Machine> = Vec::new();
 
@@ -77,9 +114,9 @@ pub fn every(said: &str) -> Result<Vec<Machine>, Unapplied> {
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(named.contains(JOINED), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match SectionName::from(named.contains(JOINED)) {
+      SectionName::Joined => continue,
+      SectionName::Single => {}
     }
 
     let Ok(matches) = field(said, Under(named), Key(MATCHES));
@@ -128,15 +165,9 @@ impl Machine {
   pub fn fits(&self, called: &[String]) -> Result<Fits, Never> {
     let wanted = self.matches.trim().to_lowercase();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        called.iter().any(|called_2| called_2.contains(&wanted)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Fits::ThisMachine,
-        ::core::option::Option::None => Fits::Another,
-      },
-    )
+    Ok(Fits::from(
+      called.iter().any(|called_2| called_2.contains(&wanted)),
+    ))
   }
 }
 
@@ -177,9 +208,9 @@ pub fn said_as_manifest(held: &[(String, String)]) -> Result<String, Never> {
   let mut under: Option<&str> = None;
 
   for (section, entry) in held {
-    match ::core::primitive::bool::then_some(under == Some(section.as_str()), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match SectionHeading::from(under == Some(section.as_str())) {
+      SectionHeading::AlreadyWritten => {}
+      SectionHeading::New => {
         out.push_str(&format!("[{section}]\n"));
 
         under = Some(section);

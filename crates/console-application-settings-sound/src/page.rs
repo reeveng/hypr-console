@@ -10,7 +10,7 @@ use console_panel_user_interface::before::{LocalObservations, last, run_and_note
 use console_panel_user_interface::page::{Handler, Level, Page};
 use console_panel_user_interface::running::run_output;
 use console_sound_effects::SoundEffects;
-use std::io;
+use std::{cmp::Ordering, io};
 
 fn pactl(arguments: &[&str]) -> Result<String, Never> {
   console_panel_user_interface::running::background(run_output(Program::Pactl, arguments))
@@ -30,11 +30,9 @@ fn hush(target: sound::VolumeTarget) -> Result<Handler, Never> {
       .iter()
       .filter(|item| target.matches(item) == Ok(sound::TargetMatch::Selected))
       .collect();
-    let mute = match {
-      ::core::primitive::bool::then_some(items_2.iter().all(|item| item.mute == Muted::Yes), ())
-    } {
-      ::core::option::Option::Some(()) => "0",
-      ::core::option::Option::None => "1",
+    let mute = match Muted::from(items_2.iter().all(|item| item.mute == Muted::Yes)) {
+      Muted::Yes => "0",
+      Muted::No => "1",
     };
 
     for item in items_2 {
@@ -56,7 +54,6 @@ fn select_sound_output(name: &str) -> core::result::Result<(), console_core_neve
   Ok(())
 }
 
-#[derive(PartialEq)]
 enum VolumeChange {
   Applied,
   Failed,
@@ -100,11 +97,9 @@ fn turn_to(target: sound::VolumeTarget) -> Result<Level, Never> {
     let Ok(level) = sound::loudest(&items_2);
     let Ok(going) = apply_step(level, Step(step));
 
-    match { ::core::primitive::bool::then_some(going == level, ()) } {
-      ::core::option::Option::Some(()) => {
-        return;
-      }
-      ::core::option::Option::None => {}
+    match going.cmp(&level) {
+      Ordering::Equal => return,
+      Ordering::Less | Ordering::Greater => {}
     }
 
     let Ok(volume) = sound::volume_argument(sound::VolumeStep {
@@ -113,29 +108,23 @@ fn turn_to(target: sound::VolumeTarget) -> Result<Level, Never> {
     });
 
     for item in items_2 {
-      match {
-        ::core::primitive::bool::then_some(
-          ({
-            let Ok(explicit_value) = set_volume(VolumeSetting {
-              kind,
-              index: item.index,
-              volume: &volume,
-            });
-            explicit_value
-          }) == VolumeChange::Applied
-            && matches!(target, sound::VolumeTarget::Output(_))
-            && item.mute == Muted::No,
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      let Ok(change) = set_volume(VolumeSetting {
+        kind,
+        index: item.index,
+        volume: &volume,
+      });
+
+      match (change, &target, item.mute) {
+        (VolumeChange::Applied, sound::VolumeTarget::Output(_), Muted::No) => {
           let Ok(()) = crate::rocker::LocalPreview::run(preview(
             &item.name,
             Muted::No,
             Some(i64::from(going)),
           ));
         }
-        ::core::option::Option::None => {}
+        (VolumeChange::Failed, _, _)
+        | (VolumeChange::Applied, sound::VolumeTarget::App(_), _)
+        | (VolumeChange::Applied, sound::VolumeTarget::Output(_), Muted::Yes) => {}
       }
     }
   })
@@ -236,9 +225,9 @@ fn report_leveling(
   response: io::Result<std::process::Output>,
 ) -> Result<(), Never> {
   match response {
-    Ok(output) => match output.status.success().then_some(()) {
-      Some(()) => {}
-      None => match std::str::from_utf8(&output.stderr) {
+    Ok(output) => match output.status.code() {
+      Some(0) => {}
+      Some(_) | None => match std::str::from_utf8(&output.stderr) {
         Ok(text) => console_core_logging::warn!("could not change {setting}: {}", text.trim()),
         Err(fault) => console_core_logging::warn!(
           "could not change {setting}: {} with invalid diagnostic text ({fault})",
@@ -321,28 +310,18 @@ fn sound_settings(
     playback,
   } = readings;
   let Ok(sinks_2) = sound::read(sinks);
-  let bypassed = match {
-    ::core::primitive::bool::then_some(
-      playing.is_empty()
-        || ({
-          let Ok(explicit_value) = sound::automatic_leveling(leveling);
-          explicit_value
-        })
-        .is_none(),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => {
+  let Ok(leveling_switch) = sound::automatic_leveling(leveling);
+  let bypassed = match (playing, leveling_switch) {
+    ([], _) | ([_, ..], None) => None,
+    ([_, ..], Some(Switch::On | Switch::Off)) => {
       let Ok(metadata) = console_panel_user_interface::running::background(run_output(
         Program::PwMetadata,
         &["-n", sound::APP_LEVELING, "0"],
       ));
 
-      {
-        let Ok(explicit_value) = sound::bypassed_apps(&metadata);
-        explicit_value
-      }
+      let Ok(bypassed) = sound::bypassed_apps(&metadata);
+
+      bypassed
     }
   };
   let controls = SoundControls {
@@ -361,8 +340,8 @@ fn sound_settings(
   };
   let Ok(mut rows) = sound_rows(&sinks_2, playing, speakers, controls);
 
-  match sound::automatic_leveling(leveling) {
-    Ok(Some(now)) => {
+  match leveling_switch {
+    Some(now) => {
       let Ok(row) = playback_switch("Automatic Leveling", now, set_automatic_leveling);
       rows.push(row);
 
@@ -374,7 +353,7 @@ fn sound_settings(
         (Switch::Off, _) | (Switch::On, Ok(None)) => {}
       }
     }
-    Ok(None) => {}
+    None => {}
   }
 
   let Ok(playback_rows) = crate::playback::rows(playback);

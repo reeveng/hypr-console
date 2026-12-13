@@ -64,7 +64,7 @@
 //!
 //! **What runs is the staged copy, found on the stage's own path.** A panel
 //! draws itself now, and a surface that draws itself reads the palette out of
-//! the tree it is installed in -- `console_core_color::palette::beside`, which
+//! the tree it is installed in -- the palette host adapter, which
 //! is the argument for why a stage differs from the device in where it is and
 //! in nothing else. Opening `target/debug/console-application-files` by its absolute path
 //! walks up from `target/` into a directory that has no `usr/local`, finds no
@@ -87,7 +87,6 @@ use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
 use rustix::fs::flock;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use console_core_directory_listing::Descend;
 use console_core_geometry::Point;
@@ -108,22 +107,12 @@ impl Room {
     let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
     let at = runtime.join(ONE_AT_A_TIME);
 
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "the lock two check runs queue on, whose whole point is the open file and not its bytes"
-      )
-    )]
-    let held = match std::fs::OpenOptions::new()
-      .create(true)
-      .write(true)
-      .truncate(false)
-      .open(&at)
-    {
+    let held = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::open_lock_file(&at),
+    ) {
       Ok(file) => Some(file),
       Err(fault) => {
-        eprintln!("console-test-stages: {}: {fault}", at.display());
+        console_core_logging::warn!("console-test-stages: {}: {fault}", at.display());
 
         None
       }
@@ -133,7 +122,7 @@ impl Room {
       Some(file) => match flock(file, rustix::fs::FlockOperation::LockExclusive) {
         Ok(()) => {}
         Err(fault) => {
-          eprintln!(
+          console_core_logging::warn!(
             "console-test-stages: {}: waiting for the lock: {fault}",
             at.display()
           );
@@ -152,7 +141,9 @@ impl Drop for Room {
       Some(file) => match flock(file, rustix::fs::FlockOperation::Unlock) {
         Ok(()) => {}
         Err(fault) => {
-          eprintln!("console-test-stages: the lock this run took would not come off: {fault}");
+          console_core_logging::warn!(
+            "console-test-stages: the lock this run took would not come off: {fault}"
+          );
         }
       },
       None => {}
@@ -164,14 +155,16 @@ const PROGRAMS: &str = "bin";
 
 fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
   let when = |at: &Path| -> Option<std::time::SystemTime> {
-    let about = match at.metadata() {
+    let about = match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(&at),
+    ) {
       Ok(about) => about,
       Err(_unreadable) => return None,
     };
 
-    match bool::then_some(about.is_file(), ()) {
-      Some(()) => {}
-      None => return None,
+    match RegularFile::from(about.is_file()) {
+      RegularFile::Regular => {}
+      RegularFile::Other => return None,
     }
 
     let when = match about.modified() {
@@ -192,12 +185,9 @@ fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
 
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(&library_3, |at| {
-      match ::core::primitive::bool::then_some(
-        at.file_name().is_some_and(|named| named == PROGRAMS),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Descend::Past,
-        ::core::option::Option::None => Descend::Into,
+      match at.file_name().and_then(std::ffi::OsStr::to_str) {
+        Some(PROGRAMS) => Descend::Past,
+        Some(_) | None => Descend::Into,
       }
     }),
   );
@@ -224,9 +214,9 @@ fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
   }
 
   match (newest, when(program)) {
-    (Some(edited), Some(built)) => match ::core::primitive::bool::then_some(built < edited, ()) {
-      ::core::option::Option::Some(()) => Err(Error::Stale(program.to_path_buf())),
-      ::core::option::Option::None => Ok(()),
+    (Some(edited), Some(built)) => match built.cmp(&edited) {
+      core::cmp::Ordering::Less => Err(Error::Stale(program.to_path_buf())),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(()),
     },
     (Some(_), None) | (None, Some(_)) | (None, None) => Ok(()),
   }
@@ -282,8 +272,8 @@ impl Panel {
   pub fn press(&mut self, card: &Description, spot: &Spot) -> Result<(), Error> {
     let Ok((across, down)) = spot.middle();
 
-    match ::core::primitive::bool::then_some(across >= 0 && down >= 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match (across, down) {
+      (0.., 0..) => {
         self.presses.push(Press {
           command: format!("console-point --in {} {across} {down} --click", card.panel),
           count: 1,
@@ -291,7 +281,7 @@ impl Panel {
 
         Ok(())
       }
-      ::core::option::Option::None => Err(Error::NotInside(
+      _ => Err(Error::NotInside(
         Point { x: across, y: down },
         card.panel.clone(),
       )),
@@ -303,12 +293,9 @@ impl Panel {
   }
 
   pub fn keys(&mut self, keys: &[&str]) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(
-      keys.is_empty() || keys.iter().any(|key| key.is_empty()),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Err(Error::UnnamedKey),
-      ::core::option::Option::None => {
+    match (keys.len(), keys.iter().find(|key| key.is_empty())) {
+      (0, _) | (_, Some(_)) => Err(Error::UnnamedKey),
+      (_, None) => {
         let Ok(count) = console_core_number_conversion::fitted(keys.len());
         self.presses.push(Press {
           command: format!("wtype -k {}", keys.join(" -k ")),
@@ -370,9 +357,9 @@ impl Panel {
     )
     .is_ok_and(|entry| entry.is_file());
 
-    match bool::then_some(built, ()) {
-      Some(()) => built_since_the_panel_code(&program)?,
-      None => return Err(Error::NotBuilt(program)),
+    match RegularFile::from(built) {
+      RegularFile::Regular => built_since_the_panel_code(&program)?,
+      RegularFile::Other => return Err(Error::NotBuilt(program)),
     }
 
     console_core_atomic_writes::LocalFiles::run(
@@ -396,7 +383,7 @@ impl Panel {
     let Ok(desktop) = LocalInternalPrograms::run(
       console_core_internal_programs::beside_this_program("console-desktop"),
     );
-    let mut nesting = Command::new(desktop);
+    let Ok(mut nesting) = console_core_external_programs::command_for(desktop);
     nesting.arg("describe");
 
     nesting.arg("--bare");
@@ -554,10 +541,8 @@ pub fn every_mark_reachable(card: &Description) -> Result<(), Error> {
 pub fn a_way_out_is_drawn(card: &Description) -> Result<(), Error> {
   let Ok(worn) = card.spot("shut");
 
-  match worn {
-    Some(_) => Ok(()),
-    None => Err(Error::NoWayOut(card.panel.clone(), card.tab.clone())),
-  }
+  let _shut = worn.ok_or_else(|| Error::NoWayOut(card.panel.clone(), card.tab.clone()))?;
+  Ok(())
 }
 
 pub fn every_row_draws_what_it_carries(card: &Description) -> Result<(), Error> {
@@ -802,5 +787,19 @@ mod tests {
     ));
 
     Ok(())
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

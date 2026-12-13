@@ -151,19 +151,14 @@ impl VideoInfo {
       None => return Ok(Some(0)),
     };
     let angles = [turned.yaw.0, turned.pitch.0, turned.roll.0 % QUARTER_TURN];
-    let flat = turned.projection_type == 0
-      && angles
-        .into_iter()
-        .all(|angle| angle.classify() == FpCategory::Zero);
-
-    Ok(match ::core::primitive::bool::then_some(flat, ()) {
-      ::core::option::Option::Some(()) => {
+    Ok(match (turned.projection_type, angles.map(f64::classify)) {
+      (0, [FpCategory::Zero, FpCategory::Zero, FpCategory::Zero]) => {
         let Ok(quarters) = toward_zero_i64(-(turned.roll.0 / QUARTER_TURN));
         let Ok(clockwise) = wrapped::<i64, u8>(quarters.rem_euclid(4));
 
         Some(clockwise)
       }
-      ::core::option::Option::None => None,
+      (_, _) => None,
     })
   }
 
@@ -178,15 +173,15 @@ impl VideoInfo {
       (Some(_) | None, Some(_) | None) => return Ok(square),
     };
 
-    let measured = shown_wide != 0
-      && shown_tall != 0
-      && display_wide != 0
-      && display_tall != 0
-      && matches!(self.display_unit, 0 | 3);
-
-    match ::core::primitive::bool::then_some(measured, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(square),
+    match (
+      shown_wide,
+      shown_tall,
+      display_wide,
+      display_tall,
+      self.display_unit,
+    ) {
+      (1.., 1.., 1.., 1.., 0 | 3) => {}
+      (_, _, _, _, _) => return Ok(square),
     }
 
     let across = display_wide.wrapping_mul(shown_tall);
@@ -329,10 +324,7 @@ impl Track {
       }
     });
 
-    Ok(match ::core::primitive::bool::then_some(readable, ()) {
-      ::core::option::Option::Some(()) => FrameAccess::Readable,
-      ::core::option::Option::None => FrameAccess::Unavailable,
-    })
+    Ok(FrameAccess::from(readable))
   }
 
   pub fn frame_prefix(&self, stored_size: u64) -> Result<Vec<u8>, Never> {
@@ -469,11 +461,14 @@ fn latest_at_or_before<'a>(
     match (sample.pts <= ticks, best) {
       (false, _) => best,
       (true, None) => Some((sample.pts, at)),
-      (true, Some((held, _))) => match ::core::primitive::bool::then_some(sample.pts >= held, ())
-      {
-        ::core::option::Option::Some(()) => Some((sample.pts, at)),
-        ::core::option::Option::None => best,
-      },
+      (true, Some((held, _))) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(sample.pts), &(held)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+            Some((sample.pts, at))
+          }
+          Some(::core::cmp::Ordering::Less) | None => best,
+        }
+      }
     }
   });
 

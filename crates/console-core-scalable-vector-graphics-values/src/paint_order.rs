@@ -8,6 +8,12 @@ pub enum PaintOrderKind {
   Markers,
 }
 
+#[derive(Clone, Copy)]
+enum Occurrence {
+  Unspecified,
+  Specified,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(
   dylint_lib = "explicit065_checked_constructors",
@@ -46,9 +52,9 @@ impl core::str::FromStr for PaintOrder {
   fn from_str(text: &str) -> Result<Self, Self::Err> {
     let mut order = Vec::new();
 
-    let mut fill = true;
-    let mut stroke = true;
-    let mut markers = true;
+    let mut fill = Occurrence::Unspecified;
+    let mut stroke = Occurrence::Unspecified;
+    let mut markers = Occurrence::Unspecified;
 
     let mut s = Stream::from(text);
 
@@ -77,9 +83,9 @@ impl core::str::FromStr for PaintOrder {
         PaintOrderKind::Markers => &mut markers,
       };
 
-      match ::core::primitive::bool::then_some(*left, ()) {
-        ::core::option::Option::Some(()) => *left = false,
-        ::core::option::Option::None => return Ok(Self::default()),
+      match *left {
+        Occurrence::Unspecified => *left = Occurrence::Specified,
+        Occurrence::Specified => return Ok(Self::default()),
       }
 
       order.push(name_2);
@@ -88,11 +94,11 @@ impl core::str::FromStr for PaintOrder {
     let Ok(()) = s.skip_spaces();
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         return Ok(Self::default());
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     match order.len() {
@@ -107,9 +113,9 @@ impl core::str::FromStr for PaintOrder {
       (stroke, PaintOrderKind::Stroke),
       (markers, PaintOrderKind::Markers),
     ] {
-      match ::core::primitive::bool::then_some(left, ()) {
-        ::core::option::Option::Some(()) => order.push(kind),
-        ::core::option::Option::None => {}
+      match left {
+        Occurrence::Unspecified => order.push(kind),
+        Occurrence::Specified => {}
       }
     }
 

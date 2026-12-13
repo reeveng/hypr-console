@@ -1,12 +1,10 @@
 //! The real host must not acknowledge a frame when no compositor can draw it.
 
+use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::process::Command;
-use std::time::Duration;
 
-use console_operating_system_linux::program_lifetime::alongside;
+use console_operating_system_process_supervision_local::alongside;
 use console_panel_user_interface::handoff::{self, Request};
 use console_waiting::clock::LiveClock;
 use console_waiting::{Schedule, until_some_handed_result};
@@ -19,9 +17,12 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
   )?;
   let runtime = here.join("runtime");
 
-  std::fs::create_dir_all(runtime.join("console"))?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_folders(runtime.join("console")),
+  )?;
 
-  let mut starting = Command::new(env!("CARGO_BIN_EXE_console-panels"));
+  let Ok(mut starting) =
+    console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-panels"));
   starting
     .env("XDG_RUNTIME_DIR", &runtime)
     .env("HOME", &here)
@@ -33,15 +34,18 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
   let Ok(patience) = Schedule::of(Duration::from_secs(5));
   let Ok(mut clock) = LiveClock::started();
   let connected = console_waiting::Effect::run(
-    until_some_handed_result(patience, &mut socket, |at| match UnixStream::connect(at) {
-      Ok(stream) => Ok(Some(stream)),
-      Err(fault) => match bool::then_some(
-        [io::ErrorKind::NotFound, io::ErrorKind::ConnectionRefused].contains(&fault.kind()),
-        (),
+    until_some_handed_result(patience, &mut socket, |at| {
+      match console_operating_system_linux::unix_stream::LocalSocket::run(
+        console_operating_system_linux::unix_stream::connect((at).as_ref()),
       ) {
-        Some(()) => Ok(None),
-        None => Err(fault),
-      },
+        Ok(stream) => Ok(Some(stream)),
+        Err(fault) => match Membership::from(
+          [io::ErrorKind::NotFound, io::ErrorKind::ConnectionRefused].contains(&fault.kind()),
+        ) {
+          Membership::Included => Ok(None),
+          Membership::Excluded => Err(fault),
+        },
+      }
     }),
     &mut clock,
   )?;
@@ -74,4 +78,18 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
   }
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

@@ -2,6 +2,7 @@
 //! clips to the visible viewport. The address arrives through a bounded channel.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_geometry::Size;
 use console_core_uniform_resource_locators::DataUrl;
@@ -16,11 +17,38 @@ const MARGIN: u64 = CELL;
 const PAPER: [u8; 4] = [255; 4];
 const INK: [u8; 4] = [0, 0, 0, 255];
 
-pub(super) fn frame_bytes(size: Size<u32>) -> Result<ByteCount, HandleError> {
-  match ::core::primitive::bool::then_some(size.width == 0 || size.height == 0, ()) {
-    ::core::option::Option::Some(()) => return Err(HandleError::BadState),
-    ::core::option::Option::None => {}
+enum CharsetSupport {
+  Supported,
+  Unsupported,
+}
+
+impl From<bool> for CharsetSupport {
+  fn from(supported: bool) -> Self {
+    match supported {
+      true => Self::Supported,
+      false => Self::Unsupported,
+    }
   }
+}
+
+enum Character {
+  Control,
+  Printable,
+}
+
+impl From<bool> for Character {
+  fn from(control: bool) -> Self {
+    match control {
+      true => Self::Control,
+      false => Self::Printable,
+    }
+  }
+}
+
+pub(super) fn frame_bytes(size: Size<u32>) -> Result<ByteCount, HandleError> {
+  (!(size.width == 0 || size.height == 0))
+    .then_some(())
+    .ok_or_else(|| HandleError::BadState)?;
 
   FrameLayout::rgba(size)
     .map(|frame| ByteCount(frame.bytes))
@@ -33,22 +61,20 @@ pub(super) fn decode(address: &str) -> Result<Vec<u8>, HandleError> {
   let Ok((media_type, subtype)) = mime.essence();
   let Ok(charset) = mime.get_parameter("charset");
 
-  match ::core::primitive::bool::then_some(media_type != "text" || subtype != "plain", ()) {
-    ::core::option::Option::Some(()) => return Err(HandleError::BadState),
-    ::core::option::Option::None => {}
-  }
+  (!(media_type != "text" || subtype != "plain"))
+    .then_some(())
+    .ok_or_else(|| HandleError::BadState)?;
 
   let (body, _fragment) = url.decode_to_vec().map_err(|_| HandleError::BadState)?;
 
   match charset {
     None => Ok(body),
-    Some(name) => match ::core::primitive::bool::then_some(
+    Some(name) => match CharsetSupport::from(
       name.eq_ignore_ascii_case("utf-8")
         || (name.eq_ignore_ascii_case("us-ascii") && body.is_ascii()),
-      (),
     ) {
-      ::core::option::Option::Some(()) => Ok(body),
-      ::core::option::Option::None => Err(HandleError::BadState),
+      CharsetSupport::Supported => Ok(body),
+      CharsetSupport::Unsupported => Err(HandleError::BadState),
     },
   }
 }
@@ -62,10 +88,9 @@ pub(super) fn paint(
   let height = u64::from(size.height);
   let length = u64::try_from(pixels.len()).map_err(|_wide| HandleError::NoResources)?;
 
-  match ::core::primitive::bool::then_some(width.checked_mul(height) == Some(length), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(HandleError::BadState),
-  }
+  (width.checked_mul(height) == Some(length))
+    .then_some(())
+    .ok_or_else(|| HandleError::BadState)?;
 
   pixels.fill(PAPER);
   let columns = width
@@ -84,9 +109,9 @@ pub(super) fn paint(
   let mut row = 0_u64;
 
   for character in text.chars() {
-    match ::core::primitive::bool::then_some(row >= rows, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(row), &(rows)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     match character {
@@ -99,26 +124,26 @@ pub(super) fn paint(
       _ => {}
     }
 
-    match ::core::primitive::bool::then_some(column == columns, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(column == columns) {
+      Equality::Equal => {
         column = 0;
         row = row.saturating_add(1);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
-    match ::core::primitive::bool::then_some(row >= rows, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(row), &(rows)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let left = MARGIN.saturating_add(column.saturating_mul(CELL));
     let top = MARGIN.saturating_add(row.saturating_mul(CELL));
     let visible = match character {
       '\t' => ' ',
-      other => match ::core::primitive::bool::then_some(other.is_control(), ()) {
-        ::core::option::Option::Some(()) => '\u{fffd}',
-        ::core::option::Option::None => other,
+      other => match Character::from(other.is_control()) {
+        Character::Control => '\u{fffd}',
+        Character::Printable => other,
       },
     };
     let Ok(scanlines) = glyph(visible);

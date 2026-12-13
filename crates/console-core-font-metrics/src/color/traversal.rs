@@ -69,70 +69,76 @@ fn make_sorted_resolved_stops(
   out_stops.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(Ordering::Equal));
 }
 
+#[derive(Clone, Copy)]
+enum GlyphFill {
+  Direct { brush_transform: Option<Transform> },
+  Clipped,
+}
+
 struct CollectFillGlyphPainter<'a> {
-  brush_transform: Option<Transform>,
+  fill: GlyphFill,
   glyph_id: GlyphId,
   parent_painter: &'a mut dyn ColorPainter,
-  pub optimization_success: bool,
 }
 
 impl<'a> CollectFillGlyphPainter<'a> {
   fn new(parent_painter: &'a mut dyn ColorPainter, glyph_id: GlyphId) -> Self {
     Self {
-      brush_transform: None,
+      fill: GlyphFill::Direct {
+        brush_transform: None,
+      },
       glyph_id,
       parent_painter,
-      optimization_success: true,
     }
   }
 }
 
 impl ColorPainter for CollectFillGlyphPainter<'_> {
   fn push_transform(&mut self, transform: Transform) {
-    match self.optimization_success {
-      true => match self.brush_transform {
+    match &mut self.fill {
+      GlyphFill::Direct { brush_transform } => match brush_transform {
         None => {
-          self.brush_transform = Some(transform);
+          *brush_transform = Some(transform);
         }
-        Some(ref mut existing_transform) => {
+        Some(existing_transform) => {
           *existing_transform *= transform;
         }
       },
-      false => {}
+      GlyphFill::Clipped => {}
     }
   }
 
   fn pop_transform(&mut self) {}
 
   fn fill(&mut self, brush: Brush<'_>) {
-    match self.optimization_success {
-      true => {
+    match self.fill {
+      GlyphFill::Direct { brush_transform } => {
         self
           .parent_painter
-          .fill_glyph(self.glyph_id, self.brush_transform, brush);
+          .fill_glyph(self.glyph_id, brush_transform, brush);
       }
-      false => {}
+      GlyphFill::Clipped => {}
     }
   }
 
   fn push_clip_glyph(&mut self, _: GlyphId) {
-    self.optimization_success = false;
+    self.fill = GlyphFill::Clipped;
   }
 
   fn push_clip_box(&mut self, _: BoundingBox<f32>) {
-    self.optimization_success = false;
+    self.fill = GlyphFill::Clipped;
   }
 
   fn pop_clip(&mut self) {
-    self.optimization_success = false;
+    self.fill = GlyphFill::Clipped;
   }
 
   fn push_layer(&mut self, _: CompositeMode) {
-    self.optimization_success = false;
+    self.fill = GlyphFill::Clipped;
   }
 
   fn pop_layer(&mut self) {
-    self.optimization_success = false;
+    self.fill = GlyphFill::Clipped;
   }
 }
 
@@ -505,8 +511,8 @@ pub(crate) fn traverse_with_callbacks(
         recurse_depth + 1,
       );
 
-      match !optimizer.optimization_success {
-        true => {
+      match optimizer.fill {
+        GlyphFill::Clipped => {
           painter.push_clip_glyph(glyph_id);
           result = traverse_with_callbacks(
             &resolve_paint(instance, paint)?,
@@ -518,7 +524,7 @@ pub(crate) fn traverse_with_callbacks(
           );
           painter.pop_clip();
         }
-        false => {}
+        GlyphFill::Direct { .. } => {}
       }
 
       result

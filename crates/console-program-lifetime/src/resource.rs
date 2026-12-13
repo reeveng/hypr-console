@@ -138,19 +138,46 @@ impl<Acquire, Release> Resource<Acquire, Release> {
     Acquire: FnOnce(&mut Context) -> Result<R, E>,
     Release: FnOnce(R, &Exit<A, E>) -> Result<(), E>,
   {
+    let Resource { acquire, release } = self;
+    let Ok(scoped) = acquire_release(
+      acquire,
+      |_: &mut Context, resource: R, exit: &Exit<A, E>| release(resource, exit),
+    );
+
+    scoped.scoped_with_context(context, run)
+  }
+
+  #[doc = "Release the resource using the same supplied context used for acquisition and the body."]
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit002_infallible_result",
+    expect(
+      explicit002_infallible_result,
+      reason = "Exit carries the outcome of both resource use and cleanup"
+    )
+  )]
+  pub fn scoped_with_context<Context, R, A, E>(
+    self,
+    context: &mut Context,
+    run: impl FnOnce(&mut Context, &mut R) -> Exit<A, E>,
+  ) -> Exit<A, E>
+  where
+    Acquire: FnOnce(&mut Context) -> Result<R, E>,
+    Release: FnOnce(&mut Context, R, &Exit<A, E>) -> Result<(), E>,
+  {
     let mut resource = match outcome(&mut *context, self.acquire) {
       Exit::Success(value) => value,
       Exit::Failure(cause) => return Exit::Failure(cause),
     };
-    let body = outcome((context, &mut resource), |(input, acquired)| {
+    let body = outcome((&mut *context, &mut resource), |(input, acquired)| {
       Ok::<_, E>(run(input, acquired))
     });
     let ended = match body {
       Exit::Success(exit) => exit,
       Exit::Failure(cause) => Exit::Failure(cause),
     };
-    let cleanup = match outcome((resource, &ended), |(acquired, outcome)| {
-      (self.release)(acquired, outcome)
+    let cleanup = match outcome((context, resource, &ended), |(input, acquired, exit)| {
+      (self.release)(input, acquired, exit)
     }) {
       Exit::Success(()) => return ended,
       Exit::Failure(cause) => cause,
@@ -160,6 +187,47 @@ impl<Acquire, Release> Resource<Acquire, Release> {
       Exit::Success(_) => Exit::Failure(cleanup),
       Exit::Failure(work) => Exit::Failure(Cause::Sequential(Box::new(work), Box::new(cleanup))),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  enum Fault {
+    Use,
+    Cleanup,
+  }
+
+  #[test]
+  fn cleanup_uses_the_context_after_the_body_fails() {
+    let mut phases = Vec::new();
+    let Ok(resource) = acquire_release(
+      |context: &mut Vec<&str>| {
+        context.push("acquire");
+
+        Ok(())
+      },
+      |context: &mut Vec<&str>, (), exit: &Exit<(), Fault>| {
+        assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Use))));
+        context.push("release");
+
+        Err(Fault::Cleanup)
+      },
+    );
+    let ended = resource.scoped_with_context(&mut phases, |context, ()| {
+      context.push("use");
+
+      Exit::Failure(Cause::Fail(Fault::Use))
+    });
+
+    assert_eq!(phases, ["acquire", "use", "release"]);
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(work, cleanup))
+        if matches!(*work, Cause::Fail(Fault::Use))
+          && matches!(*cleanup, Cause::Fail(Fault::Cleanup))
+    ));
   }
 }
 

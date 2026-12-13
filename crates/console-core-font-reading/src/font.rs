@@ -226,13 +226,9 @@ impl<'a> FontRef<'a> {
   ) -> Result<Self, ReadError> {
     let Ok(version) = table_directory.sfnt_version();
 
-    match ::core::primitive::bool::then_some(
-      [TT_SFNT_VERSION, CFF_SFNT_VERSION, TRUE_SFNT_VERSION].contains(&version),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(ReadError::InvalidSfnt(version)),
-    }
+    ([TT_SFNT_VERSION, CFF_SFNT_VERSION, TRUE_SFNT_VERSION].contains(&version))
+      .then_some(())
+      .ok_or_else(|| ReadError::InvalidSfnt(version))?;
 
     let Ok(order) = table_directory.order();
 

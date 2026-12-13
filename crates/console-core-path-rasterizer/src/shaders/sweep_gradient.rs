@@ -1,11 +1,13 @@
 use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::num::FpCategory;
 
 use console_core_never::Never;
 use console_core_paths::{Scalar, ScalarProximity};
 
 use crate::{ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 
-use super::gradient::{DEGENERATE_THRESHOLD, Gradient};
+use super::gradient::{DEGENERATE_THRESHOLD, Gradient, GradientTransform, SingularTransform};
 use crate::pipeline::{RasterPipelineBuilder, Stage};
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
@@ -57,11 +59,13 @@ impl SweepGradient {
     mode: SpreadMode,
     transform: Transform,
   ) -> Result<Option<Shader<'static>>, Never> {
-    match (!start_angle.is_finite() || !end_angle.is_finite() || start_angle > end_angle)
-      .then_some(())
-    {
-      Some(()) => return Ok(None),
-      None => {}
+    match (
+      start_angle.is_finite(),
+      end_angle.is_finite(),
+      start_angle.partial_cmp(&end_angle),
+    ) {
+      (true, true, Some(Ordering::Less | Ordering::Equal)) => {}
+      _ => return Ok(None),
     }
 
     let (start_color, end_color) = match stops.as_slice() {
@@ -69,12 +73,10 @@ impl SweepGradient {
       [stop] => return Ok(Some(Shader::SolidColor(stop.color))),
       [first, .., last] => (first.color, last.color),
     };
-    let Ok(inverse) = transform.invert();
-
-    match inverse {
-      Some(_) => {}
-      None => return Ok(None),
-    }
+    let valid_transform = match GradientTransform::checked(transform) {
+      Ok(invertible) => invertible,
+      Err(SingularTransform) => return Ok(None),
+    };
 
     let proximity = start_angle.is_nearly_equal_within_tolerance(end_angle, DEGENERATE_THRESHOLD);
 
@@ -91,9 +93,11 @@ impl SweepGradient {
       (ScalarProximity::WithinTolerance, _, _) => return Ok(None),
     }
 
-    let spread = match (start_angle <= 0.0 && end_angle >= 360.0).then_some(()) {
-      Some(()) => SpreadMode::Pad,
-      None => mode,
+    let spread = match (start_angle.partial_cmp(&0.0), end_angle.partial_cmp(&360.0)) {
+      (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Greater | Ordering::Equal)) => {
+        SpreadMode::Pad
+      }
+      _ => mode,
     };
     let turns = SweepTurns {
       start: start_angle / 360.0,
@@ -103,7 +107,7 @@ impl SweepGradient {
       x: -center.x,
       y: -center.y,
     });
-    let Ok(gradient) = Gradient::new(stops, spread, transform, origin);
+    let Ok(gradient) = Gradient::new(stops, spread, valid_transform, origin);
 
     Ok(gradient.map(|base| Shader::SweepGradient(Self { base, turns })))
   }
@@ -131,20 +135,15 @@ impl SweepGradient {
         &|p_2| {
           let Ok(()) = p_2.push(Stage::XYToUnitAngle);
 
-          match ::core::primitive::bool::then_some(
-            ::core::primitive::f32::to_bits(scale) != ::core::primitive::f32::to_bits(1.0)
-              && !::core::matches!(
-                ::core::primitive::f32::classify(bias),
-                ::core::num::FpCategory::Zero
-              ),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          const UNIT_SCALE: u32 = 1.0_f32.to_bits();
+
+          match (scale.to_bits(), bias.classify()) {
+            (UNIT_SCALE, _) | (_, FpCategory::Zero) => {}
+            _ => {
               let Ok(push) = p_2.push(Stage::ApplyConcentricScaleBias);
 
               push
             }
-            ::core::option::Option::None => {}
           }
         },
         &|_| {},
@@ -153,9 +152,6 @@ impl SweepGradient {
       matches!(push_stages, crate::PushStagesAnswer::Yes)
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::PushStagesAnswer::Yes,
-      ::core::option::Option::None => crate::PushStagesAnswer::No,
-    })
+    Ok(crate::PushStagesAnswer::from(decided))
   }
 }

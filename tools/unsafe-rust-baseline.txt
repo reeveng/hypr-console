@@ -9,14 +9,14 @@ crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub 
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn hint_label ( total : u32 , index : u32 ) - > u64 {
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn place_hints ( viewport_width : f64 , viewport_height : f64 ) {
 crates/console-browser-extension/wasm/pad.rs	1	# [ unsafe ( no_mangle ) ] | pub extern "C" fn walk_toward (
-crates/console-browser-renderer-webkit/src/wpe.rs	1	None = > unsafe { wpe_buffer_import_to_pixels ( raw , & mut failure ) } ,
+crates/console-browser-renderer-webkit/src/wpe.rs	1	BufferKind : : Imported = > unsafe { wpe_buffer_import_to_pixels ( raw , & mut failure ) } ,
+crates/console-browser-renderer-webkit/src/wpe.rs	1	BufferKind : : SharedMemory = > u64 : : from ( unsafe { wpe_buffer_shm_get_stride ( raw ) } ) ,
+crates/console-browser-renderer-webkit/src/wpe.rs	1	BufferKind : : SharedMemory = > unsafe { wpe_buffer_shm_get_data ( raw ) } ,
+crates/console-browser-renderer-webkit/src/wpe.rs	1	MainLoopReadiness : : Ready = > unsafe { g_main_loop_run ( state . main_loop ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	Request : : Back = > unsafe { webkit_web_view_go_back ( self . page ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	Request : : Forward = > unsafe { webkit_web_view_go_forward ( self . page ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	Request : : Reload = > unsafe { webkit_web_view_reload ( self . page ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	Request : : Stop = > unsafe { webkit_web_view_stop_loading ( self . page ) } ,
-crates/console-browser-renderer-webkit/src/wpe.rs	1	Some ( ( ) ) = > u64 : : from ( unsafe { wpe_buffer_shm_get_stride ( raw ) } ) ,
-crates/console-browser-renderer-webkit/src/wpe.rs	1	Some ( ( ) ) = > unsafe { g_main_loop_run ( state . main_loop ) } ,
-crates/console-browser-renderer-webkit/src/wpe.rs	1	Some ( ( ) ) = > unsafe { wpe_buffer_shm_get_data ( raw ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	Some ( frame_buffer ) = > unsafe { frame ( state . session , frame_buffer ) } ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	callback : unsafe extern "C" fn ( Handle , Handle , Handle ) ,
 crates/console-browser-renderer-webkit/src/wpe.rs	1	callback : unsafe extern "C" fn ( c_int , c_uint , Handle ) - > c_int ,
@@ -149,7 +149,7 @@ crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { f
 crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { pairs_avx2 : : < SWAP > ( source , offsets , weights , output ) }
 crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { pairs_avx512 : : < SWAP > ( source , offsets , weights , output ) }
 crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { rows_avx2 : : < SHIFT > ( top , bottom , weight , output ) }
-crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { | match ( SHIFT = = 12 & & output . len ( ) < 32 ) . then_some ( ( ) ) {
+crates/console-core-single-instruction-multiple-data-x86/src/lib.rs	1	unsafe { | match RowBlendKernel : : from ( SHIFT = = 12 & & output . len ( ) < 32 ) {
 crates/console-core-video-decoding-aomedia-video-1/include/dav1d/common.rs	1	let Ok ( retained ) = unsafe { CArc : : borrow_clone ( handle ) } ;
 crates/console-core-video-decoding-aomedia-video-1/include/dav1d/common.rs	1	pub ( crate ) unsafe fn from_borrowed (
 crates/console-core-video-decoding-aomedia-video-1/include/dav1d/common.rs	1	unsafe { | let Ok ( c_arc ) = CArc : : from_raw ( ref_2 ) ;
@@ -339,7 +339,6 @@ crates/console-login-greeter/src/display.rs	1	let bytes = unsafe { std : : slice
 crates/console-login-greeter/src/display.rs	1	let code = unsafe { ioctl ( card . as_raw_fd ( ) , request , std : : ptr : : from_mut ( value ) ) } ;
 crates/console-login-greeter/src/display.rs	1	unsafe extern "C" { | fn ioctl ( descriptor : c_int , request : c_ulong , . . . ) - > c_int ;
 crates/console-login-greeter/src/display.rs	1	unsafe { | rustix : : mm : : mmap (
-crates/console-login-session/src/lib.rs	1	None = > Some ( unsafe { cursor . add ( 1 ) } ) ,
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_close_session ( handle , 0 ) } ;
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_end ( self . handle , self . last ) } ;
 crates/console-login-session/src/lib.rs	1	let _ = unsafe { pam : : pam_setcred ( handle , pam : : DELETE_CRED ) } ;
@@ -358,7 +357,6 @@ crates/console-login-session/src/lib.rs	1	let started = unsafe { | pam : : pam_s
 crates/console-login-session/src/lib.rs	1	type Call = unsafe extern "C" fn ( * mut pam : : Handle , c_int ) - > c_int ;
 crates/console-login-session/src/lib.rs	1	unsafe extern "C" fn conversation (
 crates/console-login-session/src/lib.rs	1	unsafe { ( * block . add ( at ) ) . answer = answer } ;
-crates/console-login-session/src/lib.rs	1	unsafe { * cursor }
 crates/console-login-session/src/lib.rs	1	unsafe { * responses = block } ;
 crates/console-login-session/src/lib.rs	1	unsafe { pam : : free ( ( * block . add ( at ) ) . answer . cast : : < c_void > ( ) ) } ;
 crates/console-login-session/src/lib.rs	1	unsafe { pam : : free ( block . cast : : < c_void > ( ) ) } ;
@@ -382,7 +380,7 @@ crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe fn output_fro
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe impl Ioctl for Call < '_ > { | type Output = ( ) ;
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe { ioctl ( file , self ) } . map_err ( io : : Error : : from )
 crates/console-operating-system-linux/src/camera.rs	1	let caps = unsafe { ioctl ( fd , Getter : : < QUERY_CAPABILITIES , QueryCapabilities > : : new ( ) ) } ? ;
-crates/console-operating-system-linux/src/program_lifetime/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
+crates/console-operating-system-process-supervision-linux/src/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
 crates/console-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
 crates/console-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
 crates/console-signals/src/lib.rs	1	let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;

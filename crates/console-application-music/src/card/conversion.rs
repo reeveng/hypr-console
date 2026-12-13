@@ -3,22 +3,37 @@
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_notifications::Application;
-use console_panel_user_interface::background_job::{Submission, activity};
+use console_panel_user_interface::background_job::{Submission, status};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Row, Showing, Subject, YET,
 };
 use console_panel_user_interface::tasks::STOP;
 use console_program_contract::Command;
-use console_program_contract::background_job::{Action, Activity, Name};
+use console_program_contract::background_job::{Action, Name, Outcome, Status};
 
 const JOB: Name = Name("music-library-conversion");
 const MUSIC_LIBRARY: Application = Application("Music Library");
 
 pub(super) fn row() -> Result<Row, Never> {
-  let Ok(activity) = activity(JOB);
+  let Ok(job) = status(JOB);
 
-  match activity {
-    Activity::Idle => {
+  match job {
+    Status::Idle | Status::Finished { .. } => {
+      let aside = match job {
+        Status::Idle | Status::Running(_) => "",
+        Status::Finished {
+          outcome: Outcome::Succeeded,
+          ..
+        } => "Last conversion finished",
+        Status::Finished {
+          outcome: Outcome::Failed,
+          ..
+        } => "Last conversion failed",
+        Status::Finished {
+          outcome: Outcome::Cancelled,
+          ..
+        } => "Last conversion cancelled",
+      };
       let Ok(confirm) = Handler::and_stay(|showing| {
         showing.sure(
           "Convert the Music Library to Opus?",
@@ -30,19 +45,26 @@ pub(super) fn row() -> Result<Row, Never> {
         );
       });
 
-      Row::new("Convert Music to Opus", Aside(""), confirm)
+      Row::new("Convert Music to Opus", Aside(aside), confirm)
     }
-    Activity::Running => {
+    Status::Running(id) => {
       let Ok(progress) = Row::text("Converting Music to Opus", Aside(YET));
 
-      progress.offering(|showing| {
+      progress.offering(move |showing| {
         showing.sure(
           "Stop Converting Music to Opus?",
           Subject(""),
           &[STOP],
-          Box::new(|confirmed, _| {
+          Box::new(move |confirmed, _| {
+            let action = match id {
+              Some(active) => Action::StopRun {
+                job: JOB,
+                id: active,
+              },
+              None => Action::Stop(JOB),
+            };
             let Ok(()) = confirmed.submit_background_job(Submission {
-              action: Action::Stop(JOB),
+              action,
               application: MUSIC_LIBRARY,
               failure: "Could not stop Music Library conversion",
             });

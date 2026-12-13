@@ -30,10 +30,10 @@ use console_core_audio_decoding_interfaces::probe::Probe;
 use console_core_audio_decoding_matroska_container::MkvReader;
 use console_core_audio_decoding_moving_picture_experts_group_audio::{MpaDecoder, MpaReader};
 use console_core_audio_decoding_ogg_container::OggReader;
-use console_core_audio_decoding_tags::id3v2::Id3v2Reader;
 use console_core_audio_decoding_uncompressed::PcmDecoder;
 use console_core_audio_decoding_vorbis::VorbisDecoder;
 use console_core_audio_decoding_wave_container::{AiffReader, WavReader};
+use console_core_audio_metadata::playback::id3v2::Id3v2Reader;
 use console_core_never::Never;
 
 mod opus;

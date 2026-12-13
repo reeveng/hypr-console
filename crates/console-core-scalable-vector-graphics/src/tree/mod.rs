@@ -72,12 +72,10 @@ impl NonZeroF32 {
     )
   )]
   pub fn new(n: f32) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(n.approx_eq_ulps(&0.0, 4), ()) {
-        ::core::option::Option::Some(()) => None,
-        ::core::option::Option::None => Some(NonZeroF32(n)),
-      },
-    )
+    Ok(match n.zero_proximity(4) {
+      ZeroProximity::NearZero => None,
+      ZeroProximity::Nonzero => Some(NonZeroF32(n)),
+    })
   }
 
   #[inline]
@@ -130,21 +128,13 @@ impl ShapeRendering {
   pub fn use_shape_antialiasing(
     self,
   ) -> core::result::Result<crate::UseShapeAntialiasingAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        {
-          match self {
-            ShapeRendering::OptimizeSpeed => false,
-            ShapeRendering::CrispEdges => false,
-            ShapeRendering::GeometricPrecision => true,
-          }
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::UseShapeAntialiasingAnswer::Yes,
-        ::core::option::Option::None => crate::UseShapeAntialiasingAnswer::No,
-      },
-    )
+    Ok(crate::UseShapeAntialiasingAnswer::from({
+      match self {
+        ShapeRendering::OptimizeSpeed => false,
+        ShapeRendering::CrispEdges => false,
+        ShapeRendering::GeometricPrecision => true,
+      }
+    }))
   }
 }
 
@@ -444,12 +434,12 @@ impl StrokeMiterlimit {
     )
   )]
   pub fn new(ratio: f32) -> core::result::Result<Self, console_core_never::Never> {
-    Ok(Self(
-      match ::core::primitive::bool::then_some(ratio.is_finite() && ratio >= 1.0, ()) {
-        ::core::option::Option::Some(()) => ratio,
-        ::core::option::Option::None => 1.0,
-      },
-    ))
+    use core::{cmp::Ordering, num::FpCategory};
+
+    Ok(Self(match (ratio.classify(), ratio.partial_cmp(&1.0)) {
+      (FpCategory::Normal, Some(Ordering::Equal | Ordering::Greater)) => ratio,
+      (_, _) => 1.0,
+    }))
   }
 
   #[inline]
@@ -1184,20 +1174,14 @@ impl Group {
   pub fn should_isolate(
     &self,
   ) -> core::result::Result<crate::ShouldIsolateAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.isolation == crate::IsolateAnswer::Yes
-          || self.opacity != Opacity::ONE
-          || self.clip_path.is_some()
-          || self.mask.is_some()
-          || !self.filters.is_empty()
-          || self.blend_mode != BlendMode::Normal,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::ShouldIsolateAnswer::Yes,
-        ::core::option::Option::None => crate::ShouldIsolateAnswer::No,
-      },
-    )
+    Ok(crate::ShouldIsolateAnswer::from(
+      self.isolation == crate::IsolateAnswer::Yes
+        || self.opacity != Opacity::ONE
+        || self.clip_path.is_some()
+        || self.mask.is_some()
+        || !self.filters.is_empty()
+        || self.blend_mode != BlendMode::Normal,
+    ))
   }
 
   pub fn has_children(&self) -> core::result::Result<crate::Presence, console_core_never::Never> {
@@ -1738,15 +1722,9 @@ impl Tree {
   ) -> core::result::Result<crate::HasTextNodesAnswer, console_core_never::Never> {
     let Ok(mut nodes) = TreeNodes::new(&self.root, TreeWalk::References);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        nodes.any(|node| matches!(node, Node::Text(_))),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::HasTextNodesAnswer::Yes,
-        ::core::option::Option::None => crate::HasTextNodesAnswer::No,
-      },
-    )
+    Ok(crate::HasTextNodesAnswer::from(
+      nodes.any(|node| matches!(node, Node::Text(_))),
+    ))
   }
 
   pub fn has_defs_nodes(
@@ -1754,40 +1732,34 @@ impl Tree {
   ) -> core::result::Result<crate::HasDefsNodesAnswer, console_core_never::Never> {
     let Ok(linear_gradients) = self.linear_gradients();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        !linear_gradients.is_empty()
-          || !({
-            let Ok(explicit_value) = self.radial_gradients();
-            explicit_value
-          })
-          .is_empty()
-          || !({
-            let Ok(explicit_value) = self.patterns();
-            explicit_value
-          })
-          .is_empty()
-          || !({
-            let Ok(explicit_value) = self.filters();
-            explicit_value
-          })
-          .is_empty()
-          || !({
-            let Ok(explicit_value) = self.clip_paths();
-            explicit_value
-          })
-          .is_empty()
-          || !({
-            let Ok(explicit_value) = self.masks();
-            explicit_value
-          })
-          .is_empty(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::HasDefsNodesAnswer::Yes,
-        ::core::option::Option::None => crate::HasDefsNodesAnswer::No,
-      },
-    )
+    Ok(crate::HasDefsNodesAnswer::from(
+      !linear_gradients.is_empty()
+        || !({
+          let Ok(explicit_value) = self.radial_gradients();
+          explicit_value
+        })
+        .is_empty()
+        || !({
+          let Ok(explicit_value) = self.patterns();
+          explicit_value
+        })
+        .is_empty()
+        || !({
+          let Ok(explicit_value) = self.filters();
+          explicit_value
+        })
+        .is_empty()
+        || !({
+          let Ok(explicit_value) = self.clip_paths();
+          explicit_value
+        })
+        .is_empty()
+        || !({
+          let Ok(explicit_value) = self.masks();
+          explicit_value
+        })
+        .is_empty(),
+    ))
   }
 
   #[cfg_attr(
@@ -2008,9 +1980,9 @@ impl<'a, T> Definitions<'a, T> {
     )
   )]
   fn insert(&mut self, definition: &Arc<T>) -> Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(self.seen.insert(Arc::as_ptr(definition)), ()) {
-      ::core::option::Option::Some(()) => self.entries.push(Arc::clone(definition)),
-      ::core::option::Option::None => {}
+    match crate::SetInsertion::from(self.seen.insert(Arc::as_ptr(definition))) {
+      crate::SetInsertion::Inserted => self.entries.push(Arc::clone(definition)),
+      crate::SetInsertion::AlreadyPresent => {}
     }
 
     Ok(())
@@ -2102,13 +2074,12 @@ impl<'a> Iterator for TreeNodes<'a> {
     while let Some(frame) = self.pending.pop() {
       let mut children = match frame {
         PendingGroup::Children(children) => children,
-        PendingGroup::Unvisited(group) => match ::core::primitive::bool::then_some(
-          self.visited.insert(std::ptr::from_ref(group)),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => group.children.iter(),
-          ::core::option::Option::None => continue,
-        },
+        PendingGroup::Unvisited(group) => {
+          match crate::SetInsertion::from(self.visited.insert(std::ptr::from_ref(group))) {
+            crate::SetInsertion::Inserted => group.children.iter(),
+            crate::SetInsertion::AlreadyPresent => continue,
+          }
+        }
       };
 
       match children.next() {

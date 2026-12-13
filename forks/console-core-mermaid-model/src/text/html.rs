@@ -106,13 +106,17 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
                 }
 
                 let mut entity = String::new();
-                let mut ok = false;
+                enum Terminator {
+                    Missing,
+                    Semicolon,
+                }
+                let mut terminator = Terminator::Missing;
 
                 for _ in 0..64 {
                     match it.peek().copied() {
                         Some(';') => {
                             it.next();
-                            ok = true;
+                            terminator = Terminator::Semicolon;
                             break;
                         }
                         Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '+' => {
@@ -123,15 +127,13 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
                     }
                 }
 
-                match {
-                    ::core::primitive::bool::then_some(!ok, ())
-                } {
-                    ::core::option::Option::Some(()) => {
+                match terminator {
+                    Terminator::Missing => {
                         out.push('#');
                         out.push_str(&entity);
                         continue;
-                    },
-                    ::core::option::Option::None => {},
+                    }
+                    Terminator::Semicolon => {}
                 }
 
                 let is_int = entity.chars().all(|c| c.is_ascii_digit() || c == '+')

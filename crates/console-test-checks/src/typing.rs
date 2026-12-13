@@ -52,6 +52,7 @@
 //! tests, and what is left for a device is the half a unit test cannot answer:
 //! that the daemon is writing the file at all.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, failed, happened};
 use console_test_stages::device::{Device, Outcome, Ready};
@@ -145,10 +146,7 @@ fn describe_binding(row: &Binding) -> Result<String, Never> {
 fn settings_open(seen: &mut Device) -> Result<Ready, Never> {
   let Ok(where_) = seen.layer(console_application_settings::WHO);
 
-  Ok(match where_ {
-    Some(_) => Ready::Yes,
-    None => Ready::NotYet,
-  })
+  Ok(where_.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
 }
 
 fn away(seen: &mut Device) -> Result<Ready, Never> {
@@ -225,12 +223,10 @@ fn last_press(stage: &mut Device) -> CheckResult {
     move |stage_2: &mut Device| -> Result<Ready, Never> {
       let Ok(now) = stage_2.user(&asking);
 
-      Ok(
-        match ::core::primitive::bool::then_some(now.trim() == word, ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(match Equality::from(now.trim() == word) {
+        Equality::Equal => Ready::Yes,
+        Equality::Unequal => Ready::NotYet,
+      })
     },
     PATIENCE,
   );

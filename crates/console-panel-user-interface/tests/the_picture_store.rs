@@ -8,12 +8,14 @@
 //! for a picture once. The library sat on blank covers until it was closed.
 
 use console_core_atomic_writes::LocalFiles;
-use std::path::Path;
-use std::process::Command;
-
+use console_core_external_programs::command_for;
 use console_core_geometry::Size;
 use console_core_places::APPLICATION;
+use console_operating_system_process_supervision_local::alongside;
 use console_panel_user_interface::pictures::{self, Side};
+use console_program_lifetime::Effect;
+use console_waiting::clock::LiveClock;
+use std::path::Path;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -51,19 +53,18 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
   let started: Vec<_> = [&one, &other]
     .into_iter()
     .map(|of| {
-      Command::new(MAKER)
+      let Ok(mut command) = command_for(MAKER);
+      command
         .args([pictures::SIDE.spelling, &side])
         .arg(of)
-        .env("XDG_CACHE_HOME", &cache)
-        .spawn()
+        .env("XDG_CACHE_HOME", &cache);
+
+      alongside().run(&mut command)
     })
     .collect::<Result<_, _>>()?;
 
   for mut maker in started {
-    let ended = console_program_lifetime::Children::wait(
-      &mut console_program_lifetime::LocalChildren,
-      &mut maker,
-    )?;
+    let ended = LiveClock::run(maker.wait())?;
 
     assert!(ended.success(), "a maker failed");
   }

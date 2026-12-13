@@ -4,12 +4,23 @@ import * as Option from "effect/Option"
 import { pipe } from "effect/Function"
 
 import { when } from "../decision"
-import type { Bookmark, BookmarkNode, BrowserApi, Message, Sender, Tab } from "./api"
+import {
+  Command, type Bookmark, type BookmarkNode, type BrowserApi, type CommandOutcome,
+  type Completion, type Message, type Sender, type Tab,
+} from "./api"
 
 declare const browser: BrowserApi
 
-const acknowledge = <A, E>(operation: Effect.Effect<A, E>) => Effect.as(operation, true)
+const acknowledge = <A, E>(operation: Effect.Effect<A, E>) => pipe(
+  operation,
+  Effect.as(Command.completed),
+  Effect.orElseSucceed(() => Command.failed),
+)
 const request = <A>(work: () => Promise<A>) => Effect.tryPromise(work)
+const requestCommand = (work: () => Promise<CommandOutcome>) => pipe(
+  request(work),
+  Effect.orElseSucceed(() => Command.failed),
+)
 const inTab = <A, E, B>(from: Sender, work: (tab: Tab) => Effect.Effect<A, E>, absent: B) =>
   pipe(Option.fromNullishOr(from.tab), Option.match({
     onNone: () => Effect.succeed<A | B>(absent),
@@ -44,7 +55,7 @@ const answer = (said: Message | null, from: Sender) => Match.value(said).pipe(
   ), null)),
   Match.when({ say: "show" }, ({ at }) => inTab(from, (tab) => acknowledge(request(() =>
     browser.find.highlightResults({ tabId: tab.id, rangeIndex: at })
-  )), null)),
+  )), Command.unavailable)),
   Match.when({ say: "unfind" }, () => acknowledge(request(() => browser.find.removeHighlighting()))),
   Match.when({ say: "tabs" }, () => pipe(
     request(() => browser.tabs.query({ currentWindow: true })),
@@ -61,12 +72,12 @@ const answer = (said: Message | null, from: Sender) => Match.value(said).pipe(
   Match.when({ say: "go" }, ({ id }) => acknowledge(request(() => browser.tabs.update(id, { active: true })))),
   Match.when({ say: "new" }, () => acknowledge(request(() => browser.tabs.create({})))),
   Match.when({ say: "close" }, () =>
-    inTab(from, (tab) => acknowledge(request(() => browser.tabs.remove(tab.id))), true)),
+    inTab(from, (tab) => acknowledge(request(() => browser.tabs.remove(tab.id))), Command.alreadyClosed)),
   Match.when({ say: "reopen" }, () => acknowledge(request(() => browser.sessions.restore()))),
   Match.when({ say: "open" }, ({ url }) => acknowledge(request(() => browser.tabs.create({ url, active: false })))),
-  Match.when({ say: "address" }, () => request(() => browser.around.address())),
-  Match.when({ say: "menu" }, () => request(() => browser.around.menu())),
-  Match.when({ say: "keyboard" }, () => request(() => browser.around.keyboard())),
+  Match.when({ say: "address" }, () => requestCommand(() => browser.around.address())),
+  Match.when({ say: "menu" }, () => requestCommand(() => browser.around.menu())),
+  Match.when({ say: "keyboard" }, () => requestCommand(() => browser.around.keyboard())),
   Match.orElse(() => undefined),
 )
 
@@ -95,30 +106,58 @@ const under = (nodes: readonly BookmarkNode[]): Bookmark[] => nodes.flatMap((nod
 ))
 
 // Events arriving during a write request one more pass.
-let indexing: "idle" | "running" | "again" = "idle"
+type IndexState = "unindexed" | "indexing" | "refresh-queued" | "indexed" | "failed"
+type IndexRequest = { type: "changed" } | { type: "finished"; outcome: Completion }
+type IndexTurn =
+  | { state: IndexState }
+  | { state: "indexing"; effect: "index-bookmarks" }
+
+function indexTransition(state: IndexState, request: IndexRequest): IndexTurn {
+  switch (request.type) {
+    case "changed":
+      switch (state) {
+        case "unindexed":
+        case "indexed":
+        case "failed":
+          return { state: "indexing", effect: "index-bookmarks" }
+        case "indexing":
+        case "refresh-queued":
+          return { state: "refresh-queued" }
+      }
+    case "finished":
+      switch (state) {
+        case "unindexed":
+        case "indexed":
+        case "failed":
+          return { state }
+        case "indexing":
+          switch (request.outcome.state) {
+            case "completed": return { state: "indexed" }
+            case "failed": return { state: "failed" }
+          }
+        case "refresh-queued":
+          return { state: "indexing", effect: "index-bookmarks" }
+      }
+  }
+}
+
+let indexing: IndexState = "unindexed"
+
+function dispatchIndex(requested: IndexRequest): void {
+  const turn = indexTransition(indexing, requested)
+  indexing = turn.state
+  if ("effect" in turn) {
+    Effect.runFork(pipe(
+      request(() => browser.bookmarks.getTree()),
+      Effect.flatMap((tree) => request(() => browser.around.bookmarks(under(tree)))),
+      Effect.orElseSucceed(() => Command.failed),
+      Effect.tap((outcome) => Effect.sync(() => dispatchIndex({ type: "finished", outcome }))),
+    ))
+  }
+}
 
 function tell(): void {
-  Match.value(indexing).pipe(
-    Match.whenOr("running", "again", () => { indexing = "again" }),
-    Match.when("idle", () => {
-      indexing = "running"
-      const index = pipe(
-        request(() => browser.bookmarks.getTree()),
-        Effect.flatMap((tree) => request(() => browser.around.bookmarks(under(tree)))),
-        Effect.ignore,
-        Effect.ensuring(Effect.sync(() => {
-          const finished = indexing
-          indexing = "idle"
-          Match.value(finished).pipe(
-            Match.when("again", tell),
-            Match.orElse(() => undefined),
-          )
-        })),
-      )
-      Effect.runFork(index)
-    }),
-    Match.exhaustive,
-  )
+  dispatchIndex({ type: "changed" })
 }
 
 browser.bookmarks.onCreated.addListener(tell)

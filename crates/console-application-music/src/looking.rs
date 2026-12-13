@@ -175,26 +175,23 @@ pub fn under<Source>(
 ) -> Result<Vec<PathBuf>, Never> {
   let first = (Vec::new(), VecDeque::from([folder.to_path_buf()]), source);
 
-  let walked = console_core_iteration::iterate(
-    first,
-    |(mut found, mut waiting, service)| {
-      let at = match waiting.pop_front() {
-        Some(at) => at,
-        None => return Ok(Step::Halt(found)),
-      };
+  let walked = console_core_iteration::iterate(first, |(mut found, mut waiting, service)| {
+    let at = match waiting.pop_front() {
+      Some(at) => at,
+      None => return Ok(Step::Halt(found)),
+    };
 
-      let Ok(things) = read(&at, service);
+    let Ok(things) = read(&at, service);
 
-      for thing in things {
-        match crate::library::Kind::from(thing.folder) {
-          crate::library::Kind::AFolder => waiting.push_back(thing.path),
-          crate::library::Kind::ASong => found.push(thing.path),
-        }
+    for thing in things {
+      match crate::library::Kind::from(thing.folder) {
+        crate::library::Kind::AFolder => waiting.push_back(thing.path),
+        crate::library::Kind::ASong => found.push(thing.path),
       }
+    }
 
-      Ok(Step::Again((found, waiting, service)))
-    },
-  );
+    Ok(Step::Again((found, waiting, service)))
+  });
 
   Ok(match walked {
     Ok(found) => found,

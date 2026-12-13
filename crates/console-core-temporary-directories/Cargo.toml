@@ -13,6 +13,7 @@ path = "src/lib.rs"
 console-core-never.workspace = true
 console-core-randomness.workspace = true
 console-core-state-machine.workspace = true
+console-operating-system-files.workspace = true
 
 [lints]
 workspace = true

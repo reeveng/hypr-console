@@ -10,7 +10,7 @@
 //! The total wait and each named phase are milliseconds. Details such as the
 //! row count, door, and folder go under `with`.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -83,15 +83,11 @@ pub fn serialize(entry: &Entry) -> Result<String, Never> {
     0 => {}
     1.. => {
       said.push_str(",\"with\":{");
-      let mut first = true;
+      let mut separator = "";
 
       for (name, note) in &entry.notes {
-        match ::core::primitive::bool::then_some(first, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => said.push(','),
-        }
-
-        first = false;
+        said.push_str(separator);
+        separator = ",";
 
         let value = match note {
           Value::Count(many) => many.to_string(),
@@ -179,9 +175,9 @@ fn read_field<'de, T: Deserialize<'de>, M: MapAccess<'de>>(
 ) -> Result<(), M::Error> {
   match field {
     Some(_) => Err(M::Error::duplicate_field(name)),
-    None => {
+    vacant @ None => {
       let value = map.next_value()?;
-      *field = Some(value);
+      *vacant = Some(value);
 
       Ok(())
     }

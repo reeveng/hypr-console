@@ -2,17 +2,19 @@
 
 mod body;
 mod clock;
+mod collection;
+mod composition;
 mod deferred;
 mod layer;
 mod scope;
 mod supervision;
 
+use console_core_time::Duration;
 use core::future::{Future, poll_fn};
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use core::time::Duration;
 use std::boxed::Box;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,7 +25,6 @@ use std::vec::Vec;
 
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
 use console_core_schedules::{Decision, Elapsed};
 use console_core_synchronization::nonpoison::Mutex;
 
@@ -31,6 +32,7 @@ use crate::{Cause, Classified, Defect, Exit, Recovery, Schedule};
 
 pub use body::{AsyncClock, yield_now};
 pub use clock::TestClock;
+pub use collection::{Concurrency, PendingEffects};
 pub use deferred::{Completer, Deferred, deferred};
 pub use layer::AsyncLayer;
 pub use scope::Fiber;
@@ -43,14 +45,22 @@ type Recipe<A, E, R> = dyn Fn(ContextOf<E, R>) -> Task<A, E> + Send + Sync;
 #[doc = "Access to the effect runtime inside a structured, interruptible scope."]
 pub struct ScopedDriver<E, R>(ContextOf<E, R>);
 
+#[derive(Clone, Copy)]
 pub enum JoinMode {
+  #[doc = "Collect published replies immediately, including an empty batch."]
   Ready,
+  #[doc = "Suspend until a reply arrives or no children remain."]
   Wait,
 }
 
-enum JoinUntil {
-  Available(JoinMode),
-  All,
+enum JoinProgress<E> {
+  Polling,
+  Failed(Cause<E>),
+}
+
+enum ScheduledRun {
+  Continue,
+  Finish,
 }
 
 impl<E, R> ScopedDriver<E, R>
@@ -82,68 +92,64 @@ where
     fibers: &mut Vec<Fiber<A, E>>,
     mode: JoinMode,
   ) -> Exit<Vec<A>, E> {
-    self.join(fibers, JoinUntil::Available(mode)).await
+    let Ok(batch) = poll_with(fibers, |pending, cx| self.poll_ready(pending, mode, cx));
+
+    batch.await
   }
 
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
       explicit002_infallible_result,
-      reason = "the join delivers values or a typed cause through Exit"
+      reason = "the fiber poll returns pending or the replies and their typed cause"
     )
   )]
   #[cfg_attr(
     dylint_lib = "explicit047_no_captured_permission",
     expect(
       explicit047_no_captured_permission,
-      reason = "retain compacts the caller's pending fibers in place and writes their exits directly into this poll's reply state"
+      reason = "retain moves completed replies directly into the current poll's local result"
     )
   )]
-  async fn join<A: Send + 'static>(
+  fn poll_ready<A: Send + 'static>(
     &self,
-    fibers: &mut Vec<Fiber<A, E>>,
-    until: JoinUntil,
-  ) -> Exit<Vec<A>, E> {
-    let mut joining = (fibers, Vec::new());
-    let Ok(batch) = poll_with(&mut joining, |(pending, answers), cx| {
-      let mut failure = None;
+    pending: &mut Vec<Fiber<A, E>>,
+    mode: JoinMode,
+    cx: &Context<'_>,
+  ) -> Poll<Exit<Vec<A>, E>> {
+    match self.0.cancel.watch(cx.waker()) {
+      Poll::Ready(()) => return Poll::Ready(Exit::Failure(Cause::Interrupt)),
+      Poll::Pending => {}
+    }
 
-      pending.retain(|fiber| {
-        match failure.as_ref() {
-          Some(_) => return true,
-          None => {}
+    let mut progress = JoinProgress::Polling;
+    let mut answers = Vec::new();
+    pending.retain(|fiber| {
+      match progress {
+        JoinProgress::Failed(_) => return true,
+        JoinProgress::Polling => {}
+      }
+
+      match fiber.poll_join(cx) {
+        Poll::Ready(Exit::Success(value)) => {
+          answers.push(value);
+          false
         }
-
-        match self.0.cancel.watch(cx.waker()) {
-          Poll::Ready(()) => {
-            failure = Some(Cause::Interrupt);
-            return true;
-          }
-          Poll::Pending => {}
+        Poll::Ready(Exit::Failure(fault)) => {
+          progress = JoinProgress::Failed(fault);
+          false
         }
-
-        match fiber.poll_join(cx) {
-          Poll::Ready(Exit::Success(value)) => {
-            answers.push(value);
-            false
-          }
-          Poll::Ready(Exit::Failure(fault)) => {
-            failure = Some(fault);
-            true
-          }
-          Poll::Pending => true,
-        }
-      });
-
-      match (failure, &until, answers.as_slice(), pending.as_slice()) {
-        (Some(fault), _, _, _) => Poll::Ready(Exit::Failure(fault)),
-        (None, JoinUntil::Available(JoinMode::Wait), [], [_, ..])
-        | (None, JoinUntil::All, _, [_, ..]) => Poll::Pending,
-        (None, _, _, _) => Poll::Ready(Exit::Success(core::mem::take(answers))),
+        Poll::Pending => true,
       }
     });
 
-    batch.await
+    match (progress, mode, answers.as_slice(), pending.as_slice()) {
+      (JoinProgress::Failed(fault), _, _, _) => {
+        Poll::Ready(combine_failure(fault, discard(answers)))
+      }
+      (JoinProgress::Polling, JoinMode::Wait, [], [_, ..]) => Poll::Pending,
+      (JoinProgress::Polling, _, _, _) => Poll::Ready(Exit::Success(answers)),
+    }
   }
 }
 
@@ -157,6 +163,7 @@ where
 struct ContextOf<E, R> {
   services: Arc<R>,
   clock: clock::Clock,
+  concurrency: NonZeroU32,
   cancel: Arc<Cancel>,
   scope: Arc<Scope<E>>,
 }
@@ -188,6 +195,7 @@ impl<E, R> ContextOf<E, R> {
     Ok(ContextOf {
       services,
       clock: self.clock.clone(),
+      concurrency: self.concurrency,
       cancel: Arc::clone(&self.cancel),
       scope: Arc::clone(&self.scope),
     })
@@ -205,7 +213,16 @@ enum Cancellation {
 #[derive(Default)]
 struct Cancel(Mutex<Cancellation>);
 
+struct Interrupted;
+
 impl Cancel {
+  fn check(&self) -> Result<(), Interrupted> {
+    match &*self.0.lock() {
+      Cancellation::Running | Cancellation::Waiting(_) => Ok(()),
+      Cancellation::Interrupted => Err(Interrupted),
+    }
+  }
+
   fn interrupt(&self) -> Result<(), Never> {
     let previous = core::mem::replace(&mut *self.0.lock(), Cancellation::Interrupted);
 
@@ -543,33 +560,6 @@ where
     Self::recipe(move |context| scoped(self.clone(), context))
   }
 
-  #[doc = "Observe the exit after this effect's children and resources have finished."]
-  #[doc = "The finalizer runs to completion even when the fiber is interrupted."]
-  pub fn on_exit<F>(self, finish: impl Fn(&Exit<A, E>) -> F + Send + Sync + 'static) -> Self
-  where
-    F: Future<Output = Result<(), E>> + Send + 'static,
-  {
-    let finalizer = Arc::new(finish);
-    Self::recipe(move |context| {
-      let work = scoped(self.clone(), context);
-      let cleanup = Arc::clone(&finalizer);
-      async move {
-        let exit = work.await;
-        let finalize = match catch_unwind(AssertUnwindSafe(|| cleanup(&exit))) {
-          Ok(cleanup_work) => {
-            guarded(
-              Box::pin(async move { from_result(cleanup_work.await) }),
-              None,
-            )
-            .await
-          }
-          Err(payload) => Exit::Failure(Cause::Die(Defect::Panic(payload))),
-        };
-        combine(exit, finalize)
-      }
-    })
-  }
-
   #[doc = "Each failed attempt closes its own scope before the schedule is consulted."]
   #[doc = "Only a plain typed failure is retried."]
   pub fn retry(self, schedule: Schedule) -> Self {
@@ -587,15 +577,42 @@ where
     })
   }
 
-  fn retry_when(
+  #[doc = "Retry plain typed failures selected by the supplied recovery policy."]
+  pub fn retry_when(
     self,
     schedule: Schedule,
     classify: impl Fn(&E) -> Recovery + Send + Sync + 'static,
   ) -> Self {
-    let classification = Arc::new(classify);
+    self.run_scheduled(schedule, move |exit| match exit {
+      Exit::Failure(Cause::Fail(error)) => match classify(error) {
+        Recovery::Retryable => ScheduledRun::Continue,
+        Recovery::Fatal => ScheduledRun::Finish,
+      },
+      Exit::Success(_)
+      | Exit::Failure(Cause::Interrupt | Cause::Die(_) | Cause::Sequential(_, _)) => {
+        ScheduledRun::Finish
+      }
+    })
+  }
+
+  #[doc = "Run once, then repeat after each success while the schedule continues."]
+  #[doc = "Every iteration closes its scope. Return the final value or the first failure."]
+  pub fn repeat(self, schedule: Schedule) -> Self {
+    self.run_scheduled(schedule, |exit| match exit {
+      Exit::Success(_) => ScheduledRun::Continue,
+      Exit::Failure(_) => ScheduledRun::Finish,
+    })
+  }
+
+  fn run_scheduled(
+    self,
+    schedule: Schedule,
+    decide: impl Fn(&Exit<A, E>) -> ScheduledRun + Send + Sync + 'static,
+  ) -> Self {
+    let decision = Arc::new(decide);
     Self::recipe(move |context| {
       let attempt = self.clone();
-      let classify_failure = Arc::clone(&classification);
+      let next_step = Arc::clone(&decision);
       async move {
         let Ok(mut driver) = schedule.driver();
         let Ok(began) = context.clock.elapsed();
@@ -604,23 +621,16 @@ where
           dylint_lib = "explicit054_no_loop",
           expect(
             explicit054_no_loop,
-            reason = "each async retry consults the caller's schedule and awaits an interruptible delay before starting another attempt"
+            reason = "each step consults the supplied schedule and awaits an interruptible delay before another attempt"
           )
         )]
         loop {
           let Ok(trying) = context.clock.elapsed();
           let exit = scoped(attempt.clone(), context.clone()).await;
-          let failure = match exit {
-            Exit::Failure(Cause::Fail(fault)) => fault,
-            Exit::Success(_)
-            | Exit::Failure(Cause::Interrupt | Cause::Die(_) | Cause::Sequential(_, _)) => {
-              return exit;
-            }
-          };
 
-          match classify_failure(&failure) {
-            Recovery::Fatal => return Exit::Failure(Cause::Fail(failure)),
-            Recovery::Retryable => {}
+          match next_step(&exit) {
+            ScheduledRun::Finish => return exit,
+            ScheduledRun::Continue => {}
           }
 
           let Ok(now) = context.clock.elapsed();
@@ -630,8 +640,13 @@ where
           };
 
           match driver.next(elapsed) {
-            Ok(Decision::Finished) => return Exit::Failure(Cause::Fail(failure)),
+            Ok(Decision::Finished) => return exit,
             Ok(Decision::Continue(gap)) => {
+              match discard(exit) {
+                Exit::Success(()) => {}
+                Exit::Failure(cause) => return Exit::Failure(cause),
+              }
+
               match Effect::sleep(gap).run(context.clone()).await {
                 Exit::Success(()) => {}
                 Exit::Failure(cause) => return Exit::Failure(cause),
@@ -670,55 +685,6 @@ where
       }
     });
     Self::recipe(move |context| scoped(scoped_driver.clone(), context))
-  }
-
-  #[doc = "Run effects in bounded waves and return results in submission order."]
-  #[doc = "A limit of one runs effects serially. Failure interrupts and drains sibling effects."]
-  pub fn collect_bounded(effects: Vec<Self>, limit: NonZeroU32) -> Effect<Vec<A>, E, R> {
-    let planned = Arc::new(effects);
-    let Ok(width) = index(limit.get());
-    Effect::recipe(move |context| {
-      let batch = Arc::clone(&planned);
-      async move {
-        let mut values = Vec::new();
-
-        for wave in batch.chunks(width) {
-          match Self::collect_wave(wave.to_vec()).run(context.clone()).await {
-            Exit::Success(answers) => values.extend(answers),
-            Exit::Failure(fault) => return Exit::Failure(fault),
-          }
-        }
-
-        Exit::Success(values)
-      }
-    })
-  }
-
-  fn collect_wave(effects: Vec<Self>) -> Effect<Vec<A>, E, R> {
-    Effect::with_scoped_driver(move |driver| {
-      let wave = effects.clone();
-      Box::pin(async move {
-        let mut children = Vec::new();
-
-        for (at, effect) in wave.into_iter().enumerate() {
-          let Ok(position) = fixed_index(at);
-          let child = effect.map(move |value| (position, value)).fork_scoped();
-
-          match driver.run(child).await {
-            Exit::Success(fiber) => children.push(fiber),
-            Exit::Failure(fault) => return Exit::Failure(fault),
-          }
-        }
-
-        match driver.join(&mut children, JoinUntil::All).await {
-          Exit::Success(mut answers) => {
-            answers.sort_unstable_by_key(|(position, _)| *position);
-            Exit::Success(answers.into_iter().map(|(_, value)| value).collect())
-          }
-          Exit::Failure(fault) => Exit::Failure(fault),
-        }
-      })
-    })
   }
 
   #[doc = "Drive a bounded sequence of effectful steps with one live continuation."]
@@ -760,14 +726,7 @@ where
 
   #[doc = "Interrupt the work at the deadline and produce the supplied typed error after cleanup."]
   pub fn timeout(self, gap: Duration, elapsed: impl Fn() -> E + Send + Sync + 'static) -> Self {
-    let timed_out = Arc::new(elapsed);
-    let timer = Effect::sleep(gap).and_then(move |()| {
-      let make_error = Arc::clone(&timed_out);
-      Effect::recipe(move |_| {
-        let error = Arc::clone(&make_error);
-        async move { Exit::Failure(Cause::Fail(error())) }
-      })
-    });
+    let timer = Self::fail(elapsed).delay(gap);
     self.race(timer)
   }
 }
@@ -951,7 +910,7 @@ impl Runtime {
     E: Send + 'static,
     R: Send + Sync + 'static,
   {
-    let Ok(context) = self.context(services);
+    let Ok(context) = self.context::<E, R>(services);
     let clock = context.clock.clone();
 
     drive(scoped(effect, context), DriverWait::Timers(&clock))
@@ -970,6 +929,7 @@ impl Runtime {
     Ok(ContextOf {
       services: Arc::new(services),
       clock: root_clock,
+      concurrency: NonZeroU32::MIN,
       cancel: Arc::new(Cancel::default()),
       scope: Arc::new(Scope::default()),
     })
@@ -989,15 +949,15 @@ impl Runtime {
     R: Send + Sync + 'static,
   {
     let (send, reply) = deferred();
-    let Ok(context) = self.context(services);
+    let Ok(context) = self.context::<E, R>(services);
     let cancel = Arc::clone(&context.cancel);
-    let driver = thread::Builder::new()
-      .name(std::string::String::from("console-effect"))
-      .spawn(move || {
-        let clock = context.clock.clone();
-        let exit = drive(scoped(effect, context), DriverWait::Timers(&clock));
-        send.complete(exit);
-      })?;
+    let builder = thread::Builder::new().name(std::string::String::from("console-effect"));
+    let thread = console_program_lifetime::threads::spawn(builder, move || {
+      let clock = context.clock.clone();
+      let exit = drive(scoped(effect, context), DriverWait::Timers(&clock));
+      send.complete(exit);
+    });
+    let driver = console_program_lifetime::threads::LocalThreads::run(thread)?;
     let Ok(()) = console_program_lifetime::threads::let_go(driver);
 
     Ok(Running { reply, cancel })

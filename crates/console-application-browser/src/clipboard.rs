@@ -1,13 +1,13 @@
 //! Browser chrome exchanges text with the session's clipboard owner.
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::unix_stream::LocalSocket;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::net::Shutdown;
 use std::process::Stdio;
-use std::time::Duration;
 
 use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;

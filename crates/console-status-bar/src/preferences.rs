@@ -189,11 +189,11 @@ impl Preferences {
   }
 
   pub fn toggle(&mut self, item: Item) -> Result<(), Never> {
-    match self.hidden.take(&item) {
-      None => {
+    match Visibility::from(self.hidden.remove(&item)) {
+      Visibility::Hidden => {
         self.hidden.insert(item);
       }
-      Some(_) => {}
+      Visibility::Shown => {}
     }
 
     Ok(())
@@ -213,11 +213,11 @@ impl Preferences {
 
     match indicator {
       Some(item) => return self.toggle(item),
-      None => match self.enabled_settings.take(&tab) {
-        None => {
+      None => match Visibility::from(!self.enabled_settings.remove(&tab)) {
+        Visibility::Shown => {
           self.enabled_settings.insert(tab);
         }
-        Some(_) => {}
+        Visibility::Hidden => {}
       },
     }
 
@@ -229,11 +229,11 @@ impl Preferences {
   }
 
   pub fn toggle_applet(&mut self, id: &str) -> Result<(), Never> {
-    match self.enabled_applets.take(id) {
-      None => {
+    match Visibility::from(!self.enabled_applets.remove(id)) {
+      Visibility::Shown => {
         self.enabled_applets.insert(id.to_owned());
       }
-      Some(_) => {}
+      Visibility::Hidden => {}
     }
 
     Ok(())

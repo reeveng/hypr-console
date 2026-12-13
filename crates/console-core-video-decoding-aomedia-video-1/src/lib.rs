@@ -29,8 +29,9 @@ use crate::src::internal::Rav1dFrameContext;
 use crate::src::internal::Rav1dState;
 use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::Rav1dTaskContextTaskThread;
-use crate::src::internal::TaskThreadData;
+use crate::src::internal::{DecoderFlush, FrameDecodeStatus, FrameSlotPhase};
 use crate::src::internal::{FrameVisibilityPolicy, GrainOutputPolicy, LayerOutputPolicy};
+use crate::src::internal::{TaskThreadData, WorkerHealth};
 use crate::src::iter::wrapping_iter;
 use crate::src::log::Rav1dLog;
 use crate::src::log::Rav1dLogger;
@@ -41,14 +42,13 @@ use crate::src::picture::TemporalUnitChange;
 use crate::src::picture::rav1d_picture_alloc_copy;
 use crate::src::thread_task::rav1d_task_delayed_fg;
 use crate::src::thread_task::rav1d_worker_task;
-use crate::src::thread_task::{FRAME_ERROR, advance_completed_frame};
+use crate::src::thread_task::{FRAME_ERROR, advance_completed_frame, wait_for_frame_slot};
 use console_core_parallel_execution::{Worker, Workers};
 use console_core_synchronization::nonpoison::{Mutex, wait_while};
 #[cfg(feature = "c-ffi")]
 use std::ffi::CStr;
 use std::mem;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 #[cold]
@@ -201,9 +201,9 @@ pub(crate) fn rav1d_open_with_flags(
 
   let state = Mutex::new(Rav1dState {
     frame_thread: Rav1dContextFrameThread {
-      out_delayed: match ::core::primitive::bool::then_some(n_fc > 1, ()) {
-        ::core::option::Option::Some(()) => (0..n_fc).map(|_| Default::default()).collect(),
-        ::core::option::Option::None => Box::new([]),
+      out_delayed: match ::core::cmp::PartialOrd::partial_cmp(&(n_fc), &(1)) {
+        Some(::core::cmp::Ordering::Greater) => (0..n_fc).map(|_| Default::default()).collect(),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Box::new([]),
       },
       ..Default::default()
     },
@@ -266,30 +266,25 @@ fn frame_size_limit_for_platform(
   settings: &Rav1dSettings,
 ) -> Result<u32, console_core_never::Never> {
   const MAXIMUM_SMALL_ADDRESS_SPACE: u32 = 67_108_864;
+  const FIRST_LIMIT_ABOVE_MAXIMUM: u32 = MAXIMUM_SMALL_ADDRESS_SPACE.saturating_add(1);
   let requested = settings.frame_size_limit;
   let small_address_space = cfg!(any(
     target_pointer_width = "16",
     target_pointer_width = "32"
   ));
 
-  match (small_address_space && requested.wrapping_sub(1) >= MAXIMUM_SMALL_ADDRESS_SPACE)
-    .then_some(())
-  {
-    Some(()) => {
-      match requested {
-        0 => {}
-        1.. => {
-          writeln!(
-            settings.logger,
-            "Frame size limit reduced from {} to {}.",
-            requested, MAXIMUM_SMALL_ADDRESS_SPACE,
-          );
-        }
-      }
+  match (small_address_space, requested) {
+    (true, 0) => Ok(MAXIMUM_SMALL_ADDRESS_SPACE),
+    (true, FIRST_LIMIT_ABOVE_MAXIMUM..) => {
+      writeln!(
+        settings.logger,
+        "Frame size limit reduced from {} to {}.",
+        requested, MAXIMUM_SMALL_ADDRESS_SPACE,
+      );
 
       Ok(MAXIMUM_SMALL_ADDRESS_SPACE)
     }
-    None => Ok(requested),
+    (false, _) | (true, 1..=MAXIMUM_SMALL_ADDRESS_SPACE) => Ok(requested),
   }
 }
 
@@ -298,7 +293,10 @@ fn frame_contexts(count: u32) -> Result<Box<[Rav1dFrameContext]>, console_core_n
     (0..count)
       .map(|number| {
         let Ok(mut frame) = Rav1dFrameContext::default(number);
-        frame.task_thread.finished = AtomicBool::new(true);
+        frame
+          .task_thread
+          .slot_phase
+          .store(FrameSlotPhase::Available, Ordering::SeqCst);
         frame.data.get_mut().lf.last_sharpness = u8::MAX;
 
         frame
@@ -478,10 +476,12 @@ fn picture_output(
   let Ok(layer) = output_layer(c, state);
 
   Ok(match layer {
-    OutputLayer::Current => match state.out.p.data {
-      Some(_) => PictureOutput::Ready,
-      None => PictureOutput::Pending,
-    },
+    OutputLayer::Current => state
+      .out
+      .p
+      .data
+      .as_ref()
+      .map_or(PictureOutput::Pending, |_| PictureOutput::Ready),
     OutputLayer::CachedSpatial => match (&state.out.p.data, &state.cache.p.data, phase) {
       (Some(_), Some(_), _) => {
         let cached_header = state.cache.p.frame_hdr.as_ref().ok_or(EINVAL)?;
@@ -514,6 +514,15 @@ enum DrainScan {
   FramesFound,
 }
 
+impl From<bool> for DrainScan {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::FramesFound,
+      false => Self::NoFrames,
+    }
+  }
+}
+
 fn drain_picture(
   decoder: &Rav1dContext,
   state: &mut Rav1dState,
@@ -527,21 +536,7 @@ fn drain_picture(
     let Ok(index) = console_core_number_conversion::index(next);
     let frame = decoder.fc.get(index).ok_or(EINVAL)?;
     let control = &decoder.task_thread;
-    let waiting = control.lock.lock();
-    let scheduler = wait_while(&frame.task_thread.cond, waiting, |_schedule| {
-      !frame.task_thread.finished.load(Ordering::SeqCst)
-        && !control.panicked.load(Ordering::SeqCst)
-    });
-
-    match frame
-      .task_thread
-      .finished
-      .load(Ordering::SeqCst)
-      .then_some(())
-    {
-      Some(()) => {}
-      None => return Err(EGeneric),
-    }
+    let scheduler = wait_for_frame_slot(decoder, frame)?;
 
     let delayed = state
       .frame_thread
@@ -549,18 +544,19 @@ fn drain_picture(
       .get_mut(index)
       .ok_or(EINVAL)?;
     let mut result = frame.task_thread.retval.try_lock().ok_or(EAGAIN)?;
-    let has_pending_output =
-      delayed.p.data.is_some() || frame.task_thread.error.load(Ordering::SeqCst) != 0;
+    let pending = DrainScan::from(
+      delayed.p.data.is_some()
+        || frame.task_thread.decode_health.load(Ordering::SeqCst)
+          != Ok(FrameDecodeStatus::Healthy),
+    );
 
-    match has_pending_output.then_some(()) {
-      Some(()) => {
+    match (pending, &drained) {
+      (DrainScan::FramesFound, _) => {
         let Ok(()) = advance_completed_frame(control, frame_count);
         drained = DrainScan::FramesFound;
       }
-      None => match drained {
-        DrainScan::FramesFound => break,
-        DrainScan::NoFrames => {}
-      },
+      (DrainScan::NoFrames, DrainScan::FramesFound) => break,
+      (DrainScan::NoFrames, DrainScan::NoFrames) => {}
     }
 
     let following = next
@@ -582,39 +578,36 @@ fn drain_picture(
       None => {}
     }
 
-    match delayed.p.data {
-      Some(_) => {
-        let Ok(counters) = delayed.progress();
-        let [_, final_progress] = counters.ok_or(EINVAL)?;
-        let progress = final_progress.load(Ordering::Relaxed);
-        let completed = mem::take(delayed);
+    let Ok(counters) = delayed.progress();
+    let progress = match (&delayed.p.data, counters) {
+      (Some(_), Some([_, final_progress])) => final_progress.load(Ordering::Relaxed),
+      (Some(_), None) => return Err(EINVAL),
+      (None, _) => continue,
+    };
+    let completed = mem::take(delayed);
 
-        use crate::src::picture::FramePresentation;
-        let visible = matches!(
-          completed.presentation,
-          FramePresentation::Visible | FramePresentation::VisibleShowable
-        );
+    use crate::src::picture::FramePresentation;
 
-        match ((visible || decoder.frame_visibility == FrameVisibilityPolicy::IncludeInvisible)
-          && progress != FRAME_ERROR)
-          .then_some(())
-        {
-          Some(()) => {
-            let flags = crate::include::dav1d::dav1d::Rav1dEventFlags::from(completed.flags);
-            state.out = completed;
-            state.event_flags |= flags;
-          }
-          None => drop(completed),
-        }
-
-        let pending = picture_output(decoder, state, OutputPhase::Decoding)?;
-
-        match pending {
-          PictureOutput::Ready => return output_image(decoder, state, output),
-          PictureOutput::Pending => {}
-        }
+    match (progress, completed.presentation, decoder.frame_visibility) {
+      (FRAME_ERROR, _, _) => drop(completed),
+      (_, FramePresentation::Visible | FramePresentation::VisibleShowable, _)
+      | (_, _, FrameVisibilityPolicy::IncludeInvisible) => {
+        let flags = crate::include::dav1d::dav1d::Rav1dEventFlags::from(completed.flags);
+        state.out = completed;
+        state.event_flags |= flags;
       }
-      None => {}
+      (
+        _,
+        FramePresentation::Hidden | FramePresentation::HiddenShowable,
+        FrameVisibilityPolicy::VisibleOnly,
+      ) => drop(completed),
+    }
+
+    let ready = picture_output(decoder, state, OutputPhase::Decoding)?;
+
+    match ready {
+      PictureOutput::Ready => return output_image(decoder, state, output),
+      PictureOutput::Pending => {}
     }
   }
 
@@ -666,9 +659,9 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
 
     match output {
       PictureOutput::Ready => {
-        match packet.is_empty().then_some(()) {
-          Some(()) => {}
-          None => {
+        match Emptiness::from(packet.is_empty()) {
+          Emptiness::Empty => {}
+          Emptiness::Nonempty => {
             state.in_0 = Rav1dData {
               data: Some(packet),
               m: props,
@@ -706,12 +699,9 @@ pub(crate) fn rav1d_send_data(c: &Rav1dContext, in_0: &mut Rav1dData) -> Rav1dRe
     None => {}
   }
 
-  match ::core::primitive::bool::then_some(state.in_0.data.is_some(), ()) {
-    ::core::option::Option::Some(()) => {
-      return Err(EAGAIN);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(state.in_0.data.is_some()))
+    .then_some(())
+    .ok_or_else(|| EAGAIN)?;
 
   state.in_0 = in_0.clone();
   let res = gen_picture(c, &mut state);
@@ -797,9 +787,9 @@ pub(crate) fn rav1d_apply_grain(
     2.. => {
       let result = rav1d_task_delayed_fg(c, out, in_0);
 
-      match c.task_thread.panicked.load(Ordering::SeqCst).then_some(()) {
-        Some(()) => Err(EGeneric),
-        None => result,
+      match c.task_thread.worker_health.load(Ordering::SeqCst) {
+        WorkerHealth::Panicked => Err(EGeneric),
+        WorkerHealth::Running => result,
       }
     }
     _single_worker => match bit_depth {
@@ -844,14 +834,12 @@ pub(crate) fn rav1d_flush(
     state.frame_flags = old_state.frame_flags;
     state.event_flags = old_state.event_flags;
 
-    match ::core::primitive::bool::then_some(c.fc.len() == 1 && c.tc.len() == 1, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match (c.fc.len(), c.tc.len()) {
+      (1, 1) => return Ok(()),
+      (_, _) => {}
     }
 
-    c.flush.store(true, Ordering::SeqCst);
+    c.flush.store(DecoderFlush::Requested, Ordering::SeqCst);
 
     match c.tc.len().cmp(&1) {
       ::core::cmp::Ordering::Greater => {
@@ -888,10 +876,15 @@ pub(crate) fn rav1d_flush(
       _single_frame => {}
     }
 
-    c.flush.store(false, Ordering::SeqCst);
+    c.flush.store(DecoderFlush::Idle, Ordering::SeqCst);
   };
 
   Ok(())
+}
+
+enum FlushPicture {
+  Release,
+  Empty,
 }
 
 fn discard_flushed_frames(
@@ -916,10 +909,18 @@ fn discard_flushed_frames(
     let Ok(delayed_slot) = console_core_number_conversion::index(fc.index);
 
     match state.frame_thread.out_delayed.get_mut(delayed_slot) {
-      Some(delayed) => match delayed.p.frame_hdr {
-        Some(_) => drop(mem::take(delayed)),
-        None => {}
-      },
+      Some(delayed) => {
+        let picture = delayed
+          .p
+          .frame_hdr
+          .as_ref()
+          .map_or(FlushPicture::Empty, |_| FlushPicture::Release);
+
+        match picture {
+          FlushPicture::Release => drop(mem::take(delayed)),
+          FlushPicture::Empty => {}
+        }
+      }
       None => console_core_logging::error!(
         "AV1 flush found an invalid delayed frame index: {}",
         fc.index
@@ -996,5 +997,19 @@ impl Rav1dContext {
     };
 
     Ok(())
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

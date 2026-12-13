@@ -1,0 +1,472 @@
+//! A Dwindle workspace stores the split tree across window lifetimes.
+
+use crate::{LayoutError, RatioChange, Split, SplitAxis};
+use alloc::{boxed::Box, vec::Vec};
+use console_core_geometry::{Point, Rectangle, Size};
+use console_core_never::Never;
+use core::cmp::Ordering;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tile {
+  pub window: u64,
+  pub area: Rectangle<f64>,
+}
+
+#[doc = "Inset a tile after rounding its edges, keeping at least one pixel on each axis of a nonempty tile."]
+pub fn inset_tile(tile: Rectangle<i32>, inset: u8) -> Result<Rectangle<i32>, Never> {
+  let pixels = i32::from(inset);
+  let x = pixels.min(tile.size.width.saturating_sub(1).max(0).wrapping_div(2));
+  let y = pixels.min(tile.size.height.saturating_sub(1).max(0).wrapping_div(2));
+
+  Ok(Rectangle {
+    origin: Point {
+      x: tile.origin.x.saturating_add(x),
+      y: tile.origin.y.saturating_add(y),
+    },
+    size: Size {
+      width: tile.size.width.saturating_sub(x.saturating_mul(2)),
+      height: tile.size.height.saturating_sub(y.saturating_mul(2)),
+    },
+  })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum BranchChange {
+  Resize(RatioChange),
+  Toggle,
+}
+
+enum Axis {
+  FollowArea,
+  Fixed,
+}
+
+struct Branch {
+  split: Split,
+  axis: Axis,
+}
+
+impl Branch {
+  fn equal() -> Result<Self, Never> {
+    let Ok(split) = Split::equal(SplitAxis::LeftRight);
+    Ok(Self {
+      split,
+      axis: Axis::FollowArea,
+    })
+  }
+
+  fn resolved(&self, size: Size<f64>) -> Result<Split, Never> {
+    let axis = match self.axis {
+      Axis::FollowArea => match size.height.partial_cmp(&size.width) {
+        Some(Ordering::Greater) => SplitAxis::TopBottom,
+        Some(Ordering::Less | Ordering::Equal) | None => SplitAxis::LeftRight,
+      },
+      Axis::Fixed => self.split.axis,
+    };
+
+    Ok(Split { axis, ..self.split })
+  }
+
+  fn change(&mut self, command: BranchChange, area: Rectangle<f64>) -> Result<(), Never> {
+    match command {
+      BranchChange::Resize(ratio) => {
+        let Ok(next) = self.split.resized(ratio);
+        self.split = next;
+      }
+      BranchChange::Toggle => {
+        let Ok(current) = self.resolved(area.size);
+        let Ok(next) = current.toggled();
+        self.split = next;
+        self.axis = Axis::Fixed;
+      }
+    }
+
+    Ok(())
+  }
+}
+
+enum Node {
+  Window(u64),
+  Split {
+    branch: Branch,
+    first: Box<Node>,
+    second: Box<Node>,
+  },
+}
+
+enum Side {
+  First,
+  Second,
+}
+
+struct Walk<Pending, Visit> {
+  pending: Vec<Pending>,
+  visit: Visit,
+}
+
+impl<Pending, Visit, Seen> Iterator for Walk<Pending, Visit>
+where
+  Visit: Fn(Pending, &mut Vec<Pending>) -> Seen,
+{
+  type Item = Seen;
+
+  fn next(&mut self) -> Option<Seen> {
+    let node = self.pending.pop()?;
+
+    Some((self.visit)(node, &mut self.pending))
+  }
+}
+
+fn walk<Pending, Seen>(
+  root: Pending,
+  visit: impl Fn(Pending, &mut Vec<Pending>) -> Seen,
+) -> Result<impl Iterator<Item = Seen>, Never> {
+  Ok(Walk {
+    pending: Vec::from([root]),
+    visit,
+  })
+}
+
+impl Node {
+  fn windows(&self) -> Result<impl Iterator<Item = u64>, Never> {
+    let Ok(nodes) = walk(self, |node, pending| match node {
+      Self::Window(id) => Some(*id),
+      Self::Split { first, second, .. } => {
+        pending.extend([second.as_ref(), first.as_ref()]);
+
+        None
+      }
+    });
+
+    Ok(nodes.flatten())
+  }
+
+  fn anchor(&self, focused: Option<u64>) -> Result<Option<u64>, Never> {
+    match focused {
+      Some(selected) => {
+        let Ok(mut windows) = self.windows();
+
+        match windows.find(|id| *id == selected) {
+          Some(found) => return Ok(Some(found)),
+          None => {}
+        }
+      }
+      None => {}
+    }
+
+    let Ok(rightmost) = walk(self, |node, pending| match node {
+      Self::Window(id) => Some(*id),
+      Self::Split { second, .. } => {
+        pending.push(second.as_ref());
+
+        None
+      }
+    });
+
+    Ok(rightmost.flatten().next())
+  }
+
+  fn insert_at(&mut self, anchor: u64, next: Self, branch: Branch) -> Result<(), Never> {
+    let Ok(nodes) = walk(self, |node, pending| match node {
+      Self::Window(id) => match anchor.cmp(id) {
+        Ordering::Equal => Some(node),
+        Ordering::Less | Ordering::Greater => None,
+      },
+      Self::Split { first, second, .. } => {
+        pending.extend([second.as_mut(), first.as_mut()]);
+
+        None
+      }
+    });
+
+    match nodes.flatten().next() {
+      Some(leaf) => {
+        *leaf = Self::Split {
+          branch,
+          first: Box::new(Self::Window(anchor)),
+          second: Box::new(next),
+        };
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn window_id(&self) -> Result<Option<u64>, Never> {
+    match self {
+      Self::Window(id) => Ok(Some(*id)),
+      Self::Split { .. } => Ok(None),
+    }
+  }
+
+  fn parent_side(&self, window: u64) -> Result<Option<Side>, Never> {
+    let (first, second) = match self {
+      Self::Window(_) => return Ok(None),
+      Self::Split { first, second, .. } => (first, second),
+    };
+    let Ok(first_id) = first.window_id();
+    let Ok(second_id) = second.window_id();
+
+    match (first_id.cmp(&Some(window)), second_id.cmp(&Some(window))) {
+      (Ordering::Equal, _) => Ok(Some(Side::First)),
+      (Ordering::Less | Ordering::Greater, Ordering::Equal) => Ok(Some(Side::Second)),
+      (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => Ok(None),
+    }
+  }
+
+  fn remove_child(&mut self, window: u64) -> Result<(), Never> {
+    let Ok(nodes) = walk(self, |node, pending| {
+      let Ok(side) = node.parent_side(window);
+
+      match side {
+        Some(removed) => Some((node, removed)),
+        None => {
+          match node {
+            Self::Window(_) => {}
+            Self::Split { first, second, .. } => {
+              pending.extend([second.as_mut(), first.as_mut()]);
+            }
+          }
+
+          None
+        }
+      }
+    });
+
+    match nodes.flatten().next() {
+      Some((parent, removed)) => {
+        let sibling = match parent {
+          Self::Window(_) => return Ok(()),
+          Self::Split { first, second, .. } => match removed {
+            Side::First => second,
+            Side::Second => first,
+          },
+        };
+        *parent = core::mem::replace(sibling.as_mut(), Self::Window(window));
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn arrange(&self, area: Rectangle<f64>) -> Result<Vec<Tile>, LayoutError> {
+    let Ok(nodes) = walk((self, area), |(node, room), pending| match node {
+      Self::Window(window) => Ok(Some(Tile {
+        window: *window,
+        area: room,
+      })),
+      Self::Split {
+        branch,
+        first,
+        second,
+      } => {
+        let Ok(split) = branch.resolved(room.size);
+        let divided = split.tiles(room)?;
+        pending.extend([
+          (second.as_ref(), divided.second),
+          (first.as_ref(), divided.first),
+        ]);
+
+        Ok(None)
+      }
+    });
+    let mut tiles = Vec::new();
+
+    for node in nodes {
+      let tile = node?;
+
+      match tile {
+        Some(placed) => tiles.push(placed),
+        None => {}
+      }
+    }
+
+    Ok(tiles)
+  }
+
+  fn adjust(
+    &mut self,
+    window: u64,
+    change: BranchChange,
+    area: Rectangle<f64>,
+  ) -> Result<(), LayoutError> {
+    let Ok(nodes) = walk((self, area), |(node, room), pending| {
+      let Ok(side) = node.parent_side(window);
+
+      match node {
+        Self::Window(_) => Ok(None),
+        Self::Split {
+          branch,
+          first,
+          second,
+        } => match side {
+          Some(containing_side) => {
+            let Ok(()) = branch.change(change, room);
+
+            Ok(Some(containing_side))
+          }
+          None => {
+            let Ok(split) = branch.resolved(room.size);
+            let divided = split.tiles(room)?;
+            pending.extend([
+              (second.as_mut(), divided.second),
+              (first.as_mut(), divided.first),
+            ]);
+
+            Ok(None)
+          }
+        },
+      }
+    });
+
+    for node in nodes {
+      let adjusted = node?;
+
+      match adjusted {
+        Some(_containing_side) => return Ok(()),
+        None => {}
+      }
+    }
+
+    Ok(())
+  }
+}
+
+pub struct Workspace {
+  root: Option<Node>,
+  pending: Option<Branch>,
+}
+
+impl Workspace {
+  #[cfg(any(test, kani))]
+  pub(crate) fn proof_windows(&self) -> Result<impl Iterator<Item = u64> + '_, Never> {
+    Ok(self.root.iter().flat_map(|node| {
+      let Ok(windows) = node.windows();
+      windows
+    }))
+  }
+
+  pub const fn empty() -> Result<Self, Never> {
+    Ok(Self {
+      root: None,
+      pending: None,
+    })
+  }
+
+  pub fn insert(&mut self, window: u64, focused: Option<u64>) -> Result<(), Never> {
+    let root = match &mut self.root {
+      None => {
+        self.root = Some(Node::Window(window));
+
+        return Ok(());
+      }
+      Some(tree) => tree,
+    };
+    let existing = {
+      let Ok(mut windows) = root.windows();
+
+      windows.find(|id| *id == window)
+    };
+
+    match existing {
+      Some(_present) => return Ok(()),
+      None => {}
+    }
+
+    let Ok(anchor) = root.anchor(focused);
+
+    match anchor {
+      Some(window_to_split) => {
+        let branch = match self.pending.take() {
+          Some(configured) => configured,
+          None => {
+            let Ok(equal) = Branch::equal();
+            equal
+          }
+        };
+        root.insert_at(window_to_split, Node::Window(window), branch)
+      }
+      None => Ok(()),
+    }
+  }
+
+  pub(super) fn swap(&mut self, [first, second]: [u64; 2]) -> Result<(), Never> {
+    let root = match self.root.as_mut() {
+      Some(root) => root,
+      None => return Ok(()),
+    };
+
+    let Ok(leaves) = walk(root, |node, pending| match node {
+      Node::Window(id) => Some(id),
+      Node::Split {
+        first: left,
+        second: right,
+        ..
+      } => {
+        pending.extend([left.as_mut(), right.as_mut()]);
+        None
+      }
+    });
+
+    for leaf in leaves.flatten() {
+      *leaf = match (*leaf).cmp(&first) {
+        Ordering::Equal => second,
+        Ordering::Less | Ordering::Greater => match (*leaf).cmp(&second) {
+          Ordering::Equal => first,
+          Ordering::Less | Ordering::Greater => *leaf,
+        },
+      };
+    }
+
+    Ok(())
+  }
+
+  pub fn remove(&mut self, window: u64) -> Result<(), Never> {
+    match self.root.as_mut() {
+      None => Ok(()),
+      Some(Node::Window(id)) => {
+        match window.cmp(id) {
+          Ordering::Equal => self.root = None,
+          Ordering::Less | Ordering::Greater => {}
+        }
+
+        Ok(())
+      }
+      Some(tree) => tree.remove_child(window),
+    }
+  }
+
+  pub fn adjust(
+    &mut self,
+    focused: Option<u64>,
+    change: BranchChange,
+    area: Rectangle<f64>,
+  ) -> Result<(), LayoutError> {
+    match self.root.as_mut() {
+      Some(root @ Node::Split { .. }) => {
+        let Ok(anchor) = root.anchor(focused);
+
+        match anchor {
+          Some(window) => root.adjust(window, change, area),
+          None => Ok(()),
+        }
+      }
+      None | Some(Node::Window(_)) => {
+        let Ok(equal) = Branch::equal();
+        let branch = self.pending.get_or_insert(equal);
+        let Ok(()) = branch.change(change, area);
+
+        Ok(())
+      }
+    }
+  }
+
+  pub fn arrange(&self, area: Rectangle<f64>) -> Result<Vec<Tile>, LayoutError> {
+    match &self.root {
+      Some(root) => root.arrange(area),
+      None => Ok(Vec::new()),
+    }
+  }
+}

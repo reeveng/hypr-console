@@ -2,10 +2,10 @@ use read_fonts::FontData;
 use read_fonts::tables::trak::TrackTableEntry;
 use read_fonts::types::{BigEndian, Fixed};
 
-use crate::hb::{buffer::hb_buffer_t, face::Scale, hb_font_t, ot_shape_plan::hb_ot_shape_plan_t};
+use crate::hb::{buffer::hb_buffer_t, face::Scale, hb_font_t, ot_shape_plan::ShapePlan};
 
 pub fn apply(
-  _plan: &hb_ot_shape_plan_t,
+  _plan: &ShapePlan,
   face: &hb_font_t,
   scale: Scale,
   point_size: Option<f32>,

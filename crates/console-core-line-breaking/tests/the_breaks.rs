@@ -92,10 +92,9 @@ impl Iterator for Cancellable {
   fn next(&mut self) -> Option<Self::Item> {
     let next = self.characters.next();
 
-    self.progress = match next {
-      Some(_) => InputProgress::Reading,
-      None => InputProgress::Interrupted,
-    };
+    self.progress = next
+      .as_ref()
+      .map_or(InputProgress::Interrupted, |_| InputProgress::Reading);
 
     next
   }

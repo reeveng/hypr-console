@@ -1,7 +1,7 @@
 use super::super::timing::RenderTimings;
 use super::*;
 use console_core_perfect_hash::collections::FixedMap;
-use std::time::Duration;
+use console_core_time::Duration;
 
 #[derive(Clone, Copy)]
 pub(super) struct ClassEmitCheckpoint<'a> {

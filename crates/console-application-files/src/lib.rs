@@ -28,5 +28,6 @@ pub mod walk;
 
 pub use card::{WHO, card};
 
+mod mount_watch;
 mod session;
 pub use session::COMMAND;

@@ -2,6 +2,7 @@
 //!
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
+use console_core_integer_sets::Overlap;
 use font_types::GlyphId;
 
 use crate::{
@@ -131,11 +132,8 @@ mod ctx {
 
       let Ok(()) = self.push_cur_active_glyphs(glyphs);
 
-      match ::core::primitive::bool::then_some(
-        matches!(self.visit_lookup(lookup_index), Ok(VisitDecision::Skip)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match self.visit_lookup(lookup_index) {
+        Ok(VisitDecision::Skip) => {
           match (1, &mut self.nesting_level_left) {
             (explicit_arithmetic_amount, explicit_arithmetic_place) => {
               *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
@@ -148,7 +146,7 @@ mod ctx {
           let Ok(()) = self.pop_cur_done_glyphs();
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(VisitDecision::Visit) => {}
       }
 
       let cardinality = lookup.substitution_cardinality()?;
@@ -225,28 +223,29 @@ mod ctx {
         ::core::cmp::Ordering::Equal => {}
       }
 
-      let Ok(mut value_5) = cur_active_glyphs.iter();
+      let Ok(active) = cur_active_glyphs.iter();
+      let mut decision = VisitDecision::Skip;
 
-      match ::core::primitive::bool::then_some(
-        {
-          value_5.all(|g| {
-            let Ok(value_58) = covered.contains(g);
+      for glyph in active {
+        let Ok(presence) = covered.contains(glyph);
 
-            value_58 == console_core_integer_sets::Presence::Present
-          })
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          return Ok(VisitDecision::Skip);
+        match presence {
+          console_core_integer_sets::Presence::Present => {}
+          console_core_integer_sets::Presence::Absent => {
+            decision = VisitDecision::Visit;
+            break;
+          }
         }
-        ::core::option::Option::None => {}
       }
 
-      let value_7 = &cur_active_glyphs;
+      match decision {
+        VisitDecision::Skip => {}
+        VisitDecision::Visit => {
+          let Ok(()) = covered.union(&cur_active_glyphs);
+        }
+      }
 
-      let ::core::result::Result::Ok(()) = covered.union(value_7);
-      Ok(VisitDecision::Visit)
+      Ok(decision)
     }
 
     #[must_use]
@@ -363,14 +362,13 @@ impl Gsub<'_> {
     glyphs: &mut IntSet<GlyphId>,
   ) -> Result<(), ReadError> {
     let Ok(lookup_list_offset) = self.lookup_list_offset();
-    let Ok(value_8) = lookup_list_offset.nullness();
-    let value_8_2 = matches!(value_8, font_types::Nullness::Null);
+    let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_8_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match lookup_list_nullness {
+      font_types::Nullness::Null => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -402,16 +400,15 @@ impl Gsub<'_> {
 
   pub fn collect_lookups(&self, feature_indices: &IntSet<u16>) -> Result<IntSet<u16>, ReadError> {
     let Ok(feature_list_offset) = self.feature_list_offset();
-    let Ok(value_11) = feature_list_offset.nullness();
-    let value_11_2 = matches!(value_11, font_types::Nullness::Null);
+    let Ok(feature_list_nullness) = feature_list_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_11_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match feature_list_nullness {
+      font_types::Nullness::Null => {
         let Ok(value_12) = IntSet::empty();
 
         return Ok(value_12);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -437,27 +434,22 @@ impl Gsub<'_> {
     features: &IntSet<Tag>,
   ) -> Result<IntSet<u16>, ReadError> {
     let Ok(script_list_offset) = self.script_list_offset();
-    let Ok(value_13) = script_list_offset.nullness();
-    let value_13_2 = matches!(value_13, font_types::Nullness::Null);
-
-    match ::core::primitive::bool::then_some(
-      {
-        value_13_2 || {
-          let Ok(feature_list_offset) = self.feature_list_offset();
-          let Ok(value_59) = feature_list_offset.nullness();
-          let value_59_2 = matches!(value_59, font_types::Nullness::Null);
-
-          value_59_2
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(value_15) = IntSet::empty();
-
-        return Ok(value_15);
+    let Ok(script_list_nullness) = script_list_offset.nullness();
+    let feature_tables = match script_list_nullness {
+      font_types::Nullness::Null => font_types::Nullness::Null,
+      font_types::Nullness::NonNull => {
+        let Ok(feature_list_offset) = self.feature_list_offset();
+        let Ok(feature_list_nullness) = feature_list_offset.nullness();
+        feature_list_nullness
       }
-      ::core::option::Option::None => {}
+    };
+
+    match feature_tables {
+      font_types::Nullness::Null => {
+        let Ok(empty) = IntSet::empty();
+        return Ok(empty);
+      }
+      font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -474,14 +466,13 @@ impl Gsub<'_> {
     lookup_indices: &mut IntSet<u16>,
   ) -> Result<(), ReadError> {
     let Ok(lookup_list_offset) = self.lookup_list_offset();
-    let Ok(value_17) = lookup_list_offset.nullness();
-    let value_17_2 = matches!(value_17, font_types::Nullness::Null);
+    let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_17_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match lookup_list_nullness {
+      font_types::Nullness::Null => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -496,14 +487,11 @@ impl GlyphClosure for SubstitutionLookup<'_> {
     lookup_list: &SubstitutionLookupList,
     lookup_index: u16,
   ) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(
-      matches!(ctx.visit_lookup(lookup_index), Ok(VisitDecision::Skip)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match ctx.visit_lookup(lookup_index) {
+      Ok(VisitDecision::Skip) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Ok(VisitDecision::Visit) => {}
     }
 
     let subtables = self.subtables()?;
@@ -651,9 +639,9 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     let bounds = min_before..=max_before;
     let endpoint_covered = bounds.contains(&min_after) || bounds.contains(&max_after);
 
-    match (input_count == range_count && endpoint_covered).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match (input_count.cmp(&range_count), endpoint_covered) {
+      (core::cmp::Ordering::Equal, true) => return Ok(()),
+      _ => {}
     }
 
     let Ok(selected) = intersection.iter();
@@ -678,21 +666,18 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_20) = coverage_offset.nullness();
-    let value_20_2 = matches!(value_20, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(
-      value_20_2
-        || ({
-          let Ok(explicit_value) = self.glyph_count();
-          explicit_value
-        }) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match coverage_nullness {
+      font_types::Nullness::Null => return Ok(()),
+      font_types::Nullness::NonNull => {}
+    }
+
+    let Ok(glyph_count) = self.glyph_count();
+
+    match glyph_count {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let coverage = self.coverage()?;
@@ -702,11 +687,7 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
     let Ok(value_21) = glyph_set.len();
 
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity({
-        let Ok(glyph_count) = self.glyph_count();
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
-        migrated_value
-      }),
+      &u64::from(glyph_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_21, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
@@ -760,21 +741,18 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_24) = coverage_offset.nullness();
-    let value_24_2 = matches!(value_24, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(
-      value_24_2
-        || ({
-          let Ok(explicit_value) = self.sequence_count();
-          explicit_value
-        }) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match coverage_nullness {
+      font_types::Nullness::Null => return Ok(()),
+      font_types::Nullness::NonNull => {}
+    }
+
+    let Ok(sequence_count) = self.sequence_count();
+
+    match sequence_count {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let coverage = self.coverage()?;
@@ -784,12 +762,7 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
     let Ok(value_25) = glyph_set.len();
 
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity({
-        let Ok(sequence_count) = self.sequence_count();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(sequence_count);
-        migrated_value
-      }),
+      &u64::from(sequence_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_25, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
@@ -868,21 +841,18 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_27) = coverage_offset.nullness();
-    let value_27_2 = matches!(value_27, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(
-      value_27_2
-        || ({
-          let Ok(explicit_value) = self.alternate_set_count();
-          explicit_value
-        }) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match coverage_nullness {
+      font_types::Nullness::Null => return Ok(()),
+      font_types::Nullness::NonNull => {}
+    }
+
+    let Ok(alternate_set_count) = self.alternate_set_count();
+
+    match alternate_set_count {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let coverage = self.coverage()?;
@@ -892,12 +862,7 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
     let Ok(value_28) = glyph_set.len();
 
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity({
-        let Ok(alternate_set_count) = self.alternate_set_count();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(alternate_set_count);
-        migrated_value
-      }),
+      &u64::from(alternate_set_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_28, {
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
@@ -976,21 +941,18 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
     _lookup_index: u16,
   ) -> Result<(), ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_30) = coverage_offset.nullness();
-    let value_30_2 = matches!(value_30, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(
-      value_30_2
-        || ({
-          let Ok(explicit_value) = self.ligature_set_count();
-          explicit_value
-        }) == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match coverage_nullness {
+      font_types::Nullness::Null => return Ok(()),
+      font_types::Nullness::NonNull => {}
+    }
+
+    let Ok(ligature_set_count) = self.ligature_set_count();
+
+    match ligature_set_count {
+      0 => return Ok(()),
+      1.. => {}
     }
 
     let coverage = self.coverage()?;
@@ -999,12 +961,7 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
     let Ok(value_31) = parent_glyphs.len();
 
     let lig_set_idxes: Vec<u64> = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity({
-        let Ok(ligature_set_count) = self.ligature_set_count();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(ligature_set_count);
-        migrated_value
-      }),
+      &u64::from(ligature_set_count),
       &::core::convert::identity(value_31),
     ) {
       ::core::cmp::Ordering::Greater => {
@@ -1054,12 +1011,12 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
         let Ok(glyphs) = ctx.glyphs();
         let intersects = lig_3.intersects(glyphs)?;
 
-        match ::core::primitive::bool::then_some(intersects, ()) {
-          ::core::option::Option::Some(()) => {
+        match Overlap::from(intersects) {
+          Overlap::Intersecting => {
             let Ok(ligature_glyph) = lig_3.ligature_glyph();
             let Ok(()) = ctx.add(GlyphId::from(ligature_glyph));
           }
-          ::core::option::Option::None => {}
+          Overlap::Disjoint => {}
         }
       }
     }
@@ -1078,11 +1035,11 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
     let Ok(glyphs) = ctx.glyphs();
     let intersects = self.intersects(glyphs)?;
 
-    match ::core::primitive::bool::then_some(!intersects, ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(intersects) {
+      Overlap::Disjoint => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let coverage = self.coverage()?;
@@ -1241,11 +1198,11 @@ impl GlyphClosure for ContextFormat1<'_> {
         let Ok(glyphs) = ctx.glyphs();
         let intersects = rule_3.intersects(glyphs)?;
 
-        match ::core::primitive::bool::then_some(!intersects, ()) {
-          ::core::option::Option::Some(()) => {
+        match Overlap::from(intersects) {
+          Overlap::Disjoint => {
             continue 'over_rule_2;
           }
-          ::core::option::Option::None => {}
+          Overlap::Intersecting => {}
         }
 
         let Ok(input_seq) = rule_3.input_sequence();
@@ -1443,17 +1400,11 @@ impl GlyphClosure for ContextFormat2<'_> {
           }
         };
 
-        match ::core::primitive::bool::then_some(
-          matches!(
-            rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes),
-            Ok(crate::Overlap::Disjoint)
-          ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes) {
+          Ok(Overlap::Disjoint) => {
             continue 'over_rule_2;
           }
-          ::core::option::Option::None => {}
+          Ok(Overlap::Intersecting) => {}
         }
 
         let Ok(input_seq) = rule_3.input_sequence();
@@ -1531,11 +1482,11 @@ impl GlyphClosure for ContextFormat3<'_> {
     let Ok(glyphs) = ctx.glyphs();
     let intersects = self.intersects(glyphs)?;
 
-    match ::core::primitive::bool::then_some(!intersects, ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(intersects) {
+      Overlap::Disjoint => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let Ok(mut seen_sequence_indices) = IntSet::new();
@@ -1607,14 +1558,11 @@ impl SubstitutionLookupList<'_> {
     let Ok(()) = lookup_indices.remove_range(lookup_count..=u16::MAX);
     let Ok(value_47) = lookup_indices.is_empty();
 
-    match ::core::primitive::bool::then_some(
-      value_47 == console_core_integer_sets::Emptiness::Empty,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_47 {
+      console_core_integer_sets::Emptiness::Empty => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Emptiness::NonEmpty => {}
     }
 
     let lookup_list = LayoutLookupList::Gsub(self);
@@ -1652,25 +1600,22 @@ impl LookupClosure for SubstitutionLookup<'_> {
     c: &mut LookupClosureCtx,
     lookup_index: u16,
   ) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(
-      matches!(c.visit_lookup(lookup_index), Ok(VisitDecision::Skip)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match c.visit_lookup(lookup_index) {
+      Ok(VisitDecision::Skip) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Ok(VisitDecision::Visit) => {}
     }
 
     let Ok(glyphs) = c.glyphs();
     let intersects = self.intersects(glyphs)?;
 
-    match ::core::primitive::bool::then_some(!intersects, ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(intersects) {
+      Overlap::Disjoint => {
         let Ok(()) = c.set_lookup_inactive(lookup_index);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let subtables = self.subtables()?;
@@ -1746,14 +1691,13 @@ where
 {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(extension_offset) = self.extension_offset();
-    let Ok(value_48) = extension_offset.nullness();
-    let value_48_2 = matches!(value_48, font_types::Nullness::Null);
+    let Ok(extension_nullness) = extension_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_48_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match extension_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let extension = self.extension()?;
@@ -1789,14 +1733,13 @@ impl Intersect for SingleSubst<'_> {
 impl Intersect for SingleSubstFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_49) = coverage_offset.nullness();
-    let value_49_2 = matches!(value_49, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_49_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1808,14 +1751,13 @@ impl Intersect for SingleSubstFormat1<'_> {
 impl Intersect for SingleSubstFormat2<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_50) = coverage_offset.nullness();
-    let value_50_2 = matches!(value_50, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_50_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1827,14 +1769,13 @@ impl Intersect for SingleSubstFormat2<'_> {
 impl Intersect for MultipleSubstFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_51) = coverage_offset.nullness();
-    let value_51_2 = matches!(value_51, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_51_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1846,14 +1787,13 @@ impl Intersect for MultipleSubstFormat1<'_> {
 impl Intersect for AlternateSubstFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_52) = coverage_offset.nullness();
-    let value_52_2 = matches!(value_52, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_52_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1865,14 +1805,13 @@ impl Intersect for AlternateSubstFormat1<'_> {
 impl Intersect for LigatureSubstFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_53) = coverage_offset.nullness();
-    let value_53_2 = matches!(value_53, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_53_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1894,11 +1833,11 @@ impl Intersect for LigatureSubstFormat1<'_> {
 
       let intersects = lig_set_3.intersects(glyph_set)?;
 
-      match ::core::primitive::bool::then_some(intersects, ()) {
-        ::core::option::Option::Some(()) => {
+      match Overlap::from(intersects) {
+        Overlap::Intersecting => {
           return Ok(true);
         }
-        ::core::option::Option::None => {}
+        Overlap::Disjoint => {}
       }
     }
 
@@ -1919,9 +1858,9 @@ impl Intersect for LigatureSet<'_> {
       };
       let intersects = lig_4.intersects(glyph_set)?;
 
-      match ::core::primitive::bool::then_some(intersects, ()) {
-        ::core::option::Option::Some(()) => return Ok(true),
-        ::core::option::Option::None => {}
+      match Overlap::from(intersects) {
+        Overlap::Intersecting => return Ok(true),
+        Overlap::Disjoint => {}
       }
     }
 
@@ -1946,23 +1885,22 @@ impl Intersect for Ligature<'_> {
 impl Intersect for ReverseChainSingleSubstFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_57) = coverage_offset.nullness();
-    let value_57_2 = matches!(value_57, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_57_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let own_coverage = self.coverage()?;
 
-    match ::core::primitive::bool::then_some(!own_coverage.intersects(glyph_set), ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(own_coverage.intersects(glyph_set)) {
+      Overlap::Disjoint => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let Ok(backtrack_coverages) = self.backtrack_coverages();
@@ -1977,11 +1915,11 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
         }
       };
 
-      match ::core::primitive::bool::then_some(!coverage_3.intersects(glyph_set), ()) {
-        ::core::option::Option::Some(()) => {
+      match Overlap::from(coverage_3.intersects(glyph_set)) {
+        Overlap::Disjoint => {
           return Ok(false);
         }
-        ::core::option::Option::None => {}
+        Overlap::Intersecting => {}
       }
     }
 
@@ -1997,11 +1935,11 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
         }
       };
 
-      match ::core::primitive::bool::then_some(!coverage_5.intersects(glyph_set), ()) {
-        ::core::option::Option::Some(()) => {
+      match Overlap::from(coverage_5.intersects(glyph_set)) {
+        Overlap::Disjoint => {
           return Ok(false);
         }
-        ::core::option::Option::None => {}
+        Overlap::Intersecting => {}
       }
     }
 
@@ -2011,6 +1949,7 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
 
 #[cfg(test)]
 mod tests {
+  use console_core_computer_concepts::Equality;
   use std::collections::{HashMap, HashSet};
 
   use crate::{
@@ -2080,9 +2019,9 @@ mod tests {
       .collect::<Result<HashSet<_>, _>>()?;
     let expected = expected_names.iter().copied().collect::<HashSet<_>>();
 
-    match ::core::primitive::bool::then_some(actual == expected, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => {
+    match Equality::from(actual == expected) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => {
         let missing: Vec<_> = expected.difference(&actual).collect();
         let unexpected: Vec<_> = actual.difference(&expected).collect();
         Err(Failure::from(format!(

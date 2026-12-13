@@ -273,10 +273,12 @@ impl FormatReader for MkvReader {
           .map_err(Error::from)
       }
       SeekTo::TimeStamp { ts, track_id } => {
-        match self.tracks.iter().find(|track| track.id == track_id) {
-          Some(_) => self.seek_track_by_ts(track_id, ts).map_err(Error::from),
-          None => Err(Error::SeekError(SeekErrorKind::InvalidTrack)),
-        }
+        let track = self
+          .tracks
+          .iter()
+          .find(|track| track.id == track_id)
+          .ok_or(Error::SeekError(SeekErrorKind::InvalidTrack))?;
+        self.seek_track_by_ts(track.id, ts).map_err(Error::from)
       }
     }
   }

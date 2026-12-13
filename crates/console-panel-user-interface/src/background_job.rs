@@ -8,9 +8,9 @@ use console_core_never::Never;
 use console_events::again::Worth;
 use console_notifications::Application;
 use console_operating_system_linux::program_runtime::background_job::{
-  BackgroundJobs, changed, changes,
+  BackgroundJobs, DirectoryChange, changed, changes,
 };
-use console_program_contract::background_job::{Action, Activity, Name};
+use console_program_contract::background_job::{Action, Activity, Name, Status};
 use console_program_runtime::background_job;
 
 use crate::frames::{Notice, tell};
@@ -44,12 +44,24 @@ pub fn activity(job: Name) -> Result<Activity, Never> {
   })
 }
 
+pub fn status(job: Name) -> Result<Status, Never> {
+  let effect = background_job::status(job);
+
+  Ok(match Runtime::default().run(effect, BackgroundJobs) {
+    Exit::Success(status) => status,
+    Exit::Failure(fault) => {
+      console_core_logging::warn!("reading background job outcome {job:?}: {fault}");
+      Status::Idle
+    }
+  })
+}
+
 fn refresh(line: &str) -> Result<Worth, Never> {
   let Ok(observed) = changed(Path::new(line));
 
   Ok(match observed {
-    Some(()) => Worth::Querying,
-    None => Worth::Ignoring,
+    DirectoryChange::Runtime | DirectoryChange::Job(_) => Worth::Querying,
+    DirectoryChange::Unrelated => Worth::Ignoring,
   })
 }
 

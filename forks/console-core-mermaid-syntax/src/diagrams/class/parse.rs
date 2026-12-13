@@ -1832,7 +1832,7 @@ IService ()-- Service
                 .unwrap();
         });
         let projected = receiver
-            .recv_timeout(std::time::Duration::from_secs(2))
+            .recv_timeout(console_core_time::Duration::from_secs(2))
             .expect("flattening an implicit namespace cycle must finish");
         worker.join().unwrap();
         assert!(projected.namespaces().next().is_none());

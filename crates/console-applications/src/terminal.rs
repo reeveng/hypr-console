@@ -94,7 +94,7 @@ impl Terminal {
   }
 
   pub fn command(&self, directory: Option<&Path>) -> Result<Command, Never> {
-    let mut command = Command::new(&self.executable);
+    let Ok(mut command) = console_core_external_programs::command_for(&self.executable);
     command.args(&self.arguments);
 
     match directory {

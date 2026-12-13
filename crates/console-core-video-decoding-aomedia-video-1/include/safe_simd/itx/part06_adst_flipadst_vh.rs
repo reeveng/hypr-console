@@ -154,10 +154,7 @@ fn mixed8_row_dct(token: Desktop64, coeff: &[i16], tmp: &mut [i32; 64]) -> Rav1d
 fn mixed8_row_adst<const FLIPPED: bool>(token: Desktop64, coeff: &[i16], tmp: &mut [i32; 64]) -> Rav1dResult {
     const MIN: i32 = ::console_core_number_conversion::const_wrapped_integer!(signed ::core::primitive::i16 => ::core::primitive::i32, i16::MIN);
     const MAX: i32 = ::console_core_number_conversion::const_wrapped_integer!(signed ::core::primitive::i16 => ::core::primitive::i32, i16::MAX);
-    let row_order = match ::core::primitive::bool::then_some(FLIPPED, ()) {
-        ::core::option::Option::Some(()) => AdstRowOrder::Reversed,
-        ::core::option::Option::None => AdstRowOrder::Normal,
-    };
+    let row_order = AdstRowOrder::from(FLIPPED);
     simd_row_adst8_8bpc_8rows(
       token,
       coeff,

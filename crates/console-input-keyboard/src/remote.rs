@@ -27,8 +27,6 @@
 //! this session's runtime directory and has a keyboard of its own.
 
 use std::io::ErrorKind;
-#[cfg(test)]
-use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 
 use console_core_never::Never;
@@ -421,7 +419,9 @@ mod tests {
       console_core_temporary_directories::fresh("keyboard-remote"),
     )?;
     let here = folder.join("keyboard.sock");
-    let hearing = UnixDatagram::bind(&here)?;
+    let hearing = console_operating_system_linux::unix_datagram::LocalDatagrams::run(
+      console_operating_system_linux::unix_datagram::bind((&here).as_ref()),
+    )?;
     let Ok(word) = Command::Show.word();
 
     LocalKeyboardSocket::default().send(&here, word, Delivery::Blocking)?;
@@ -433,7 +433,9 @@ mod tests {
 
     assert_eq!(Command::read(word_2), Ok(Some(Command::Show)));
 
-    std::fs::remove_file(&here)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&here),
+    )?;
 
     Ok(())
   }

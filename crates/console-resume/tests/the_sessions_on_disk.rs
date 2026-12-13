@@ -11,11 +11,10 @@
 //! reaches by typing, and each of them once ran through an `unwrap` on a
 //! directory that might not be there.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_time::Duration;
 use std::error::Error;
-use std::fs::create_dir_all;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_resume::session::{Duplicates, Really, Restore, Restoring, Sessions};
@@ -70,19 +69,11 @@ fn a_place_that_does_not_exist_at_all_is_no_sessions_rather_than_a_fault() {
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "every name in this array is a literal fixture directory without separators"
-  )
-)]
 fn every_session_saved_is_one_that_can_be_named_back() -> Result<(), Box<dyn Error>> {
   let at = scratch("every_session_saved_is_one_that_can_be_named_back")?;
 
-  for name in ["monday", "nightly", "yesterday"] {
-    create_dir_all(at.join(name))?;
-  }
+  seed_sessions(&at)?;
+  LocalFiles::run(filesystem::create_folders(at.join("nightly")))?;
 
   let Ok(sessions) = sessions(&at);
   let Ok(named) = named(&sessions);
@@ -96,7 +87,7 @@ fn every_session_saved_is_one_that_can_be_named_back() -> Result<(), Box<dyn Err
 fn a_file_lying_among_the_sessions_is_not_one_of_them() -> Result<(), Box<dyn Error>> {
   let at = scratch("a_file_lying_among_the_sessions_is_not_one_of_them")?;
 
-  create_dir_all(at.join("monday"))?;
+  LocalFiles::run(filesystem::create_folders(at.join("monday")))?;
   LocalFiles::run(console_core_atomic_writes::whole(
     &at.join("notes.txt"),
     b"not a session",
@@ -111,19 +102,10 @@ fn a_file_lying_among_the_sessions_is_not_one_of_them() -> Result<(), Box<dyn Er
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "every name in this array is a literal fixture directory without separators"
-  )
-)]
 fn throwing_one_away_leaves_the_others_where_they_were() -> Result<(), Box<dyn Error>> {
   let at = scratch("throwing_one_away_leaves_the_others_where_they_were")?;
 
-  for name in ["monday", "yesterday"] {
-    create_dir_all(at.join(name))?;
-  }
+  seed_sessions(&at)?;
 
   let Ok(sessions) = sessions(&at);
 
@@ -134,6 +116,11 @@ fn throwing_one_away_leaves_the_others_where_they_were() -> Result<(), Box<dyn E
   assert_eq!(named, ["yesterday"]);
 
   Ok(())
+}
+
+fn seed_sessions(at: &Path) -> std::io::Result<()> {
+  LocalFiles::run(filesystem::create_folders(at.join("monday")))?;
+  LocalFiles::run(filesystem::create_folders(at.join("yesterday")))
 }
 
 #[test]

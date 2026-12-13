@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { pipe } from "effect/Function"
 
-import type { Bookmark } from "./api"
+import { Command, type Bookmark } from "./api"
 
 interface BrowserWindow {
   focus(): void
@@ -15,7 +15,7 @@ interface DesktopProcess {
     write(text: string): Promise<unknown>
     close(): Promise<unknown>
   }
-  wait(): Promise<unknown>
+  wait(): Promise<{ readonly exitCode: number }>
 }
 
 declare abstract class ExtensionAPI {}
@@ -41,12 +41,6 @@ const desktopProcess = (command: string, stdin?: "pipe") => Effect.tryPromise(()
   return Subprocess.call({ command, arguments: [], stdin })
 })
 
-const success = <A, E>(work: Effect.Effect<A, E>) => Effect.runPromise(pipe(
-  work,
-  Effect.as(true),
-  Effect.orElseSucceed(() => false),
-))
-
 const browserWindow = () => Services.wm.getMostRecentWindow("navigator:browser")
 
 const focusChrome = <Control>(
@@ -60,12 +54,12 @@ const focusChrome = <Control>(
       Option.map((control) => {
         window.focus()
         activate(control)
-        return true
+        return Command.completed
       }),
     )),
-    Option.getOrElse(() => false),
+    Option.getOrElse(() => Command.unavailable),
   )),
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed(() => Command.failed),
 ))
 
 const picture = (url: string) => pipe(
@@ -85,7 +79,8 @@ const bookmarkIndex = (bookmarks: readonly Bookmark[]) => Effect.gen(function* (
   const running = yield* desktopProcess("/usr/local/bin/bookmarks-index", "pipe")
   yield* Effect.tryPromise(() => running.stdin.write(`${lines.join("\n")}\n`))
   yield* Effect.tryPromise(() => running.stdin.close())
-  yield* Effect.tryPromise(() => running.wait())
+  const { exitCode } = yield* Effect.tryPromise(() => running.wait())
+  return exitCode === 0 ? Command.completed : { ...Command.failed, exitCode }
 })
 
 // LibreWolf loads this experiment API into the privileged add-on sandbox.
@@ -96,8 +91,15 @@ Object.assign(globalThis, {
         around: {
           address: () => focusChrome((window) => window.gURLBar, (bar) => bar.select()),
           menu: () => focusChrome((window) => window.PanelUI, (panel) => panel.show()),
-          bookmarks: (bookmarks: readonly Bookmark[]) => success(bookmarkIndex(bookmarks)),
-          keyboard: () => success(desktopProcess("/usr/local/bin/keyboard-show")),
+          bookmarks: (bookmarks: readonly Bookmark[]) => Effect.runPromise(pipe(
+            bookmarkIndex(bookmarks),
+            Effect.orElseSucceed(() => Command.failed),
+          )),
+          keyboard: () => Effect.runPromise(pipe(
+            desktopProcess("/usr/local/bin/keyboard-show"),
+            Effect.as(Command.started),
+            Effect.orElseSucceed(() => Command.failed),
+          )),
         },
       }
     }

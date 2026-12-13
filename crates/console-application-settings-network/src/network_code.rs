@@ -80,12 +80,14 @@ pub fn put_away() -> Result<(), Never> {
       console_core_atomic_writes::filesystem::remove_folder_tree(&path),
     ) {
       Ok(()) => {}
-      Err(fault) => match (fault.kind() == std::io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => {}
-        None => console_core_logging::warn!(
-          "could not remove Wi-Fi code folder {}: {fault}",
-          path.display()
-        ),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => {}
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          console_core_logging::warn!(
+            "could not remove Wi-Fi code folder {}: {fault}",
+            path.display()
+          )
+        }
       },
     },
     None => {}
@@ -140,10 +142,10 @@ fn read_password(
   let response = std::str::from_utf8(&said.stdout).map_err(Unshared::InvalidPasswordText)?;
   let Ok(password) = wifi::password(response);
 
-  match (network.locked, password) {
-    (true, Some(password_2)) => Ok(password_2),
-    (true, None) => Err(Unshared::Unsaved(network.name.clone())),
-    (false, _) => Ok(String::new()),
+  match (network.security, password) {
+    (wifi::Security::Secured, Some(password_2)) => Ok(password_2),
+    (wifi::Security::Secured, None) => Err(Unshared::Unsaved(network.name.clone())),
+    (wifi::Security::Open, _) => Ok(String::new()),
   }
 }
 

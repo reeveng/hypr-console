@@ -12,6 +12,7 @@ use console_operating_system_linux::program_runtime::{
   Clock, Delivery, Interpreter, Subscribed, Tell, execute, run,
 };
 use console_program_contract::{Effect, EffectKind, Event, Exit};
+use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
 use console_program_runtime::ExecutionError;
 
 use std::io;
@@ -79,9 +80,9 @@ struct Pressing(Vec<u32>);
 impl Interpreter for Pressing {
   type Event = u32;
   type Effect = Logged;
-  type Error = Never;
+  type Error = io::Error;
 
-  fn interpret(&mut self, acts: &Logged, _clock: &Clock) -> Result<Vec<Event<u32>>, Never> {
+  fn interpret(&mut self, acts: &Logged, _clock: &Clock) -> io::Result<Vec<Event<u32>>> {
     match acts {
       Logged::Pressed(pressed) => self.0.push(*pressed),
     }
@@ -89,12 +90,13 @@ impl Interpreter for Pressing {
     Ok(Vec::new())
   }
 
-  fn listen(&mut self, tell: Tell<u32>) -> Result<Subscribed, console_core_never::Never> {
-    let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
+  fn listen(&mut self, tell: Tell<u32>) -> io::Result<Subscribed> {
+    let listener = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
       assert_eq!(tell.tell(1), Ok(Delivery::Yes));
       assert_eq!(tell.tell(2), Ok(Delivery::Yes));
       assert_eq!(tell.end(Exit::Success), Ok(Delivery::Yes));
-    }));
+    }))?;
+    let Ok(()) = let_go(listener);
 
     Ok(Subscribed::Yes)
   }

@@ -22,7 +22,7 @@ use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Pixels;
 use console_wayland::buffer::ShmBuffer;
 use console_wayland::memory::Shared;
-use console_wayland::{client, protocols, registry};
+use console_wayland::{Connections, Effect, client, protocols, registry};
 
 use crate::toplevel_mapping::{
   hyprland_toplevel_mapping_manager_v1::HyprlandToplevelMappingManagerV1,
@@ -111,7 +111,22 @@ struct Globals {
 const HALF: u32 = 32;
 
 pub fn take(widest: u32) -> Result<Vec<Capture>, Unpictured> {
-  let connection = console_wayland::LocalWayland::run(console_wayland::connect())
+  console_wayland::LocalWayland::run(capture(widest))
+}
+
+#[must_use]
+pub fn capture<Dependency: Connections>(
+  widest: u32,
+) -> impl Effect<Vec<Capture>, Unpictured, Dependency> {
+  move |connections: &mut Dependency| capture_with(widest, connections)
+}
+
+fn capture_with(
+  widest: u32,
+  connections: &mut impl Connections,
+) -> Result<Vec<Capture>, Unpictured> {
+  let connection = console_wayland::connect()
+    .run(connections)
     .map_err(Unpictured::Compositor)?;
   let (globals, mut queue) =
     registry::queue::<Taking>(&connection).map_err(|_| Unpictured::Global("list of globals"))?;

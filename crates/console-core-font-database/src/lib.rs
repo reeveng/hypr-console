@@ -21,7 +21,7 @@
 
 extern crate alloc;
 
-#[cfg(all(unix, feature = "fs"))]
+#[cfg(feature = "fs")]
 mod catalog;
 mod faces;
 #[cfg(feature = "fs")]
@@ -305,10 +305,7 @@ pub struct FaceInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-  all(unix, feature = "fs"),
-  derive(serde::Serialize, serde::Deserialize)
-)]
+#[cfg_attr(feature = "fs", derive(serde::Serialize, serde::Deserialize))]
 pub enum Pitch {
   Fixed,
   Proportional,
@@ -410,10 +407,7 @@ pub enum Family<'a> {
 }
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Debug, Hash)]
-#[cfg_attr(
-  all(unix, feature = "fs"),
-  derive(serde::Serialize, serde::Deserialize)
-)]
+#[cfg_attr(feature = "fs", derive(serde::Serialize, serde::Deserialize))]
 pub struct Weight(pub u16);
 
 impl Default for Weight {
@@ -444,10 +438,7 @@ impl Weight {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug, Hash, Default)]
-#[cfg_attr(
-  all(unix, feature = "fs"),
-  derive(serde::Serialize, serde::Deserialize)
-)]
+#[cfg_attr(feature = "fs", derive(serde::Serialize, serde::Deserialize))]
 pub enum Stretch {
   UltraCondensed,
   ExtraCondensed,
@@ -493,10 +484,7 @@ impl Stretch {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
-#[cfg_attr(
-  all(unix, feature = "fs"),
-  derive(serde::Serialize, serde::Deserialize)
-)]
+#[cfg_attr(feature = "fs", derive(serde::Serialize, serde::Deserialize))]
 pub enum Style {
   #[default]
   Normal,

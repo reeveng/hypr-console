@@ -1373,22 +1373,12 @@ pub(crate) fn render_treemap_diagram_svg(
     out.push_str("</g></svg>\n");
     let rooted = root_document.complete({ let checked_value = out.finish()?; checked_value })?;
 
-    if title_theme_receipt.is_some_and(|receipt| !title_theme.record_terminal(receipt)) {
-        return Err(crate::Error::InvalidModel {
-            message: "Treemap title theme receipt did not match the terminal SVG".to_string(),
-        });
+    if let Some(receipt) = title_theme_receipt {
+        title_theme.record_terminal(receipt)?;
     }
 
-    if let Some(receipt) = typography_theme_receipt
-        && !typography_theme.record_terminal(
-            receipt,
-            options.resolved_theme(),
-            options.work_meter(),
-        )?
-    {
-        return Err(crate::Error::InvalidModel {
-            message: "Treemap typography receipt did not match the terminal SVG".to_string(),
-        });
+    if let Some(receipt) = typography_theme_receipt {
+        typography_theme.record_terminal(receipt, options.resolved_theme(), options.work_meter())?;
     }
 
     Ok(rooted)
@@ -1619,7 +1609,7 @@ mod tests {
     #[derive(Default)]
     struct RejectAfterFirstWrite {
         write_attempts: usize,
-        rejected: bool,
+        write_error: Option<fmt::Error>,
         retained: String,
     }
 
@@ -1627,7 +1617,7 @@ mod tests {
         fn record_write(&mut self, value: &str) -> fmt::Result {
             self.write_attempts += 1;
             if self.write_attempts == 1 {
-                self.rejected = true;
+                self.write_error = Some(fmt::Error);
                 return Err(fmt::Error);
             }
             self.retained.push_str(value);
@@ -1665,7 +1655,7 @@ mod tests {
         }
 
         fn checkpoint(&mut self) -> crate::Result<()> {
-            if self.rejected {
+            if self.write_error.is_some() {
                 Err(crate::Error::InvalidModel {
                     message: "test SVG sink rejected the first write".to_string(),
                 })

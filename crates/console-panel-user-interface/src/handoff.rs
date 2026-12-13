@@ -12,12 +12,13 @@
 //! Requests and replies are newline-delimited. Arguments preserve spaces,
 //! backslashes, and newlines through the wire escaping below.
 
+use console_core_time::Duration;
 use console_response_times::LocalTiming;
 use std::io::{self, BufReader, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_iteration::Step;
@@ -627,18 +628,24 @@ fn read_reply(
       }
     };
 
-    match ::core::primitive::bool::then_some(
-      progress_3 == crate::completion::Progress::Visible && host == HostReply::Waiting,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (progress_3, host) {
+      (crate::completion::Progress::Visible, HostReply::Waiting) => {
         console_core_logging::warn!(
           "{who}: the host claimed a drawing without accepting its request"
         );
 
         return Ok(DrawnBy::Here);
       }
-      ::core::option::Option::None => {}
+      (
+        crate::completion::Progress::Visible,
+        HostReply::Accepted | HostReply::Visible | HostReply::Closing,
+      )
+      | (
+        crate::completion::Progress::Accepted
+        | crate::completion::Progress::Failed
+        | crate::completion::Progress::Gone,
+        _,
+      ) => {}
     }
 
     let Ok(()) = report(progress_3);
@@ -700,7 +707,7 @@ fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
     pressed,
     exec: match exec {
       Some(exec_2) => exec_2,
-      None => std::time::Duration::ZERO,
+      None => Duration::ZERO,
     },
     tells,
     arguments: arguments.to_vec(),

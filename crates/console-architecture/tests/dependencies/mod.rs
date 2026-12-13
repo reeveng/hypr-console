@@ -8,6 +8,7 @@
 
 mod tiers;
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -46,12 +47,11 @@ const OWNERS: &[(&str, &[Program])] = &[
   ("console-boot-entries", &[Program::Bootctl]),
   (
     "console-operating-system-linux",
-    &[
-      Program::Calendar,
-      Program::Gio,
-      Program::Grim,
-      Program::NotifySend,
-    ],
+    &[Program::Gio, Program::Grim, Program::NotifySend],
+  ),
+  (
+    "console-operating-system-calendar-linux",
+    &[Program::Calendar],
   ),
   ("console-bus", &[Program::Busctl, Program::Gdbus]),
 ];
@@ -109,17 +109,17 @@ impl<'a> CommandWords<'a> {
   }
 
   fn names(&self, wanted: &OwnedProgram) -> Result<Spelled, Never> {
-    let words = match (wanted.program == Program::StockSessionSelect).then_some(()) {
-      Some(()) => &self.exact,
-      None => &self.basenames,
+    let words = match Equality::from(wanted.program == Program::StockSessionSelect) {
+      Equality::Equal => &self.exact,
+      Equality::Unequal => &self.basenames,
     };
     let basename = wanted.name.rsplit('/').next();
     let found =
       self.exact.contains(wanted.name) || basename.is_some_and(|word| words.contains(word));
 
-    Ok(match found.then_some(()) {
-      Some(()) => Spelled::Yes,
-      None => Spelled::No,
+    Ok(match Membership::from(found) {
+      Membership::Included => Spelled::Yes,
+      Membership::Excluded => Spelled::No,
     })
   }
 }
@@ -146,11 +146,11 @@ fn only_the_backends_use_their_external_program_variants() -> Result<(), Failure
       let text = console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::read_text(&source),
       )?;
-      let live = match without_tests.contains(relative).then_some(()) {
-        Some(()) => text
+      let live = match Membership::from(without_tests.contains(relative)) {
+        Membership::Included => text
           .split_once("\nmod tests {")
           .map_or(text.as_str(), |(code, _)| code),
-        None => text.as_str(),
+        Membership::Excluded => text.as_str(),
       };
       let checked = references.iter().filter(|owned| {
         let notification_fixture = relative == Path::new(NOTIFICATION_CHECK)
@@ -175,17 +175,17 @@ fn program_violations<'a>(
   let mut violations = BTreeSet::new();
 
   for (line, code) in (1_u64..).zip(contents.lines().map(str::trim_start)) {
-    match code.strip_prefix("//") {
-      Some(_) => continue,
-      None => {}
+    match Membership::from(code.starts_with("//")) {
+      Membership::Included => continue,
+      Membership::Excluded => {}
     }
 
     let Ok(literals) = literal_program_arguments(code);
     let typed = code.contains("Program::");
 
-    match (!typed && literals.exact.is_empty()).then_some(()) {
-      Some(()) => continue,
-      None => {}
+    match Membership::from(typed || !literals.exact.is_empty()) {
+      Membership::Included => {}
+      Membership::Excluded => continue,
     }
 
     for owned in references.clone() {
@@ -250,20 +250,20 @@ fn the_wayland_backend_owns_direct_protocol_dependencies() -> Result<(), Failure
           ));
           continue 'over_dependency_2;
         }
-        (_, _) => match name.strip_prefix("wayland-") {
-          Some(_) => "console-wayland",
-          None => continue 'over_dependency_2,
+        (_, _) => match Membership::from(name.starts_with("wayland-")) {
+          Membership::Included => "console-wayland",
+          Membership::Excluded => continue 'over_dependency_2,
         },
       };
 
-      match { ::core::primitive::bool::then_some(package.name.as_str() != owner, ()) } {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(package.name.as_str() == owner) {
+        Equality::Unequal => {
           violations.insert(format!(
             "{} depends on {}. Use {owner}.",
             package.name, dependency.name
           ));
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
     }
   }
@@ -303,6 +303,8 @@ fn first_party_applications_use_the_panel_user_interface() -> Result<(), Failure
 }
 
 const CRATE_FACADES: &[(&str, &str)] = &[
+  ("console-core-shells-", "console-core-shells"),
+  ("console-application-books-", "console-application-books"),
   (
     "console-application-settings-",
     "console-application-settings",
@@ -318,12 +320,99 @@ const CRATE_FACADES: &[(&str, &str)] = &[
   ),
   ("console-core-effect-", "console-core-effect"),
   (
+    "console-operating-system-error-reporting",
+    "console-core-logging",
+  ),
+  (
+    "console-operating-system-processes",
+    "console-core-processes",
+  ),
+  (
+    "console-operating-system-randomness",
+    "console-core-randomness",
+  ),
+  (
     "console-operating-system-linux-",
     "console-operating-system-linux",
   ),
   (
+    "console-operating-system-unix-",
+    "console-operating-system-unix",
+  ),
+  (
+    "console-operating-system-calendar-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-battery-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-file-watching-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-process-supervision-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-wall-clock-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-processor-budget-linux",
+    "console-operating-system-linux",
+  ),
+  (
+    "console-operating-system-processor-budget-standard-library",
+    "console-operating-system-processor-budget-local",
+  ),
+  (
+    "console-operating-system-wall-clock-standard-library",
+    "console-operating-system-wall-clock-local",
+  ),
+  (
     "console-core-single-instruction-multiple-data-",
     "console-core-single-instruction-multiple-data",
+  ),
+];
+
+const LINUX_TARGET_ROUTES: &[(&str, &str)] = &[
+  (
+    "console-operating-system-battery-local",
+    "console-operating-system-battery-linux",
+  ),
+  (
+    "console-operating-system-linux-resource-usage",
+    "console-operating-system-battery-linux",
+  ),
+  (
+    "console-operating-system-calendar-local",
+    "console-operating-system-calendar-linux",
+  ),
+  (
+    "console-operating-system-file-watching-linux",
+    "console-operating-system-linux-interprocess-communication",
+  ),
+  (
+    "console-operating-system-file-watching-local",
+    "console-operating-system-file-watching-linux",
+  ),
+  (
+    "console-operating-system-process-supervision-linux",
+    "console-operating-system-linux-interprocess-communication",
+  ),
+  (
+    "console-operating-system-process-supervision-local",
+    "console-operating-system-process-supervision-linux",
+  ),
+  (
+    "console-operating-system-processor-budget-local",
+    "console-operating-system-processor-budget-linux",
+  ),
+  (
+    "console-operating-system-wall-clock-local",
+    "console-operating-system-wall-clock-linux",
   ),
 ];
 
@@ -348,23 +437,21 @@ fn component_crates_are_imported_through_their_facades() -> Result<(), Failure> 
       let entry = item?;
       let manifest = entry.path().join("Cargo.toml");
 
-      match checked.contains(&manifest).then_some(()) {
-        Some(()) => continue 'manifests,
-        None => {}
+      match Membership::from(checked.contains(&manifest)) {
+        Membership::Included => continue 'manifests,
+        Membership::Excluded => {}
       }
 
       match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::read_text(&manifest),
       ) {
         Ok(_manifest) => {}
-        Err(fault) => match matches!(
+        Err(fault) => match Membership::from(matches!(
           fault.kind(),
           std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        )
-        .then_some(())
-        {
-          Some(()) => continue 'manifests,
-          None => return Err(Box::new(fault)),
+        )) {
+          Membership::Included => continue 'manifests,
+          Membership::Excluded => return Err(Box::new(fault)),
         },
       }
 
@@ -390,19 +477,26 @@ fn check_facade_dependencies(
   let consumer = package.name.as_str();
 
   for dependency in &package.dependencies {
+    let selected_for_linux = LINUX_TARGET_ROUTES.contains(&(consumer, dependency.name.as_str()))
+      && dependency
+        .target
+        .as_ref()
+        .is_some_and(|target| target.to_string() == "cfg(target_os = \"linux\")");
+
     for &(component, facade) in CRATE_FACADES {
-      match (dependency.name.starts_with(component)
+      let violation = dependency.name.starts_with(component)
         && consumer != facade
-        && !consumer.starts_with(component))
-      .then_some(())
-      {
-        Some(()) => {
+        && !consumer.starts_with(component)
+        && !selected_for_linux;
+
+      match Membership::from(violation) {
+        Membership::Included => {
           let _ = violations.insert(format!(
             "{consumer} depends on {}. Use {facade}.",
             dependency.name
           ));
         }
-        None => {}
+        Membership::Excluded => {}
       }
     }
   }
@@ -437,10 +531,7 @@ const VM_COMMANDS: &[(&str, Program, &str)] = &[
 #[test]
 fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   let root = console_repository::LocalFiles::run(console_repository::root())?;
-  let mut files = Vec::new();
-  configuration_files(&root.join("files"), &mut files)?;
-  configuration_files(&root.join("nix"), &mut files)?;
-  files.extend([root.join("configuration.nix"), root.join("flake.nix")]);
+  let files = shipped_configuration_files(&root)?;
   let hooks: BTreeMap<_, _> = BOOT_MENU_TIMEOUT
     .iter()
     .map(|(file, text)| (Path::new(file), *text))
@@ -464,15 +555,12 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
         None => continue 'commands,
       };
 
-      match hooks
-        .get(relative)
-        .filter(|&allowed| *allowed == command.trim())
-      {
-        Some(_) => {
+      match Equality::from(hooks.get(relative).copied() == Some(command.trim())) {
+        Equality::Equal => {
           let _ = timeout_hooks.insert(relative.to_path_buf());
           continue 'commands;
         }
-        None => {}
+        Equality::Unequal => {}
       }
 
       let Ok(words) = CommandWords::from_words(
@@ -489,16 +577,12 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
           Spelled::Yes => {}
         }
 
-        let vm_command = VM_COMMANDS.iter().find(|(expected, program, _)| {
-          relative == Path::new("nix/test-checks.nix")
-            && command.trim() == *expected
-            && owned.program == *program
-        });
+        let Ok(vm_command) = vm_fixture_command(relative, command.trim(), owned.program);
 
         match vm_command {
-          Some((spelling, _, _)) => {
+          Some(spelling) => {
             assert!(
-              seen_fixtures.insert(*spelling),
+              seen_fixtures.insert(spelling),
               "duplicate VM fixture command {spelling}"
             );
             continue 'programs;
@@ -530,6 +614,33 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   Ok(())
 }
 
+fn vm_fixture_command(at: &Path, command: &str, program: Program) -> Result<Option<&'static str>, Never> {
+  match Equality::from(at == Path::new("nix/test-checks.nix")) {
+    Equality::Equal => Ok(VM_COMMANDS.iter().find_map(|&(expected, backend, _)| {
+      (command == expected && program == backend).then_some(expected)
+    })),
+    Equality::Unequal => Ok(None),
+  }
+}
+
+fn shipped_configuration_files(root: &Path) -> Result<Vec<PathBuf>, Failure> {
+  let mut files = Vec::new();
+  configuration_files(&root.join("files"), &mut files)?;
+  configuration_files(&root.join("nix"), &mut files)?;
+  configuration_files(
+    &root.join("crates/console-operating-system-linux/distribution"),
+    &mut files,
+  )?;
+  configuration_files(
+    &root
+      .join("crates/console-operating-system-unified-extensible-firmware-interface/distribution"),
+    &mut files,
+  )?;
+  files.extend([root.join("configuration.nix"), root.join("flake.nix")]);
+
+  Ok(files)
+}
+
 fn configuration_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Failure> {
   let Ok(entries) = console_core_directory_listing::LocalDirectories::run(
     console_core_directory_listing::recursive(directory, |_| Descend::Into),
@@ -541,11 +652,13 @@ fn configuration_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(),
 
     match extension {
       Some("service" | "conf" | "desktop" | "lua" | "nix" | "sh") => {
-        let kind = std::fs::symlink_metadata(&path)?;
+        let kind = console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::link_metadata(&path),
+        )?;
 
-        match kind.file_type().is_file().then_some(()) {
-          Some(()) => files.push(path),
-          None => {}
+        match RegularFile::from(kind.file_type().is_file()) {
+          RegularFile::Regular => files.push(path),
+          RegularFile::Other => {}
         }
       }
       Some(_) | None => {}
@@ -619,11 +732,39 @@ fn starts_shell_command(line: &str, references: &[OwnedProgram]) -> Result<Spell
         .iter()
         .any(|owned| words.names(owned) == Ok(Spelled::Yes));
 
-      Ok(match recognized.then_some(()) {
-        Some(()) => Spelled::Yes,
-        None => Spelled::No,
+      Ok(match Membership::from(recognized) {
+        Membership::Included => Spelled::Yes,
+        Membership::Excluded => Spelled::No,
       })
     }
     None => Ok(Spelled::No),
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

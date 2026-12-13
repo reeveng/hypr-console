@@ -10,6 +10,7 @@ name = "console_awake"
 path = "src/lib.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
 console-operating-system-linux.workspace = true
 console-core-external-programs.workspace = true
 console-core-internal-programs.workspace = true
@@ -18,6 +19,9 @@ console-core-never.workspace = true
 console-core-time.workspace = true
 console-core-words.workspace = true
 console-waiting.workspace = true
+
+[dev-dependencies]
+console-core-atomic-writes.workspace = true
 
 [lints]
 workspace = true

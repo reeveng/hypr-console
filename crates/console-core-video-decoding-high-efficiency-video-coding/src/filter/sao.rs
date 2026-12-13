@@ -1,5 +1,6 @@
 //! Sample adaptive offset runs against the unmodified deblocked plane for a CTB row.
 
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 use console_core_geometry::{Point, Size};
@@ -359,6 +360,20 @@ fn apply_band_pixel(
   Ok(())
 }
 
+enum RowCoverage {
+  Interior,
+  Fringe,
+}
+
+impl From<bool> for RowCoverage {
+  fn from(interior: bool) -> Self {
+    match interior {
+      true => Self::Interior,
+      false => Self::Fringe,
+    }
+  }
+}
+
 fn filter_edges(
   picture: &PicState,
   tile: &Tile<'_>,
@@ -379,8 +394,8 @@ fn filter_edges(
       && y.wrapping_add(my) < y1
       && x1.wrapping_sub(x0) > mx.wrapping_mul(2);
 
-    match interior.then_some(()) {
-      Some(()) => {
+    match RowCoverage::from(interior) {
+      RowCoverage::Interior => {
         for x in (x0..x0.wrapping_add(mx)).chain(x1.wrapping_sub(mx)..x1) {
           let Ok(()) = edge_fringe(picture, tile, filter, output, Point { x, y });
         }
@@ -409,7 +424,7 @@ fn filter_edges(
           tile.maximum,
         );
       }
-      None => {
+      RowCoverage::Fringe => {
         for x in x0..x1 {
           let Ok(()) = edge_fringe(picture, tile, filter, output, Point { x, y });
         }
@@ -475,15 +490,14 @@ fn edge_neighbor(
   tile: &Tile<'_>,
   position: Point<u64>,
 ) -> Result<Access, Never> {
-  match (position.x < tile.plane.size.width && position.y < tile.plane.size.height).then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(Access::Unavailable),
+  match Access::from(position.x < tile.plane.size.width && position.y < tile.plane.size.height) {
+    Access::Allowed => {}
+    Access::Unavailable => return Ok(Access::Unavailable),
   }
 
-  match (tile.band.x.contains(&position.x) && tile.band.y.contains(&position.y)).then_some(()) {
-    Some(()) => return Ok(Access::Allowed),
-    None => {}
+  match Access::from(tile.band.x.contains(&position.x) && tile.band.y.contains(&position.y)) {
+    Access::Allowed => return Ok(Access::Allowed),
+    Access::Unavailable => {}
   }
 
   let width = picture.wctb;
@@ -510,9 +524,9 @@ struct AdjacentCtbs {
 fn cross_edge(picture: &PicState, blocks: AdjacentCtbs) -> Result<Access, Never> {
   let AdjacentCtbs { current, other } = blocks;
 
-  match (current == other).then_some(()) {
-    Some(()) => return Ok(Access::Allowed),
-    None => {}
+  match Equality::from(current == other) {
+    Equality::Equal => return Ok(Access::Allowed),
+    Equality::Unequal => {}
   }
 
   let Ok(slices) = slice_pair(picture, blocks);
@@ -526,17 +540,17 @@ fn cross_edge(picture: &PicState, blocks: AdjacentCtbs) -> Result<Access, Never>
   let Ok(other_slice) = read(&picture.ctb_addr, other);
   let [from_later, into_later] = across;
 
-  match (current_slice != other_slice
-    && ((other_scan < current_scan && !from_later) || (current_scan < other_scan && !into_later)))
-    .then_some(())
-  {
-    Some(()) => return Ok(Access::Unavailable),
-    None => {}
+  let blocked_across_slices = current_slice != other_slice
+    && ((other_scan < current_scan && !from_later) || (current_scan < other_scan && !into_later));
+
+  match Access::from(!blocked_across_slices) {
+    Access::Unavailable => return Ok(Access::Unavailable),
+    Access::Allowed => {}
   }
 
-  match picture.pps.loop_filter_across_tiles.then_some(()) {
-    Some(()) => Ok(Access::Allowed),
-    None => {
+  match PictureTool::from(picture.pps.loop_filter_across_tiles) {
+    PictureTool::Enabled => Ok(Access::Allowed),
+    PictureTool::Disabled => {
       let Ok(current_tile) = read(&picture.layout.tile_id, u64::from(current_scan));
       let Ok(other_tile) = read(&picture.layout.tile_id, u64::from(other_scan));
       Ok(Access::from(current_tile == other_tile))

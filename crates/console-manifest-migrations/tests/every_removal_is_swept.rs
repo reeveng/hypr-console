@@ -29,7 +29,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -128,7 +127,12 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String, Unread> {
   let asked = arguments.join(" ");
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(name).current_dir(root).args(arguments),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(name);
+      prepared_command
+    }
+    .current_dir(root)
+    .args(arguments),
   )
   .map_err(|fault| Unread::Unstarted(asked.clone(), fault))?;
 
@@ -337,9 +341,9 @@ fn no_migration_still_says_its_reason_is_unwritten() -> Result<(), std::io::Erro
       Err(_it_is_a_directory_or_worse) => continue,
     };
 
-    match ::core::primitive::bool::then_some(said.contains(UNSAID), ()) {
-      ::core::option::Option::Some(()) => unsaid.push(path.display().to_string()),
-      ::core::option::Option::None => {}
+    match Membership::from(said.contains(UNSAID)) {
+      Membership::Included => unsaid.push(path.display().to_string()),
+      Membership::Excluded => {}
     }
   }
 
@@ -351,4 +355,18 @@ fn no_migration_still_says_its_reason_is_unwritten() -> Result<(), std::io::Erro
   );
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

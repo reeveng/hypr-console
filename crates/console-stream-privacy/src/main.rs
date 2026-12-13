@@ -1,56 +1,68 @@
 //! A transient user service opens browser windows outside the OBS monitor's sandbox.
 
 mod holds;
+mod host;
+mod log_changes;
 mod obs;
 
-use console_core_places::LocalPlaces;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 
-use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{gone, whole_with_folders};
-use console_core_external_programs::Program;
+use console_core_computer_concepts::Equality;
+use console_core_places::{Locations, application_runtime};
 use console_core_state_machine::Never;
-use console_default_applications::browsers;
-use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::program_runtime::{
+  self, Clock, Interpreter, Subscribed, Tell,
+};
 use console_program_contract::Event;
-use console_stream_privacy::{DesktopEffect, Obs, Output, StreamPrivacy};
+use console_stream_privacy::{DesktopEffect, Obs, Observation, Output, StreamPrivacy};
 
 use holds::{Holds, Protection};
-use obs::{LocalLogFiles, Logs};
+use host::{Host, LocalHost};
+use obs::{LogFiles, Logs};
 
 fn main() -> ExitCode {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
-
-  let runtime_dir = match runtime {
-    Some(dir) => dir,
-    None => {
-      console_core_logging::error!("XDG_RUNTIME_DIR is required for the OBS status applet");
-      return ExitCode::FAILURE;
-    }
-  };
-
-  let mut desktop = Desktop {
-    logs: Logs::default(),
-    uid: rustix::process::getuid().as_raw(),
-    holds: Holds::default(),
-    path: runtime_dir.join("bar-applets/obs.txt"),
-    published: None,
-    observing_error: None,
-    notification_error: None,
-    screen_error: None,
-    publishing_error: None,
-  };
-  let Ok(code) = console_operating_system_linux::Effect::run(
-    program_runtime::run::<StreamPrivacy, _>("stream-privacy", &()),
-    &mut desktop,
-  );
+  let Ok(code) = serve(Path::new("/proc")).run(&mut LocalHost::default());
 
   code
 }
 
-struct Desktop {
+#[must_use]
+fn serve<Dependency: Host>(processes: &Path) -> impl Effect<ExitCode, Never, Dependency> {
+  move |host: &mut Dependency| {
+    let Ok(runtime) = application_runtime().run(host.places());
+    let runtime_dir = match runtime {
+      Some(dir) => dir,
+      None => {
+        console_core_logging::error!("XDG_RUNTIME_DIR is required for the OBS status applet");
+
+        return Ok(ExitCode::FAILURE);
+      }
+    };
+    let Ok(uid) = host.places().user_id();
+    let mut desktop = Desktop {
+      host,
+      processes,
+      logs: Logs::default(),
+      uid,
+      holds: Holds::default(),
+      path: runtime_dir.join("bar-applets/obs.txt"),
+      published: None,
+      observing_error: None,
+      notification_error: None,
+      screen_error: None,
+      publishing_error: None,
+    };
+
+    program_runtime::run::<StreamPrivacy, _>("stream-privacy", &()).run(&mut desktop)
+  }
+}
+
+struct Desktop<'host, Dependency> {
+  host: &'host mut Dependency,
+  processes: &'host Path,
   logs: Logs,
   uid: u32,
   holds: Holds,
@@ -62,33 +74,52 @@ struct Desktop {
   publishing_error: Option<String>,
 }
 
-impl Interpreter for Desktop {
-  type Event = Obs;
+impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
+  type Event = Observation;
   type Effect = DesktopEffect;
   type Error = Never;
 
-  fn interpret(&mut self, effect: &DesktopEffect, _: &Clock) -> Result<Vec<Event<Obs>>, Never> {
+  fn listen(&mut self, tell: Tell<Observation>) -> Result<Subscribed, Never> {
+    Ok(match self.logs.watch(tell) {
+      Ok(()) => Subscribed::Yes,
+      Err(fault) => {
+        console_core_logging::warn!("watching OBS logs: {fault}");
+        Subscribed::No
+      }
+    })
+  }
+
+  fn interpret(
+    &mut self,
+    effect: &DesktopEffect,
+    _: &Clock,
+  ) -> Result<Vec<Event<Observation>>, Never> {
     match *effect {
       DesktopEffect::Observe => {
-        let observed = LocalLogFiles::run(self.logs.read(Path::new("/proc"), self.uid));
+        let observed = self
+          .logs
+          .read(self.processes, self.uid)
+          .run(self.host.files());
         let Ok(()) = report("read OBS state", &mut self.observing_error, &observed);
         let obs = match observed {
           Ok(obs) => obs,
           Err(_reported) => Obs::UNREADABLE,
         };
 
-        return Ok(vec![Event::Custom(obs)]);
+        return Ok(vec![Event::Custom(Observation::State(obs))]);
       }
-      DesktopEffect::SwitchBrowser => match open_private_window() {
+      DesktopEffect::SwitchBrowser => match self.host.open_private_window() {
         Ok(()) => {}
         Err(fault) => console_core_logging::warn!("could not switch browser context: {fault}"),
       },
       DesktopEffect::HoldNotifications => {
-        let held = self.holds.notifications();
+        let (bus, clock) = self.host.session();
+        let held = self.holds.notifications(clock).run(bus);
         let Ok(()) = report("silence notifications", &mut self.notification_error, &held);
       }
       DesktopEffect::HoldScreen => {
-        let held = self.holds.screen();
+        let (bus, clock) = self.host.session();
+        let held = self.holds.screen(clock).run(bus);
         let Ok(()) = report("inhibit screen idle", &mut self.screen_error, &held);
       }
       DesktopEffect::Release => {
@@ -103,14 +134,15 @@ impl Interpreter for Desktop {
   }
 
   fn finish(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.logs.stop_watching();
     let Ok(()) = self.release();
     self.publish(Output::Closed)
   }
 }
 
-impl Desktop {
+impl<Dependency: Host> Desktop<'_, Dependency> {
   fn release(&mut self) -> Result<(), Never> {
-    self.holds = Holds::default();
+    let Ok(()) = self.holds.release();
     self.notification_error = None;
     self.screen_error = None;
 
@@ -132,16 +164,19 @@ impl Desktop {
       }
     };
 
-    match { ::core::primitive::bool::then_some(self.published == Some(state), ()) } {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(self.published == Some(state)) {
+      Equality::Equal => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let result = match state {
-      "" => LocalFiles::run(gone(&self.path)).map_err(|fault| fault.to_string()),
-      _ => LocalFiles::run(whole_with_folders(&self.path, state.as_bytes()))
+      "" => gone(&self.path)
+        .run(self.host.files().files())
+        .map_err(|fault| fault.to_string()),
+      _ => whole_with_folders(&self.path, state.as_bytes())
+        .run(self.host.files().files())
         .map_err(|fault| fault.to_string()),
     };
     let Ok(()) = report("publish OBS status", &mut self.publishing_error, &result);
@@ -156,33 +191,6 @@ impl Desktop {
   }
 }
 
-fn open_private_window() -> io::Result<()> {
-  let arguments =
-    console_default_applications::LocalDesktopPreferences::run(browsers::private_window())?;
-  let Ok(mut service) = Program::SystemdRun.command();
-  let status = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    service
-      .args([
-        "--user",
-        "--quiet",
-        "--collect",
-        "--expand-environment=no",
-        "--service-type=exec",
-        "--",
-      ])
-      .args(arguments)
-      .stdin(Stdio::null()),
-  )?;
-
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
-      "browser launch exited with {status}"
-    ))),
-  }
-}
-
 fn report<T, E: std::fmt::Display>(
   action: &str,
   previous: &mut Option<String>,
@@ -193,12 +201,12 @@ fn report<T, E: std::fmt::Display>(
     Err(fault) => Some(fault.to_string()),
   };
 
-  match (current != *previous).then_some(()) {
-    Some(()) => match current.as_deref() {
+  match Equality::from(current == *previous) {
+    Equality::Unequal => match current.as_deref() {
       Some(fault) => console_core_logging::warn!("could not {action}: {fault}"),
       None => {}
     },
-    None => return Ok(()),
+    Equality::Equal => return Ok(()),
   }
 
   *previous = current;

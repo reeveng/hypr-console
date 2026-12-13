@@ -1,8 +1,9 @@
 //! Window border colors from Console's selected palette.
 
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{self, PaletteError, WearingError};
+use console_core_color::palette::{PaletteError, WearingError};
 use console_core_never::Never;
+use console_operating_system_palette::LocalPalette;
+use console_palette::spent;
 
 use crate::{DispatchResult, Request};
 
@@ -13,7 +14,7 @@ pub struct Colors {
 
 impl Colors {
   pub fn current() -> Result<Self, WearingError> {
-    let colors = LocalPalette::run(palette::spent())?;
+    let colors = LocalPalette::run(spent())?;
     let color = |role: &'static str| colors.get(role).cloned().ok_or(PaletteError::Absent(role));
     let active = color("pink")?;
     let inactive = color("edge")?;

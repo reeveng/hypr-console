@@ -1,10 +1,10 @@
 //! Captures the desktop through the installed Linux compositor and saves pictures.
 
+use console_core_time::Duration;
 use std::ffi::OsStr;
 use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
@@ -228,7 +228,9 @@ fn save(kind: PictureKind, png: &[u8]) -> io::Result<PathBuf> {
   let timestamp = calendar::formatted("%Y-%m-%d-%H%M%S").run(&mut calendar::Local)?;
   let trimmed = timestamp.trim();
   let valid = !trimmed.is_empty()
-    && trimmed.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-');
+    && trimmed
+      .bytes()
+      .all(|byte| byte.is_ascii_digit() || byte == b'-');
   let when = valid
     .then_some(trimmed)
     .ok_or_else(|| io::Error::other("date did not produce a picture timestamp"))?;
@@ -259,7 +261,9 @@ impl AsRef<Path> for PictureName {
 }
 
 fn save_in(folder: &Path, stem: &str, png: &[u8]) -> io::Result<PathBuf> {
-  let directory = folder.canonicalize()?;
+  let directory = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(
+    &folder,
+  ))?;
 
   for number in 1..=1000 {
     let name = PictureName::new(match number {

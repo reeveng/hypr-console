@@ -1,9 +1,9 @@
 //! Loop filter process (8.8).
 
 use console_core_never::Never;
-use console_core_number_conversion::{index, wrapped};
+use console_core_number_conversion::{fitted, index, wrapped};
 
-use crate::frame::{MiGrid, MiInfo, MiPlace, Subsampling};
+use crate::frame::{MiGrid, MiInfo, MiPlace, ResidualCoding, Subsampling};
 use crate::header::{FeatureValues, LoopFilterDeltas, LoopFilterParams, Segmentation};
 use crate::places::{read, row, write};
 use crate::tables::*;
@@ -227,7 +227,7 @@ struct Group {
   filter_size: u8,
   limits: SampleLimits,
   bit_depth: u8,
-  apply: [bool; 8],
+  lanes: u8,
 }
 
 fn edge_group(
@@ -245,9 +245,9 @@ fn edge_group(
     Direction::Horizontal => pixel.y,
   };
 
-  match (pixel.x >= width || pixel.y >= height || edge_neighbor == 0).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match (pixel.x.cmp(&width), pixel.y.cmp(&height), edge_neighbor) {
+    (core::cmp::Ordering::Less, core::cmp::Ordering::Less, 1..) => {}
+    _ => return Ok(None),
   }
 
   let Ok(info) = context.mi.at(MiPlace {
@@ -264,13 +264,13 @@ fn edge_group(
   });
   let Ok(tx_size) = transform_size(context, &info);
   let Ok(geometry) = edge_geometry(context, direction, place, pixel, &info, tx_size);
-  let level = match geometry.apply.iter().any(|&enabled| enabled).then_some(()) {
-    Some(()) => {
-      let Ok(value) = context.filter.level(&info);
-      value
-    }
-    None => return Ok(None),
-  };
+
+  match geometry.lanes {
+    0 => return Ok(None),
+    _ => {}
+  }
+
+  let Ok(level) = context.filter.level(&info);
 
   match level {
     0 => return Ok(None),
@@ -299,7 +299,7 @@ fn edge_group(
     filter_size: geometry.filter_size,
     limits,
     bit_depth: context.filter.bit_depth,
-    apply: geometry.apply,
+    lanes: geometry.lanes,
   }))
 }
 
@@ -340,7 +340,7 @@ fn transform_size(context: &EdgeContext<'_>, info: &MiInfo) -> Result<u8, Never>
 struct EdgeGeometry {
   pixel: Pixel,
   filter_size: u8,
-  apply: [bool; 8],
+  lanes: u8,
 }
 
 fn edge_geometry(
@@ -378,7 +378,8 @@ fn edge_geometry(
   let block_edge = coordinate & u64::from(block_length).wrapping_mul(8).wrapping_sub(1) == 0;
   let [reference, ..] = info.ref_frame;
   let tx_alignment = 1u64.wrapping_shl(u32::from(tx_size)).wrapping_sub(1);
-  let tx_edge = place.edge & tx_alignment == 0 && (reference <= INTRA_FRAME || !info.skip);
+  let tx_edge = place.edge & tx_alignment == 0
+    && (reference <= INTRA_FRAME || info.residual_coding == ResidualCoding::Coded);
   let last_subsampled = match direction {
     Direction::Vertical => {
       sub_x == 1 && pixel.x.wrapping_shr(3) == context.filter.grid.col.wrapping_sub(1)
@@ -403,22 +404,24 @@ fn edge_geometry(
     && sub_x == 1
     && context.filter.grid.col & 1 == 1
     && place.edge & 1 == 1;
-  let mut apply = [false; 8];
+  let Ok(available_lanes) = fitted::<_, u32>(available);
+  let mut lanes = 0u8;
 
-  for (lane, enabled) in (0u64..available).zip(&mut apply) {
+  for lane in 0..available_lanes {
     let trailing = odd_last
       && pixel
         .x
-        .wrapping_add(lane.wrapping_shl(sub_x))
+        .wrapping_add(u64::from(lane).wrapping_shl(sub_x))
         .wrapping_add(8)
         >= width;
-    *enabled = block_edge || (tx_edge && !trailing);
+    let enabled = block_edge || (tx_edge && !trailing);
+    lanes |= u8::from(enabled).wrapping_shl(lane);
   }
 
   Ok(EdgeGeometry {
     pixel,
     filter_size,
-    apply,
+    lanes,
   })
 }
 
@@ -438,16 +441,11 @@ fn filter_group(destination: &mut [u16], group: Group) -> Result<(), Never> {
     _ => 4,
   };
 
-  for (lane, enabled) in (0u64..).zip(group.apply) {
-    match enabled.then_some(()) {
-      Some(()) => {}
-      None => continue,
-    }
-
+  for lane in (0u32..8).filter(|&lane| group.lanes & 1u8.wrapping_shl(lane) != 0) {
     let center = group
       .location
       .position
-      .wrapping_add(lane.wrapping_mul(group.location.along));
+      .wrapping_add(u64::from(lane).wrapping_mul(group.location.along));
     let start = center.wrapping_sub(group.location.column.wrapping_mul(radius));
     let Ok(samples) = gather(
       destination,
@@ -552,12 +550,14 @@ fn filter_strength(samples: [i32; 16], group: &Group) -> Result<FilterStrength, 
     .wrapping_mul(2)
     .wrapping_add(p1.abs_diff(q1).wrapping_shr(1));
 
-  match (i64::from(maximum_delta) <= i64::from(limit)
-    && i64::from(middle_delta) <= i64::from(edge_limit))
-  .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(FilterStrength::None),
+  match (
+    i64::from(maximum_delta).cmp(&i64::from(limit)),
+    i64::from(middle_delta).cmp(&i64::from(edge_limit)),
+  ) {
+    (core::cmp::Ordering::Greater, _) | (_, core::cmp::Ordering::Greater) => {
+      return Ok(FilterStrength::None);
+    }
+    _ => {}
   }
 
   let flat8 = group.filter_size >= TX_8X8

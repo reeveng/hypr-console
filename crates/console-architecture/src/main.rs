@@ -14,9 +14,9 @@ use std::process::ExitCode;
 use cargo_metadata::{Metadata, Package, TargetKind};
 use console_architecture::facts::{self, LIBRARY};
 #[cfg(feature = "map")]
-use console_architecture::{Architecture, FACTS, MAP, PAGE};
+use console_architecture::{Architecture, FACTS, MAP, PAGE, operating_system};
 use console_core_arguments::{
-  Command, Flag, Operands, Presence, Takes, ValidationError, run_main,
+  Command, Flag, Operands, Presence, Reason, Takes, ValidationError, run_main,
 };
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -38,6 +38,8 @@ enum MapError {
   Read(console_architecture::Unread),
   #[cfg(feature = "map")]
   Elements(serde_json::Error),
+  #[cfg(feature = "map")]
+  OperatingSystem(operating_system::MissingCrate),
   #[cfg(feature = "map")]
   Writing(console_core_atomic_writes::Unwritten),
 }
@@ -84,6 +86,8 @@ impl std::fmt::Display for MapError {
         "the page's elements would not be written as JSON: {fault}"
       ),
       #[cfg(feature = "map")]
+      MapError::OperatingSystem(fault) => write!(to, "{fault}"),
+      #[cfg(feature = "map")]
       MapError::Writing(fault) => write!(to, "{fault}"),
     }
   }
@@ -104,9 +108,9 @@ impl FactFileName {
   fn for_target(target: &Built) -> Result<Self, MapError> {
     let name = format!("{}.{}.jsonl", target.package, target.target);
 
-    match ::core::primitive::bool::then_some(name.contains(['/', '\\', '\0']), ()) {
-      ::core::option::Option::Some(()) => Err(MapError::FactFileName(name)),
-      ::core::option::Option::None => Ok(Self(name)),
+    match Membership::from(name.contains(['/', '\\', '\0'])) {
+      Membership::Included => Err(MapError::FactFileName(name)),
+      Membership::Excluded => Ok(Self(name)),
     }
   }
 }
@@ -152,7 +156,7 @@ struct Workspace {
   portable: BTreeSet<String>,
 }
 
-fn expected(root: &Path) -> Result<Workspace, MapError> {
+fn workspace_metadata(root: &Path) -> Result<Metadata, MapError> {
   let Ok(mut cargo) = Program::Cargo.command();
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
@@ -167,7 +171,11 @@ fn expected(root: &Path) -> Result<Workspace, MapError> {
       .current_dir(root),
   )
   .map_err(MapError::Cargo)?;
-  let metadata: Metadata = serde_json::from_slice(&said.stdout).map_err(MapError::Metadata)?;
+  serde_json::from_slice(&said.stdout).map_err(MapError::Metadata)
+}
+
+fn expected(root: &Path) -> Result<Workspace, MapError> {
+  let metadata = workspace_metadata(root)?;
   let mut built = BTreeSet::new();
   let mut portable = BTreeSet::new();
 
@@ -177,11 +185,11 @@ fn expected(root: &Path) -> Result<Workspace, MapError> {
         let declared: ConsoleMetadata =
           serde_json::from_value(console.clone()).map_err(MapError::Metadata)?;
 
-        match ::core::primitive::bool::then_some(declared.portable, ()) {
-          ::core::option::Option::Some(()) => {
+        match Membership::from(declared.portable) {
+          Membership::Included => {
             let _ = portable.insert(package.name.to_string());
           }
-          ::core::option::Option::None => {}
+          Membership::Excluded => {}
         }
       }
       None => {}
@@ -209,9 +217,7 @@ fn gather<'a>(
     let name = FactFileName::for_target(one)?;
     let at = into.join(name);
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
-    ) {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(&at)) {
       Ok(facts) => said.push_str(&facts),
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => missing.push(format!("{} ({})", one.package, one.target)),
@@ -257,9 +263,9 @@ fn portable_facts(into: &Path, workspace: &Workspace) -> Result<Vec<facts::Fact>
         && fact.what == built.crate_name
     });
 
-    match own_build.then_some(()) {
-      Some(()) => {}
-      None => return Err(MapError::WrongFacts(built.package.clone())),
+    match Membership::from(own_build) {
+      Membership::Included => {}
+      Membership::Excluded => return Err(MapError::WrongFacts(built.package.clone())),
     }
 
     let dependencies = known
@@ -268,9 +274,9 @@ fn portable_facts(into: &Path, workspace: &Workspace) -> Result<Vec<facts::Fact>
       .filter_map(|fact| libraries.get(fact.what.as_str()).copied());
 
     for dependency in dependencies {
-      match visited.insert(dependency).then_some(()) {
-        Some(()) => pending.push_back(dependency),
-        None => {}
+      match Membership::from(visited.insert(dependency)) {
+        Membership::Included => pending.push_back(dependency),
+        Membership::Excluded => {}
       }
     }
 
@@ -307,6 +313,8 @@ fn checked_facts(
 
 #[cfg(feature = "map")]
 fn draw_map(root: &Path, collected: Vec<facts::Fact>) -> Result<(), MapError> {
+  draw_operating_system(root)?;
+
   let Ok(facts_2) = facts::pruned(collected);
   let Ok(written) = facts::serialize(&facts_2);
 
@@ -337,6 +345,23 @@ fn draw_map(_root: &Path, _collected: Vec<facts::Fact>) -> Result<(), MapError> 
   Err(MapError::MapUnavailable)
 }
 
+#[cfg(feature = "map")]
+fn draw_operating_system(root: &Path) -> Result<(), MapError> {
+  let metadata = workspace_metadata(root)?;
+  let document = operating_system::render(&metadata).map_err(MapError::OperatingSystem)?;
+
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &root.join(operating_system::PATH),
+    document.as_bytes(),
+  ))
+  .map_err(MapError::Writing)
+}
+
+#[cfg(not(feature = "map"))]
+fn draw_operating_system(_root: &Path) -> Result<(), MapError> {
+  Err(MapError::MapUnavailable)
+}
+
 const FACTS_AT: [&str; 1] = ["FACTS"];
 
 const CHECK_PORTABLE: Flag = Flag {
@@ -345,35 +370,82 @@ const CHECK_PORTABLE: Flag = Flag {
   about: "check portable libraries against freshly collected facts",
 };
 
-const COMMAND: Command = Command {
-  name: "console-architecture",
-  about: "keep what the compiler saw in FACTS, and draw the map of it",
-  flags: &[CHECK_PORTABLE],
-  operands: Operands::Named(&FACTS_AT),
+const OPERATING_SYSTEM: Flag = Flag {
+  spelling: "--operating-system",
+  takes: Takes::None,
+  about: "regenerate the operating-system diagrams from the workspace",
 };
 
-fn facts(said: &[String]) -> Result<(PathBuf, Presence), ValidationError> {
-  let line = console_core_arguments::read(&COMMAND, said)?;
-  let [into] = line.exactly(FACTS_AT)?;
-  let Ok(check) = line.presence(CHECK_PORTABLE);
+const COMMAND: Command = Command {
+  name: "console-architecture",
+  about: "draw the desktop and operating-system architecture maps",
+  flags: &[CHECK_PORTABLE, OPERATING_SYSTEM],
+  operands: Operands::Optional("FACTS"),
+};
 
-  Ok((PathBuf::from(into), check))
+enum Request {
+  Desktop { facts: PathBuf, check: Presence },
+  OperatingSystem,
 }
 
-fn run((into, check): (PathBuf, Presence)) -> Result<(), MapError> {
+fn request(said: &[String]) -> Result<Request, ValidationError> {
+  let line = console_core_arguments::read(&COMMAND, said)?;
+  let Ok(check) = line.presence(CHECK_PORTABLE);
+  let Ok(operating_system) = line.presence(OPERATING_SYSTEM);
+
+  match (operating_system, check) {
+    (Presence::Present, Presence::Absent) => {
+      let [] = line.exactly([])?;
+      Ok(Request::OperatingSystem)
+    }
+    (Presence::Present, Presence::Present) => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(CHECK_PORTABLE.spelling.to_string()));
+      Err(refusal)
+    }
+    (Presence::Absent, desktop_check) => {
+      let [into] = line.exactly(FACTS_AT)?;
+      Ok(Request::Desktop {
+        facts: PathBuf::from(into),
+        check: desktop_check,
+      })
+    }
+  }
+}
+
+fn run(request: Request) -> Result<(), MapError> {
   let root = console_repository::LocalFiles::run(console_repository::root())
     .map_err(MapError::Rootless)?;
-  let collected = checked_facts(&root, &into, check)?;
 
-  match check {
-    Presence::Present => Ok(()),
-    Presence::Absent => draw_map(&root, collected),
+  match request {
+    Request::OperatingSystem => draw_operating_system(&root),
+    Request::Desktop { facts, check } => {
+      let collected = checked_facts(&root, &facts, check)?;
+
+      match check {
+        Presence::Present => Ok(()),
+        Presence::Absent => draw_map(&root, collected),
+      }
+    }
   }
 }
 
 fn main() -> ExitCode {
   let said: Vec<String> = std::env::args().skip(1).collect();
-  let Ok(code) = run_main(&COMMAND, &said, facts, run);
+  let Ok(code) = run_main(&COMMAND, &said, request, run);
 
   code
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

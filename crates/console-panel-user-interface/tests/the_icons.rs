@@ -50,10 +50,7 @@ fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
         let spelled =
           rest.trim_start().starts_with('"') || rest.trim_start().starts_with("Some(\"");
 
-        match ::core::primitive::bool::then_some(spelled, ()) {
-          ::core::option::Option::Some(()) => strange.push(format!("{}: {door}", at.display())),
-          ::core::option::Option::None => {}
-        }
+        strange.extend(spelled.then(|| format!("{}: {door}", at.display())));
       }
     }
   }
@@ -71,7 +68,11 @@ fn nothing_named_here_has_stopped_being_drawn() -> Result<(), Failure> {
   let Ok(every) = sources();
   let read: Vec<String> = every
     .iter()
-    .map(std::fs::read_to_string)
+    .map(|path| {
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::read_text(path),
+      )
+    })
     .collect::<Result<_, _>>()?;
   let said = read.join("\n");
   let gone: Vec<&str> = EVERY

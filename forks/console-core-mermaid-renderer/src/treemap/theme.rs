@@ -29,6 +29,31 @@ enum TreemapSourceTextOverride<T> {
     Unverified,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum TreemapVerification {
+    #[default]
+    Verified,
+    Unverified,
+}
+
+impl TreemapVerification {
+    fn record(&mut self, evidence: Self) {
+        match evidence {
+            Self::Verified => {}
+            Self::Unverified => *self = Self::Unverified,
+        }
+    }
+}
+
+impl From<bool> for TreemapVerification {
+    fn from(evidence: bool) -> Self {
+        match evidence {
+            true => Self::Verified,
+            false => Self::Unverified,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct TreemapSourceTextStyle {
     visual: node_visual::TreemapNodeVisual,
@@ -36,7 +61,7 @@ struct TreemapSourceTextStyle {
     font_size_px: TreemapSourceTextOverride<f64>,
     font_weight: TreemapSourceTextOverride<Box<str>>,
     font_style: TreemapSourceTextOverride<Box<str>>,
-    has_unverified_typography: bool,
+    typography_verification: TreemapVerification,
 }
 
 impl TreemapSourceTextStyle {
@@ -49,7 +74,7 @@ impl TreemapSourceTextStyle {
         generated_font_weight: Option<&str>,
         generated_font_style: Option<&str>,
     ) -> TreemapResolvedTextStyle {
-        let mut verified = true;
+        let mut verification = self.typography_verification;
         let (font_family, ownership) = match &self.font_family {
             TreemapSourceTextOverride::Generated | TreemapSourceTextOverride::Inherited => (
                 Some(root_font_family_css.to_string()),
@@ -60,7 +85,7 @@ impl TreemapSourceTextStyle {
                 crate::mermaid_style::CssFontFamilyOwnership::SourceOwned,
             ),
             TreemapSourceTextOverride::Unverified => {
-                verified = false;
+                verification = TreemapVerification::Unverified;
                 (
                     Some(root_font_family_css.to_string()),
                     crate::mermaid_style::CssFontFamilyOwnership::Unverified,
@@ -72,7 +97,7 @@ impl TreemapSourceTextStyle {
             TreemapSourceTextOverride::Inherited => root_font_size_px,
             TreemapSourceTextOverride::Value(font_size_px) => *font_size_px,
             TreemapSourceTextOverride::Unverified => {
-                verified = false;
+                verification = TreemapVerification::Unverified;
                 generated_font_size_px
             }
         };
@@ -81,7 +106,7 @@ impl TreemapSourceTextStyle {
             TreemapSourceTextOverride::Inherited => None,
             TreemapSourceTextOverride::Value(font_weight) => Some(font_weight.to_string()),
             TreemapSourceTextOverride::Unverified => {
-                verified = false;
+                verification = TreemapVerification::Unverified;
                 generated_font_weight.map(str::to_owned)
             }
         };
@@ -90,12 +115,10 @@ impl TreemapSourceTextStyle {
             TreemapSourceTextOverride::Inherited => None,
             TreemapSourceTextOverride::Value(font_style) => Some(font_style.to_string()),
             TreemapSourceTextOverride::Unverified => {
-                verified = false;
+                verification = TreemapVerification::Unverified;
                 generated_font_style.map(str::to_owned)
             }
         };
-        verified &= !self.has_unverified_typography;
-
         TreemapResolvedTextStyle {
             style: crate::text::TextStyle {
                 font_family,
@@ -104,7 +127,7 @@ impl TreemapSourceTextStyle {
                 font_style,
             },
             font_family_ownership: ownership,
-            verified,
+            verification,
         }
     }
 
@@ -131,7 +154,7 @@ impl TreemapSourceTextStyle {
 pub(crate) struct TreemapResolvedTextStyle {
     style: crate::text::TextStyle,
     font_family_ownership: crate::mermaid_style::CssFontFamilyOwnership,
-    verified: bool,
+    verification: TreemapVerification,
 }
 
 impl TreemapResolvedTextStyle {
@@ -145,11 +168,6 @@ impl TreemapResolvedTextStyle {
         &self,
     ) -> crate::mermaid_style::CssFontFamilyOwnership {
         self.font_family_ownership
-    }
-
-    #[must_use]
-    pub(crate) const fn verified(&self) -> bool {
-        self.verified
     }
 
     #[must_use]
@@ -432,7 +450,9 @@ impl TreemapTypographyThemePlan {
             None,
             None,
         );
-        resolved.verified &= title_font_size_px.is_some();
+        resolved
+            .verification
+            .record(TreemapVerification::from(title_font_size_px.is_some()));
         resolved
     }
 
@@ -463,7 +483,7 @@ impl TreemapTypographyThemePlan {
                     font_style: generated_font_style.map(str::to_owned),
                 },
                 font_family_ownership: crate::mermaid_style::CssFontFamilyOwnership::Unverified,
-                verified: false,
+                verification: TreemapVerification::Unverified,
             })
     }
 
@@ -492,7 +512,7 @@ impl TreemapTypographyThemePlan {
                     font_style: None,
                 },
                 font_family_ownership: crate::mermaid_style::CssFontFamilyOwnership::Unverified,
-                verified: false,
+                verification: TreemapVerification::Unverified,
             })
     }
 
@@ -512,29 +532,21 @@ impl TreemapTypographyThemePlan {
         mut receipt: TreemapTypographyThemeReceipt<'_>,
         theme: Option<&ResolvedDiagramTheme>,
         work_meter: &OperationWorkMeter,
-    ) -> crate::Result<bool> {
-        let node_label_terminals = receipt.node_label_terminals.take();
-
-        let mut seal = {
-            let optional_seal = receipt.seal();
-
-            match optional_seal {
-                Some(matched_seal) => matched_seal,
-                ::core::option::Option::None => return Ok(false),
-            }
+    ) -> crate::Result<()> {
+        let invalid_receipt = || crate::Error::InvalidModel {
+            message: "Treemap typography receipt did not match the terminal SVG".to_string(),
         };
+        let node_label_terminals = receipt.node_label_terminals.take();
+        let mut seal = receipt.seal().ok_or_else(invalid_receipt)?;
 
         let mut fallback_evidence = FamilyThemeOutcomes::default();
 
         match node_label_terminals {
             Some(terminals) => {
-                let theme_2 = match theme {
-                    Some(matched_theme) => matched_theme,
-                    ::core::option::Option::None => return Ok(false),
-                };
+                let theme = theme.ok_or_else(invalid_receipt)?;
 
                 node_visual::record_text_paint_evidence(
-                    theme_2,
+                    theme,
                     &terminals,
                     &mut fallback_evidence,
                     work_meter,
@@ -544,7 +556,7 @@ impl TreemapTypographyThemePlan {
         }
 
         seal.fallback_evidence = Some(fallback_evidence);
-        Ok(self.terminal_receipt.set(seal).is_ok())
+        self.terminal_receipt.set(seal).map_err(|_| invalid_receipt())
     }
 
     pub(crate) fn record_evidence(&self, evidence: &mut FamilyThemeEvidence) {
@@ -743,6 +755,13 @@ pub(crate) enum TreemapTextFillOwnership {
     Unverified,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TreemapStylesheetVerification {
+    Pending,
+    Verified,
+    Unverified,
+}
+
 #[derive(Debug)]
 pub(crate) struct TreemapTypographyThemeReceipt<'a> {
     plan: &'a TreemapTypographyThemePlan,
@@ -754,11 +773,8 @@ pub(crate) struct TreemapTypographyThemeReceipt<'a> {
     leaf_count: usize,
     show_values: bool,
     next_role: usize,
-    css_emitted: bool,
-    css_matches: bool,
-    label_text_fill_matches: bool,
-    value_text_fill_matches: bool,
-    terminal_matches: bool,
+    stylesheet: TreemapStylesheetVerification,
+    terminals: TreemapVerification,
     participating_count: usize,
     config_owned_text_fill: [bool; 2],
     source_owned_count: usize,
@@ -791,11 +807,8 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             leaf_count: layout.leaves.len(),
             show_values: layout.show_values,
             next_role: 0,
-            css_emitted: false,
-            css_matches: false,
-            label_text_fill_matches: plan.label_text_fill_css().is_none(),
-            value_text_fill_matches: plan.value_text_fill_css().is_none(),
-            terminal_matches: true,
+            stylesheet: TreemapStylesheetVerification::Pending,
+            terminals: TreemapVerification::Verified,
             participating_count: 0,
             config_owned_text_fill: [
                 plan.label_config_owns_text_fill,
@@ -817,26 +830,19 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
     }
 
     pub(crate) fn record_css_emission(&mut self, emission: TreemapTypographyCssEmission<'_>) {
-        self.terminal_matches &= !self.css_emitted;
-        self.css_matches = emission.base_typography_emitted()
+        self.stylesheet = if self.stylesheet == TreemapStylesheetVerification::Pending
+            && emission.base_typography_emitted()
             && emission.root_typography_emitted()
-            && emission.font_family_css() == self.expected_font_family_css;
-
-        match self.expected_label_text_fill_css {
-            Some(expected) => {
-                self.label_text_fill_matches = emission.label_text_fill_css() == expected;
-            },
-            ::core::option::Option::None => {},
-        }
-
-        match self.expected_value_text_fill_css {
-            Some(expected) => {
-                self.value_text_fill_matches = emission.value_text_fill_css() == expected;
-            },
-            ::core::option::Option::None => {},
-        }
-
-        self.css_emitted = true;
+            && emission.font_family_css() == self.expected_font_family_css
+            && self.expected_label_text_fill_css
+                .is_none_or(|expected| emission.label_text_fill_css() == expected)
+            && self.expected_value_text_fill_css
+                .is_none_or(|expected| emission.value_text_fill_css() == expected)
+        {
+            TreemapStylesheetVerification::Verified
+        } else {
+            TreemapStylesheetVerification::Unverified
+        };
     }
 
     #[must_use]
@@ -900,15 +906,17 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
         } else {
             self.section_count + index
         };
-        self.terminal_matches &= self.css_emitted && ordinal == self.next_node;
+        self.terminals.record(TreemapVerification::from(
+            self.stylesheet != TreemapStylesheetVerification::Pending && ordinal == self.next_node,
+        ));
         let visual = if section {
             self.plan.section_visual(index)
         } else {
             self.plan.leaf_visual(index)
         };
-        self.terminal_matches &= visual.is_some_and(|visual_2| {
-            visual_2.fill == fill && visual_2.stroke == stroke && visual_2.rect_style == style
-        });
+        self.terminals.record(TreemapVerification::from(visual.is_some_and(|visual| {
+            visual.fill == fill && visual.stroke == stroke && visual.rect_style == style
+        })));
         self.next_node = self.next_node.saturating_add(1);
     }
 
@@ -954,7 +962,9 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
                     } else {
                         (&visual_4.label_fill, &visual_4.fitted_label_fill)
                     };
-                    self.terminal_matches &= emitted_fill == plain || emitted_fill == fitted;
+                    self.terminals.record(TreemapVerification::from(
+                        emitted_fill == plain || emitted_fill == fitted,
+                    ));
                 },
                 ::core::option::Option::None => {},
             }
@@ -980,8 +990,10 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             }
         }
 
-        self.terminal_matches &= self.expected_role(self.next_role) == Some(role);
-        self.terminal_matches &= self.css_emitted;
+        self.terminals.record(TreemapVerification::from(
+            self.expected_role(self.next_role) == Some(role)
+                && self.stylesheet != TreemapStylesheetVerification::Pending,
+        ));
         self.next_role = self.next_role.saturating_add(1);
 
         if !participates {
@@ -993,7 +1005,10 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             != crate::mermaid_style::CssFontFamilyOwnership::Inherited
             || resolved.style().font_family.as_deref() == Some(self.expected_font_family_css);
 
-        if !resolved.verified() || !measurement_matches || !inherited_matches {
+        if resolved.verification == TreemapVerification::Unverified
+            || !measurement_matches
+            || !inherited_matches
+        {
             self.unverified_count = self.unverified_count.saturating_add(1);
             return;
         }
@@ -1011,11 +1026,8 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
 
     #[must_use]
     fn seal(self) -> Option<TreemapTypographyTerminalSeal> {
-        (self.css_emitted
-            && self.css_matches
-            && self.label_text_fill_matches
-            && self.value_text_fill_matches
-            && self.terminal_matches
+        (self.stylesheet == TreemapStylesheetVerification::Verified
+            && self.terminals == TreemapVerification::Verified
             && self.next_role == self.expected_terminal_count()
             && (!self.plan.node_paint_requested
                 || self.next_node == self.section_count + self.leaf_count))
@@ -1059,7 +1071,7 @@ fn resolve_treemap_source_text_style(
                         "font-weight" => style.font_weight = TreemapSourceTextOverride::Unverified,
                         "font-style" => style.font_style = TreemapSourceTextOverride::Unverified,
                         "text-transform" | "letter-spacing" | "word-spacing" | "white-space" => {
-                            style.has_unverified_typography = true
+                            style.typography_verification = TreemapVerification::Unverified
                         }
                         _ => {}
                     }
@@ -1130,26 +1142,34 @@ fn resolve_treemap_source_text_style(
                         };
                     }
                     "text-transform" => {
-                        style.has_unverified_typography |= declaration.important()
-                            || !(declaration.inherits_property_value()
-                                || declaration.value().eq_ignore_ascii_case("none"));
+                        style.typography_verification.record(TreemapVerification::from(
+                            !declaration.important()
+                                && (declaration.inherits_property_value()
+                                    || declaration.value().eq_ignore_ascii_case("none")),
+                        ));
                     }
                     "letter-spacing" => {
-                        style.has_unverified_typography |= declaration.important()
-                            || !(declaration.inherits_property_value()
-                                || declaration.value().eq_ignore_ascii_case("normal")
-                                || declaration.svg_number_or_px() == Some(0.0));
+                        style.typography_verification.record(TreemapVerification::from(
+                            !declaration.important()
+                                && (declaration.inherits_property_value()
+                                    || declaration.value().eq_ignore_ascii_case("normal")
+                                    || declaration.svg_number_or_px() == Some(0.0)),
+                        ));
                     }
                     "word-spacing" => {
-                        style.has_unverified_typography |= declaration.important()
-                            || !(declaration.inherits_property_value()
-                                || declaration.value().eq_ignore_ascii_case("normal")
-                                || declaration.svg_number_or_px() == Some(0.0));
+                        style.typography_verification.record(TreemapVerification::from(
+                            !declaration.important()
+                                && (declaration.inherits_property_value()
+                                    || declaration.value().eq_ignore_ascii_case("normal")
+                                    || declaration.svg_number_or_px() == Some(0.0)),
+                        ));
                     }
                     "white-space" => {
-                        style.has_unverified_typography |= declaration.important()
-                            || !(declaration.inherits_property_value()
-                                || declaration.value().eq_ignore_ascii_case("normal"));
+                        style.typography_verification.record(TreemapVerification::from(
+                            !declaration.important()
+                                && (declaration.inherits_property_value()
+                                    || declaration.value().eq_ignore_ascii_case("normal")),
+                        ));
                     }
                     _ => {}
                 }
@@ -1205,11 +1225,17 @@ impl TreemapTitleThemePlan {
         self.fill.fill_css().map(TreemapTitleThemeReceipt::new)
     }
 
-    #[must_use]
-    pub(crate) fn record_terminal(&self, receipt: TreemapTitleThemeReceipt<'_>) -> bool {
-        self.fill
+    pub(crate) fn record_terminal(&self, receipt: TreemapTitleThemeReceipt<'_>) -> crate::Result<()> {
+        if self.fill
             .fill_css()
             .is_some_and(|fill_css| receipt.proves(fill_css) && self.fill.record_proven_terminal())
+        {
+            Ok(())
+        } else {
+            Err(crate::Error::InvalidModel {
+                message: "Treemap title theme receipt did not match the terminal SVG".to_string(),
+            })
+        }
     }
 
     pub(crate) fn record_evidence(&self, evidence: &mut FamilyThemeEvidence) {
@@ -1223,7 +1249,7 @@ pub(crate) struct TreemapTitleThemeReceipt<'a> {
     expected_fill: &'a str,
     css_emitted: bool,
     title_text_count: usize,
-    terminal_matches: bool,
+    terminals: TreemapVerification,
 }
 
 impl<'a> TreemapTitleThemeReceipt<'a> {
@@ -1233,24 +1259,26 @@ impl<'a> TreemapTitleThemeReceipt<'a> {
             expected_fill,
             css_emitted: false,
             title_text_count: 0,
-            terminal_matches: true,
+            terminals: TreemapVerification::Verified,
         }
     }
 
     pub(crate) fn record_stylesheet(&mut self, emitted_class: &str, emitted_fill: &str) {
         if self.css_emitted {
-            self.terminal_matches = false;
+            self.terminals = TreemapVerification::Unverified;
             return;
         }
 
-        self.terminal_matches &= emitted_class == super::TREEMAP_TITLE_CLASS;
-        self.terminal_matches &= emitted_fill == self.expected_fill;
+        self.terminals.record(TreemapVerification::from(
+            emitted_class == super::TREEMAP_TITLE_CLASS && emitted_fill == self.expected_fill,
+        ));
         self.css_emitted = true;
     }
 
     pub(crate) fn record_title_text(&mut self, emitted_class: &str) {
         self.title_text_count = self.title_text_count.saturating_add(1);
-        self.terminal_matches &= emitted_class == super::TREEMAP_TITLE_CLASS;
+        self.terminals
+            .record(TreemapVerification::from(emitted_class == super::TREEMAP_TITLE_CLASS));
     }
 
     #[must_use]
@@ -1258,7 +1286,7 @@ impl<'a> TreemapTitleThemeReceipt<'a> {
         self.expected_fill == expected_fill
             && self.css_emitted
             && self.title_text_count == 1
-            && self.terminal_matches
+            && self.terminals == TreemapVerification::Verified
     }
 }
 
@@ -1400,7 +1428,7 @@ mod tests {
         let mut receipt = plan.begin_terminal_receipt().expect("typed title receipt");
         receipt.record_stylesheet(super::super::TREEMAP_TITLE_CLASS, "#123456");
         receipt.record_title_text(super::super::TREEMAP_TITLE_CLASS);
-        assert!(plan.record_terminal(receipt));
+        plan.record_terminal(receipt).expect("record typed title receipt");
 
         let evidence = collect_evidence(&resolved, |evidence| plan.record_evidence(evidence));
         assert_eq!(evidence.required_mechanisms().len(), 2);

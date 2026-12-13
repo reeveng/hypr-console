@@ -14,6 +14,7 @@ use console_core_never::Never;
 
 use crate::bytes::Cursor;
 use crate::fault::Malformed;
+use crate::xiph;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PictureType {
@@ -156,46 +157,38 @@ pub(crate) fn from_flac_block(content: &[u8]) -> Result<Picture, Malformed> {
     _has_header => {}
   }
 
-  let kind = reader.u32_be()?;
-  let mime_length = reader.u32_be()?;
-  let mime_bytes = reader.take(u64::from(mime_length))?;
+  let xiph::Picture {
+    kind,
+    media_type,
+    description: _description,
+    width: _width,
+    height: _height,
+    bits_per_pixel: _bits_per_pixel,
+    indexed_colours: _indexed_colours,
+    data,
+  } = xiph::picture(&mut reader, flac_mime)?;
+  let [.., number] = kind.to_be_bytes();
+  let Ok(kind_2) = PictureType::from_u8(number);
 
-  let mime = match std::str::from_utf8(mime_bytes) {
+  Ok(Picture {
+    kind: kind_2,
+    mime_type: media_type,
+    data: data.to_vec(),
+  })
+}
+
+fn flac_mime(bytes: &[u8]) -> Result<Option<PictureMime>, Malformed> {
+  let mime = match std::str::from_utf8(bytes) {
     Ok(mime) => mime.trim_end_matches('\0'),
     Err(_not_utf8) => return Err(Malformed::Text),
   };
 
-  let value_1 = reader.u32_be()?;
-
-  let description_length = u64::from(value_1);
-  let Ok(left) = reader.left();
-
-  match (description_length, description_length.cmp(&left)) {
-    (1.., std::cmp::Ordering::Less) => {
-      reader.skip(description_length)?;
-    }
-    (0, _) | (_, std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {}
-  }
-
-  reader.skip(16)?;
-
-  let data_length = reader.u32_be()?;
-  let data = reader.take(u64::from(data_length))?;
-  let [.., number] = kind.to_be_bytes();
-  let Ok(kind_2) = PictureType::from_u8(number);
-
-  let mime_type = match mime {
+  Ok(match mime {
     "" => None,
     media_type => {
       let Ok(mime_type) = PictureMime::from_text(media_type);
 
       Some(mime_type)
     }
-  };
-
-  Ok(Picture {
-    kind: kind_2,
-    mime_type,
-    data: data.to_vec(),
   })
 }

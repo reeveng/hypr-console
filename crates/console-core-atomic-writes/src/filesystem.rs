@@ -1,12 +1,16 @@
 //! File operations through a caller-supplied filesystem.
 
-use std::fs::{File, FileType, Metadata, OpenOptions, TryLockError};
-use std::io;
+use std::fmt;
+use std::fs::{File, FileType, Metadata, OpenOptions, Permissions, TryLockError};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub use console_operating_system_files::transactions::Ownership;
+use console_operating_system_files::transactions::{self, PathAccess};
 
 use crate::{Effect, LocalFiles};
 
-#[cfg(target_os = "linux")]
 mod privileged;
 
 pub struct ReadDir {
@@ -73,20 +77,6 @@ impl DirectoryEntry {
   }
 }
 
-#[cfg(target_os = "linux")]
-enum Privilege {
-  Root,
-  User,
-}
-
-#[cfg(target_os = "linux")]
-fn privilege() -> Result<Privilege, console_core_never::Never> {
-  Ok(match rustix::process::geteuid().as_raw() {
-    0 => Privilege::Root,
-    _user => Privilege::User,
-  })
-}
-
 pub trait FileSystem {
   fn copy(&mut self, from: &Path, to: &Path) -> io::Result<u64>;
 
@@ -94,10 +84,8 @@ pub trait FileSystem {
 
   fn hard_link(&mut self, from: &Path, to: &Path) -> io::Result<()>;
 
-  #[cfg(unix)]
   fn symbolic_link(&mut self, from: &Path, to: &Path) -> io::Result<()>;
 
-  #[cfg(unix)]
   fn set_owner(&mut self, at: &Path, owner: Ownership) -> io::Result<()>;
 
   fn create_folders(&mut self, at: &Path) -> io::Result<()>;
@@ -132,239 +120,191 @@ pub trait FileSystem {
 }
 
 #[cfg_attr(
-  all(target_os = "linux", dylint_lib = "explicit083_no_path_as_root"),
+  dylint_lib = "explicit083_no_path_as_root",
   expect(
     explicit083_no_path_as_root,
-    reason = "each path-based standard library call in this provider is behind the effective-user check; the root branches use held directory descriptors"
+    reason = "each path-based standard library call in this provider is behind the platform access check; scoped branches use held directory descriptors"
   )
 )]
 impl FileSystem for LocalFiles {
   fn copy(&mut self, from: &Path, to: &Path) -> io::Result<u64> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::copy(from, to),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::copy(from, to),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::copy(from, to)
   }
 
   fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::rename(from, to),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::rename(from, to),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::rename(from, to)
   }
 
   fn hard_link(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::hard_link(from, to),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::hard_link(from, to),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::hard_link(from, to)
   }
 
-  #[cfg(unix)]
   fn symbolic_link(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::symbolic_link(from, to),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::symbolic_link(from, to),
+      PathAccess::Ordinary => {}
     }
 
-    std::os::unix::fs::symlink(from, to)
+    transactions::symbolic_link(from, to)
   }
 
-  #[cfg(unix)]
   fn set_owner(&mut self, at: &Path, owner: Ownership) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::set_owner(at, owner),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::set_owner(at, owner),
+      PathAccess::Ordinary => {}
     }
 
-    std::os::unix::fs::chown(at, Some(owner.user), Some(owner.group))
+    transactions::set_owner(at, owner)
   }
 
   fn create_folders(&mut self, at: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::create_folders(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::create_folders(at),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::create_dir_all(at)
   }
 
   fn remove_folder_tree(&mut self, at: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::remove_folder_tree(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::remove_folder_tree(at),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::remove_dir_all(at)
   }
 
   fn create_directory(&mut self, at: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::create_directory(at),
-        Privilege::User => {}
+    match mode {
+      PathAccess::Scoped => {
+        return privileged::create_directory(at, rustix::fs::Mode::from_raw_mode(0o755));
       }
+      PathAccess::Ordinary => {}
     }
 
     std::fs::create_dir(at)
   }
 
   fn remove_directory(&mut self, at: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::remove(at, rustix::fs::AtFlags::REMOVEDIR),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::remove(at, rustix::fs::AtFlags::REMOVEDIR),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::remove_dir(at)
   }
 
   fn remove_file(&mut self, at: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::remove(at, rustix::fs::AtFlags::empty()),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::remove(at, rustix::fs::AtFlags::empty()),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::remove_file(at)
   }
 
   fn metadata(&mut self, at: &Path) -> io::Result<Metadata> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::metadata(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::metadata(at),
+      PathAccess::Ordinary => {}
     }
 
-    std::fs::metadata(at)
+    console_operating_system_files::path_metadata(at)
   }
 
   fn link_metadata(&mut self, at: &Path) -> io::Result<Metadata> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::link_metadata(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::link_metadata(at),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::symlink_metadata(at)
   }
 
   fn canonicalize(&mut self, at: &Path) -> io::Result<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::canonicalize(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::canonicalize(at),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::canonicalize(at)
   }
 
   fn read_link(&mut self, at: &Path) -> io::Result<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::read_link(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::read_link(at),
+      PathAccess::Ordinary => {}
     }
 
     std::fs::read_link(at)
   }
 
   fn open(&mut self, at: &Path, options: &OpenOptions) -> io::Result<File> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => {
-          return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "privileged opens require an explicit file operation",
-          ));
-        }
-        Privilege::User => {}
+    match mode {
+      PathAccess::Scoped => {
+        return Err(io::Error::new(
+          io::ErrorKind::PermissionDenied,
+          "privileged opens require an explicit file operation",
+        ));
       }
+      PathAccess::Ordinary => {}
     }
 
     options.open(at)
   }
 
   fn open_read_only(&mut self, at: &Path) -> io::Result<File> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => return privileged::open_read_only(at),
-        Privilege::User => {}
-      }
+    match mode {
+      PathAccess::Scoped => return privileged::open_read_only(at),
+      PathAccess::Ordinary => {}
     }
 
     OpenOptions::new().read(true).open(at)
@@ -381,19 +321,16 @@ impl FileSystem for LocalFiles {
   }
 
   fn read_directory(&mut self, at: &Path) -> io::Result<ReadDir> {
-    #[cfg(target_os = "linux")]
-    {
-      let Ok(mode) = privilege();
+    let Ok(mode) = transactions::path_access();
 
-      match mode {
-        Privilege::Root => {
-          return privileged::read_directory(at).map(|native| ReadDir {
-            path: at.to_path_buf(),
-            native,
-          });
-        }
-        Privilege::User => {}
+    match mode {
+      PathAccess::Scoped => {
+        return privileged::read_directory(at).map(|native| ReadDir {
+          path: at.to_path_buf(),
+          native,
+        });
       }
+      PathAccess::Ordinary => {}
     }
 
     let native = std::fs::read_dir(at)?;
@@ -418,14 +355,11 @@ fn read_file(at: &Path, limit: u64) -> io::Result<Vec<u8>> {
 fn read_descriptor(at: &Path) -> io::Result<std::os::fd::OwnedFd> {
   use rustix::fs::{Mode, OFlags};
 
-  #[cfg(target_os = "linux")]
-  {
-    let Ok(mode) = privilege();
+  let Ok(mode) = transactions::path_access();
 
-    match mode {
-      Privilege::Root => return privileged::open_read_only(at).map(Into::into),
-      Privilege::User => {}
-    }
+  match mode {
+    PathAccess::Scoped => return privileged::open_read_only(at).map(Into::into),
+    PathAccess::Ordinary => {}
   }
 
   let descriptor = rustix::fs::open(
@@ -460,7 +394,6 @@ pub fn hard_link<Dependency: FileSystem>(
   move |files: &mut Dependency| files.hard_link(from.as_ref(), to.as_ref())
 }
 
-#[cfg(unix)]
 #[must_use]
 pub fn symbolic_link<Dependency: FileSystem>(
   from: impl AsRef<Path>,
@@ -469,13 +402,6 @@ pub fn symbolic_link<Dependency: FileSystem>(
   move |files: &mut Dependency| files.symbolic_link(from.as_ref(), to.as_ref())
 }
 
-#[cfg(unix)]
-pub struct Ownership {
-  pub user: u32,
-  pub group: u32,
-}
-
-#[cfg(unix)]
 #[must_use]
 pub fn set_owner<Dependency: FileSystem>(
   at: impl AsRef<Path>,
@@ -503,6 +429,54 @@ pub fn create_directory<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.create_directory(at.as_ref())
+}
+
+#[must_use]
+pub fn create_private_directory(at: &Path) -> impl Effect<(), io::Error, LocalFiles> {
+  create_private(at, PrivateCreation::Leaf)
+}
+
+#[must_use]
+pub fn create_private_folders(at: &Path) -> impl Effect<(), io::Error, LocalFiles> {
+  create_private(at, PrivateCreation::Tree)
+}
+
+#[derive(Clone, Copy)]
+enum PrivateCreation {
+  Leaf,
+  Tree,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit083_no_path_as_root",
+  expect(
+    explicit083_no_path_as_root,
+    reason = "PathAccess::Ordinary chooses the unprivileged builder. The privileged creation path pins a directory descriptor"
+  )
+)]
+#[must_use]
+fn create_private(
+  at: &Path,
+  creation: PrivateCreation,
+) -> impl Effect<(), io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| match (transactions::path_access(), creation) {
+    (Ok(PathAccess::Scoped), PrivateCreation::Leaf) => {
+      privileged::create_directory(at, rustix::fs::Mode::RWXU)
+    }
+    (Ok(PathAccess::Scoped), PrivateCreation::Tree) => privileged::create_private_folders(at),
+    (Ok(PathAccess::Ordinary), requested) => {
+      let Ok(mut builder) = console_operating_system_files::private_directory_builder();
+
+      match requested {
+        PrivateCreation::Leaf => {}
+        PrivateCreation::Tree => {
+          let _recursive = builder.recursive(true);
+        }
+      }
+
+      builder.create(at)
+    }
+  }
 }
 
 #[must_use]
@@ -548,6 +522,118 @@ pub fn read_link<Dependency: FileSystem>(
 }
 
 #[must_use]
+pub fn file_metadata<'file>() -> impl Effect<Metadata, io::Error, &'file File> {
+  |file: &mut &'file File| console_operating_system_files::metadata(file)
+}
+
+#[must_use]
+pub fn sync_file<'file>() -> impl Effect<(), io::Error, &'file File> {
+  |file: &mut &'file File| file.sync_all()
+}
+
+#[must_use]
+pub fn set_file_length<'file>(bytes: u64) -> impl Effect<(), io::Error, &'file File> {
+  move |file: &mut &'file File| file.set_len(bytes)
+}
+
+#[must_use]
+pub fn set_file_modified<'file>(when: SystemTime) -> impl Effect<(), io::Error, &'file File> {
+  move |file: &mut &'file File| file.set_modified(when)
+}
+
+#[must_use]
+pub fn set_file_permissions<'file>(
+  permissions: Permissions,
+) -> impl Effect<(), io::Error, &'file File> {
+  move |file: &mut &'file File| file.set_permissions(permissions)
+}
+
+pub enum LockRecord {
+  Existing,
+  CreateIfMissing,
+}
+
+#[derive(Clone, Copy)]
+pub enum AppendFile {
+  Existing,
+  CreateIfMissing,
+  CreatePrivateIfMissing,
+}
+
+impl AppendFile {
+  fn flags(self) -> Result<(rustix::fs::OFlags, rustix::fs::Mode), console_core_never::Never> {
+    use rustix::fs::{Mode, OFlags};
+
+    let append = OFlags::WRONLY | OFlags::APPEND | OFlags::CLOEXEC;
+
+    Ok(match self {
+      Self::Existing => (append, Mode::empty()),
+      Self::CreateIfMissing => (
+        append | OFlags::CREATE,
+        Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH,
+      ),
+      Self::CreatePrivateIfMissing => (append | OFlags::CREATE, Mode::RUSR | Mode::WUSR),
+    })
+  }
+}
+
+#[must_use]
+pub fn open_append(
+  at: impl AsRef<Path>,
+  file: AppendFile,
+) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    let path = at.as_ref();
+    let Ok((flags, mode)) = file.flags();
+
+    console_operating_system_files::transactions::open_append(
+      path,
+      flags,
+      mode,
+      |destination, open_flags, permissions| {
+        let checked = crate::location::checked(destination)?;
+        let target = crate::location::Location::new(checked)?;
+        target
+          .open(open_flags, permissions)
+          .map_err(io::Error::from)
+      },
+    )
+  }
+}
+
+#[doc = "Open a readable and writable lock record while preserving its inode and bytes."]
+#[must_use]
+pub fn open_lock_record(
+  at: &Path,
+  record: LockRecord,
+) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    use rustix::fs::{Mode, OFlags};
+
+    let flags = match record {
+      LockRecord::Existing => OFlags::RDWR,
+      LockRecord::CreateIfMissing => OFlags::RDWR | OFlags::CREATE,
+    };
+    let descriptor = rustix::fs::open(at, flags | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)?;
+
+    Ok(File::from(descriptor))
+  }
+}
+
+#[doc = "Replace the contents of an open lock record while keeping its inode. The caller coordinates readers and writers."]
+#[must_use]
+pub fn write_lock_record<'file>(
+  contents: fmt::Arguments<'_>,
+) -> impl Effect<(), io::Error, &'file File> {
+  move |file: &mut &'file File| {
+    let _start = file.seek(SeekFrom::Start(0))?;
+    file.set_len(0)?;
+    file.write_fmt(contents)?;
+    file.flush()
+  }
+}
+
+#[must_use]
 pub fn lock<'file>() -> impl Effect<(), io::Error, &'file File> {
   |file: &mut &'file File| file.lock()
 }
@@ -580,6 +666,48 @@ pub fn open_read_only<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<File, io::Error, Dependency> {
   move |files: &mut Dependency| files.open_read_only(at.as_ref())
+}
+
+#[must_use]
+pub fn open_staged_copy(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    use rustix::fs::{Mode, OFlags};
+
+    let flags = OFlags::WRONLY
+      | OFlags::CREATE
+      | OFlags::TRUNC
+      | OFlags::CLOEXEC
+      | OFlags::NOFOLLOW
+      | OFlags::NONBLOCK;
+    let descriptor = rustix::fs::open(at, flags, Mode::RUSR | Mode::WUSR)?;
+    Ok(File::from(descriptor))
+  }
+}
+
+#[doc = "Open an existing kernel attribute for replacement without creating an inode."]
+#[must_use]
+pub fn open_kernel_attribute(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    use rustix::fs::{Mode, OFlags};
+
+    let flags = OFlags::WRONLY | OFlags::TRUNC | OFlags::CLOEXEC;
+    let descriptor = rustix::fs::open(at, flags, Mode::empty())?;
+
+    Ok(File::from(descriptor))
+  }
+}
+
+#[must_use]
+pub fn open_pipe_writer(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    use crate::location::{Location, checked};
+
+    transactions::open_pipe_writer(at, |destination, flags, mode| {
+      let path = checked(destination)?;
+      let target = Location::new(path)?;
+      target.open(flags, mode).map_err(io::Error::from)
+    })
+  }
 }
 
 #[must_use]

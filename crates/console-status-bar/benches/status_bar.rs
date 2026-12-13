@@ -1,6 +1,6 @@
+use console_core_time::Duration;
 use std::error::Error;
 use std::hint::black_box;
-use std::time::{Duration, Instant};
 
 use console_compositor::Workspace;
 use console_core_color::palette;
@@ -329,13 +329,14 @@ impl VolumeRun {
     for _ in 0..iterations {
       let [volume, ..] = self.volumes;
       let [buffer, ..] = &self.buffers;
-      let started = Instant::now();
+      let Ok(started) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
       let Ok(tile) = self.tiles.tile(black_box(volume));
       let written = match tile {
         Some((_, patch)) => patch.write_tile(buffer),
         None => Err(std::io::Error::from(std::io::ErrorKind::InvalidData)),
       };
-      let elapsed = started.elapsed();
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(started);
 
       match written {
         Ok(()) => {}
@@ -392,17 +393,17 @@ impl Latencies {
     for (bin, count) in self.bins.iter().enumerate() {
       seen = seen.saturating_add(*count);
 
-      match (seen >= rank).then_some(()) {
-        Some(()) => {
+      match seen.cmp(&rank) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
           let Ok(bucket) = fixed_index(bin);
           let nanos = bucket.saturating_mul(100);
 
-          return Ok(match (nanos >= 1_000_000).then_some(()) {
-            Some(()) => String::from("over 1 ms"),
-            None => format!("{nanos} ns"),
+          return Ok(match nanos {
+            1_000_000.. => String::from("over 1 ms"),
+            _ => format!("{nanos} ns"),
           });
         }
-        None => {}
+        core::cmp::Ordering::Less => {}
       }
     }
 

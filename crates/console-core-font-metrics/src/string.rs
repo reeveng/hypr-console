@@ -8,10 +8,10 @@
 //! The following function will print all localized strings from the set
 //! of predefined identifiers in a font:
 //! ```
-//! use console_core_font_metrics::{string::StringId, MetadataProvider};
+//! use console_core_font_metrics::{string::NameId, MetadataProvider};
 //!
 //! fn print_well_known_strings<'a>(font: &impl MetadataProvider<'a>) {
-//!     for id in StringId::predefined() {
+//!     for id in NameId::predefined() {
 //!         let strings = font.localized_strings(id);
 //!         if strings.clone().next().is_some() {
 //!             println!("[{:?}]", id);
@@ -31,7 +31,7 @@ use read_fonts::{
 use core::fmt;
 
 #[doc(inline)]
-pub use read_fonts::types::NameId as StringId;
+pub use read_fonts::types::NameId;
 
 /// Iterator over the characters of a string.
 #[derive(Clone)]
@@ -52,12 +52,12 @@ impl Iterator for Chars<'_> {
 pub struct LocalizedStrings<'a> {
   name: Option<Name<'a>>,
   records: core::slice::Iter<'a, NameRecord>,
-  id: StringId,
+  id: NameId,
 }
 
 impl<'a> LocalizedStrings<'a> {
   /// Creates a new localized string iterator from the given font and string identifier.
-  pub fn new(font: &FontRef<'a>, id: StringId) -> Self {
+  pub fn new(font: &FontRef<'a>, id: NameId) -> Self {
     let name = font.name().ok();
     let records = name
       .as_ref()
@@ -71,7 +71,7 @@ impl<'a> LocalizedStrings<'a> {
   }
 
   /// Returns the informational string identifier for this iterator.
-  pub fn id(&self) -> StringId {
+  pub fn id(&self) -> NameId {
     self.id
   }
 
@@ -130,7 +130,7 @@ impl Default for LocalizedStrings<'_> {
     Self {
       name: None,
       records: [].iter(),
-      id: StringId::default(),
+      id: NameId::default(),
     }
   }
 }
@@ -639,7 +639,7 @@ mod tests {
   fn localized() {
     let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
     let mut subfamily_names = font
-      .localized_strings(StringId::SUBFAMILY_NAME)
+      .localized_strings(NameId::SUBFAMILY_NAME)
       .map(|s| (s.language().unwrap().to_string(), s.to_string()))
       .collect::<Vec<_>>();
     subfamily_names.sort_by(|a, b| a.0.cmp(&b.0));
@@ -659,7 +659,7 @@ mod tests {
     let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
     assert_eq!(
       font
-        .localized_strings(StringId::SUBFAMILY_NAME)
+        .localized_strings(NameId::SUBFAMILY_NAME)
         .find(|s| s.language() == Some("pl-PL"))
         .unwrap()
         .to_string(),
@@ -672,7 +672,7 @@ mod tests {
     let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
     assert_eq!(
       font
-        .localized_strings(StringId::SUBFAMILY_NAME)
+        .localized_strings(NameId::SUBFAMILY_NAME)
         .english_or_first()
         .unwrap()
         .to_string(),

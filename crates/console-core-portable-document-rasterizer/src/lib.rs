@@ -249,9 +249,11 @@ fn viewport(page: Size<f32>, settings: &RenderSettings) -> Result<Size<u16>, Ren
 
   let area = u64::from(width).saturating_mul(u64::from(height));
 
-  match (area > MAX_VIEWPORT_PIXELS).then_some(()) {
-    Some(()) => Err(RenderError::TooLarge),
-    None => Ok(Size { width, height }),
+  match ::core::cmp::PartialOrd::partial_cmp(&(area), &(MAX_VIEWPORT_PIXELS)) {
+    Some(::core::cmp::Ordering::Greater) => Err(RenderError::TooLarge),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      Ok(Size { width, height })
+    }
   }
 }
 
@@ -272,17 +274,14 @@ pub fn render_pdf(
   };
   let mut pixmaps = Vec::new();
 
-  for (index, page) in pages.iter().enumerate() {
-    let Ok(number) = fitted(index);
-
-    match range
+  let selected = pages.iter().enumerate().filter(|(index, _)| {
+    let Ok(number) = fitted(*index);
+    range
       .as_ref()
-      .filter(|selected| !selected.contains(&number))
-    {
-      Some(_) => continue,
-      None => {}
-    }
+      .is_none_or(|selected| selected.contains(&number))
+  });
 
+  for (_, page) in selected {
     let pixmap = render(page, &mut cache, &settings, &rendering)?;
     pixmaps.push(pixmap);
   }

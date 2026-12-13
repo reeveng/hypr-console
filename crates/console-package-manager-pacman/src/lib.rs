@@ -1,16 +1,16 @@
 //! Package queries and transactions for the Arch package manager.
 
+use console_core_time::Duration;
 use std::io::{self, BufReader};
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::time::Duration;
 
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 pub use console_operating_system_linux::Effect;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 
 pub mod applications;
 mod progress;
@@ -158,7 +158,7 @@ pub fn install_with<'a, State, Packages: PacmanService>(
 
     match output {
       Some(stdout) => {
-        let reader = console_operating_system_linux::program_lifetime::TimedReader::new(
+        let reader = console_core_processes::pipe::TimedReader::new(
           OwnedFd::from(stdout),
           console_operating_system_linux::program_runtime::commands::COMMAND_BUDGET.time,
         )?;
@@ -173,7 +173,7 @@ pub fn install_with<'a, State, Packages: PacmanService>(
       None => {}
     }
 
-    console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
+    console_waiting::clock::LiveClock::run(child.wait())
   }
 }
 
@@ -206,29 +206,23 @@ pub fn remove<Packages: PacmanService>(
     let Ok(mut query) = Program::Pacman.command();
     let installed = pacman.query_output(query.arg("-Qq"))?;
 
-    match installed.status.success().then_some(()) {
-      Some(()) => {}
-      None => {
-        return Err(io::Error::other(format!(
-          "pacman -Qq exited with {}",
-          installed.status
-        )));
-      }
-    }
+    (installed.status.success())
+      .then_some(())
+      .ok_or_else(|| io::Error::other(format!("pacman -Qq exited with {}", installed.status)))?;
 
     let names = std::str::from_utf8(&installed.stdout).map_err(io::Error::other)?;
 
-    match names.lines().any(|name| name == package).then_some(()) {
-      Some(()) => {}
+    let installed_name = match names.lines().find(|name| *name == package) {
+      Some(installed_name) => installed_name,
       None => return Ok(Removal::Absent),
-    }
+    };
 
     let Ok(mut command) = Program::Pacman.command();
-    let removed = pacman.status(command.args(["-R", "--noconfirm", "--", package]))?;
+    let removed = pacman.status(command.args(["-R", "--noconfirm", "--", installed_name]))?;
 
-    match removed.success().then_some(()) {
-      Some(()) => Ok(Removal::Removed),
-      None => Err(io::Error::other(format!("pacman -R exited with {removed}"))),
+    match removed.code() {
+      Some(0) => Ok(Removal::Removed),
+      Some(_) | None => Err(io::Error::other(format!("pacman -R exited with {removed}"))),
     }
   }
 }
@@ -274,9 +268,9 @@ pub fn owner<Packages: PacmanService>(path: &Path) -> impl Effect<Ownership, Nev
         ""
       }
     };
-    let query = match ::core::primitive::bool::then_some(output.status.success(), ()) {
-      Some(()) => Query::Succeeded,
-      None => Query::Failed,
+    let query = match output.status.code() {
+      Some(0) => Query::Succeeded,
+      Some(_) | None => Query::Failed,
     };
 
     read_owner(QueryOutput {

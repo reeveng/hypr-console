@@ -53,9 +53,9 @@
 //! pointing at any more. `wl_pointer` has the other half of that, a leave, and
 //! [`PointerEvent::Left`] is it, beside the presses rather than off to one
 //! side in a state to be asked after -- where the pointer is is one story, and
-//! a surface that reads it as one gets the order right for nothing. A finger
-//! is not in it: a touch that ends is an up, which is a gesture finishing
-//! rather than a pointer that is now somewhere else.
+//! a surface that reads it as one gets the order right for nothing. Touch
+//! release produces an up. The compositor cancelling the touch or a second
+//! finger joining it produces a [`PointerEvent::Cancelled`].
 //!
 //! [`Surface::pointer_position`] reports the actual pointer position in surface
 //! coordinates from enter until leave. Hover feedback reads it independently
@@ -163,16 +163,18 @@
 //! time of the press.
 
 use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Insets, Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
 pub use console_core_pointer::{PointerCursor, PointerEvent};
+use console_core_time::Duration;
 use console_core_time::monotonic_time;
 use std::io;
 use std::ops::ControlFlow;
 use std::os::fd::BorrowedFd;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::retained::{
   BufferEvent, BufferRevision, Change, Geometry, Ownership, Patch, Retained,
@@ -204,6 +206,9 @@ use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
 use wayland_protocols::wp::presentation_time::client::{
   wp_presentation, wp_presentation_feedback,
 };
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+  zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
+};
 use wayland_protocols::wp::text_input::zv3::client::{
   zwp_text_input_manager_v3, zwp_text_input_v3,
 };
@@ -230,7 +235,9 @@ use super::text_input::{Composition, Input, TextFocus, TextInputChange, TextInpu
 use crate::scale::Scale;
 
 mod dmabuf;
+mod pointer_capture;
 pub use dmabuf::{DmaBufSupport, DmaBufView};
+pub use pointer_capture::PointerCapture;
 
 const SECONDS_IN_THE_HIGH_WORD: u64 = 0x1_0000_0000;
 
@@ -301,7 +308,14 @@ struct SeatPointer {
   proxy: Option<wl_pointer::WlPointer>,
   manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
   shape: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
+  relative: Option<RelativePointer>,
+  capture: Option<pointer_capture::Capture>,
   focus: Option<PointerFocus>,
+}
+
+struct RelativePointer {
+  manager: zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+  device: Option<zwp_relative_pointer_v1::ZwpRelativePointerV1>,
 }
 
 impl SeatPointer {
@@ -319,6 +333,8 @@ impl SeatPointer {
       proxy: None,
       manager,
       shape: None,
+      relative: None,
+      capture: None,
       focus: None,
     })
   }
@@ -327,6 +343,21 @@ impl SeatPointer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyboardEvent {
   Down { key: Keysym },
+}
+
+pub enum SeatEvent {
+  Capabilities(wl_seat::Capability),
+  Keyboard(wl_keyboard::Event),
+  Pointer(wl_pointer::Event),
+  RelativePointer(zwp_relative_pointer_v1::Event),
+  PointerCaptureEnded,
+  Touch(wl_touch::Event),
+}
+
+#[derive(Clone, Copy)]
+pub enum RelativePointerSupport {
+  Available,
+  Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +403,12 @@ pub enum Unlocked {
 pub enum Closed {
   Yes,
   No,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCloseRequest {
+  Pending,
+  Absent,
 }
 
 #[derive(Clone, Copy)]
@@ -434,6 +471,40 @@ pub enum Visible {
 pub enum LayerSupport {
   Available,
   Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationFeedback {
+  Available,
+  Unavailable,
+}
+
+enum Presence {
+  Present,
+  Absent,
+}
+
+impl From<bool> for Presence {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
+enum InputActivity {
+  Interaction,
+  NoInteraction,
+}
+
+impl From<bool> for InputActivity {
+  fn from(interaction: bool) -> Self {
+    match interaction {
+      true => Self::Interaction,
+      false => Self::NoInteraction,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,9 +573,9 @@ fn finish_drawing(
     None => return Ok(()),
   };
 
-  match ::core::primitive::bool::then_some(current.id == received, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(()),
+  match Equality::from(current.id == received) {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(()),
   }
 
   match (finished, current.reported_discard) {
@@ -609,14 +680,14 @@ impl RegionLayer {
   }
 
   fn position(&mut self, at: Point<i32>) -> Result<RegionPosition, Never> {
-    Ok(match (self.at != Some(at)).then_some(()) {
-      Some(()) => {
+    Ok(match Equality::from(self.at == Some(at)) {
+      Equality::Unequal => {
         self.role.set_sync();
         self.role.set_position(at.x, at.y);
         self.at = Some(at);
         RegionPosition::Moved(self.role.clone())
       }
-      None => RegionPosition::Unchanged,
+      Equality::Equal => RegionPosition::Unchanged,
     })
   }
 }
@@ -838,9 +909,9 @@ fn packed_frame(
 ) -> Result<Option<Frame>, SurfaceError> {
   let Ok(size) = patch.tile_size();
 
-  match (size == device).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match Equality::from(size == device) {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(None),
   }
 
   let candidate = retained_frame(&mut layer.spare, shm, hand, device)?;
@@ -906,13 +977,11 @@ impl Bound {
     hand: &QueueHandle<Self>,
   ) -> Result<(), Never> {
     match (
-      capabilities
-        .contains(wl_seat::Capability::Keyboard)
-        .then_some(()),
+      Presence::from(capabilities.contains(wl_seat::Capability::Keyboard)),
       self.keys.device.as_ref(),
     ) {
-      (Some(()), None) => self.keys.device = Some(seat.get_keyboard(hand, ())),
-      (None, Some(keyboard)) => {
+      (Presence::Present, None) => self.keys.device = Some(seat.get_keyboard(hand, ())),
+      (Presence::Absent, Some(keyboard)) => {
         match keyboard.version() {
           0..=2 => {}
           _ => keyboard.release(),
@@ -921,7 +990,7 @@ impl Bound {
         self.keys = SeatKeys::default();
         self.focus = KeyboardFocus::Elsewhere;
       }
-      (Some(()), Some(_)) | (None, None) => {}
+      (Presence::Present, Some(_)) | (Presence::Absent, None) => {}
     }
 
     Ok(())
@@ -1042,8 +1111,10 @@ pub struct Bound {
   scale: Scale,
   closed: Closure,
   pointer_events: Vec<PointerEvent>,
+  seat_events: Option<Vec<SeatEvent>>,
   context_presses: Option<Vec<(f64, f64)>>,
   pointer: SeatPointer,
+  touch: Option<wl_touch::WlTouch>,
   fingers: Fingers,
   keys: SeatKeys,
   text_input: Option<Input>,
@@ -1230,8 +1301,10 @@ impl Bound {
       scale: Scale::ONE,
       closed: Closure::Open,
       pointer_events: Vec::new(),
+      seat_events: None,
       context_presses: None,
       pointer,
+      touch: None,
       fingers: Fingers::default(),
       keys: SeatKeys::default(),
       text_input,
@@ -1283,9 +1356,9 @@ impl Surface {
   }
 
   fn show_layer(&mut self, wanted: &Wanted) -> Result<(), SurfaceError> {
-    match self.bound.up {
-      Some(_) => return Ok(()),
-      None => {}
+    match Presence::from(self.bound.up.is_some()) {
+      Presence::Present => return Ok(()),
+      Presence::Absent => {}
     }
 
     let shell = self
@@ -1366,9 +1439,9 @@ impl Surface {
   }
 
   fn show_sized_window(&mut self, window: &Window, size: Size<u32>) -> Result<(), SurfaceError> {
-    match self.bound.up {
-      Some(_) => return Ok(()),
-      None => {}
+    match Presence::from(self.bound.up.is_some()) {
+      Presence::Present => return Ok(()),
+      Presence::Absent => {}
     }
 
     let windows = match self.bound.windows.as_ref() {
@@ -1448,9 +1521,9 @@ impl Surface {
   }
 
   fn request_lock(&mut self, namespace: &str) -> Result<Lock, SurfaceError> {
-    match self.bound.up {
-      Some(_) => return Ok(self.bound.lock),
-      None => {}
+    match Presence::from(self.bound.up.is_some()) {
+      Presence::Present => return Ok(self.bound.lock),
+      Presence::Absent => {}
     }
 
     let locker = match self.bound.locker.as_ref() {
@@ -1541,9 +1614,9 @@ impl Surface {
     };
 
     match self.bound.asked {
-      Some(asked) => match ::core::primitive::bool::then_some(asked == size, ()) {
-        ::core::option::Option::Some(()) => return Ok(()),
-        ::core::option::Option::None => {}
+      Some(asked) => match Equality::from(asked == size) {
+        Equality::Equal => return Ok(()),
+        Equality::Unequal => {}
       },
       None => {}
     }
@@ -1564,9 +1637,9 @@ impl Surface {
   }
 
   pub fn room(&mut self, room: Room) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(self.bound.room == room, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match Equality::from(self.bound.room == room) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     self.bound.room = room;
@@ -1687,13 +1760,13 @@ impl Surface {
   }
 
   #[doc = "Consume an xdg-toplevel close request when the window handles it as Back."]
-  pub fn take_window_close_request(&mut self) -> Result<Option<()>, Never> {
+  pub fn take_window_close_request(&mut self) -> Result<WindowCloseRequest, Never> {
     Ok(match self.bound.closed {
       Closure::WindowRequested => {
         self.bound.closed = Closure::Open;
-        Some(())
+        WindowCloseRequest::Pending
       }
-      Closure::Open | Closure::Ended => None,
+      Closure::Open | Closure::Ended => WindowCloseRequest::Absent,
     })
   }
 
@@ -1706,6 +1779,68 @@ impl Surface {
           key: press.translated.key,
         })
         .collect(),
+    )
+  }
+
+  pub fn capture_seat_events(&mut self) -> Result<RelativePointerSupport, Never> {
+    let _events = self.bound.seat_events.get_or_insert_with(Vec::new);
+
+    match Presence::from(self.bound.pointer.relative.is_some()) {
+      Presence::Present => return Ok(RelativePointerSupport::Available),
+      Presence::Absent => {}
+    }
+
+    let hand = self.queue.handle();
+    let Ok(capture) = pointer_capture::Capture::listen(&self.globals, &hand);
+    self.bound.pointer.capture = capture;
+    let manager = match self
+      .globals
+      .bind::<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, _, _>(
+        &hand,
+        1..=1,
+        (),
+      ) {
+      Ok(manager) => manager,
+      Err(BindError::NotPresent | BindError::UnsupportedVersion) => {
+        return Ok(RelativePointerSupport::Unavailable);
+      }
+    };
+    let device = self
+      .bound
+      .pointer
+      .proxy
+      .as_ref()
+      .map(|pointer| manager.get_relative_pointer(pointer, &hand, ()));
+    self.bound.pointer.relative = Some(RelativePointer { manager, device });
+
+    Ok(RelativePointerSupport::Available)
+  }
+
+  pub fn pointer_capture(&mut self, capture: PointerCapture) -> Result<(), Never> {
+    match (
+      self.bound.pointer.capture.as_mut(),
+      self.bound.up.as_ref(),
+      self.bound.pointer.proxy.as_ref(),
+    ) {
+      (Some(controller), Some(up), Some(pointer)) => {
+        controller.update(capture, &up.surface, pointer, &self.queue.handle())
+      }
+      (Some(controller), _, _) => {
+        let Ok(_release) = controller.release();
+
+        Ok(())
+      }
+      (None, _, _) => Ok(()),
+    }
+  }
+
+  pub fn seat_events(&mut self) -> Result<impl Iterator<Item = SeatEvent> + '_, Never> {
+    Ok(
+      self
+        .bound
+        .seat_events
+        .iter_mut()
+        .flat_map(|events| events.drain(..)),
     )
   }
 
@@ -1722,11 +1857,11 @@ impl Surface {
       None => Vec::new(),
     };
 
-    match { ::core::primitive::bool::then_some(!changes.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match changes.as_slice() {
+      [] => {}
+      [_, ..] => {
         let Ok(()) = self.handled_input();
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(changes)
@@ -1741,11 +1876,11 @@ impl Surface {
   pub fn physical_key_presses(&mut self) -> Result<Vec<PhysicalKeyPress>, Never> {
     let presses = std::mem::take(&mut self.bound.keyboard_events);
 
-    match { ::core::primitive::bool::then_some(!presses.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match presses.as_slice() {
+      [] => {}
+      [_, ..] => {
         let Ok(()) = self.handled_input();
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(presses)
@@ -1754,9 +1889,9 @@ impl Surface {
   #[must_use]
   pub fn capture_shortcuts() -> impl crate::Effect<(), SurfaceError, Self> {
     move |presentation: &mut Self| {
-      match presentation.bound.shortcut_capture {
-        Some(_) => return Ok(()),
-        None => {}
+      match Presence::from(presentation.bound.shortcut_capture.is_some()) {
+        Presence::Present => return Ok(()),
+        Presence::Absent => {}
       }
 
       let up = presentation.bound.up.as_ref().ok_or(SurfaceError::Global(
@@ -1860,9 +1995,9 @@ impl Surface {
       (None, _) | (_, None) => return Ok(()),
     };
 
-    match (focus.cursor == cursor).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match Equality::from(focus.cursor == cursor) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     let shape = match cursor {
@@ -1880,24 +2015,21 @@ impl Surface {
   pub fn pointer_events(&mut self) -> Result<Vec<PointerEvent>, Never> {
     let events = std::mem::take(&mut self.bound.pointer_events);
 
-    match {
-      ::core::primitive::bool::then_some(
-        events.iter().any(|event| {
-          matches!(
-            event,
-            PointerEvent::Down { .. }
-              | PointerEvent::Up
-              | PointerEvent::Scrolled { .. }
-              | PointerEvent::Pinched { .. }
-          )
-        }),
-        (),
+    let activity = InputActivity::from(events.iter().any(|event| {
+      matches!(
+        event,
+        PointerEvent::Down { .. }
+          | PointerEvent::Up
+          | PointerEvent::Scrolled { .. }
+          | PointerEvent::Pinched { .. }
       )
-    } {
-      ::core::option::Option::Some(()) => {
+    }));
+
+    match activity {
+      InputActivity::Interaction => {
         let Ok(()) = self.handled_input();
       }
-      ::core::option::Option::None => {}
+      InputActivity::NoInteraction => {}
     }
 
     Ok(events)
@@ -1953,10 +2085,13 @@ impl Surface {
   }
 
   pub fn animation_frame(&self) -> Result<AnimationFrame, Never> {
-    Ok(match self.bound.animation {
-      Some(_) => AnimationFrame::Waiting,
-      None => AnimationFrame::Ready,
-    })
+    Ok(
+      self
+        .bound
+        .animation
+        .as_ref()
+        .map_or(AnimationFrame::Ready, |_| AnimationFrame::Waiting),
+    )
   }
 
   #[must_use]
@@ -1980,10 +2115,13 @@ impl Surface {
 
   #[must_use]
   pub fn layer_support(&self) -> Result<LayerSupport, Never> {
-    Ok(match self.bound.subcompositor.as_ref() {
-      Some(_) => LayerSupport::Available,
-      None => LayerSupport::Unavailable,
-    })
+    Ok(
+      self
+        .bound
+        .subcompositor
+        .as_ref()
+        .map_or(LayerSupport::Unavailable, |_| LayerSupport::Available),
+    )
   }
 
   #[must_use]
@@ -2234,6 +2372,13 @@ impl Surface {
     }
   }
 
+  pub fn presentation_feedback(&self) -> Result<PresentationFeedback, Never> {
+    Ok(match Presence::from(self.bound.presentation.is_some()) {
+      Presence::Present => PresentationFeedback::Available,
+      Presence::Absent => PresentationFeedback::Unavailable,
+    })
+  }
+
   pub fn drawing_status(&self) -> Result<DrawingStatus, Never> {
     Ok(match self.bound.drawing.as_ref() {
       Some(PendingDrawing {
@@ -2297,9 +2442,9 @@ impl Surface {
       .as_ref()
       .is_some_and(|shown| shown.size == dot);
 
-    match attached.then_some(()) {
-      Some(()) => {}
-      None => {
+    match Presence::from(attached) {
+      Presence::Present => {}
+      Presence::Absent => {
         let frame = Frame::new(&self.bound.shm, &hand, dot)?;
         let Ok(buffer) = frame.storage.buffer();
         up.surface.attach(Some(buffer), 0, 0);
@@ -2415,84 +2560,98 @@ impl Surface {
     update: impl FnOnce(&mut Retained, Size<u32>) -> io::Result<()>,
   ) -> impl crate::Effect<Visible, SurfaceError, Self> {
     move |presentation: &mut Self| {
-      let (logical, up) = match (presentation.bound.logical, presentation.bound.up.as_ref()) {
-        (Some(logical), Some(up)) => (logical, up),
-        (None, _) | (_, None) => return Ok(Visible::NotYet),
-      };
-      let Ok(device) = presentation.bound.scale.device(logical);
-      let Ok(painting) = start_painting(presentation.bound.timing.as_ref());
-      update(&mut presentation.bound.retained, device).map_err(SurfaceError::Memory)?;
-      let Ok(retained_size) = presentation.bound.retained.size();
-
-      match (retained_size == device).then_some(()) {
-        Some(()) => {}
-        None => return Ok(Visible::NotYet),
-      }
-
-      let geometry = Some((logical, presentation.bound.scale));
-
-      match (geometry != presentation.bound.retained_geometry).then_some(()) {
-        Some(()) => {
-          let Ok(()) = presentation.bound.retained.invalidate(Change::Full);
-          presentation.bound.retained_geometry = geometry;
-        }
-        None => {}
-      }
-
-      let shown = match presentation.bound.shown.as_ref() {
-        Some(frame) => {
-          let Ok(revision) = frame.ownership.revision();
-          revision
-        }
-        None => BufferRevision::default(),
-      };
-      let Ok(pending_damage) = presentation.bound.retained.damage_since(shown);
-
-      match pending_damage {
-        Change::Clean => return Ok(Visible::Yes),
-        Change::Partial(_) | Change::Full => {}
-      }
-
-      let hand = presentation.queue.handle();
-      let available = retained_frame(
-        &mut presentation.bound.spare,
-        &presentation.bound.shm,
-        &hand,
-        device,
-      )?;
-      let mut frame = match available {
-        Some(released) => released,
-        None => return Ok(Visible::NotYet),
-      };
-      let Ok(mut revision) = frame.ownership.revision();
-      let Ok(memory) = frame.storage.retained_memory();
-      let damage = presentation
-        .bound
-        .retained
-        .prepare(memory, &mut revision, shown)
-        .map_err(SurfaceError::Memory)?;
-      let Ok(()) = submit_retained(up, &frame, logical, damage);
-
-      let Ok(held) = frame.ownership.held();
-      let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
-      let Ok(()) = presentation.bound.present(frame);
-      let Ok(()) = record_frame(Timing {
-        bound: &mut presentation.bound,
-        painting,
-        held,
-        hand: &hand,
-        region: None,
-      });
-
-      match presentation.bound.up.as_ref() {
-        Some(active) => active.surface.commit(),
-        None => return Ok(Visible::NotYet),
-      }
-
-      let _flushed = presentation.flush()?;
-
-      Ok(Visible::Yes)
+      presentation.draw_retained_using(&mut (), |retained, size, ()| update(retained, size))
     }
+  }
+
+  #[doc = "Update and submit the retained frame using an explicitly supplied drawing dependency."]
+  #[must_use]
+  pub fn draw_retained_with<'surface, 'drawing, Dependency>(
+    update: impl FnOnce(&mut Retained, Size<u32>, &mut Dependency) -> io::Result<()>,
+  ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
+  {
+    move |(surface, dependency): &mut (&mut Self, &mut Dependency)| {
+      surface.draw_retained_using(*dependency, update)
+    }
+  }
+
+  fn draw_retained_using<Dependency>(
+    &mut self,
+    dependency: &mut Dependency,
+    update: impl FnOnce(&mut Retained, Size<u32>, &mut Dependency) -> io::Result<()>,
+  ) -> Result<Visible, SurfaceError> {
+    let (logical, up) = match (self.bound.logical, self.bound.up.as_ref()) {
+      (Some(logical), Some(up)) => (logical, up),
+      (None, _) | (_, None) => return Ok(Visible::NotYet),
+    };
+    let Ok(device) = self.bound.scale.device(logical);
+    let Ok(painting) = start_painting(self.bound.timing.as_ref());
+    update(&mut self.bound.retained, device, dependency).map_err(SurfaceError::Memory)?;
+    let Ok(retained_size) = self.bound.retained.size();
+
+    match Equality::from(retained_size == device) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Visible::NotYet),
+    }
+
+    let geometry = Some((logical, self.bound.scale));
+
+    match Equality::from(geometry == self.bound.retained_geometry) {
+      Equality::Unequal => {
+        let Ok(()) = self.bound.retained.invalidate(Change::Full);
+        self.bound.retained_geometry = geometry;
+      }
+      Equality::Equal => {}
+    }
+
+    let shown = match self.bound.shown.as_ref() {
+      Some(frame) => {
+        let Ok(revision) = frame.ownership.revision();
+        revision
+      }
+      None => BufferRevision::default(),
+    };
+    let Ok(pending_damage) = self.bound.retained.damage_since(shown);
+
+    match pending_damage {
+      Change::Clean => return Ok(Visible::Yes),
+      Change::Partial(_) | Change::Full => {}
+    }
+
+    let hand = self.queue.handle();
+    let available = retained_frame(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
+    let mut frame = match available {
+      Some(released) => released,
+      None => return Ok(Visible::NotYet),
+    };
+    let Ok(mut revision) = frame.ownership.revision();
+    let Ok(memory) = frame.storage.retained_memory();
+    let damage = self
+      .bound
+      .retained
+      .prepare(memory, &mut revision, shown)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(()) = submit_retained(up, &frame, logical, damage);
+
+    let Ok(held) = frame.ownership.held();
+    let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
+    let Ok(()) = self.bound.present(frame);
+    let Ok(()) = record_frame(Timing {
+      bound: &mut self.bound,
+      painting,
+      held,
+      hand: &hand,
+      region: None,
+    });
+
+    match self.bound.up.as_ref() {
+      Some(active) => active.surface.commit(),
+      None => return Ok(Visible::NotYet),
+    }
+
+    let _flushed = self.flush()?;
+
+    Ok(Visible::Yes)
   }
 
   #[doc = "Update a logical region of the displayed frame in place before repairing a released buffer."]
@@ -2527,9 +2686,11 @@ impl Surface {
     move |presentation: &mut Self| {
       let geometry = presentation.retained_source()?;
 
-      match geometry {
-        Some(_) => presentation.perform(Self::draw_retained(|retained, _| retained.patch(patch))),
-        None => Ok(Visible::NotYet),
+      match Presence::from(geometry.is_some()) {
+        Presence::Present => {
+          presentation.perform(Self::draw_retained(|retained, _| retained.patch(patch)))
+        }
+        Presence::Absent => Ok(Visible::NotYet),
       }
     }
   }
@@ -2542,15 +2703,15 @@ impl Surface {
     let scale = self.bound.scale;
     let Ok(device) = scale.device(logical);
 
-    match (shown.size == device).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match Equality::from(shown.size == device) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(None),
     }
 
     let Ok(revision) = shown.ownership.revision();
 
-    match (revision == BufferRevision::default()).then_some(()) {
-      Some(()) => {
+    match Equality::from(revision == BufferRevision::default()) {
+      Equality::Equal => {
         let pixels = shown
           .storage
           .take_pixels(&mut self.bound.scratch)
@@ -2563,7 +2724,7 @@ impl Surface {
         let Ok(()) = shown.ownership.request(BufferEvent::Inherit(inherited));
         self.bound.retained_geometry = Some((logical, scale));
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     Ok(Some(Geometry { logical, device }))
@@ -2790,7 +2951,8 @@ mod tests {
   use console_core_geometry::{Point, Size};
   use console_core_never::Never;
   use console_core_number_conversion::indices;
-  use std::time::{Duration, Instant};
+  use console_core_time::Duration;
+  use console_waiting::clock::SystemMonotonicClock;
 
   type TestFailure = Box<dyn std::error::Error>;
   const FRAME_GAP: Duration = Duration::from_millis(24);
@@ -2798,7 +2960,9 @@ mod tests {
   #[test]
   #[ignore = "run just test e2e-wayland in a disposable NixOS VM"]
   fn a_prepared_region_is_repainted_only_when_its_size_changes() -> Result<(), TestFailure> {
-    let _ = std::fs::metadata("/etc/console-test-vm")?;
+    let _ = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
+      "/etc/console-test-vm",
+    ))?;
     let mut surface = Surface::run(Surface::connect())?;
     surface.perform(Surface::show_window_sized(
       &Window {
@@ -2846,7 +3010,7 @@ mod tests {
     assert_eq!(painted, 2);
     assert!(cache.is_some());
 
-    let started = Instant::now();
+    let Ok(started) = SystemMonotonicClock::observe();
 
     for _ in 0..12 {
       let visible = surface.perform(Surface::draw_prepared_layer(
@@ -2862,20 +3026,26 @@ mod tests {
       assert_eq!(visible, Visible::Yes);
       surface.perform(Surface::pace_animation())?;
       assert_eq!(surface.animation_frame(), Ok(AnimationFrame::Waiting));
-
-      'feedback: for _ in 0..16 {
-        surface.perform(Surface::wait(&[], Some(Duration::from_millis(100))))?;
-
-        match surface.animation_frame() {
-          Ok(AnimationFrame::Ready) => break 'feedback,
-          Ok(AnimationFrame::Waiting) => {}
-        }
-      }
-
-      assert_eq!(surface.animation_frame(), Ok(AnimationFrame::Ready));
+      assert_animation_ready(&mut surface)?;
     }
 
-    println!("12 compositor frame callbacks in {:?}", started.elapsed());
+    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+    println!("12 compositor frame callbacks in {elapsed:?}");
+
+    Ok(())
+  }
+
+  fn assert_animation_ready(surface: &mut Surface) -> Result<(), SurfaceError> {
+    for _ in 0..16 {
+      surface.perform(Surface::wait(&[], Some(Duration::from_millis(100))))?;
+
+      match surface.animation_frame() {
+        Ok(AnimationFrame::Ready) => break,
+        Ok(AnimationFrame::Waiting) => {}
+      }
+    }
+
+    assert_eq!(surface.animation_frame(), Ok(AnimationFrame::Ready));
 
     Ok(())
   }
@@ -2883,7 +3053,9 @@ mod tests {
   #[test]
   #[ignore = "run just test e2e-wayland in a disposable NixOS VM"]
   fn region_presentation() -> Result<(), TestFailure> {
-    let _ = std::fs::metadata("/etc/console-test-vm")?;
+    let _ = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
+      "/etc/console-test-vm",
+    ))?;
     let mut surface = Surface::run(Surface::connect())?;
     surface.perform(Surface::show_window_sized(
       &Window {
@@ -2953,10 +3125,11 @@ mod tests {
     let mut times = Vec::new();
 
     for shade in 0..12 {
-      let started = Instant::now();
+      let Ok(started) = SystemMonotonicClock::observe();
       let shown = draw(surface, shade)?;
       assert_eq!(shown, Visible::Yes);
-      times.push(started.elapsed());
+      let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+      times.push(elapsed);
       surface.perform(Surface::wait(&[], Some(FRAME_GAP)))?;
     }
 
@@ -2994,9 +3167,9 @@ mod tests {
     let left = u64::from(x).saturating_mul(4);
     let right = left.saturating_add(u64::from(wide).saturating_mul(4));
 
-    match (right <= stride).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match ::core::cmp::PartialOrd::partial_cmp(&(right), &(stride)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Greater) | None => return Ok(()),
     }
 
     for scanline in y..y.saturating_add(tall).min(device.height) {
@@ -3170,7 +3343,9 @@ mod tests {
   #[test]
   fn a_keymap_over_the_limit_is_refused_before_reading() -> Result<(), Box<dyn std::error::Error>>
   {
-    let empty = std::fs::File::open("/dev/null")?;
+    let empty = LocalFiles::run(console_core_atomic_writes::filesystem::open_read_only(
+      "/dev/null",
+    ))?;
     let too_large = LocalFiles::run(read_keymap(std::os::fd::OwnedFd::from(empty), u32::MAX));
 
     assert!(
@@ -3595,15 +3770,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Bound {
       wl_seat::Event::Capabilities {
         capabilities: wayland_client::WEnum::Value(has),
       } => {
-        let Ok(()) = bound.pointer_capability(seat, has, hand);
-
-        match ::core::primitive::bool::then_some(has.contains(wl_seat::Capability::Touch), ()) {
-          ::core::option::Option::Some(()) => {
-            let _ = seat.get_touch(hand, ());
-          }
-          ::core::option::Option::None => {}
+        match bound.seat_events.as_mut() {
+          Some(events) => events.push(SeatEvent::Capabilities(has)),
+          None => {}
         }
 
+        let Ok(()) = bound.pointer_capability(seat, has, hand);
+        let Ok(()) = bound.touch_capability(seat, has, hand);
         let Ok(()) = bound.keyboard_capability(seat, has, hand);
       }
       _ => {}
@@ -3630,6 +3803,35 @@ struct PointerButton {
 }
 
 impl Bound {
+  fn touch_capability(
+    &mut self,
+    seat: &wl_seat::WlSeat,
+    has: wl_seat::Capability,
+    hand: &QueueHandle<Self>,
+  ) -> Result<(), Never> {
+    match (
+      Presence::from(has.contains(wl_seat::Capability::Touch)),
+      &self.touch,
+    ) {
+      (Presence::Present, None) => self.touch = Some(seat.get_touch(hand, ())),
+      (Presence::Absent, Some(_)) => {
+        match self.touch.take() {
+          Some(touch) => match touch.version() {
+            0..=2 => {}
+            3.. => touch.release(),
+          },
+          None => {}
+        }
+
+        let Ok(events) = self.fingers.handle_touch(Touch::Cancelled);
+        self.pointer_events.extend(events);
+      }
+      (Presence::Present, Some(_)) | (Presence::Absent, None) => {}
+    }
+
+    Ok(())
+  }
+
   fn pointer_capability(
     &mut self,
     seat: &wl_seat::WlSeat,
@@ -3637,33 +3839,63 @@ impl Bound {
     hand: &QueueHandle<Self>,
   ) -> Result<(), Never> {
     match (
-      has.contains(wl_seat::Capability::Pointer).then_some(()),
+      Presence::from(has.contains(wl_seat::Capability::Pointer)),
       &self.pointer.proxy,
     ) {
-      (Some(()), None) => {
+      (Presence::Present, None) => {
         let pointer = seat.get_pointer(hand, ());
         self.pointer.shape = self
           .pointer
           .manager
           .as_ref()
           .map(|manager| manager.get_pointer(&pointer, hand, ()));
+
+        match self.pointer.relative.as_mut() {
+          Some(relative) => {
+            relative.device = Some(relative.manager.get_relative_pointer(&pointer, hand, ()));
+          }
+          None => {}
+        }
+
         self.pointer.proxy = Some(pointer);
       }
-      (None, Some(pointer)) => {
+      (Presence::Absent, Some(pointer)) => {
+        let released = match self.pointer.capture.as_mut() {
+          Some(capture) => {
+            let Ok(released) = capture.release();
+
+            released
+          }
+          None => pointer_capture::Release::Inactive,
+        };
+
+        match self
+          .pointer
+          .relative
+          .as_mut()
+          .and_then(|relative| relative.device.take())
+        {
+          Some(device) => device.destroy(),
+          None => {}
+        }
+
         match self.pointer.shape.take() {
           Some(device) => device.destroy(),
           None => {}
         }
 
-        match (pointer.version() >= 3).then_some(()) {
-          Some(()) => pointer.release(),
-          None => {}
+        match ::core::cmp::PartialOrd::partial_cmp(&(pointer.version()), &(3)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+            pointer.release()
+          }
+          Some(::core::cmp::Ordering::Less) | None => {}
         }
 
         self.pointer.proxy = None;
+        let Ok(()) = self.capture_released(released);
         let Ok(()) = self.pointer_left();
       }
-      (Some(()), Some(_)) | (None, None) => {}
+      (Presence::Present, Some(_)) | (Presence::Absent, None) => {}
     }
 
     Ok(())
@@ -3708,9 +3940,9 @@ impl Bound {
   }
 
   fn pointer_left(&mut self) -> Result<(), Never> {
-    match self.pointer.focus.take() {
-      Some(_) => self.pointer_events.push(PointerEvent::Left),
-      None => {}
+    match Presence::from(self.pointer.focus.take().is_some()) {
+      Presence::Present => self.pointer_events.push(PointerEvent::Left),
+      Presence::Absent => {}
     }
 
     Ok(())
@@ -3751,14 +3983,28 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match bound
-      .keys
-      .device
-      .as_ref()
-      .filter(|active| *active == keyboard)
-    {
-      Some(_) => {}
-      None => return,
+    match Equality::from(bound.keys.device.as_ref() == Some(keyboard)) {
+      Equality::Equal => {}
+      Equality::Unequal => return,
+    }
+
+    match bound.seat_events.as_mut() {
+      Some(events) => {
+        let surface = match &event {
+          wl_keyboard::Event::Enter { surface, .. }
+          | wl_keyboard::Event::Leave { surface, .. } => Some(surface),
+          _ => None,
+        };
+        let Ok(membership) = seat_event_membership(bound.up.as_ref(), surface);
+
+        match membership {
+          Membership::Included => events.push(SeatEvent::Keyboard(event)),
+          Membership::Excluded => {}
+        }
+
+        return;
+      }
+      None => {}
     }
 
     match event {
@@ -3780,9 +4026,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Bound {
         let Ok(()) = bound.keys.repeat.stop();
       }
       wl_keyboard::Event::Enter { surface, .. } => {
-        match bound.up.as_ref().filter(|up| up.surface == surface) {
-          Some(_ours) => bound.focus = KeyboardFocus::Here,
-          None => {}
+        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
+          Membership::Included => bound.focus = KeyboardFocus::Here,
+          Membership::Excluded => {}
         }
       }
       wl_keyboard::Event::Leave { .. } => {
@@ -3910,9 +4156,9 @@ fn read_keymap_with(
 ) -> Result<Typing, KeymapError> {
   const MAX_KEYMAP_BYTES: u32 = 4 * 1024 * 1024;
 
-  match ::core::primitive::bool::then_some(size <= MAX_KEYMAP_BYTES, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(size), &(MAX_KEYMAP_BYTES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
       return Err(KeymapError::Read(io::Error::new(
         io::ErrorKind::InvalidData,
         "the compositor's keymap exceeds 4 MiB",
@@ -3964,9 +4210,9 @@ fn read_keymap_with(
 }
 
 fn pointer_moved(was: &mut (f64, f64), at: (f64, f64)) -> Result<Option<PointerEvent>, Never> {
-  let moved = match ::core::primitive::bool::then_some(*was == at, ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => Some(PointerEvent::Moved { at }),
+  let moved = match Equality::from(*was == at) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(PointerEvent::Moved { at }),
   };
 
   *was = at;
@@ -3990,9 +4236,35 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match (bound.pointer.proxy.as_ref() == Some(pointer)).then_some(()) {
-      Some(()) => {}
-      None => return,
+    match Equality::from(bound.pointer.proxy.as_ref() == Some(pointer)) {
+      Equality::Equal => {}
+      Equality::Unequal => return,
+    }
+
+    match bound.seat_events.as_mut() {
+      Some(events) => {
+        let surface = match &event {
+          wl_pointer::Event::Enter { surface, .. } | wl_pointer::Event::Leave { surface, .. } => {
+            Some(surface)
+          }
+          _ => None,
+        };
+        let Ok(membership) = seat_event_membership(bound.up.as_ref(), surface);
+
+        match membership {
+          Membership::Included => {}
+          Membership::Excluded => return,
+        }
+
+        match &event {
+          wl_pointer::Event::Enter { serial, .. } => pointer.set_cursor(*serial, None, 0, 0),
+          _ => {}
+        }
+
+        events.push(SeatEvent::Pointer(event));
+        return;
+      }
+      None => {}
     }
 
     match event {
@@ -4002,9 +4274,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
         surface_x,
         surface_y,
       } => {
-        match bound.up.as_ref().filter(|up| up.surface == surface) {
-          Some(_) => {}
-          None => return,
+        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
+          Membership::Included => {}
+          Membership::Excluded => return,
         }
 
         let Ok(()) = bound.pointer_entered(serial, (surface_x, surface_y));
@@ -4023,11 +4295,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Bound {
         bound.pointer_events.extend(moved);
       }
       wl_pointer::Event::Leave { surface, .. } => {
-        match bound.up.as_ref().filter(|up| up.surface == surface) {
-          Some(_) => {
+        match Membership::from(bound.up.as_ref().is_some_and(|up| up.surface == surface)) {
+          Membership::Included => {
             let Ok(()) = bound.pointer_left();
           }
-          None => {}
+          Membership::Excluded => {}
         }
       }
       wl_pointer::Event::Axis { axis, value, .. } => match axis {
@@ -4089,20 +4361,33 @@ impl Dispatch<wl_touch::WlTouch, ()> for Bound {
   )]
   fn event(
     bound: &mut Self,
-    _touch: &wl_touch::WlTouch,
+    touch: &wl_touch::WlTouch,
     event: wl_touch::Event,
     _held: &(),
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    let touch = match event {
+    match Equality::from(bound.touch.as_ref() == Some(touch)) {
+      Equality::Equal => {}
+      Equality::Unequal => return,
+    }
+
+    match bound.seat_events.as_mut() {
+      Some(events) => {
+        events.push(SeatEvent::Touch(event));
+        return;
+      }
+      None => {}
+    }
+
+    let gesture = match event {
       wl_touch::Event::Down { id, x, y, .. } => Touch::Down { id, at: (x, y) },
       wl_touch::Event::Motion { id, x, y, .. } => Touch::Moved { id, at: (x, y) },
       wl_touch::Event::Up { id, .. } => Touch::Up { id },
       wl_touch::Event::Cancel => Touch::Cancelled,
       _ => return,
     };
-    let Ok(heard) = bound.fingers.handle_touch(touch);
+    let Ok(heard) = bound.fingers.handle_touch(gesture);
 
     bound.pointer_events.extend(heard);
   }
@@ -4125,6 +4410,32 @@ delegate_noop!(Bound: ignore wl_output::WlOutput);
 delegate_noop!(Bound: ignore wp_viewporter::WpViewporter);
 delegate_noop!(Bound: ignore wp_viewport::WpViewport);
 delegate_noop!(Bound: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(Bound: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for Bound {
+  fn event(
+    bound: &mut Self,
+    pointer: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+    event: zwp_relative_pointer_v1::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Self>,
+  ) {
+    let active = bound
+      .pointer
+      .relative
+      .as_ref()
+      .and_then(|relative| relative.device.as_ref());
+
+    match (
+      Equality::from(active == Some(pointer)),
+      bound.seat_events.as_mut(),
+    ) {
+      (Equality::Equal, Some(events)) => events.push(SeatEvent::RelativePointer(event)),
+      (Equality::Equal, None) | (Equality::Unequal, _) => {}
+    }
+  }
+}
 
 impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
   #[cfg_attr(
@@ -4151,10 +4462,10 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for Bound {
 
     match event {
       Event::Enter { surface } => {
-        let entered = bound.up.as_ref().is_some_and(|up| up.surface == surface);
-        let focused = match entered.then_some(()) {
-          Some(()) => TextFocus::Entered,
-          None => TextFocus::Left,
+        let current_surface = bound.up.as_ref().is_some_and(|up| up.surface == surface);
+        let focused = match Membership::from(current_surface) {
+          Membership::Included => TextFocus::Entered,
+          Membership::Excluded => TextFocus::Left,
         };
         let Ok(()) = input.focus(focused);
       }
@@ -4200,9 +4511,9 @@ impl Dispatch<wl_callback::WlCallback, AnimationCallback> for Bound {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match (bound.animation.as_ref() == Some(callback)).then_some(()) {
-      Some(()) => bound.animation = None,
-      None => {}
+    match Equality::from(bound.animation.as_ref() == Some(callback)) {
+      Equality::Equal => bound.animation = None,
+      Equality::Unequal => {}
     }
   }
 }
@@ -4238,11 +4549,11 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Bound {
         {
           let Ok(held) = frame.storage.buffer();
 
-          match ::core::primitive::bool::then_some(held == buffer, ()) {
-            ::core::option::Option::Some(()) => {
+          match Equality::from(held == buffer) {
+            Equality::Equal => {
               let Ok(()) = frame.ownership.request(BufferEvent::Release);
             }
-            ::core::option::Option::None => {}
+            Equality::Unequal => {}
           }
         }
       }
@@ -4349,5 +4660,30 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, DrawingId> for B
     };
 
     let Ok(()) = finish_drawing(&mut bound.drawing, *notice, finished);
+  }
+}
+
+fn seat_event_membership(
+  owner: Option<&Up>,
+  surface: Option<&wl_surface::WlSurface>,
+) -> Result<Membership, Never> {
+  Ok(match (owner, surface) {
+    (Some(up), Some(target)) => Membership::from(up.surface == *target),
+    (None, Some(_)) => Membership::Excluded,
+    (_, None) => Membership::Included,
+  })
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

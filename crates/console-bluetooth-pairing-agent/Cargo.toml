@@ -14,6 +14,8 @@ name = "console-bluetooth"
 path = "src/bin/console-bluetooth.rs"
 
 [dependencies]
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
 console-bluetooth-client.workspace = true
 console-bus.workspace = true
 console-core-arguments.workspace = true

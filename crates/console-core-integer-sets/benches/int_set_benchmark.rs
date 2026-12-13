@@ -70,7 +70,7 @@ fn lookup_benchmark(
   criterion.bench_with_input(label, &(), |bench, _unit| {
     bench.iter_custom(|iterations| {
       let mut needle = limit.get() / NonZeroU32::MIN.saturating_add(1);
-      let start = Instant::now();
+      let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
 
       for _iteration in 0..iterations {
         needle = needle.wrapping_add(step);
@@ -79,7 +79,8 @@ fn lookup_benchmark(
         black_box(found);
       }
 
-      start.elapsed()
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+      elapsed
     });
   });
 

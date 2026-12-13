@@ -22,32 +22,49 @@ use std::sync::mpsc::sync_channel;
 
 use console_application_settings::wifi::{self, DEVICES, IN_RANGE, KNOWN, Left, Receiving, Why};
 use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
-use console_events::again::{about, scanned};
-use console_notifications::saying::journal;
+use console_core_never::Never;
+use console_events::again::{scanned, subscribe};
+use console_events::subscription::{CallbackService, LocalSubscriptions};
+use console_notifications::LocalNotifications;
+use console_notifications::saying::{Delivery, journal};
 use console_program_contract::EventGroup;
 
 fn main() -> ExitCode {
-  let (say, heard) = sync_channel(1);
-  let Ok(_subscription) = about(&EventGroup::Wifi, scanned, say);
-  let mut left = Left::new();
+  let Ok(code) = serve().run(&mut (
+    LocalSubscriptions,
+    LocalPrograms,
+    LocalNotifications::default(),
+  ));
 
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "the Wi-Fi service receives until its event subscription disconnects; timers cannot trigger scans or cause the service to expire"
-    )
-  )]
-  for () in heard.iter() {
-    match look(&mut left) {
-      Ok(()) => {}
-      Err(fault) => eprintln!("{fault}"),
+  code
+}
+
+#[must_use]
+fn serve<Events: CallbackService, Commands: Programs, Journal: Delivery>()
+-> impl Effect<ExitCode, Never, (Events, Commands, Journal)> {
+  |(events, programs, delivery): &mut (Events, Commands, Journal)| {
+    let (say, heard) = sync_channel(1);
+    let Ok(_subscription) = subscribe(&EventGroup::Wifi, scanned, say).run(events);
+    let mut left = Left::new();
+
+    #[cfg_attr(
+      dylint_lib = "explicit055_no_unbounded_loop",
+      expect(
+        explicit055_no_unbounded_loop,
+        reason = "the Wi-Fi service receives until its event subscription disconnects; timers cannot trigger scans or cause the service to expire"
+      )
+    )]
+    for () in heard.iter() {
+      match look(&mut left, programs, delivery) {
+        Ok(()) => {}
+        Err(fault) => eprintln!("{fault}"),
+      }
     }
+
+    eprintln!("the event pool stopped saying anything, so there is nothing left to wake for");
+
+    Ok(ExitCode::FAILURE)
   }
-
-  eprintln!("the event pool stopped saying anything, so there is nothing left to wake for");
-
-  ExitCode::FAILURE
 }
 
 #[derive(Debug)]
@@ -77,10 +94,14 @@ impl std::fmt::Display for Unasked {
 
 impl std::error::Error for Unasked {}
 
-fn look(left: &mut Left) -> Result<(), Unasked> {
-  let in_range = LocalPrograms::run(run_output(Program::Nmcli, &IN_RANGE))?;
-  let known = LocalPrograms::run(run_output(Program::Nmcli, &KNOWN))?;
-  let devices = LocalPrograms::run(run_output(Program::Nmcli, &DEVICES))?;
+fn look(
+  left: &mut Left,
+  programs: &mut impl Programs,
+  delivery: &mut impl Delivery,
+) -> Result<(), Unasked> {
+  let in_range = run_output(Program::Nmcli, &IN_RANGE).run(programs)?;
+  let known = run_output(Program::Nmcli, &KNOWN).run(programs)?;
+  let devices = run_output(Program::Nmcli, &DEVICES).run(programs)?;
 
   let Ok(networks) = wifi::networks(&in_range);
   let Ok(saved) = wifi::saved(&known);
@@ -88,7 +109,7 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
 
   let link = match device {
     Some(device_2) => {
-      let said = LocalPrograms::run(run_output(Program::Iw, &["dev", &device_2, "link"]))?;
+      let said = run_output(Program::Iw, &["dev", &device_2, "link"]).run(programs)?;
       let Ok(link) = wifi::receiving(&said);
 
       link
@@ -109,10 +130,11 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
     Why::Near => "the faster band is strong here",
   };
 
-  let Ok(()) = console_notifications::LocalNotifications::run(journal(&format!(
+  let Ok(()) = journal(&format!(
     "leaving {} at {}% for {} at {}%: {why}",
     chosen.from.name, chosen.from.signal, chosen.to.name, chosen.to.signal,
-  )));
+  ))
+  .run(delivery);
 
   match chosen.why {
     Why::Slow => {
@@ -121,10 +143,8 @@ fn look(left: &mut Left) -> Result<(), Unasked> {
     Why::Weak | Why::Near => {}
   }
 
-  let _ = LocalPrograms::run(run_output(
-    Program::Nmcli,
-    &["connection", "up", "id", &chosen.to.name],
-  ))?;
+  let _ =
+    run_output(Program::Nmcli, &["connection", "up", "id", &chosen.to.name]).run(programs)?;
 
   Ok(())
 }

@@ -16,7 +16,7 @@
 //! left does at the very start of a film is a question with an answer on a
 //! laptop.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_localization::positional;
 use console_core_never::Never;

@@ -289,9 +289,9 @@ impl PathSegmentsIter<'_> {
         PathSegment::CubicTo(first, second, end) => first != end || second != end,
       };
 
-      match usable.then_some(()) {
-        Some(()) => return Ok(Yes),
-        None => {}
+      match crate::HasValidTangentAnswer::from(usable) {
+        Yes => return Ok(Yes),
+        No => {}
       }
     }
 

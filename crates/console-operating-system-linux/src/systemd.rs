@@ -6,12 +6,12 @@ use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::process::{Command, ExitStatus};
-use std::time::Duration;
 
 use rustix::process::Pid;
 
@@ -157,7 +157,7 @@ fn scoped_command(
 ) -> Result<(Wrapped, Command), Never> {
   match available {
     Scopes::Unavailable => {
-      let mut command = Command::new(program);
+      let Ok(mut command) = console_core_external_programs::command_for(program);
       command.args(arguments);
 
       Ok((Wrapped::AsItWasHandedIn, command))

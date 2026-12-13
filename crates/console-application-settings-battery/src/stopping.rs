@@ -4,7 +4,7 @@
 //! or shuts down cleanly. At the final safeguard, the machine acts without a
 //! countdown. Suspend can hold the session in RAM while there is power left.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_battery::Action::{Configured, Emergency};
 use console_battery::{Action, Step};

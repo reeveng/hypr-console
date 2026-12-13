@@ -35,9 +35,9 @@ fn invoke(arguments: &[&str], tools: &mut impl ToolService) -> io::Result<String
   let mut mise = standalone(tools)?;
   let output = tools.programs().capture(mise.args(arguments))?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    None => {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
+    Some(_) | None => {
       let detail = match std::str::from_utf8(&output.stderr) {
         Ok(message) => message.trim().to_owned(),
         Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
@@ -67,12 +67,10 @@ pub fn installed_versions<Tools: ToolService>()
           let mut columns = line.split_whitespace();
           let name = columns.next()?;
           let version = columns.next()?;
-
-          match (version != "system" && !version.starts_with("path:")).then_some(()) {
-            Some(()) => Some((name.to_owned(), version.to_owned())),
-            None => None,
-          }
+          Some((name, version))
         })
+        .filter(|(_, version)| *version != "system" && !version.starts_with("path:"))
+        .map(|(name, version)| (name.to_owned(), version.to_owned()))
         .collect(),
     )
   }
@@ -114,14 +112,9 @@ pub fn installed_size<Tools: ToolService>(
     let location = invoke(&["where", "--", &spec], tools)?;
     let directory = std::path::Path::new(location.trim());
 
-    match directory.is_absolute().then_some(()) {
-      Some(()) => {}
-      None => {
-        return Err(io::Error::other(
-          "mise did not report an absolute install directory",
-        ));
-      }
-    }
+    (directory.is_absolute())
+      .then_some(())
+      .ok_or_else(|| io::Error::other("mise did not report an absolute install directory"))?;
 
     let mut usage = Program::Du.provide().run(tools.programs())?;
     let response = tools.programs().capture(
@@ -130,15 +123,15 @@ pub fn installed_size<Tools: ToolService>(
         .arg(directory),
     )?;
 
-    match response.status.success().then_some(()) {
-      Some(()) => {
+    match response.status.code() {
+      Some(0) => {
         let text = std::str::from_utf8(&response.stdout).map_err(io::Error::other)?;
         let (size, _) = text
           .split_once('\t')
           .ok_or_else(|| io::Error::other("du did not report a size"))?;
         size.parse::<u64>().map_err(io::Error::other)
       }
-      None => {
+      Some(_) | None => {
         let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
         Err(io::Error::other(format!(
           "du exited with {}. {}",

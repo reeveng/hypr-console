@@ -2019,12 +2019,12 @@ classDef c fill:#ff0000, stroke:rgb(1\,2\,3), color;
                     panic!("tree child observation failed: {error}");
                 }
             }
-            if started.elapsed() > std::time::Duration::from_secs(60) {
+            if started.elapsed() > console_core_time::Duration::from_secs(60) {
                 let _ = child.kill();
                 let _ = child.wait();
                 panic!("tree lifecycle child timed out: {test}");
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(console_core_time::Duration::from_millis(10));
         };
         assert!(
             status.success(),
@@ -2042,7 +2042,7 @@ classDef c fill:#ff0000, stroke:rgb(1\,2\,3), color;
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 self.written += bytes.len();
                 if self.written >= 1_024 {
-                    self.control.set_deadline(std::time::Duration::ZERO);
+                    self.control.set_deadline(console_core_time::Duration::ZERO);
                 }
                 Ok(bytes.len())
             }

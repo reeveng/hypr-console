@@ -1,7 +1,7 @@
 //! Runtime time and cooperative suspension for Rust async bodies.
 
+use console_core_time::Duration;
 use core::future::Future;
-use core::time::Duration;
 use std::boxed::Box;
 use std::sync::Arc;
 

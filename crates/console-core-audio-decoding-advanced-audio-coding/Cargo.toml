@@ -15,6 +15,7 @@ name = "the_decoder"
 path = "tests/the_decoder.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
 console-core-audio-windows.workspace = true
 console-core-byte-streams.workspace = true

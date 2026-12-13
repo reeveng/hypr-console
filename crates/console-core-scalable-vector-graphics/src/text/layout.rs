@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_paths::StrictNum;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU16;
@@ -394,17 +395,14 @@ pub(crate) fn layout_text(
     let Ok(count) = console_core_number_conversion::fixed_index(chunk.text.chars().count());
     char_offset = char_offset.wrapping_add(count);
 
-    match ::core::primitive::bool::then_some(
-      text_node.writing_mode == WritingMode::TopToBottom,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => match chunk.text_flow {
+    match text_node.writing_mode {
+      WritingMode::TopToBottom => match chunk.text_flow {
         TextFlow::Linear => {
           std::mem::swap(&mut curr_pos.x, &mut curr_pos.y);
         }
         TextFlow::Path(_) => {}
       },
-      ::core::option::Option::None => {}
+      WritingMode::LeftToRight => {}
     }
 
     last_x = x + curr_pos.x;
@@ -431,9 +429,9 @@ fn layout_fonts(
   let mut fonts = HashMap::new();
 
   for span in text.chunks.iter().flat_map(|chunk| &chunk.spans) {
-    match fonts.get(&span.font) {
-      Some(_) => continue,
-      None => {}
+    match crate::Presence::from(fonts.contains_key(&span.font)) {
+      crate::Presence::Present => continue,
+      crate::Presence::Absent => {}
     }
 
     let font = (resolver.select_font)(&span.font, database)
@@ -592,11 +590,11 @@ fn convert_span(
   let Ok(mut bboxes_builder) = console_core_paths::PathBuilder::new();
 
   for cluster in clusters {
-    match ::core::primitive::bool::then_some(cluster.placement == ClusterPlacement::Hidden, ()) {
-      ::core::option::Option::Some(()) => {
+    match cluster.placement {
+      ClusterPlacement::Hidden => {
         continue;
       }
-      ::core::option::Option::None => {}
+      ClusterPlacement::Flow | ClusterPlacement::Shifted => {}
     }
 
     match span_membership(span, cluster.byte_idx) {
@@ -665,61 +663,27 @@ fn collect_decoration_spans(
   clusters: &[GlyphCluster],
 ) -> ::core::result::Result<Vec<DecorationSpan>, ::console_core_never::Never> {
   let mut spans = Vec::new();
-
-  let mut started = false;
-  let mut width = 0.0;
-  let mut transform = Transform::default();
+  let mut current: Option<DecorationSpan> = None;
 
   for cluster in clusters {
-    match span_membership(span, cluster.byte_idx) {
-      Ok(SpanMembership::Inside) => {
-        match ::core::primitive::bool::then_some(
-          started && cluster.placement == ClusterPlacement::Shifted,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            started = false;
-            spans.push(DecorationSpan {
-              width: UserLength(width),
-              transform,
-            });
-          }
-          ::core::option::Option::None => {}
-        }
+    let Ok(membership) = span_membership(span, cluster.byte_idx);
 
-        match ::core::primitive::bool::then_some(!started, ()) {
-          ::core::option::Option::Some(()) => {
-            width = cluster.advance.0;
-            started = true;
-            transform = cluster.transform;
-          }
-          ::core::option::Option::None => {
-            width += cluster.advance.0;
-          }
-        }
+    match (membership, cluster.placement, &mut current) {
+      (SpanMembership::Inside, ClusterPlacement::Flow | ClusterPlacement::Hidden, Some(run)) => {
+        run.width.0 += cluster.advance.0;
       }
-      Ok(SpanMembership::Outside) => match ::core::primitive::bool::then_some(started, ()) {
-        ::core::option::Option::Some(()) => {
-          spans.push(DecorationSpan {
-            width: UserLength(width),
-            transform,
-          });
-          started = false;
-        }
-        ::core::option::Option::None => {}
-      },
+      (SpanMembership::Inside, _, _) => {
+        spans.extend(current.take());
+        current = Some(DecorationSpan {
+          width: cluster.advance,
+          transform: cluster.transform,
+        });
+      }
+      (SpanMembership::Outside, _, _) => spans.extend(current.take()),
     }
   }
 
-  match ::core::primitive::bool::then_some(started, ()) {
-    ::core::option::Option::Some(()) => {
-      spans.push(DecorationSpan {
-        width: UserLength(width),
-        transform,
-      });
-    }
-    ::core::option::Option::None => {}
-  }
+  spans.extend(current);
 
   ::core::result::Result::Ok(spans)
 }
@@ -1032,15 +996,8 @@ fn resolve_clusters_positions_path(
       ::core::option::Option::None => 0.0,
     };
 
-    match ::core::primitive::bool::then_some(
-      !matches!(dy.zero_proximity(4), crate::ZeroProximity::NearZero)
-        || !matches!(
-          baseline_shift.zero_proximity(4),
-          crate::ZeroProximity::NearZero
-        ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (dy.zero_proximity(4), baseline_shift.zero_proximity(4)) {
+      (crate::ZeroProximity::Nonzero, _) | (_, crate::ZeroProximity::Nonzero) => {
         let shift = kurbo::Vec2::new(
           0.0,
           <f64 as ::core::convert::From<::core::primitive::f32>>::from(dy - baseline_shift),
@@ -1058,7 +1015,7 @@ fn resolve_clusters_positions_path(
             });
         cluster.transform = cluster_pre_translate;
       }
-      ::core::option::Option::None => {}
+      (crate::ZeroProximity::NearZero, crate::ZeroProximity::NearZero) => {}
     }
 
     match adjustments.rotation {
@@ -1171,11 +1128,8 @@ fn collect_normals(
     };
 
     for offset_3 in unplaced {
-      match (length..=length + curve_len)
-        .contains(offset_3)
-        .then_some(())
-      {
-        Some(()) => {
+      match RangeMembership::from((length..=length + curve_len).contains(offset_3)) {
+        RangeMembership::Within => {
           let Ok(normal) = curve_normal(
             curve,
             CurveDistance(*offset_3 - length),
@@ -1183,7 +1137,7 @@ fn collect_normals(
           );
           normals.push(Some(normal));
         }
-        None => {}
+        RangeMembership::Outside => {}
       }
     }
 
@@ -1263,9 +1217,9 @@ fn merge_span_glyphs(
       None => continue,
     };
 
-    match claimed.insert(ordinal).then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match Visit::from(claimed.insert(ordinal)) {
+      Visit::First => {}
+      Visit::Repeated => continue,
     }
 
     match replace_glyph_cluster(glyphs, ordinal, glyph, &mut remaining) {
@@ -1284,6 +1238,20 @@ enum GlyphReplacement {
   SameSize,
   Resized,
   Invalid,
+}
+
+enum Visit {
+  First,
+  Repeated,
+}
+
+impl From<bool> for Visit {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::First,
+      false => Self::Repeated,
+    }
+  }
 }
 
 fn replace_glyph_cluster(
@@ -1307,11 +1275,11 @@ fn replace_glyph_cluster(
       let removed = u64::from(new_cluster.saturating_sub(1));
       let Ok(range_end) = console_core_number_conversion::index(first.saturating_add(removed));
 
-      match glyphs.get(range_start..range_end) {
-        Some(_) => {
+      match RangeMembership::from(glyphs.get(range_start..range_end).is_some()) {
+        RangeMembership::Within => {
           glyphs.drain(range_start..range_end);
         }
-        None => {
+        RangeMembership::Outside => {
           console_core_logging::debug!("Ignoring a replacement cluster outside the glyph stream");
           return Ok(GlyphReplacement::Invalid);
         }
@@ -1322,11 +1290,11 @@ fn replace_glyph_cluster(
     Ordering::Greater => {
       let Ok(count) = console_core_number_conversion::index(old_cluster.saturating_sub(1));
 
-      match glyphs.get(range_start..) {
-        Some(_) => {
+      match RangeMembership::from(glyphs.get(range_start..).is_some()) {
+        RangeMembership::Within => {
           glyphs.splice(range_start..range_start, remaining.by_ref().take(count));
         }
-        None => return Ok(GlyphReplacement::Invalid),
+        RangeMembership::Outside => return Ok(GlyphReplacement::Invalid),
       }
 
       GlyphReplacement::Resized
@@ -1603,14 +1571,16 @@ fn space_letter(
 }
 
 fn apply_letter_spacing(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Result<(), Never> {
-  match chunk.spans.iter().find(|span| {
+  let spacing = chunk.spans.iter().any(|span| {
     matches!(
       span.letter_spacing.0.zero_proximity(4),
       crate::ZeroProximity::Nonzero
     )
-  }) {
-    Some(_) => {}
-    None => return Ok(()),
+  });
+
+  match crate::Presence::from(spacing) {
+    crate::Presence::Present => {}
+    crate::Presence::Absent => return Ok(()),
   }
 
   let (last, preceding) = match clusters.split_last_mut() {
@@ -1626,14 +1596,16 @@ fn apply_letter_spacing(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Res
 }
 
 fn apply_word_spacing(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Result<(), Never> {
-  match chunk.spans.iter().find(|span| {
+  let spacing = chunk.spans.iter().any(|span| {
     matches!(
       span.word_spacing.0.zero_proximity(4),
       crate::ZeroProximity::Nonzero
     )
-  }) {
-    Some(_) => {}
-    None => return Ok(()),
+  });
+
+  match crate::Presence::from(spacing) {
+    crate::Presence::Present => {}
+    crate::Presence::Absent => return Ok(()),
   }
 
   for cluster in clusters {
@@ -1781,10 +1753,10 @@ impl DatabaseExt for Database {
       skrifa::charmap::Charmap::new(&font).map(character)
     });
 
-    match glyph.flatten() {
-      Some(_) => crate::Presence::Present,
-      None => crate::Presence::Absent,
-    }
+    glyph
+      .flatten()
+      .as_ref()
+      .map_or(crate::Presence::Absent, |_| crate::Presence::Present)
   }
 }
 
@@ -2004,9 +1976,9 @@ fn shape_text(
     };
     let candidate = (resolver.select_fallback)(character, &used_fonts, font_database);
     let face = match candidate {
-      Some(face) => match attempted.insert(face).then_some(()) {
-        Some(()) => face,
-        None => break,
+      Some(face) => match Visit::from(attempted.insert(face)) {
+        Visit::First => face,
+        Visit::Repeated => break,
       },
       None => break,
     };
@@ -2022,17 +1994,16 @@ fn shape_text(
       None => Vec::new(),
     };
 
-    match ::core::primitive::bool::then_some(
-      replacement
-        .iter()
-        .all(|glyph| matches!(glyph.availability(), Ok(GlyphAvailability::Present))),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let complete = replacement
+      .iter()
+      .all(|glyph| matches!(glyph.availability(), Ok(GlyphAvailability::Present)));
+
+    match crate::Presence::from(complete) {
+      crate::Presence::Present => {
         glyphs = replacement;
         break;
       }
-      ::core::option::Option::None => {}
+      crate::Presence::Absent => {}
     }
 
     match glyphs.len().cmp(&replacement.len()) {
@@ -2102,27 +2073,25 @@ fn shape_text_with_font(
         })
         .collect();
 
-      match ::core::primitive::bool::then_some(
-        span.font_optical_sizing == crate::FontOpticalSizing::Auto,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(span.font_optical_sizing == crate::FontOpticalSizing::Auto) {
+        Equality::Equal => {
           let has_explicit_opsz = variations_2.iter().any(|v| v.tag == *b"opsz");
 
-          match ::core::primitive::bool::then_some(
+          let inferred = crate::Presence::from(
             !has_explicit_opsz && hr_font.axes().get_by_tag(OPSZ).is_some(),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          );
+
+          match inferred {
+            crate::Presence::Present => {
               variations_2.push(Variation {
                 tag: OPSZ,
                 value: span.font_size.get(),
               });
             }
-            ::core::option::Option::None => {}
+            crate::Presence::Absent => {}
           }
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
 
       let Ok(bidi_info) =
@@ -2491,5 +2460,19 @@ impl ByteIndex {
       });
 
     Ok(count)
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

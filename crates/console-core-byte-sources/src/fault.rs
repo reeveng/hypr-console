@@ -1,5 +1,6 @@
 //! Faults reported by every byte source. Hosted adapters preserve their I/O causes.
 
+use console_core_never::Never;
 use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,16 +23,8 @@ pub struct SourceError {
 }
 
 impl SourceError {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this accessor mirrors std::io::Error::kind so readers can classify an I/O failure"
-    )
-  )]
-  pub const fn kind(&self) -> SourceErrorKind {
-    self.kind
+  pub const fn kind(&self) -> Result<SourceErrorKind, Never> {
+    Ok(self.kind)
   }
 }
 

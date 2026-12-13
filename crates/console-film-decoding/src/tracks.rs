@@ -151,7 +151,9 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
   match begun {
     Ok(()) => {}
     Err(fault) => {
-      return match HeaderFault::from(fault.kind() == SourceErrorKind::UnexpectedEof) {
+      let Ok(kind) = fault.kind();
+
+      return match HeaderFault::from(kind == SourceErrorKind::UnexpectedEof) {
         HeaderFault::Truncated => Ok(None),
         HeaderFault::Unreadable => Err(ContainerFault::Unread(std::io::Error::from(fault))),
       };

@@ -95,13 +95,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libcrypt-dev libpam0g-dev libwayland-dev pkg-config
+          sudo apt-get install -y libcrypt-dev libpam0g-dev libseat-dev libwayland-dev pkg-config
           cargo install --locked cargo-dylint@6.3.0 dylint-link@6.3.0
 
       - name: Check portable libraries for host access
         run: |
           set -euo pipefail
-          cargo test --locked -p console-architecture --no-default-features --test portability
+          cargo test --locked -p console-architecture --no-default-features --test portability --test dependency_ownership
           cargo run --locked -p console-development-tasks --example explicit-ci -- portable "$RUNNER_TEMP/builds/legion-go-portable"
 
       - name: Replay Calculator configuration failures
@@ -123,7 +123,7 @@ jobs:
             -o "$native/calculator.o" "$source/entry.rs"
           ld --oformat=binary -T "$source/link.ld" -o "$native/system/calculator" "$native/calculator.o"
           CONSOLE_SYSTEM="$native/system" cargo build --locked --release \
-            -p console-kernel --features effect-smoke --target x86_64-unknown-uefi --target-dir "$native/target"
+            -p console-operating-system-unified-extensible-firmware-interface --features effect-smoke --target x86_64-unknown-uefi --target-dir "$native/target"
           install -m644 "$native/target/x86_64-unknown-uefi/release/console-kernel.efi" \
             "$native/esp/EFI/BOOT/BOOTX64.EFI"
           TMPDIR="$native" cargo run --locked -p console-development-tasks --example kernel-usb -- \
@@ -145,7 +145,9 @@ jobs:
         run: cargo test --locked -p console-input-gamepad --lib --bin allow-uinput
 
       - name: Check crate dependency and command ownership boundaries
-        run: cargo test --locked -p console-architecture --test the_rules -- --include-ignored
+        run: |
+          cargo test --locked -p console-architecture --test the_rules -- --include-ignored
+          cargo test --locked -p console-repository --test platform_boundaries
 
       - name: Replay boot recording interruptions
         run: cargo test --locked -p console-manifest-engine --bin console rollback_and_confirmation_recover_after_each_durable_write

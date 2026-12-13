@@ -1,0 +1,322 @@
+//! Drive idle policy using the events and effects supplied by the session host.
+
+use std::fmt;
+
+use console_core_iteration::{Endless, Step, iterate};
+use console_core_never::Never;
+use console_core_state_machine::portable;
+use console_core_state_machine::{Machine, Transition};
+
+use super::policy::{Display, Effect, Idle, Input, Request, Session, Sleep, State};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+  Display(Display),
+  StartLock,
+  Suspend,
+}
+
+pub trait Host {
+  type Fault: fmt::Display;
+
+  fn wait(&mut self) -> Result<(), Self::Fault>;
+
+  fn next_login(&mut self) -> Result<Option<Request>, Self::Fault>;
+
+  fn next_screen_saver(&mut self, session: Session) -> Result<Option<Request>, Self::Fault>;
+
+  fn next_power(&mut self) -> Result<Option<Request>, Self::Fault>;
+
+  fn seat_requests(&mut self) -> Result<Vec<Request>, Never>;
+
+  fn schedule(&mut self, work: Work) -> Result<(), Self::Fault>;
+
+  fn hold_sleep_delay(&mut self) -> Result<(), Self::Fault>;
+
+  fn release_sleep_delay(&mut self) -> Result<(), Never>;
+
+  fn reset_timers(&mut self) -> Result<(), Self::Fault>;
+
+  fn report_login(&mut self, session: Session) -> Result<(), Self::Fault>;
+
+  fn report_screen_saver(&mut self, session: Session) -> Result<(), Self::Fault>;
+
+  fn ready(&mut self) -> Result<(), Self::Fault>;
+}
+
+#[derive(Debug)]
+pub enum Fault<HostFault> {
+  Host(HostFault),
+  Iteration(Endless),
+}
+
+impl<HostFault: fmt::Display> fmt::Display for Fault<HostFault> {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Host(fault) => write!(formatter, "{fault}"),
+      Self::Iteration(fault) => write!(formatter, "{fault}"),
+    }
+  }
+}
+
+impl<HostFault: fmt::Debug + fmt::Display> std::error::Error for Fault<HostFault> {}
+
+#[must_use]
+pub fn serve<Dependency: Host>(
+  input: Input,
+) -> impl portable::Effect<(), Fault<Dependency::Fault>, Dependency> {
+  move |host: &mut Dependency| {
+    let Ok(initial) = Idle::initial_transition(&input, None);
+
+    run(initial, host)
+  }
+}
+
+fn run<Dependency: Host>(
+  initial: Transition<State, Effect>,
+  host: &mut Dependency,
+) -> Result<(), Fault<Dependency::Fault>> {
+  let initialized = perform(initial, host).map_err(Fault::Host)?;
+  let state = seat_events(initialized, host).map_err(Fault::Host)?;
+  let Ok(session) = state.session();
+
+  match session {
+    Session::Securing | Session::Locked => {}
+    Session::Unlocked => host.report_login(session).map_err(Fault::Host)?,
+  }
+
+  host.ready().map_err(Fault::Host)?;
+  let finished = iterate((host, state), |(services, current)| {
+    Ok(match next(current, services) {
+      Ok(advanced) => Step::Again((services, advanced)),
+      Err(fault) => Step::Halt(Err(Fault::Host(fault))),
+    })
+  })
+  .map_err(Fault::Iteration)?;
+
+  finished
+}
+
+fn next<Dependency: Host>(
+  state: State,
+  host: &mut Dependency,
+) -> Result<State, Dependency::Fault> {
+  host.wait()?;
+  let login = host.next_login()?;
+  let after_login = observed(state, login, host)?;
+  let Ok(session) = after_login.session();
+  let inhibition = host.next_screen_saver(session)?;
+  let after_inhibitors = observed(after_login, inhibition, host)?;
+  let power = host.next_power()?;
+  let after_power = observed(after_inhibitors, power, host)?;
+
+  seat_events(after_power, host)
+}
+
+fn seat_events<Dependency: Host>(
+  mut state: State,
+  host: &mut Dependency,
+) -> Result<State, Dependency::Fault> {
+  let Ok(requests) = host.seat_requests();
+
+  for request in requests {
+    let next = observed(state, Some(request), host)?;
+    state = next;
+  }
+
+  Ok(state)
+}
+
+fn observed<Dependency: Host>(
+  state: State,
+  request: Option<Request>,
+  host: &mut Dependency,
+) -> Result<State, Dependency::Fault> {
+  match request {
+    Some(event) => {
+      let Ok(turn) = Idle::transition(state, event);
+
+      perform(turn, host)
+    }
+    None => Ok(state),
+  }
+}
+
+fn perform<Dependency: Host>(
+  turn: Transition<State, Effect>,
+  host: &mut Dependency,
+) -> Result<State, Dependency::Fault> {
+  for effect in turn.effects {
+    match effect {
+      Effect::Display(next) => host.schedule(Work::Display(next))?,
+      Effect::StartLock => host.schedule(Work::StartLock)?,
+      Effect::Suspend => host.schedule(Work::Suspend)?,
+      Effect::HoldSleepDelay => match host.hold_sleep_delay() {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("Could not delay suspend until the session locks: {fault}")
+        }
+      },
+      Effect::ReleaseSleepDelay => {
+        let Ok(()) = host.release_sleep_delay();
+      }
+      Effect::ResetTimers => host.reset_timers()?,
+      Effect::ReportSession(session) => {
+        match session {
+          Session::Locked => console_core_logging::info!("Session locked"),
+          Session::Unlocked => console_core_logging::info!("Session unlocked"),
+          Session::Securing => continue,
+        }
+
+        host.report_login(session)?;
+        host.report_screen_saver(session)?;
+      }
+      Effect::ReportSleep(Sleep::Preparing | Sleep::AwaitingLock) => {
+        console_core_logging::info!("System preparing to sleep");
+      }
+      Effect::ReportSleep(Sleep::Awake) => {
+        console_core_logging::info!("System resumed from sleep");
+      }
+    }
+  }
+
+  Ok(turn.state)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::LockScreen;
+  use crate::idle::Profile;
+  use crate::idle::policy::Inhibition;
+  use console_core_state_machine::portable::Effect;
+  use std::collections::VecDeque;
+  use std::io;
+
+  #[derive(Debug, PartialEq, Eq)]
+  enum Observed {
+    HoldDelay,
+    ReleaseDelay,
+    ResetTimers,
+    ReportLogin(Session),
+    ReportScreenSaver(Session),
+    Ready,
+    ScreenSaverRead(Session),
+    Scheduled(Work),
+  }
+
+  struct ScriptedHost {
+    login: VecDeque<Request>,
+    seat: VecDeque<Vec<Request>>,
+    observed: Vec<Observed>,
+  }
+
+  impl Host for ScriptedHost {
+    type Fault = io::Error;
+
+    fn wait(&mut self) -> io::Result<()> {
+      match self.login.front() {
+        Some(_request) => Ok(()),
+        None => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+      }
+    }
+
+    fn next_login(&mut self) -> io::Result<Option<Request>> {
+      Ok(self.login.pop_front())
+    }
+
+    fn next_screen_saver(&mut self, session: Session) -> io::Result<Option<Request>> {
+      self.observed.push(Observed::ScreenSaverRead(session));
+
+      Ok(None)
+    }
+
+    fn next_power(&mut self) -> io::Result<Option<Request>> {
+      Ok(None)
+    }
+
+    fn seat_requests(&mut self) -> Result<Vec<Request>, Never> {
+      Ok(match self.seat.pop_front() {
+        Some(requests) => requests,
+        None => Vec::new(),
+      })
+    }
+
+    fn schedule(&mut self, work: Work) -> io::Result<()> {
+      self.observed.push(Observed::Scheduled(work));
+
+      Ok(())
+    }
+
+    fn hold_sleep_delay(&mut self) -> io::Result<()> {
+      self.observed.push(Observed::HoldDelay);
+
+      Ok(())
+    }
+
+    fn release_sleep_delay(&mut self) -> Result<(), Never> {
+      self.observed.push(Observed::ReleaseDelay);
+
+      Ok(())
+    }
+
+    fn reset_timers(&mut self) -> io::Result<()> {
+      self.observed.push(Observed::ResetTimers);
+
+      Ok(())
+    }
+
+    fn report_login(&mut self, session: Session) -> io::Result<()> {
+      self.observed.push(Observed::ReportLogin(session));
+
+      Ok(())
+    }
+
+    fn report_screen_saver(&mut self, session: Session) -> io::Result<()> {
+      self.observed.push(Observed::ReportScreenSaver(session));
+
+      Ok(())
+    }
+
+    fn ready(&mut self) -> io::Result<()> {
+      self.observed.push(Observed::Ready);
+
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn serve_holds_sleep_until_the_seat_confirms_the_lock_and_rearms_after_resume() {
+    let input = Input {
+      power: Profile::PluggedIn,
+      lock_before_sleep: LockScreen::On,
+      logind_idle: Inhibition::Clear,
+    };
+    let mut host = ScriptedHost {
+      login: VecDeque::from([Request::PreparingForSleep, Request::ResumedFromSleep]),
+      seat: VecDeque::from([Vec::new(), vec![Request::Session(Session::Locked)]]),
+      observed: Vec::new(),
+    };
+
+    let done = serve(input).run(&mut host);
+
+    assert!(matches!(done, Err(Fault::Host(fault)) if fault.kind() == io::ErrorKind::BrokenPipe));
+    assert_eq!(
+      host.observed,
+      [
+        Observed::HoldDelay,
+        Observed::ReportLogin(Session::Unlocked),
+        Observed::Ready,
+        Observed::Scheduled(Work::StartLock),
+        Observed::ScreenSaverRead(Session::Unlocked),
+        Observed::ReportLogin(Session::Locked),
+        Observed::ReportScreenSaver(Session::Locked),
+        Observed::ReleaseDelay,
+        Observed::ResetTimers,
+        Observed::Scheduled(Work::Display(Display::On)),
+        Observed::HoldDelay,
+        Observed::ScreenSaverRead(Session::Locked),
+      ]
+    );
+  }
+}

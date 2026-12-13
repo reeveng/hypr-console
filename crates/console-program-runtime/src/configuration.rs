@@ -73,9 +73,13 @@ where
   move |file: &mut ConfigurationFile| {
     let Ok(first) = MachineDriver::initialize(input, None);
 
-    MachineDriver::run_effects(first, limit, file, |record, effect| match effect {
-      Effect::Read => Reply::Read(record.read()),
-      Effect::Replace(bytes) => Reply::Replaced(record.replace(&bytes)),
+    MachineDriver::run_portable_effects(first, limit, file, |effect| {
+      move |record: &mut ConfigurationFile| {
+        Ok(match effect {
+          Effect::Read => Reply::Read(record.read()),
+          Effect::Replace(bytes) => Reply::Replaced(record.replace(&bytes)),
+        })
+      }
     })
   }
 }

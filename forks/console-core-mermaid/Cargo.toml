@@ -268,6 +268,7 @@ png = ["svg", "dep:merman-export", "merman-export/png"]
 jpeg = ["svg", "dep:merman-export", "merman-export/jpeg"]
 pdf = ["svg", "dep:merman-export", "merman-export/pdf"]
 [dependencies]
+console-core-time = { path = "../../crates/console-core-time" }
 merman-model = { package = "console-core-mermaid-model", path = "../console-core-mermaid-model", version = "=0.10.0-alpha.2", default-features = false, features = ["terminal-text"] }
 merman-markup = { package = "console-core-mermaid-markup", path = "../console-core-mermaid-markup", version = "=0.10.0-alpha.2", default-features = false, optional = true, features = ["color"] }
 merman-core = { package = "console-core-mermaid-syntax", path = "../console-core-mermaid-syntax", version = "=0.10.0-alpha.2", default-features = false }

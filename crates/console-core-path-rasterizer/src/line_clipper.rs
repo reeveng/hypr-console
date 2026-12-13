@@ -103,9 +103,15 @@ pub fn clip(src: &[Point; 2], clip: &FloatRectangle) -> Result<ClippedLine, Neve
     Some(Ordering::Equal | Ordering::Greater) | None => (second, first),
   };
 
-  match (lower.y <= extent.low.y || upper.y >= extent.high.y).then_some(()) {
-    Some(()) => return Ok(ClippedLine::Empty),
-    None => {}
+  match (
+    lower.y.partial_cmp(&extent.low.y),
+    upper.y.partial_cmp(&extent.high.y),
+  ) {
+    (Some(Ordering::Less | Ordering::Equal), _)
+    | (_, Some(Ordering::Equal | Ordering::Greater)) => {
+      return Ok(ClippedLine::Empty);
+    }
+    _ => {}
   }
 
   let Ok(trimmed) = between_rows(src, extent);
@@ -123,14 +129,20 @@ pub fn clip(src: &[Point; 2], clip: &FloatRectangle) -> Result<ClippedLine, Neve
     (false, false) => {}
   }
 
-  let Ok((entry, left_tail)) = match (left.x < extent.low.x).then_some(()) {
-    Some(()) => limit_side(&trimmed, left, Column(extent.low.x)),
-    None => Ok((left, None)),
-  };
-  let Ok((exit, right_tail)) = match (right.x > extent.high.x).then_some(()) {
-    Some(()) => limit_side(&trimmed, right, Column(extent.high.x)),
-    None => Ok((right, None)),
-  };
+  let Ok((entry, left_tail)) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(extent.low.x)) {
+      Some(::core::cmp::Ordering::Less) => limit_side(&trimmed, left, Column(extent.low.x)),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        Ok((left, None))
+      }
+    };
+  let Ok((exit, right_tail)) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(extent.high.x)) {
+      Some(::core::cmp::Ordering::Greater) => limit_side(&trimmed, right, Column(extent.high.x)),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        Ok((right, None))
+      }
+    };
   let mut clipped = match (left_tail, right_tail) {
     (None, None) => ClippedLine::Segment([entry, exit]),
     (Some(from), None) => ClippedLine::Bent([from, entry, exit]),
@@ -212,13 +224,13 @@ pub fn intersect(
     (false, _) | (true, true) => {}
   }
 
-  let Ok(entry) = match (left.x < extent.low.x).then_some(()) {
-    Some(()) => cross_column(src, Column(extent.low.x)),
-    None => Ok(left),
+  let Ok(entry) = match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(extent.low.x)) {
+    Some(::core::cmp::Ordering::Less) => cross_column(src, Column(extent.low.x)),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(left),
   };
-  let Ok(exit) = match (right.x > extent.high.x).then_some(()) {
-    Some(()) => cross_column(src, Column(extent.high.x)),
-    None => Ok(right),
+  let Ok(exit) = match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(extent.high.x)) {
+    Some(::core::cmp::Ordering::Greater) => cross_column(src, Column(extent.high.x)),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(right),
   };
 
   *dst = match order {
@@ -235,13 +247,13 @@ fn between_rows(src: &[Point; 2], extent: Extent) -> Result<[Point; 2], Never> {
     Some(Ordering::Less) => (first, second, PointOrder::Forward),
     Some(Ordering::Equal | Ordering::Greater) | None => (second, first, PointOrder::Reversed),
   };
-  let Ok(upper_2) = match (upper.y < extent.low.y).then_some(()) {
-    Some(()) => cross_row(src, Row(extent.low.y)),
-    None => Ok(upper),
+  let Ok(upper_2) = match ::core::cmp::PartialOrd::partial_cmp(&(upper.y), &(extent.low.y)) {
+    Some(::core::cmp::Ordering::Less) => cross_row(src, Row(extent.low.y)),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(upper),
   };
-  let Ok(lower_2) = match (lower.y > extent.high.y).then_some(()) {
-    Some(()) => cross_row(src, Row(extent.high.y)),
-    None => Ok(lower),
+  let Ok(lower_2) = match ::core::cmp::PartialOrd::partial_cmp(&(lower.y), &(extent.high.y)) {
+    Some(::core::cmp::Ordering::Greater) => cross_row(src, Row(extent.high.y)),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(lower),
   };
 
   Ok(match order {

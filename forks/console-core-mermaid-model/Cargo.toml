@@ -108,6 +108,7 @@ system-random = ["dep:getrandom", "getrandom/std"]
 system-timing = ["dep:web-time"]
 
 [dependencies]
+console-core-time = { path = "../../crates/console-core-time" }
 htmlize = { version = "1.1.0", features = ["unescape"], optional = true }
 unicode-segmentation = { package = "console-core-text-boundaries", path = "../../crates/console-core-text-boundaries", version = "1.13.3", default-features = false, optional = true }
 unicode-width = { version = "0.2.3", default-features = false, optional = true }

@@ -20,7 +20,7 @@
 
 use std::error::Error;
 use std::io;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use console_core_never::Never;
 use console_operating_system_linux::systemd::LocalSystemd;
@@ -58,12 +58,16 @@ fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Err
 
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(env!("CARGO_BIN_EXE_console-desktop"))
-      .arg("shot")
-      .arg(&shot)
-      .env("CONSOLE_STAGE", STAGE)
-      .stdout(Stdio::null())
-      .stderr(Stdio::inherit()),
+    {
+      let Ok(prepared_command) =
+        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-desktop"));
+      prepared_command
+    }
+    .arg("shot")
+    .arg(&shot)
+    .env("CONSOLE_STAGE", STAGE)
+    .stdout(Stdio::null())
+    .stderr(Stdio::inherit()),
   );
   let captured = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::remove_file(&shot),
@@ -72,9 +76,9 @@ fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Err
 
   let status = done?;
 
-  match status.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(Box::<dyn Error>::from(io::Error::other(format!(
         "the nested compositor exited with {status}"
       ))));
@@ -109,16 +113,14 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
   for entry in entries.flatten() {
     let at = entry.path();
 
-    let pid = match at.file_name().and_then(|name| name.to_str()) {
+    let pid = match at
+      .file_name()
+      .and_then(|name| name.to_str())
+      .filter(|name| name.chars().all(|digit| digit.is_ascii_digit()))
+    {
       Some(pid) => pid.to_string(),
       None => continue,
     };
-
-    match ::core::primitive::bool::then_some(pid.chars().all(|digit| digit.is_ascii_digit()), ())
-    {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
-    }
 
     let held = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(at.join("environ")),
@@ -127,15 +129,17 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
       Err(_ended_or_not_ours) => continue,
     };
 
-    let in_stage = held.windows(mark.len().max(1)).any(|bytes| bytes == mark);
-
-    match ::core::primitive::bool::then_some(in_stage, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
-    }
+    let path = held
+      .windows(mark.len().max(1))
+      .any(|bytes| bytes == mark)
+      .then(|| at.join("comm"));
+    let comm = match path {
+      Some(comm) => comm,
+      None => continue,
+    };
 
     let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(at.join("comm")),
+      console_core_atomic_writes::filesystem::read(comm),
     ) {
       Ok(said) => match std::str::from_utf8(&said) {
         Ok(text) => text.trim().to_string(),

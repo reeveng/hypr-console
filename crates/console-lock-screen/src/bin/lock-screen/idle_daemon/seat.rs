@@ -1,17 +1,23 @@
-use std::os::fd::BorrowedFd;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 
 use console_compositor::lock_notify::{hyprland_lock_notification_v1, hyprland_lock_notifier_v1};
+use console_compositor::native::{self, Protection, WorkspaceUpdate};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_lock_screen::idle::policy::{Request, Session, Timer};
+use console_operating_system_linux::unix_stream::LocalSocket;
 use console_wayland::client::globals::GlobalListContents;
 use console_wayland::client::protocol::{wl_registry, wl_seat};
 use console_wayland::client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use console_wayland::protocols::ext::idle_notify::v1::client::{
   ext_idle_notification_v1, ext_idle_notifier_v1,
 };
-use console_wayland::{registry, waiting};
+use console_wayland::{Connections, Effect, registry, waiting};
 
-use super::Result;
+use super::{Failure, Result};
 
 pub struct Seat {
   connection: Connection,
@@ -20,30 +26,65 @@ pub struct Seat {
   seat: wl_seat::WlSeat,
   manager: ext_idle_notifier_v1::ExtIdleNotifierV1,
   notifications: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
+  lock_events: LockEvents,
+}
+
+enum LockEvents {
+  Hyprland,
+  Console {
+    control: PathBuf,
+    stream: UnixStream,
+    previous: Option<Protection>,
+  },
 }
 
 impl Seat {
-  pub fn connect() -> Result<Self> {
-    let connection = console_wayland::LocalWayland::run(console_wayland::connect())?;
+  #[must_use]
+  pub fn connect<Dependency: Connections>(
+    control: Option<PathBuf>,
+  ) -> impl Effect<Self, Failure, Dependency> {
+    move |connections: &mut Dependency| Self::connect_with(connections, control)
+  }
+
+  fn connect_with(connections: &mut impl Connections, control: Option<PathBuf>) -> Result<Self> {
+    let connection = console_wayland::connect().run(connections)?;
     let (globals, mut queue) = registry::queue::<Events>(&connection)?;
     let handle = queue.handle();
     let seat = registry::seat(&globals, &handle, 1..=1)?;
     let manager = globals.bind(&handle, 1..=1, ())?;
-    let lock_manager: hyprland_lock_notifier_v1::HyprlandLockNotifierV1 =
-      globals.bind(&handle, 1..=1, ())?;
-    let _lock_notification = lock_manager.get_lock_notification(&handle, ());
-    lock_manager.destroy();
+    let lock_events = match control {
+      Some(control_path) => {
+        let stream = native::subscribe(&control_path, &mut LocalSocket)?;
+        LockEvents::Console {
+          control: control_path,
+          stream,
+          previous: None,
+        }
+      }
+      None => {
+        let lock_manager: hyprland_lock_notifier_v1::HyprlandLockNotifierV1 =
+          globals.bind(&handle, 1..=1, ())?;
+        let _lock_notification = lock_manager.get_lock_notification(&handle, ());
+        lock_manager.destroy();
+
+        LockEvents::Hyprland
+      }
+    };
     let mut events = Events::default();
     let _initial = queue.roundtrip(&mut events)?;
 
-    Ok(Self {
+    let mut connected = Self {
       connection,
       queue,
       events,
       seat,
       manager,
       notifications: Vec::new(),
-    })
+      lock_events,
+    };
+    connected.read_protection()?;
+
+    Ok(connected)
   }
 
   pub fn reset(&mut self, timers: &[(Timer, u32)]) -> Result<()> {
@@ -75,8 +116,15 @@ impl Seat {
   }
 
   pub fn wait(&mut self, other: &[BorrowedFd<'_>]) -> Result<()> {
+    let mut descriptors = other.to_vec();
+
+    match &self.lock_events {
+      LockEvents::Console { stream, .. } => descriptors.push(stream.as_fd()),
+      LockEvents::Hyprland => {}
+    }
+
     let worked = console_wayland::Effect::run(
-      waiting::wait(other, None),
+      waiting::wait(&descriptors, None),
       &mut waiting::EventDispatch {
         connection: &self.connection,
         queue: &mut self.queue,
@@ -84,6 +132,38 @@ impl Seat {
       },
     );
     worked.map_err(std::io::Error::from)?;
+    self.read_protection()
+  }
+
+  fn read_protection(&mut self) -> Result<()> {
+    let (control, stream, previous) = match &mut self.lock_events {
+      LockEvents::Console {
+        control,
+        stream,
+        previous,
+      } => (control, stream, previous),
+      LockEvents::Hyprland => return Ok(()),
+    };
+    let update = native::read_update(stream)?;
+
+    match (update, *previous) {
+      (WorkspaceUpdate::Disconnected, _) => {
+        return Err(Failure::from(io::Error::from(io::ErrorKind::BrokenPipe)));
+      }
+      (WorkspaceUpdate::Pending, Some(_)) => return Ok(()),
+      (WorkspaceUpdate::Changed, _) | (WorkspaceUpdate::Pending, None) => {}
+    }
+
+    let now = native::session_protection(control)?;
+
+    match Equality::from(*previous == Some(now)) {
+      Equality::Unequal => {
+        *previous = Some(now);
+        self.events.requests.push(Request::Session(now));
+      }
+      Equality::Equal => {}
+    }
+
     Ok(())
   }
 

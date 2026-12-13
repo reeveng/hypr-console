@@ -24,7 +24,8 @@
 //! Leaving is `Effect::Spawn` and not `Effect::Run`, because a daemon that waited
 //! to hear how it went would be holding a session open to watch it end.
 
-use std::time::Duration;
+use console_core_computer_concepts::Equality;
+use console_core_time::Duration;
 
 use console_input_event_devices::{EventType, KeyCode};
 
@@ -57,9 +58,9 @@ impl Returning {
     value: i32,
     now: Seconds,
   ) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(kind == EventType::KEY, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(()),
+    match Equality::from(kind == EventType::KEY) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(()),
     }
 
     match (code == BUTTON.0, value) {
@@ -87,9 +88,9 @@ impl Returning {
       Returning::Loose | Returning::Shared | Returning::Left => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(now.0 - since.0 < HELD_SECONDS, ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(now.0 - since.0), &(HELD_SECONDS)) {
+      Some(::core::cmp::Ordering::Less) => return Ok(None),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     *self = Returning::Left;
@@ -201,15 +202,11 @@ fn decide(
     }
 
     Event::Tick(_, since) => {
-      let away = held
-        .woke
-        .is_some_and(|was| since.saturating_sub(was) > AWAY);
-
-      match ::core::primitive::bool::then_some(away, ()) {
-        ::core::option::Option::Some(()) => {
+      match held.woke.map(|was| since.saturating_sub(was).cmp(&AWAY)) {
+        Some(core::cmp::Ordering::Greater) => {
           let Ok(()) = held.returning.loosed();
         }
-        ::core::option::Option::None => {}
+        Some(core::cmp::Ordering::Equal | core::cmp::Ordering::Less) | None => {}
       }
 
       held.woke = Some(*since);
@@ -242,16 +239,13 @@ fn way_out(effect: &Effect) -> Result<Vec<console_program_contract::Effect<Never
     Effect::Run(arguments) => {
       let Ok(desktop) = InternalProgram::SessionDesktop.path();
 
-      match ::core::primitive::bool::then_some(
-        arguments.first().map(String::as_str) == Some(desktop),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(arguments.first().map(String::as_str) == Some(desktop)) {
+        Equality::Equal => {
           let Ok(desktop_2) = Command::internal(InternalProgram::SessionDesktop, &[]);
 
           vec![console_program_contract::Effect::Spawn(desktop_2)]
         }
-        ::core::option::Option::None => Vec::new(),
+        Equality::Unequal => Vec::new(),
       }
     }
     Effect::Dispatch(_)

@@ -1,5 +1,6 @@
 //! Spatial merge, AMVP and collocated prediction (8.5.3.2).
 
+use console_core_computer_concepts::Equality;
 use std::num::NonZeroI32;
 
 use console_core_geometry::{Point, Size};
@@ -157,12 +158,12 @@ impl MergeCandidates {
   }
 
   fn at(&self, place: u64) -> Result<Option<MvField>, Never> {
-    match (place < self.len).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(place), &(self.len)) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok(found) = read(&self.values, place);
         Ok(Some(found))
       }
-      None => Ok(None),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(None),
     }
   }
 }
@@ -198,6 +199,20 @@ enum MotionChoice {
   ScaleIfNeeded,
 }
 
+enum CodingUnitLocation {
+  Current,
+  Adjacent,
+}
+
+impl From<bool> for CodingUnitLocation {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Current,
+      false => Self::Adjacent,
+    }
+  }
+}
+
 impl SliceDecoder<'_> {
   fn neighbor_motion(
     &self,
@@ -211,9 +226,9 @@ impl SliceDecoder<'_> {
         let x = area.origin.x.wrapping_shr(shift) == location.x.wrapping_shr(shift);
         let y = area.origin.y.wrapping_shr(shift) == location.y.wrapping_shr(shift);
 
-        match (x && y).then_some(()) {
-          Some(()) => return Ok(None),
-          None => {}
+        match (x, y) {
+          (true, true) => return Ok(None),
+          (_, _) => {}
         }
       }
       NeighborUse::Advanced => {}
@@ -247,30 +262,32 @@ impl SliceDecoder<'_> {
       && origin.y <= at.y
       && origin.x.wrapping_add(area.coding_side) > at.x
       && origin.y.wrapping_add(area.coding_side) > at.y;
-    let available = match same.then_some(()) {
-      Some(()) => {
-        !(area.size.width.wrapping_shl(1) == area.coding_side
+    let available = match CodingUnitLocation::from(same) {
+      CodingUnitLocation::Current => {
+        let excluded = area.size.width.wrapping_shl(1) == area.coding_side
           && area.size.height.wrapping_shl(1) == area.coding_side
           && area.part_index == 1
           && origin.y.wrapping_add(area.size.height) <= at.y
-          && origin.x.wrapping_add(area.size.width) > at.x)
+          && origin.x.wrapping_add(area.size.width) > at.x;
+
+        NeighborAvailability::from(!excluded)
       }
-      None => {
+      CodingUnitLocation::Adjacent => {
         let Ok(neighbor) = self.pic.neighbor(NeighborQuery {
           current: area.origin,
           candidate: at,
           segment: self.slice_addr,
         });
-        neighbor == NeighborAvailability::Available
+        neighbor
       }
     };
 
-    match available.then_some(()) {
-      Some(()) => {
+    match available {
+      NeighborAvailability::Available => {
         let Ok(block) = self.pic.blk_at(Point { x: at.x, y: at.y });
         Ok(NeighborAvailability::from(block.flags & F_INTRA == 0))
       }
-      None => Ok(NeighborAvailability::Unavailable),
+      NeighborAvailability::Unavailable => Ok(NeighborAvailability::Unavailable),
     }
   }
 
@@ -312,8 +329,8 @@ impl SliceDecoder<'_> {
     merge_index: u64,
   ) -> Result<MvField, Never> {
     let level = self.pps.log2_parallel_merge_level;
-    let area = match (level > 2 && original.coding_side == 8).then_some(()) {
-      Some(()) => PredictionArea {
+    let area = match (level, original.coding_side) {
+      (3.., 8) => PredictionArea {
         origin: original.coding_origin,
         size: Size {
           width: original.coding_side,
@@ -322,7 +339,7 @@ impl SliceDecoder<'_> {
         part_index: 0,
         ..original
       },
-      None => original,
+      (_, _) => original,
     };
     let Ok(mut candidates) = self.merge_spatial(area, level);
     let Ok(found) = candidates.at(merge_index);
@@ -433,9 +450,9 @@ impl SliceDecoder<'_> {
     let Ok(count) = index(combinations);
 
     for &(first, second) in COMBINATIONS.iter().take(count) {
-      match (candidates.len >= maximum).then_some(()) {
-        Some(()) => break,
-        None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(candidates.len), &(maximum)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
 
       let Ok(a) = read(&candidates.values, first);
@@ -455,12 +472,15 @@ impl SliceDecoder<'_> {
 
     match (left, right) {
       (Some(a), Some(b)) => {
-        match (a.reference.poc != b.reference.poc || a.vector != b.vector).then_some(()) {
-          Some(()) => Ok(Some(MvField {
+        let same_reference = Equality::from(a.reference.poc == b.reference.poc);
+        let same_vector = Equality::from(a.vector == b.vector);
+
+        match (same_reference, same_vector) {
+          (Equality::Unequal, _) | (_, Equality::Unequal) => Ok(Some(MvField {
             mv: [a.vector, b.vector],
             ref_idx: [l, r],
           })),
-          None => Ok(None),
+          (Equality::Equal, Equality::Equal) => Ok(None),
         }
       }
       _ => Ok(None),
@@ -473,10 +493,12 @@ impl SliceDecoder<'_> {
       SliceType::B => first.min(second),
       SliceType::I | SliceType::P => first,
     };
-    let Ok(reference) = wrapped::<_, i8>(match (queue_index < u64::from(limit)).then_some(()) {
-      Some(()) => queue_index,
-      None => 0,
-    });
+    let Ok(reference) = wrapped::<_, i8>(
+      match ::core::cmp::PartialOrd::partial_cmp(&(queue_index), &(u64::from(limit))) {
+        Some(::core::cmp::Ordering::Less) => queue_index,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 0,
+      },
+    );
     let other = match self.sh.slice_type {
       SliceType::B => reference,
       SliceType::I | SliceType::P => -1,
@@ -502,12 +524,12 @@ impl SliceDecoder<'_> {
     let Ok(width) = wrapped::<_, i32>(self.pic.width);
     let Ok(height) = wrapped::<_, i32>(self.pic.height);
 
-    match (area.origin.y.wrapping_shr(shift) == bottom.wrapping_shr(shift)
+    let corner = area.origin.y.wrapping_shr(shift) == bottom.wrapping_shr(shift)
       && bottom < height
-      && right < width)
-      .then_some(())
-    {
-      Some(()) => {
+      && right < width;
+
+    match NeighborAvailability::from(corner) {
+      NeighborAvailability::Available => {
         let Ok(found) = self.collocated_motion(
           col,
           Point {
@@ -518,11 +540,11 @@ impl SliceDecoder<'_> {
         );
 
         match found {
-          Some(_) => return Ok(found),
+          Some(vector) => return Ok(Some(vector)),
           None => {}
         }
       }
-      None => {}
+      NeighborAvailability::Unavailable => {}
     }
 
     let center = Point {
@@ -541,9 +563,9 @@ impl SliceDecoder<'_> {
     let width = self.pic.width;
     let height = self.pic.height;
 
-    match (col.frame.width != width || col.frame.height != height).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match Equality::from((col.frame.width, col.frame.height) == (width, height)) {
+      Equality::Unequal => return Ok(None),
+      Equality::Equal => {}
     }
 
     let Ok(column) = wrapped::<_, u64>(position.x & !15);
@@ -569,9 +591,9 @@ impl SliceDecoder<'_> {
     let Ok(bit) = wrapped::<_, u32>(slot.wrapping_add(2));
     let long_term = cached.flags.wrapping_shr(bit) & 1 == 1;
 
-    match (current_3.long_term != long_term).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match Equality::from(current_3.long_term == long_term) {
+      Equality::Unequal => return Ok(None),
+      Equality::Equal => {}
     }
 
     let Ok(vector) = read(&cached.mv, slot);
@@ -579,9 +601,9 @@ impl SliceDecoder<'_> {
     let source = col.poc.wrapping_sub(poc);
     let target_2 = self.pic.poc.wrapping_sub(current_3.poc);
 
-    match (current_3.long_term || source == target_2).then_some(()) {
-      Some(()) => Ok(Some(vector)),
-      None => {
+    match (current_3.long_term, Equality::from(source == target_2)) {
+      (true, _) | (_, Equality::Equal) => Ok(Some(vector)),
+      (false, Equality::Unequal) => {
         let Ok(adjusted) = scale_mv(
           vector,
           TemporalDistance {
@@ -625,9 +647,10 @@ impl SliceDecoder<'_> {
     );
     let Ok(b) = self.find_predictor(&above, &desired, MotionChoice::SamePicture);
 
-    let Ok(secondary) = match left.iter().any(Option::is_some).then_some(()) {
-      Some(()) => Ok(b),
-      None => {
+    let left_available = NeighborAvailability::from(left.iter().any(Option::is_some));
+    let Ok(secondary) = match left_available {
+      NeighborAvailability::Available => Ok(b),
+      NeighborAvailability::Unavailable => {
         match b {
           Some(vector) => primary = Some(vector),
           None => {}
@@ -648,8 +671,8 @@ impl SliceDecoder<'_> {
       length = length.wrapping_add(1);
     }
 
-    match (length < 2 && order >= length).then_some(()) {
-      Some(()) => {
+    match (length, order.cmp(&length)) {
+      (0..=1, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => {
         let Ok(temporal) = self.temporal(area, reference);
 
         match temporal {
@@ -659,7 +682,7 @@ impl SliceDecoder<'_> {
           None => {}
         }
       }
-      None => {}
+      (_, _) => {}
     }
 
     read(&candidates, order.min(1))
@@ -686,7 +709,7 @@ impl SliceDecoder<'_> {
         let Ok(adapted) = adapted_motion(found, target.reference, &choice, self.pic.poc);
 
         match adapted {
-          Some(_) => return Ok(adapted),
+          Some(vector) => return Ok(Some(vector)),
           None => {}
         }
       }
@@ -710,13 +733,16 @@ fn adapted_motion(
   match choice {
     MotionChoice::SamePicture => Ok((found.reference.poc == target.poc).then_some(found.vector)),
     MotionChoice::ScaleIfNeeded => {
-      match (found.reference.long_term == target.long_term).then_some(()) {
-        Some(()) => {}
-        None => return Ok(None),
+      match Equality::from(found.reference.long_term == target.long_term) {
+        Equality::Equal => {}
+        Equality::Unequal => return Ok(None),
       }
 
-      match (found.reference.poc != target.poc && !target.long_term).then_some(()) {
-        Some(()) => {
+      match (
+        Equality::from(found.reference.poc == target.poc),
+        target.long_term,
+      ) {
+        (Equality::Unequal, false) => {
           let d = TemporalDistance {
             source: picture_poc.wrapping_sub(found.reference.poc),
             target: picture_poc.wrapping_sub(target.poc),
@@ -724,7 +750,7 @@ fn adapted_motion(
           let Ok(adjusted) = scale_mv(found.vector, d);
           Ok(Some(adjusted))
         }
-        None => Ok(Some(found.vector)),
+        (_, _) => Ok(Some(found.vector)),
       }
     }
   }
@@ -733,10 +759,9 @@ fn adapted_motion(
 fn finish_merge(mut field: MvField, size: Size<i32>) -> Result<MvField, Never> {
   let [first, second] = &mut field.ref_idx;
 
-  match (*first >= 0 && *second >= 0 && size.width.wrapping_add(size.height) == 12).then_some(())
-  {
-    Some(()) => *second = -1,
-    None => {}
+  match (*first, *second, size.width.wrapping_add(size.height)) {
+    (0.., 0.., 12) => *second = -1,
+    (_, _, _) => {}
   }
 
   for (slot, motion) in field.ref_idx.into_iter().zip(&mut field.mv) {

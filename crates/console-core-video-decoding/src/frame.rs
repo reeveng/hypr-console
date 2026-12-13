@@ -15,6 +15,15 @@ pub enum Range {
   Full,
 }
 
+impl From<bool> for Range {
+  fn from(full_range: bool) -> Self {
+    match full_range {
+      true => Self::Full,
+      false => Self::Studio,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colour {
   pub matrix: Matrix,

@@ -21,6 +21,7 @@
 //! short, whatever it made of them.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -71,9 +72,11 @@ struct Output {
 impl Output {
   #[inline(always)]
   fn push(&mut self, byte: u8) -> Result<(), DeflateError> {
-    match ::core::primitive::bool::then_some(self.written < self.most, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(DeflateError::OutputLimitExceeded),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.written), &(self.most)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Err(DeflateError::OutputLimitExceeded);
+      }
     }
 
     self.bytes.push(byte);
@@ -88,9 +91,9 @@ impl Output {
       None => return Err(DeflateError::OutputLimitExceeded),
     };
 
-    match ::core::primitive::bool::then_some(past <= self.most, ()) {
-      ::core::option::Option::Some(()) => Ok(past),
-      ::core::option::Option::None => Err(DeflateError::OutputLimitExceeded),
+    match ::core::cmp::PartialOrd::partial_cmp(&(past), &(self.most)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(past),
+      Some(::core::cmp::Ordering::Greater) | None => Err(DeflateError::OutputLimitExceeded),
     }
   }
 
@@ -109,9 +112,11 @@ impl Output {
     let Ok(start) = index(from);
     let Ok(end) = index(from.saturating_add(long));
 
-    match ::core::primitive::bool::then_some(back < long, ()) {
-      ::core::option::Option::None => self.bytes.extend_from_within(start..end),
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(back), &(long)) {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        self.bytes.extend_from_within(start..end)
+      }
+      Some(::core::cmp::Ordering::Less) => {
         for step in start..end {
           let byte = match self.bytes.get(step) {
             Some(byte) => *byte,
@@ -259,13 +264,9 @@ fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateE
   let [low, high, check_low, check_high] = *said;
   let long = u16::from_le_bytes([low, high]);
 
-  match ::core::primitive::bool::then_some(
-    long == !u16::from_le_bytes([check_low, check_high]),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(DeflateError::Corrupt),
-  }
+  (long == !u16::from_le_bytes([check_low, check_high]))
+    .then_some(())
+    .ok_or_else(|| DeflateError::Corrupt)?;
 
   let Ok(taken) = index(long);
 
@@ -369,9 +370,11 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
   let short_2 = code(&short)?;
 
   let read = iterate((bits, Vec::new(), 0u32), |(bits_2, mut lengths, had)| {
-    match ::core::primitive::bool::then_some(had < all, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Step::Halt(Ok((lengths, had)))),
+    match ::core::cmp::PartialOrd::partial_cmp(&(had), &(all)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(Step::Halt(Ok((lengths, had))));
+      }
     }
 
     Ok(match repeated(bits_2, &short_2, &lengths) {
@@ -390,9 +393,9 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
   };
   let (lengths, had) = read_3?;
 
-  match ::core::primitive::bool::then_some(had == all, ()) {
-    ::core::option::Option::Some(()) => Ok(lengths),
-    ::core::option::Option::None => Err(DeflateError::Corrupt),
+  match Equality::from(had == all) {
+    Equality::Equal => Ok(lengths),
+    Equality::Unequal => Err(DeflateError::Corrupt),
   }
 }
 

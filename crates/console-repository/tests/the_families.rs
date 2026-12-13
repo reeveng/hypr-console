@@ -54,6 +54,46 @@ use console_repository::{LocalFiles, RelativePath, root};
 
 const FAMILY: &str = "console-core-";
 
+const HOST_PROVIDERS: &[(&str, &str)] = &[
+  (
+    "console-core-atomic-writes",
+    "console-operating-system-files",
+  ),
+  (
+    "console-core-byte-sources",
+    "console-operating-system-files",
+  ),
+  (
+    "console-core-byte-streams",
+    "console-operating-system-files",
+  ),
+  (
+    "console-core-font-database",
+    "console-operating-system-files",
+  ),
+  (
+    "console-core-logging",
+    "console-operating-system-error-reporting",
+  ),
+  (
+    "console-core-processes",
+    "console-operating-system-processes",
+  ),
+  (
+    "console-core-randomness",
+    "console-operating-system-randomness",
+  ),
+  (
+    "console-core-temporary-directories",
+    "console-operating-system-files",
+  ),
+  ("console-core-text-layout", "console-operating-system-fonts"),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-operating-system-error-numbers",
+  ),
+];
+
 fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
   let mut held = BTreeMap::new();
   let root = LocalFiles::run(root())?;
@@ -86,13 +126,13 @@ fn depends_on(said: &str) -> Result<Vec<String>, Never> {
   let mut inside = false;
 
   for line in said.lines().map(str::trim) {
-    match ::core::primitive::bool::then_some(line.starts_with('['), ()) {
-      ::core::option::Option::Some(()) => {
+    match PrefixMatch::from(line.starts_with('[')) {
+      PrefixMatch::Found => {
         inside = line == "[dependencies]" || line == "[dev-dependencies]";
 
         continue;
       }
-      ::core::option::Option::None => {}
+      PrefixMatch::Missing => {}
     }
 
     let entry = match (inside, line.split_whitespace().next()) {
@@ -104,9 +144,9 @@ fn depends_on(said: &str) -> Result<Vec<String>, Never> {
       None => entry,
     };
 
-    match ::core::primitive::bool::then_some(dependency.starts_with("console-"), ()) {
-      ::core::option::Option::Some(()) => found.push(dependency.to_string()),
-      ::core::option::Option::None => {}
+    match PrefixMatch::from(dependency.starts_with("console-")) {
+      PrefixMatch::Found => found.push(dependency.to_string()),
+      PrefixMatch::Missing => {}
     }
   }
 
@@ -132,7 +172,9 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
             && said
               .contains("console-operating-system-linux = { workspace = true, optional = true }");
 
-          !dependency.starts_with(FAMILY) && !hosted_font_compute
+          !dependency.starts_with(FAMILY)
+            && !hosted_font_compute
+            && !HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
         })
         .map(move |on_3| format!("{named} -> {on}", on = on_3))
     })
@@ -245,11 +287,7 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
 
 const MACHINE: [&str; 3] = ["std::fs", "std::env", "std::process"];
 
-const EDGES: [(&str, &str); 24] = [
-  (
-    "console-core-text-layout",
-    "font discovery and glyph loading for text layout",
-  ),
+const EDGES: [(&str, &str); 20] = [
   (
     "console-core-byte-streams",
     "file-backed buffered sources report their length and seekability here",
@@ -271,10 +309,6 @@ const EDGES: [(&str, &str); 24] = [
     "the one list of programs this desktop did not write",
   ),
   (
-    "console-core-processes",
-    "process execution, pipe reads and deadline enforcement for host programs",
-  ),
-  (
     "console-core-internal-programs",
     "the other list, and where a staged binary is found",
   ),
@@ -285,10 +319,6 @@ const EDGES: [(&str, &str); 24] = [
   (
     "console-core-localization",
     "where the locale variables are read, once",
-  ),
-  (
-    "console-core-color",
-    "where the palette beside the running program is read, once",
   ),
   (
     "console-core-temporary-directories",
@@ -333,10 +363,6 @@ const EDGES: [(&str, &str); 24] = [
   (
     "console-core-video-decoding-advanced-video-coding",
     "H.264 bitstreams are read from files",
-  ),
-  (
-    "console-core-logging",
-    "the hosted logging backend writes Orbit events and owns its environment configuration",
   ),
   (
     "console-core-video-decoding-high-efficiency-video-coding",
@@ -428,4 +454,18 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
   );
 
   Ok(())
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

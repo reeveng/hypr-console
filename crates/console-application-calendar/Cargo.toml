@@ -24,19 +24,20 @@ default = ["desktop"]
 desktop = [
     "dep:console-core-arguments",
     "dep:console-core-logging",
-    "dep:console-operating-system-linux",
+    "dep:console-operating-system-calendar-local",
     "dep:console-panel-user-interface",
 ]
 
 [dependencies]
+console-operating-system-calendar.workspace = true
+console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
 console-core-arguments = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
 console-panel-user-interface = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-linux = { workspace = true, optional = true }
+console-operating-system-calendar-local = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-number-conversion.workspace = true

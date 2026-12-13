@@ -158,13 +158,14 @@ impl<A: Copy + PartialEq> Components<A> {
       "" => field::Content::Placeholder(search.placeholder),
       written => field::Content::Value(written),
     };
-    let editing = match focused.then_some(()) {
-      Some(()) => draft.editing,
+    let editing = match focused.then_some(draft.editing) {
+      Some(active) => active,
       None => field::Editing::Inactive,
     };
-    let button_width = match empty.then_some(()) {
-      Some(()) => 0,
-      None => area.size.width.min(58),
+    let clear = (!empty).then_some(search.clear);
+    let button_width = match clear.map(|_| area.size.width.min(58)) {
+      Some(width) => width,
+      None => 0,
     };
     let Ok(cursor) = field::Field {
       area,
@@ -186,11 +187,11 @@ impl<A: Copy + PartialEq> Components<A> {
       },
     };
 
-    match empty.then_some(()) {
-      Some(()) => {
+    match clear {
+      None => {
         let Ok(()) = self.canvas.hit(area, search.edit);
       }
-      None => {
+      Some(clear_action) => {
         let edit = Area {
           size: Size {
             width: area.size.width.saturating_sub(button_width),
@@ -199,7 +200,7 @@ impl<A: Copy + PartialEq> Components<A> {
           ..area
         };
         let Ok(()) = self.canvas.hit(edit, search.edit);
-        let Ok(()) = self.icon_button(button, marks::SHUT, search.clear);
+        let Ok(()) = self.icon_button(button, marks::SHUT, clear_action);
       }
     }
 
@@ -207,11 +208,10 @@ impl<A: Copy + PartialEq> Components<A> {
   }
 
   fn icon_button(&mut self, area: Area, icon: &str, action: A) -> Result<(), Never> {
-    let state = match (self.canvas.interaction.focus == Some(action)
-      || self.canvas.interaction.hover == Some(action))
-    .then_some(())
-    {
-      Some(()) => strip::Control::Focused,
+    let highlighted = self.canvas.interaction.focus == Some(action)
+      || self.canvas.interaction.hover == Some(action);
+    let state = match highlighted.then_some(strip::Control::Focused) {
+      Some(control) => control,
       None => strip::Control::Ready,
     };
     let Ok(()) = strip::paint_control(
@@ -246,10 +246,7 @@ impl<A: Copy + PartialEq> Components<A> {
       .wrapping_sub(reserve)
       .wrapping_sub(20)
       .max(70);
-    let title_y = match notice.message.detail {
-      Some(_) => y.wrapping_add(6),
-      None => y.wrapping_add(16),
-    };
+    let title_y = y.wrapping_add(notice.message.detail.as_ref().map_or(16, |_| 6));
     let title = Area {
       origin: Point {
         x: x.wrapping_add(13),
@@ -493,9 +490,9 @@ impl<A: Copy + PartialEq> Components<A> {
       entries.push((entry.action, area));
       let Ok(visible) = area.inside(viewport);
 
-      match visible {
-        Some(_) => {
-          let Ok(()) = self.entry(area, &entry);
+      match visible.map(|_| area) {
+        Some(entry_area) => {
+          let Ok(()) = self.entry(entry_area, &entry);
         }
         None => {}
       }
@@ -509,8 +506,8 @@ impl<A: Copy + PartialEq> Components<A> {
   fn entry(&mut self, area: Area, entry: &Entry<'_, A>) -> Result<(), Never> {
     let colors = self.colors;
     let active = self.canvas.interaction.focus == Some(entry.action);
-    let tone = match active.then_some(()) {
-      Some(()) => RowTone::Focused,
+    let tone = match active.then_some(RowTone::Focused) {
+      Some(focused) => focused,
       None => RowTone::Normal,
     };
     let Ok(row) = tone.colors(&colors);

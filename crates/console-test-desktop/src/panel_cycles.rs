@@ -1,16 +1,15 @@
 //! Exercise panel requests and wait for their reported milestones.
 
+use console_core_time::Duration;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
 
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
-use console_operating_system_linux::program_lifetime::alongside;
+use console_operating_system_process_supervision_local::alongside;
 use console_panel_user_interface::completion::{ENVIRONMENT, Progress};
 use console_waiting::{Schedule, until_some_handed};
 use rustix::process::Signal;
@@ -80,8 +79,10 @@ fn cycle(
 ) -> io::Result<()> {
   let Ok(panels) = InternalProgram::Panels.name();
   let Ok(put_away) = InternalProgram::PutAway.name();
-  let mut host =
-    console_operating_system_linux::Effect::run(alongside(), &mut Command::new(panels))?;
+  let mut host = console_operating_system_linux::Effect::run(alongside(), &mut {
+    let Ok(prepared_command) = console_core_external_programs::command_for(panels);
+    prepared_command
+  })?;
   let socket = runtime
     .join(console_core_places::APPLICATION)
     .join(console_panel_user_interface::handoff::SOCKET);
@@ -89,18 +90,19 @@ fn cycle(
   let Ok(listening) =
     console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
       Ok::<_, Never>(
-        socket
-          .symlink_metadata()
-          .is_ok_and(|file| file.file_type().is_socket())
-          .then_some(()),
+        console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::link_metadata(&socket),
+        )
+        .is_ok_and(|file| file.file_type().is_socket())
+        .then_some(()),
       )
     }));
   listening
     .ok_or_else(|| io::Error::other(format!("panel host did not bind {}", socket.display())))?;
 
-  let mut sending = Command::new(program);
+  let Ok(mut sending) = console_core_external_programs::command_for(program);
   sending.args(arguments);
-  let mut close = Command::new(put_away);
+  let Ok(mut close) = console_core_external_programs::command_for(put_away);
 
   for request in 0..count {
     let completion = scratch.join(RequestFilename::from(request));
@@ -114,15 +116,15 @@ fn cycle(
       &mut close,
     )?;
 
-    match ::core::primitive::bool::then_some(closed.success(), ()) {
-      ::core::option::Option::Some(()) => wait(&completion, Progress::Gone)?,
-      ::core::option::Option::None => {
+    match closed.code() {
+      Some(0) => wait(&completion, Progress::Gone)?,
+      Some(_) | None => {
         return Err(io::Error::other(format!("console-put-away: {closed}")));
       }
     }
   }
 
-  console_operating_system_linux::program_lifetime::LocalSignals::run(
+  console_operating_system_process_supervision_local::LocalSignals::run(
     host.interrupt_and_wait(Signal::TERM, Duration::from_secs(2)),
   )?;
   Ok(())
@@ -138,9 +140,9 @@ fn wait(completion: &Path, wanted: Progress) -> io::Result<()> {
         console_core_atomic_writes::filesystem::read_text(completion),
       ) {
         Ok(contents) => contents,
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => return Ok(None),
-          None => return Err(fault),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => return Ok(None),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         },
       };
       let mut progress = contents.lines().filter_map(|line| {

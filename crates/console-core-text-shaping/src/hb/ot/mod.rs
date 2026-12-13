@@ -1,7 +1,7 @@
 use super::buffer::GlyphPropsFlags;
 use super::ot_layout::TableIndex;
 use super::{common::TagExt, set_digest::hb_set_digest_t};
-use crate::hb::hb_tag_t;
+use crate::hb::Tag;
 use crate::hb::ot_layout_gsubgpos::{BinaryCache, MappingCache};
 use crate::hb::tables::TableRanges;
 use alloc::vec::Vec;
@@ -521,7 +521,7 @@ impl<'a> LayoutTable<'a> {
       .map(|script| script.element)
   }
 
-  fn langsys_index(&self, script_index: u16, tag: hb_tag_t) -> Option<u16> {
+  fn langsys_index(&self, script_index: u16, tag: Tag) -> Option<u16> {
     let script = self.script(script_index)?;
     script.lang_sys_index_for_tag(tag)
   }
@@ -556,7 +556,7 @@ impl<'a> LayoutTable<'a> {
       .map(|feature| feature.element)
   }
 
-  fn feature_tag(&self, index: u16) -> Option<hb_tag_t> {
+  fn feature_tag(&self, index: u16) -> Option<Tag> {
     self
       .feature_list()?
       .get(index)
@@ -670,7 +670,7 @@ impl<'a> LayoutTable<'a> {
     }
   }
 
-  pub(crate) fn feature_index(&self, tag: hb_tag_t) -> Option<u16> {
+  pub(crate) fn feature_index(&self, tag: Tag) -> Option<u16> {
     let list = self.feature_list()?;
     let Ok(feature_records) = list.feature_records();
 
@@ -725,7 +725,7 @@ impl<'a> LayoutTable<'a> {
 
   /// Returns true + index and tag of the first found script tag in the given GSUB or GPOS table
   /// or false + index and tag if falling back to a default script.
-  pub(crate) fn select_script(&self, script_tags: &[hb_tag_t]) -> Option<(bool, u16, hb_tag_t)> {
+  pub(crate) fn select_script(&self, script_tags: &[Tag]) -> Option<(bool, u16, Tag)> {
     let selected = self.script_list()?.select(script_tags)?;
     Some((!selected.is_fallback, selected.index, selected.tag))
   }
@@ -735,7 +735,7 @@ impl<'a> LayoutTable<'a> {
   pub(crate) fn select_script_language(
     &self,
     script_index: u16,
-    lang_tags: &[hb_tag_t],
+    lang_tags: &[Tag],
   ) -> Option<u16> {
     for &tag in lang_tags {
       match self.langsys_index(script_index, tag) {
@@ -746,7 +746,7 @@ impl<'a> LayoutTable<'a> {
       }
     }
 
-    match self.langsys_index(script_index, hb_tag_t::default_language()) {
+    match self.langsys_index(script_index, Tag::default_language()) {
       Some(index) => {
         return Some(index);
       }
@@ -762,7 +762,7 @@ impl<'a> LayoutTable<'a> {
     &self,
     script_index: u16,
     lang_index: Option<u16>,
-  ) -> Option<(u16, hb_tag_t)> {
+  ) -> Option<(u16, Tag)> {
     let sys = self.langsys(script_index, lang_index)?;
     let Ok(idx) = sys.required_feature_index();
     match idx == 0xFFFF {
@@ -781,7 +781,7 @@ impl<'a> LayoutTable<'a> {
     &self,
     script_index: u16,
     lang_index: Option<u16>,
-    feature_tag: hb_tag_t,
+    feature_tag: Tag,
   ) -> Option<u16> {
     self
       .langsys(script_index, lang_index)?
@@ -1280,7 +1280,7 @@ impl ClassDefInfo {
   }
 }
 
-use super::algs::HB_CODEPOINT_ENCODE3 as encode3;
+use super::algs::HB_CODEPOINT_ENCODE3;
 
 /// Blocklist specific broken GDEF tables identified by the combination of
 /// GDEF, GSUB, and GPOS table lengths. Nuke the GDEF tables to avoid
@@ -1301,47 +1301,47 @@ use super::algs::HB_CODEPOINT_ENCODE3 as encode3;
 /// Upstream: hb-ot-layout.cc OT::GDEF::is_blocklisted
 fn is_gdef_blocklisted(gdef_len: u32, gsub_len: u32, gpos_len: u32) -> bool {
   const BLOCKLIST: &[u64] = &[
-    encode3(442, 2874, 42038),
-    encode3(430, 2874, 40662),
-    encode3(442, 2874, 39116),
-    encode3(430, 2874, 39374),
-    encode3(490, 3046, 41638),
-    encode3(478, 3046, 41902),
-    encode3(898, 12554, 46470),
-    encode3(910, 12566, 47732),
-    encode3(928, 23298, 59332),
-    encode3(940, 23310, 60732),
-    encode3(964, 23836, 60072),
-    encode3(976, 23832, 61456),
-    encode3(994, 24474, 60336),
-    encode3(1006, 24470, 61740),
-    encode3(1006, 24576, 61346),
-    encode3(1018, 24572, 62828),
-    encode3(1006, 24576, 61352),
-    encode3(1018, 24572, 62834),
-    encode3(832, 7324, 47162),
-    encode3(844, 7302, 45474),
-    encode3(180, 13054, 7254),
-    encode3(192, 12638, 7254),
-    encode3(192, 12690, 7254),
-    encode3(188, 248, 3852),
-    encode3(188, 264, 3426),
-    encode3(1058, 47032, 11818),
-    encode3(1046, 47030, 12600),
-    encode3(1058, 71796, 16770),
-    encode3(1046, 71790, 17862),
-    encode3(1046, 71788, 17112),
-    encode3(1058, 71794, 17514),
-    encode3(1330, 109_904, 57938),
-    encode3(1330, 109_904, 58972),
-    encode3(1004, 59092, 14836),
-    encode3(588, 5078, 14418),
-    encode3(588, 5078, 14238),
-    encode3(894, 17162, 33960),
-    encode3(894, 17154, 34472),
-    encode3(816, 7868, 17052),
-    encode3(816, 7868, 17138),
+    HB_CODEPOINT_ENCODE3(442, 2874, 42038),
+    HB_CODEPOINT_ENCODE3(430, 2874, 40662),
+    HB_CODEPOINT_ENCODE3(442, 2874, 39116),
+    HB_CODEPOINT_ENCODE3(430, 2874, 39374),
+    HB_CODEPOINT_ENCODE3(490, 3046, 41638),
+    HB_CODEPOINT_ENCODE3(478, 3046, 41902),
+    HB_CODEPOINT_ENCODE3(898, 12554, 46470),
+    HB_CODEPOINT_ENCODE3(910, 12566, 47732),
+    HB_CODEPOINT_ENCODE3(928, 23298, 59332),
+    HB_CODEPOINT_ENCODE3(940, 23310, 60732),
+    HB_CODEPOINT_ENCODE3(964, 23836, 60072),
+    HB_CODEPOINT_ENCODE3(976, 23832, 61456),
+    HB_CODEPOINT_ENCODE3(994, 24474, 60336),
+    HB_CODEPOINT_ENCODE3(1006, 24470, 61740),
+    HB_CODEPOINT_ENCODE3(1006, 24576, 61346),
+    HB_CODEPOINT_ENCODE3(1018, 24572, 62828),
+    HB_CODEPOINT_ENCODE3(1006, 24576, 61352),
+    HB_CODEPOINT_ENCODE3(1018, 24572, 62834),
+    HB_CODEPOINT_ENCODE3(832, 7324, 47162),
+    HB_CODEPOINT_ENCODE3(844, 7302, 45474),
+    HB_CODEPOINT_ENCODE3(180, 13054, 7254),
+    HB_CODEPOINT_ENCODE3(192, 12638, 7254),
+    HB_CODEPOINT_ENCODE3(192, 12690, 7254),
+    HB_CODEPOINT_ENCODE3(188, 248, 3852),
+    HB_CODEPOINT_ENCODE3(188, 264, 3426),
+    HB_CODEPOINT_ENCODE3(1058, 47032, 11818),
+    HB_CODEPOINT_ENCODE3(1046, 47030, 12600),
+    HB_CODEPOINT_ENCODE3(1058, 71796, 16770),
+    HB_CODEPOINT_ENCODE3(1046, 71790, 17862),
+    HB_CODEPOINT_ENCODE3(1046, 71788, 17112),
+    HB_CODEPOINT_ENCODE3(1058, 71794, 17514),
+    HB_CODEPOINT_ENCODE3(1330, 109_904, 57938),
+    HB_CODEPOINT_ENCODE3(1330, 109_904, 58972),
+    HB_CODEPOINT_ENCODE3(1004, 59092, 14836),
+    HB_CODEPOINT_ENCODE3(588, 5078, 14418),
+    HB_CODEPOINT_ENCODE3(588, 5078, 14238),
+    HB_CODEPOINT_ENCODE3(894, 17162, 33960),
+    HB_CODEPOINT_ENCODE3(894, 17154, 34472),
+    HB_CODEPOINT_ENCODE3(816, 7868, 17052),
+    HB_CODEPOINT_ENCODE3(816, 7868, 17138),
   ];
-  let key = encode3(gdef_len, gsub_len, gpos_len);
+  let key = HB_CODEPOINT_ENCODE3(gdef_len, gsub_len, gpos_len);
   BLOCKLIST.contains(&key)
 }

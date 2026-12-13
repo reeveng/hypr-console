@@ -1,7 +1,8 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 use console_core_paths::{
-  ContainsAnswer, IsFiniteAnswer, IsZeroAnswer, PathSegmentsIter, PathVerb, SaturateCast, f32x2,
+  IsFiniteAnswer, IsZeroAnswer, PathSegmentsIter, PathVerb, SaturateCast, f32x2,
 };
 
 use crate::CanConvertToFdot16Answer;
@@ -129,32 +130,33 @@ fn draw_hairline(
   };
   let dx = end.x.wrapping_sub(start.x);
   let dy = end.y.wrapping_sub(start.y);
-  let (mut leading, mut trailing, ratio, axis) = match (dx.abs() > dy.abs()).then_some(()) {
-    Some(()) => (
-      [start.x, start.y],
-      [end.x, end.y],
-      DeltaRatio {
-        numerator: dy,
-        denominator: dx,
-      },
-      DrawAxis::Across,
-    ),
-    None => (
-      [start.y, start.x],
-      [end.y, end.x],
-      DeltaRatio {
-        numerator: dx,
-        denominator: dy,
-      },
-      DrawAxis::Down,
-    ),
-  };
+  let (mut leading, mut trailing, ratio, axis) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(dx.abs()), &(dy.abs())) {
+      Some(::core::cmp::Ordering::Greater) => (
+        [start.x, start.y],
+        [end.x, end.y],
+        DeltaRatio {
+          numerator: dy,
+          denominator: dx,
+        },
+        DrawAxis::Across,
+      ),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (
+        [start.y, start.x],
+        [end.y, end.x],
+        DeltaRatio {
+          numerator: dx,
+          denominator: dy,
+        },
+        DrawAxis::Down,
+      ),
+    };
   let [begin, _] = leading;
   let [finish, _] = trailing;
 
-  match (begin > finish).then_some(()) {
-    Some(()) => core::mem::swap(&mut leading, &mut trailing),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(begin), &(finish)) {
+    Some(::core::cmp::Ordering::Greater) => core::mem::swap(&mut leading, &mut trailing),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let [primary, minor] = leading;
@@ -162,9 +164,9 @@ fn draw_hairline(
   let Ok(from) = fdot6::round(primary);
   let Ok(to) = fdot6::round(limit);
 
-  match (from < to).then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match ::core::cmp::PartialOrd::partial_cmp(&(from), &(to)) {
+    Some(::core::cmp::Ordering::Less) => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => return Ok(()),
   }
 
   let Ok(quotient) = fdot16::div(ratio);
@@ -213,17 +215,17 @@ fn draw_samples(
     let minor = sample;
     sample = sample.wrapping_add(slope);
 
-    match (pixel >= 0 && minor >= 0).then_some(()) {
-      Some(()) => {}
-      None => continue,
+    match (pixel, minor) {
+      (0.., 0..) => {}
+      _ => continue,
     }
 
     let Ok(major) = wrapped::<_, u32>(pixel);
     let Ok(cross) = wrapped::<_, u32>(minor.wrapping_shr(16));
     let position = match axis {
-      DrawAxis::Across => match (minor < max_y).then_some(()) {
-        Some(()) => PixelPosition { x: major, y: cross },
-        None => continue,
+      DrawAxis::Across => match ::core::cmp::PartialOrd::partial_cmp(&(minor), &(max_y)) {
+        Some(::core::cmp::Ordering::Less) => PixelPosition { x: major, y: cross },
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => continue,
       },
       DrawAxis::Down => PixelPosition { x: cross, y: major },
     };
@@ -291,16 +293,14 @@ fn path_clip(path: &Path, cap: LineCap, clip: &ScreenIntRect) -> Result<PathVisi
   let Ok(region) = clip.to_int_rect();
   let Ok(overlap) = region.intersect(&bounds_rounded);
 
-  match overlap {
-    Some(_) => {}
+  let intersection = match overlap {
+    Some(rect) => rect,
     None => return Ok(PathVisibility::Outside),
-  }
+  };
 
-  let Ok(containment) = region.contains(&bounds_rounded);
-
-  match containment {
-    ContainsAnswer::Yes => return Ok(PathVisibility::Inside),
-    ContainsAnswer::No => {}
+  match Equality::from(intersection == bounds_rounded) {
+    Equality::Equal => return Ok(PathVisibility::Inside),
+    Equality::Unequal => {}
   }
 
   let Ok(inner) = region.inset(1, 1);
@@ -634,10 +634,7 @@ fn geometric_overlap(
     })
   };
 
-  Ok(match ::core::primitive::bool::then_some(decided, ()) {
-    ::core::option::Option::Some(()) => crate::GeometricOverlapAnswer::Yes,
-    ::core::option::Option::None => crate::GeometricOverlapAnswer::No,
-  })
+  Ok(crate::GeometricOverlapAnswer::from(decided))
 }
 
 fn geometric_contains(
@@ -672,10 +669,7 @@ fn geometric_contains(
     })
   };
 
-  Ok(match ::core::primitive::bool::then_some(decided, ()) {
-    ::core::option::Option::Some(()) => crate::GeometricContainsAnswer::Yes,
-    ::core::option::Option::None => crate::GeometricContainsAnswer::No,
-  })
+  Ok(crate::GeometricContainsAnswer::from(decided))
 }
 
 fn hair_quad(
@@ -737,9 +731,11 @@ fn compute_int_quad_dist(
     numeric_value
   };
 
-  Ok(match ::core::primitive::bool::then_some(idx > idy, ()) {
-    ::core::option::Option::Some(()) => u32::wrapping_add(idx, u32::wrapping_shr(idy, 1_u32)),
-    ::core::option::Option::None => u32::wrapping_add(idy, u32::wrapping_shr(idx, 1_u32)),
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(idx), &(idy)) {
+    Some(::core::cmp::Ordering::Greater) => u32::wrapping_add(idx, u32::wrapping_shr(idy, 1_u32)),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      u32::wrapping_add(idy, u32::wrapping_shr(idx, 1_u32))
+    }
   })
 }
 
@@ -839,10 +835,7 @@ fn quick_cubic_niceness_check(
     )
   };
 
-  Ok(match ::core::primitive::bool::then_some(decided, ()) {
-    ::core::option::Option::Some(()) => crate::QuickCubicNicenessCheckAnswer::Yes,
-    ::core::option::Option::None => crate::QuickCubicNicenessCheckAnswer::No,
-  })
+  Ok(crate::QuickCubicNicenessCheckAnswer::from(decided))
 }
 
 fn lt_90(
@@ -857,10 +850,7 @@ fn lt_90(
     }) >= 0.0
   };
 
-  Ok(match ::core::primitive::bool::then_some(decided, ()) {
-    ::core::option::Option::Some(()) => crate::Lt90Answer::Yes,
-    ::core::option::Option::None => crate::Lt90Answer::No,
-  })
+  Ok(crate::Lt90Answer::from(decided))
 }
 
 fn hair_cubic2(
@@ -908,9 +898,9 @@ fn hair_cubic2(
             .is_ok_and(|answer| answer == IsFiniteAnswer::Yes)
         });
 
-      match finite.then_some(()) {
-        Some(()) => *last = end,
-        None => return Ok(()),
+      match IsFiniteAnswer::from(finite) {
+        IsFiniteAnswer::Yes => *last = end,
+        IsFiniteAnswer::No => return Ok(()),
       }
     }
     _ => return Ok(()),
@@ -936,9 +926,9 @@ fn compute_cubic_segments(points: &[Point; 4]) -> Result<u16, Never> {
   let mut tolerance = 1.0 / 8.0;
 
   for level in 0..MAX_CUBIC_SUBDIVIDE_LEVEL {
-    match (difference < tolerance).then_some(()) {
-      Some(()) => return Ok(1u16.wrapping_shl(u32::from(level))),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(difference), &(tolerance)) {
+      Some(::core::cmp::Ordering::Less) => return Ok(1u16.wrapping_shl(u32::from(level))),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     tolerance *= 4.0;

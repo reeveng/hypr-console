@@ -33,6 +33,20 @@ pub fn zero(buf: &mut [f32; 576]) -> Infallible<()> {
 #[derive(Copy, Clone)]
 struct Linbits(u32);
 
+enum HuffmanRoom {
+  Available,
+  Exhausted,
+}
+
+impl From<bool> for HuffmanRoom {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Available,
+      false => Self::Exhausted,
+    }
+  }
+}
+
 struct Reading<'a, B: ReadBitsLtr> {
   bs: &'a mut B,
   buf: &'a mut [f32; 576],
@@ -135,12 +149,9 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
       }
       1.. => {
         'pairs: for _ in 0..288u32 {
-          match ::core::primitive::bool::then_some(
-            self.position < end && self.bits_read < self.limit,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => self.pair(codebook, linbits)?,
-            ::core::option::Option::None => break 'pairs,
+          match HuffmanRoom::from(self.position < end && self.bits_read < self.limit) {
+            HuffmanRoom::Available => self.pair(codebook, linbits)?,
+            HuffmanRoom::Exhausted => break 'pairs,
           }
         }
       }
@@ -176,12 +187,9 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
 
   fn quads(&mut self, codebook: &Codebook<Entry16x16>) -> Result<()> {
     'quads: for _ in 0..144u32 {
-      match ::core::primitive::bool::then_some(
-        self.position <= LAST_QUAD_START && self.bits_read < self.limit,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => self.quad(codebook)?,
-        ::core::option::Option::None => break 'quads,
+      match HuffmanRoom::from(self.position <= LAST_QUAD_START && self.bits_read < self.limit) {
+        HuffmanRoom::Available => self.quad(codebook)?,
+        HuffmanRoom::Exhausted => break 'quads,
       }
     }
 
@@ -287,9 +295,9 @@ fn requantize_long(
   for (((&start, &end), &factor), &emphasis) in
     edges.zip(channel.scalefacs.iter()).zip(PRE_EMPHASIS.iter())
   {
-    match ::core::primitive::bool::then_some(start >= channel.rzero, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(channel.rzero)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let emphasis_2 = match channel.preflag {
@@ -327,9 +335,9 @@ fn requantize_short(
   let factors = channel.scalefacs.iter().skip(skip);
 
   for ((&start, &end), &factor) in edges.zip(factors) {
-    match ::core::primitive::bool::then_some(start >= channel.rzero, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(channel.rzero)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let [current_gain, next_gain, last_gain] = window_gains;

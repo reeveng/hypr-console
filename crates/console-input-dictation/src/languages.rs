@@ -76,7 +76,7 @@ pub fn choose(key: &str) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::collections::BTreeSet;
+  use std::collections::{BTreeMap, btree_map::Entry};
 
   #[test]
   fn the_one_used_when_nothing_has_been_chosen_is_one_of_them() {
@@ -103,13 +103,15 @@ mod tests {
 
   #[test]
   fn every_language_is_named_once() {
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut twice: Vec<&str> = Vec::new();
 
     for language in EVERY {
-      match ::core::primitive::bool::then_some(seen.insert(language.key), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => twice.push(language.key),
+      match seen.entry(language.key) {
+        Entry::Vacant(first) => {
+          first.insert(());
+        }
+        Entry::Occupied(_) => twice.push(language.key),
       }
     }
 

@@ -5,6 +5,7 @@
 //! License, v. 2.0. If a copy of the MPL was not distributed with this
 //! file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
 use std::io::{Seek, SeekFrom};
 
@@ -183,11 +184,9 @@ fn validate_defaults(pending_defaults: Option<&MvexAtom>, tracks: u32) -> Result
     Some(defaults) => {
       let Ok(count) = fitted::<_, u32>(defaults.trexs.len());
 
-      match ::core::primitive::bool::then_some(count == tracks, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => {
-          decode_error("isomp4: mvex and moov track number mismatch")
-        }
+      match Equality::from(count == tracks) {
+        Equality::Equal => Ok(()),
+        Equality::Unequal => decode_error("isomp4: mvex and moov track number mismatch"),
       }
     }
     None => Ok(()),
@@ -240,9 +239,9 @@ fn earlier_sample(
 ) -> std::result::Result<(), console_core_never::Never> {
   match (current.as_ref(), candidate) {
     (Some(held), Some(next)) => {
-      match ::core::primitive::bool::then_some(held.time <= next.time, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => *current = Some(next),
+      match ::core::cmp::PartialOrd::partial_cmp(&(held.time), &(next.time)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+        Some(::core::cmp::Ordering::Greater) | None => *current = Some(next),
       }
     }
     (None, next) => *current = next,
@@ -473,9 +472,9 @@ impl IsoMp4Reader {
     let Ok(count) = fitted::<_, u32>(self.track_states.len());
 
     for number in 0..count {
-      match ::core::primitive::bool::then_some(number == selected.0, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match Equality::from(number == selected.0) {
+        Equality::Equal => {}
+        Equality::Unequal => {
           self.seek_track_by_time(TrackNumber(number), time)?;
         }
       }
@@ -545,9 +544,9 @@ impl FormatReader for IsoMp4Reader {
     let Ok(reader) = self.iter.inner_mut();
     let buffered = reader.seek_buffered(sample.pos);
 
-    match ::core::primitive::bool::then_some(buffered == sample.pos, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => match reader.seeking() {
+    match Equality::from(buffered == sample.pos) {
+      Equality::Equal => {}
+      Equality::Unequal => match reader.seeking() {
         Seeking::Anywhere => {
           reader.seek(SeekFrom::Start(sample.pos))?;
         }

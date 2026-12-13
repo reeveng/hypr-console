@@ -3,7 +3,7 @@ use crate::model::{Bounds, ClassNodeLabelPlan, ClassPreparedHtmlLabel, LayoutNod
 use crate::svg_security::{MermaidNavigationSecurity, prepare_mermaid_navigation_href};
 use crate::text::{TextMeasurer, TextStyle, WrapMode};
 use merman_model::families::class::ClassMember;
-use std::time::Duration;
+use console_core_time::Duration;
 
 use super::super::SvgDiagramId;
 use super::super::timing::RenderTiming;

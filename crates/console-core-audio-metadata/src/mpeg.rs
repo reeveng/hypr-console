@@ -94,7 +94,7 @@ fn estimated<R: Read + Seek>(
   source: &mut Source<'_, R>,
   first: FrameTiming,
   range: std::ops::Range<u64>,
-) -> Result<std::time::Duration, ParseError> {
+) -> Result<console_core_time::Duration, ParseError> {
   let mut end = range.start.saturating_add(u64::from(first.bytes));
 
   'headers: for offset in (range.start..range.end.saturating_sub(3)).rev() {
@@ -124,5 +124,5 @@ fn estimated<R: Read + Seek>(
     .checked_div(rate)
     .ok_or(Malformed::Properties)?;
 
-  Ok(std::time::Duration::from_millis(milliseconds))
+  Ok(console_core_time::Duration::from_millis(milliseconds))
 }

@@ -8,6 +8,7 @@
 //! its main data reaches into, because a decoder started there would
 //! otherwise be missing the bytes the frame was coded against.
 
+use console_core_computer_concepts::Equality;
 use std::io::{Seek, SeekFrom};
 
 use console_core_audio_decoding_interfaces::codecs::CodecParameters;
@@ -414,14 +415,14 @@ impl MpaReader {
   }
 
   fn preseek_accurate(&mut self, required_ts: u64) -> Result<()> {
-    match ::core::primitive::bool::then_some(required_ts < self.next_packet_ts, ()) {
-      ::core::option::Option::None => Ok(()),
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(required_ts), &(self.next_packet_ts)) {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(()),
+      Some(::core::cmp::Ordering::Less) => {
         let seeked_pos = self.reader.seek(SeekFrom::Start(self.first_packet_pos))?;
 
-        match ::core::primitive::bool::then_some(seeked_pos == self.first_packet_pos, ()) {
-          ::core::option::Option::None => seek_error(SeekErrorKind::Unseekable),
-          ::core::option::Option::Some(()) => {
+        match Equality::from(seeked_pos == self.first_packet_pos) {
+          Equality::Unequal => seek_error(SeekErrorKind::Unseekable),
+          Equality::Equal => {
             self.next_packet_ts = 0;
 
             Ok(())
@@ -446,12 +447,14 @@ impl MpaReader {
 
     scan.parsed = scan.parsed.saturating_add(1);
 
-    match ::core::primitive::bool::then_some(
-      self.next_packet_ts.saturating_add(header.duration) > required_ts,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(self.next_packet_ts.saturating_add(header.duration)),
+      &(required_ts),
     ) {
-      ::core::option::Option::Some(()) => self.reference(&header, pos, scan),
-      ::core::option::Option::None => self.pass(&header),
+      Some(::core::cmp::Ordering::Greater) => self.reference(&header, pos, scan),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        self.pass(&header)
+      }
     }
   }
 

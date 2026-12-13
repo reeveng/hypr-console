@@ -38,9 +38,9 @@ impl GraphicsState<'_> {
       UNIT_VECTOR => freedom_axis,
       _ => CoordAxis::Both,
     };
-    self.fdotp = match (product.unsigned_abs() < 0x400).then_some(()) {
-      Some(()) => UNIT_VECTOR,
-      None => product,
+    self.fdotp = match ::core::cmp::PartialOrd::partial_cmp(&(product.unsigned_abs()), &(0x400)) {
+      Some(::core::cmp::Ordering::Less) => UNIT_VECTOR,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => product,
     };
 
     Ok(())

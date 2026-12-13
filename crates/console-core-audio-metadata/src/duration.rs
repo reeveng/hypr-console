@@ -1,6 +1,6 @@
 //! Stream clocks round to the same millisecond boundary in every container.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use crate::fault::Malformed;
 

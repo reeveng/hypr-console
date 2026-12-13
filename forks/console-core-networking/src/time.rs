@@ -310,8 +310,8 @@ impl ops::ShrAssign<u32> for Duration {
   }
 }
 
-impl From<::core::time::Duration> for Duration {
-  fn from(other: ::core::time::Duration) -> Duration {
+impl From<console_core_time::Duration> for Duration {
+  fn from(other: console_core_time::Duration) -> Duration {
     Duration::from_micros(
       other.as_secs() * 1000000
         + <u64 as ::core::convert::From<::core::primitive::u32>>::from(other.subsec_micros()),
@@ -319,9 +319,9 @@ impl From<::core::time::Duration> for Duration {
   }
 }
 
-impl From<Duration> for ::core::time::Duration {
+impl From<Duration> for console_core_time::Duration {
   fn from(val: Duration) -> Self {
-    ::core::time::Duration::from_micros(val.total_micros())
+    console_core_time::Duration::from_micros(val.total_micros())
   }
 }
 
@@ -409,13 +409,13 @@ mod test {
 
   #[test]
   fn test_duration_conversions() {
-    let mut std_duration = ::core::time::Duration::from_millis(4934);
+    let mut std_duration = console_core_time::Duration::from_millis(4934);
     let duration: Duration =
       <_ as ::core::convert::Into<crate::time::Duration>>::into(std_duration);
     assert_eq!(duration, Duration::from_millis(4934));
     assert_eq!(Duration::from(std_duration), Duration::from_millis(4934));
 
     std_duration = duration.into();
-    assert_eq!(std_duration, ::core::time::Duration::from_millis(4934));
+    assert_eq!(std_duration, console_core_time::Duration::from_millis(4934));
   }
 }

@@ -7,30 +7,12 @@ license.workspace = true
 description = "Library diagnostics with a process-wide output chosen by the host."
 
 [features]
-std = [
-  "dep:console-core-atomic-writes",
-  "dep:console-core-checksums",
-  "dep:console-core-bytes",
-  "dep:console-core-places",
-  "dep:console-core-randomness",
-  "dep:rustix",
-  "dep:serde_json",
-  "dep:url",
-]
+std = ["dep:console-operating-system-error-reporting"]
 
 [dependencies]
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-console-core-bytes = { workspace = true, features = ["alloc"], optional = true }
-console-core-atomic-writes = { workspace = true, optional = true }
-console-core-checksums = { workspace = true, optional = true }
-console-core-places = { workspace = true, optional = true }
-console-core-randomness = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true }
-serde_json = { version = "1", optional = true }
-url = { version = "2.5", optional = true }
+console-operating-system-error-reporting = { workspace = true, optional = true }
 
 [lints]
 workspace = true

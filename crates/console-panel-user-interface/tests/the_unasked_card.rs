@@ -7,8 +7,7 @@
 //! environment is emptied first, so a card that did get past its refusal has
 //! no screen to come up on and cannot answer anything either.
 
-use std::process::Command;
-
+use console_core_external_programs::command_for;
 use console_core_internal_programs::{CONFIRM_DOES, CONFIRM_UNASKED};
 
 const CARD: &str = env!("CARGO_BIN_EXE_console-confirm");
@@ -24,12 +23,10 @@ fn every_call_the_card_cannot_read_comes_back_unasked() -> Result<(), std::io::E
   ];
 
   for (asked, does) in calls {
+    let Ok(mut command) = command_for(CARD);
     let ran = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      Command::new(CARD)
-        .args(asked)
-        .env_clear()
-        .env(CONFIRM_DOES, does),
+      command.args(asked).env_clear().env(CONFIRM_DOES, does),
     )?;
 
     assert_eq!(

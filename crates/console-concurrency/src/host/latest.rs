@@ -173,8 +173,8 @@ fn lock_pending<T>(pending: &Mutex<Option<T>>) -> Result<MutexGuard<'_, Option<T
 mod tests {
   use super::*;
   use crate::HostWorkers;
+  use console_core_time::Duration;
   use std::io;
-  use std::time::Duration;
 
   #[test]
   fn a_closed_worker_returns_the_value_for_recovery() -> Result<(), Box<dyn std::error::Error>> {
@@ -206,11 +206,11 @@ mod tests {
       move |value| {
         let _test_may_have_ended = offer.try_send(value);
 
-        match (value == 1).then_some(()) {
-          Some(()) => {
+        match value {
+          1 => {
             let _test_may_have_ended = resume.recv_timeout(deadline);
           }
-          None => {}
+          _ => {}
         }
 
         Ok(())

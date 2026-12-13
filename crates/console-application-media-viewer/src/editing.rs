@@ -221,12 +221,10 @@ fn ending(at: &Path, written: Written) -> Result<String, Never> {
   };
 
   Ok(match came {
-    Some(came_2) => {
-      match kept.iter().find(|ending| came_2.to_lowercase() == **ending) {
-        Some(_accepted_format) => came_2.to_owned(),
-        None => otherwise.to_string(),
-      }
-    }
+    Some(came_2) => match kept.iter().find(|ending| came_2.to_lowercase() == **ending) {
+      Some(_accepted_format) => came_2.to_owned(),
+      None => otherwise.to_string(),
+    },
     None => otherwise.to_string(),
   })
 }

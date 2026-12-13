@@ -5,8 +5,8 @@
 
 mod live;
 
+use console_core_time::Duration;
 use console_operating_system_linux::input::{Device, LocalInput, run_shared};
-use std::time::Duration;
 
 use console_core_geometry::Point;
 use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode, RelativeAxisCode};

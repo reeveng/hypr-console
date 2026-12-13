@@ -42,6 +42,7 @@
 //! again for every element, which is the whole of what would otherwise be a
 //! type.
 
+use console_core_computer_concepts::Equality;
 use std::fmt;
 
 use console_core_iteration::{Endless, Step, iterate};
@@ -207,7 +208,8 @@ impl Value {
     })
   }
 
-  fn inner(&self) -> Result<&Value, Never> {
+  #[doc = "Read the payload after unwrapping any D-Bus variants."]
+  pub fn inner(&self) -> Result<&Value, Never> {
     let innermost = iterate(self, |here| {
       Ok(match here {
         Value::Variant { value, .. } => Step::Again(value.as_ref()),
@@ -336,9 +338,9 @@ impl Value {
       let (named, value) = pair?;
       let Ok(name) = named.text();
 
-      match ::core::primitive::bool::then_some(name == Some(key), ()) {
-        ::core::option::Option::Some(()) => Some(value),
-        ::core::option::Option::None => None,
+      match Equality::from(name == Some(key)) {
+        Equality::Equal => Some(value),
+        Equality::Unequal => None,
       }
     }))
   }
@@ -474,11 +476,11 @@ fn past(shape: &mut Walk, open: &mut Vec<Opening>) -> Result<Finished, Error> {
     '{' => open.push(Opening::Group('}')),
 
     other => {
-      match ::core::primitive::bool::then_some(open.last() == Some(&Opening::Group(other)), ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(open.last() == Some(&Opening::Group(other))) {
+        Equality::Equal => {
           let _ = open.pop();
         }
-        ::core::option::Option::None => {
+        Equality::Unequal => {
           let _ = edge(other)?;
         }
       }
@@ -629,9 +631,9 @@ impl<'a> Reading<'a> {
 
     let nul = self.byte()?;
 
-    match ::core::primitive::bool::then_some(nul == NUL, ()) {
-      ::core::option::Option::Some(()) => Ok(text),
-      ::core::option::Option::None => Err(Error::Unterminated),
+    match Equality::from(nul == NUL) {
+      Equality::Equal => Ok(text),
+      Equality::Unequal => Err(Error::Unterminated),
     }
   }
 
@@ -683,9 +685,9 @@ impl<'a> Reading<'a> {
       ReadFrame::Group { close } => {
         let head = top.walking.head()?;
 
-        match ::core::primitive::bool::then_some(head == *close, ()) {
-          ::core::option::Option::Some(()) => Ok(ReadStep::Closed),
-          ::core::option::Option::None => self.one(head, &mut top.walking),
+        match Equality::from(head == *close) {
+          Equality::Equal => Ok(ReadStep::Closed),
+          Equality::Unequal => self.one(head, &mut top.walking),
         }
       }
       ReadFrame::List { element, end } => match self.at.cmp(end) {
@@ -812,9 +814,9 @@ impl<'a> Reading<'a> {
   fn list(&mut self, shape: &mut Walk) -> Result<ReadStep, Error> {
     let many = self.unsigned32()?;
 
-    match ::core::primitive::bool::then_some(many > MAX_ARRAY_BYTES, ()) {
-      ::core::option::Option::Some(()) => return Err(Error::ArrayTooLarge),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(many), &(MAX_ARRAY_BYTES)) {
+      Some(::core::cmp::Ordering::Greater) => return Err(Error::ArrayTooLarge),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let element = shape.clone();
@@ -1001,9 +1003,9 @@ impl Writing {
       WriteFrame::Group { close } => {
         let head = top.walking.head()?;
 
-        match ::core::primitive::bool::then_some(head == *close, ()) {
-          ::core::option::Option::Some(()) => Ok(WriteStep::Closed),
-          ::core::option::Option::None => {
+        match Equality::from(head == *close) {
+          Equality::Equal => Ok(WriteStep::Closed),
+          Equality::Unequal => {
             let value = next_item(&mut top.items)?;
 
             self.one(head, &mut top.walking, value)
@@ -1162,9 +1164,9 @@ impl Writing {
     let written = u32::try_from(self.bytes.len()).map_err(|_| Error::ArrayTooLarge)?;
     let many = written.checked_sub(from).ok_or(Error::Short)?;
 
-    match ::core::primitive::bool::then_some(many > MAX_ARRAY_BYTES, ()) {
-      ::core::option::Option::Some(()) => return Err(Error::ArrayTooLarge),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(many), &(MAX_ARRAY_BYTES)) {
+      Some(::core::cmp::Ordering::Greater) => return Err(Error::ArrayTooLarge),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let Ok(at) = index(length_at);
@@ -1432,12 +1434,12 @@ impl Message {
 
     let Ok(limit) = index(MAX_MESSAGE_BYTES);
 
-    match ::core::primitive::bool::then_some(
-      whole.bytes.len().saturating_add(body.bytes.len()) > limit,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(whole.bytes.len().saturating_add(body.bytes.len())),
+      &(limit),
     ) {
-      ::core::option::Option::Some(()) => return Err(Error::MessageTooLarge),
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Greater) => return Err(Error::MessageTooLarge),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     whole.bytes.extend_from_slice(&body.bytes);
@@ -1457,9 +1459,9 @@ pub fn length(bytes: &[u8]) -> Result<u32, Error> {
   let _serial = reading.unsigned32()?;
   let fields = reading.unsigned32()?;
 
-  match ::core::primitive::bool::then_some(fields > MAX_ARRAY_BYTES, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::ArrayTooLarge),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(fields), &(MAX_ARRAY_BYTES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::ArrayTooLarge),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let to = HEAD.checked_add(fields).ok_or(Error::MessageTooLarge)?;
@@ -1500,10 +1502,9 @@ pub fn read(bytes: &[u8]) -> Result<Message, Error> {
     None => return Err(Error::Short),
   };
 
-  match ::core::primitive::bool::then_some(version == VERSION, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(Error::Version(version)),
-  }
+  (version == VERSION)
+    .then_some(())
+    .ok_or_else(|| Error::Version(version))?;
 
   let Ok(kind) = Kind::of(code);
 

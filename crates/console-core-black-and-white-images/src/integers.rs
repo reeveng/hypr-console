@@ -31,37 +31,25 @@ impl Integer {
     self.previous = 1;
 
     let sign = self.bit(decoder)?;
-    let mut magnitude = None;
+    let magnitude = 'magnitude: {
+      for (count, base) in LADDER {
+        let more = self.bit(decoder)?;
 
-    for (count, base) in LADDER {
-      match magnitude {
-        Some(_) => break,
-        None => {
-          let more = self.bit(decoder)?;
-
-          match more {
-            0 => {
-              let value = self.bits(decoder, count)?;
-
-              magnitude = Some(value.wrapping_add(base));
-            }
-            _ => {}
+        match more {
+          0 => {
+            let value = self.bits(decoder, count)?;
+            break 'magnitude value.wrapping_add(base);
           }
+          _ => {}
         }
       }
-    }
 
-    let magnitude_2 = match magnitude {
-      Some(found) => found,
-      None => {
-        let wide = self.bits(decoder, 32)?;
-
-        wide.wrapping_add(4436)
-      }
+      let wide = self.bits(decoder, 32)?;
+      wide.wrapping_add(4436)
     };
-    let value = i32::from_be_bytes(magnitude_2.to_be_bytes());
+    let value = i32::from_be_bytes(magnitude.to_be_bytes());
 
-    Ok(match (sign, magnitude_2) {
+    Ok(match (sign, magnitude) {
       (0, _) => Some(value),
       (_, 0) => None,
       (_, _) => Some(value.wrapping_neg()),
@@ -72,9 +60,11 @@ impl Integer {
     let bit = arithmetic::bit(decoder, &mut self.contexts, self.previous & 0x1FF)?;
     let shifted = self.previous.wrapping_shl(1) | bit;
 
-    self.previous = match ::core::primitive::bool::then_some(self.previous < 256, ()) {
-      ::core::option::Option::Some(()) => shifted,
-      ::core::option::Option::None => (shifted & 511) | 256,
+    self.previous = match ::core::cmp::PartialOrd::partial_cmp(&(self.previous), &(256)) {
+      Some(::core::cmp::Ordering::Less) => shifted,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        (shifted & 511) | 256
+      }
     };
 
     Ok(bit)

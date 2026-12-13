@@ -1,6 +1,7 @@
 use console_core_fixed_capacity_vectors::FixedVec;
 use console_core_never::Never;
 use console_core_paths::ScalarProximity;
+use core::cmp::Ordering;
 use core::num::FpCategory;
 
 use super::{BoundsCheck, Magnitude, Parameter, Scalar64};
@@ -47,9 +48,9 @@ pub(super) fn add_parameter(
     .iter()
     .any(|root| root.0.approximately_equal(parameter.0) == ScalarProximity::WithinTolerance);
 
-  match duplicate.then_some(()) {
-    Some(()) => {}
-    None => parameters.push(parameter),
+  match ScalarProximity::from(duplicate) {
+    ScalarProximity::WithinTolerance => {}
+    ScalarProximity::OutsideTolerance => parameters.push(parameter),
   }
 
   Ok(())
@@ -69,34 +70,38 @@ pub(super) fn roots_real([a, b, c]: [f64; 3]) -> Result<RealRoots, Never> {
 
   let p = b / (2.0 * a);
   let q = c / a;
-  let nearly_linear = a.approximately_zero() == ScalarProximity::WithinTolerance
-    && (p.approximately_zero_inverse() == Magnitude::ExceedsReciprocalEpsilon
-      || q.approximately_zero_inverse() == Magnitude::ExceedsReciprocalEpsilon);
 
-  match nearly_linear.then_some(()) {
-    Some(()) => return linear_roots([b, c]),
-    None => {}
+  match (
+    a.approximately_zero(),
+    p.approximately_zero_inverse(),
+    q.approximately_zero_inverse(),
+  ) {
+    (ScalarProximity::WithinTolerance, Magnitude::ExceedsReciprocalEpsilon, _)
+    | (ScalarProximity::WithinTolerance, _, Magnitude::ExceedsReciprocalEpsilon) => {
+      return linear_roots([b, c]);
+    }
+    _ => {}
   }
 
   let p2 = p * p;
 
-  match (p2.almost_dequal_ulps(q) != ScalarProximity::WithinTolerance && p2 < q).then_some(()) {
-    Some(()) => return Ok(FixedVec::new()),
-    None => {}
+  match (p2.almost_dequal_ulps(q), p2.partial_cmp(&q)) {
+    (ScalarProximity::OutsideTolerance, Some(Ordering::Less)) => return Ok(FixedVec::new()),
+    _ => {}
   }
 
-  let sqrt_d = match (p2 > q).then_some(()) {
-    Some(()) => (p2 - q).sqrt(),
-    None => 0.0,
+  let sqrt_d = match ::core::cmp::PartialOrd::partial_cmp(&(p2), &(q)) {
+    Some(::core::cmp::Ordering::Greater) => (p2 - q).sqrt(),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0.0,
   };
   let first = sqrt_d - p;
   let second = -sqrt_d - p;
   let mut roots = FixedVec::new();
   roots.push(RealRoot(first));
 
-  match (first.almost_dequal_ulps(second) == ScalarProximity::WithinTolerance).then_some(()) {
-    Some(()) => {}
-    None => roots.push(RealRoot(second)),
+  match first.almost_dequal_ulps(second) {
+    ScalarProximity::WithinTolerance => {}
+    ScalarProximity::OutsideTolerance => roots.push(RealRoot(second)),
   }
 
   Ok(roots)

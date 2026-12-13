@@ -60,8 +60,15 @@ pub fn name() -> Result<String, Never> {
   }
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit108_owned_host_operations",
+  expect(
+    explicit108_owned_host_operations,
+    reason = "the standalone panel fallback uses the invocation basename as its public namespace, including when started through an alias"
+  )
+)]
 pub fn argv0() -> Result<String, Never> {
-  let argv0 = std::env::args()
+  let invoked = std::env::args_os()
     .next()
     .and_then(|argv0| {
       Path::new(&argv0)
@@ -71,7 +78,7 @@ pub fn argv0() -> Result<String, Never> {
     })
     .filter(|name| !name.is_empty());
 
-  Ok(match argv0 {
+  Ok(match invoked {
     Some(whose) => whose,
     None => NO_ONE.to_string(),
   })

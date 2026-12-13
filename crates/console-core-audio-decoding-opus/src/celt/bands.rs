@@ -382,10 +382,8 @@ fn extract_collapse_mask(iy: &[i32], blocks: u32) -> Result<u32, Never> {
       let mut mask = 0u32;
 
       for (block, values) in (0u32..).zip(iy.chunks_exact(apart.max(1)).take(count)) {
-        match values.iter().find(|value| **value != 0) {
-          Some(_) => mask |= 1u32.wrapping_shl(block),
-          None => {}
-        }
+        let occupied = u32::from(values.iter().any(|value| *value != 0));
+        mask |= occupied.wrapping_shl(block);
       }
 
       Ok(mask)
@@ -1940,9 +1938,21 @@ pub(crate) struct AllBands<'a> {
   pub(crate) inversion: Inversion,
 }
 
-pub(crate) struct Spectra<'x, 'y> {
-  pub(crate) x: &'x mut [f32],
-  pub(crate) y: Option<&'y mut [f32]>,
+pub(crate) enum Spectra<'x, 'y> {
+  Mono(&'x mut [f32]),
+  Stereo {
+    left: &'x mut [f32],
+    right: &'y mut [f32],
+  },
+}
+
+impl Spectra<'_, '_> {
+  fn channels(&self) -> Result<crate::packet::Channels, Never> {
+    Ok(match self {
+      Self::Mono(_) => crate::packet::Channels::Mono,
+      Self::Stereo { .. } => crate::packet::Channels::Stereo,
+    })
+  }
 }
 
 enum Lowband {
@@ -2262,14 +2272,15 @@ fn code_band(
   let out_from = placement.start.wrapping_sub(folding.norm_offset);
   let Ok(from) = index(placement.start);
   let Ok(size) = index(placement.size);
-  let x = match spectra.x.get_mut(from..from.saturating_add(size)) {
+  let (left, right) = match spectra {
+    Spectra::Mono(only) => (&mut **only, None),
+    Spectra::Stereo { left, right } => (&mut **left, Some(&mut **right)),
+  };
+  let x = match left.get_mut(from..from.saturating_add(size)) {
     Some(x) => x,
     None => &mut [],
   };
-  let y = match spectra.y.as_deref_mut() {
-    Some(y) => y.get_mut(from..from.saturating_add(size)),
-    None => None,
-  };
+  let y = right.and_then(|channel| channel.get_mut(from..from.saturating_add(size)));
 
   match (folding.dual_stereo, y) {
     (Bit::One, Some(y_2)) => {
@@ -2441,10 +2452,8 @@ fn one_band(
   folding: &mut Folding,
   band: u32,
 ) -> Result<(), Never> {
-  let channels = match spectra.y {
-    Some(_) => 2u32,
-    None => 1,
-  };
+  let Ok(layout) = spectra.channels();
+  let Ok(channels) = layout.count();
   let Ok((placement, tell)) = place(ctx, frame, &mut folding.balance, band);
   let Ok(masks) = lowband_choice(folding, frame, collapse_masks, placement, channels);
   let Ok(tf_change) = of(frame.tf_res, band);
@@ -2522,9 +2531,10 @@ pub(crate) fn quant_all_bands(
   let norm_length = norm_top.wrapping_sub(norm_offset);
   let Ok(widest) = width(BANDS.wrapping_sub(1));
   let Ok(scratch_length) = index(widest.cast_unsigned().wrapping_shl(frame.lm));
-  let stereo_length = match spectra.y {
-    Some(_) => norm_length,
-    None => 0,
+  let Ok(channels) = spectra.channels();
+  let stereo_length = match channels {
+    crate::packet::Channels::Stereo => norm_length,
+    crate::packet::Channels::Mono => 0,
   };
   let Ok(norm_length_2) = index(norm_length);
   let Ok(stereo_length_2) = index(stereo_length);

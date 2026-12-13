@@ -5,12 +5,14 @@ use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::places::{read, write};
 use crate::spec_tables::{DEFAULT_SCALING_INTER, DEFAULT_SCALING_INTRA};
 use crate::tables::scan_diag;
+use console_core_computer_concepts::Bit;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
+use console_core_video_decoding_bitstream::BitReader;
 use console_core_video_decoding_bitstream::video_usability_information::{
   VideoSignal, read_aspect_ratio, read_video_signal,
 };
-use console_core_video_decoding_bitstream::{BitReader, FlagBit};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,11 +21,35 @@ pub enum SyntaxField {
   Present,
 }
 
-impl From<FlagBit> for SyntaxField {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for SyntaxField {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Absent,
-      FlagBit::One => Self::Present,
+      Bit::Zero => Self::Absent,
+      Bit::One => Self::Present,
+    }
+  }
+}
+
+impl From<bool> for SyntaxField {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColourPlaneLayout {
+  Separate,
+  Combined,
+}
+
+impl From<bool> for ColourPlaneLayout {
+  fn from(separate: bool) -> Self {
+    match separate {
+      true => Self::Separate,
+      false => Self::Combined,
     }
   }
 }
@@ -43,11 +69,11 @@ impl From<bool> for PictureTool {
   }
 }
 
-impl From<FlagBit> for PictureTool {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for PictureTool {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Disabled,
-      FlagBit::One => Self::Enabled,
+      Bit::Zero => Self::Disabled,
+      Bit::One => Self::Enabled,
     }
   }
 }
@@ -58,11 +84,11 @@ pub enum PredictionWeighting {
   Weighted,
 }
 
-impl From<FlagBit> for PredictionWeighting {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for PredictionWeighting {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Unweighted,
-      FlagBit::One => Self::Weighted,
+      Bit::Zero => Self::Unweighted,
+      Bit::One => Self::Weighted,
     }
   }
 }
@@ -73,11 +99,11 @@ pub enum IntraPrediction {
   IntraNeighbors,
 }
 
-impl From<FlagBit> for IntraPrediction {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for IntraPrediction {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::AnyNeighbor,
-      FlagBit::One => Self::IntraNeighbors,
+      Bit::Zero => Self::AnyNeighbor,
+      Bit::One => Self::IntraNeighbors,
     }
   }
 }
@@ -119,7 +145,7 @@ pub fn parse_ptl(
           let checked_value_18 = r.read_flag()?;
           checked_value_18
         },
-        FlagBit::One
+        Bit::One
       );
       p.tier = flag;
       p.profile_idc = {
@@ -134,7 +160,7 @@ pub fn parse_ptl(
           let checked_value_19 = r.read_flag()?;
           checked_value_19
         },
-        FlagBit::One
+        Bit::One
       );
       p.progressive_source = r_flag;
       let checked_value = matches!(
@@ -142,7 +168,7 @@ pub fn parse_ptl(
           let checked_value_20 = r.read_flag()?;
           checked_value_20
         },
-        FlagBit::One
+        Bit::One
       );
       p.interlaced_source = checked_value;
       r.skip(2)?;
@@ -158,17 +184,11 @@ pub fn parse_ptl(
     numeric_value
   };
   let Ok(n) = console_core_number_conversion::wrapped_index(max_sub_layers_minus1);
-  let mut sub_profile = [false; 8];
-  let mut sub_level = [false; 8];
+  let mut sub_profile = [Bit::Zero; 8];
+  let mut sub_level = [Bit::Zero; 8];
 
   for i in 0..n {
-    let flag = matches!(
-      {
-        let checked_value_21 = r.read_flag()?;
-        checked_value_21
-      },
-      FlagBit::One
-    );
+    let flag = r.read_flag()?;
     *match <[_]>::get_mut(&mut sub_profile, i) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
@@ -177,13 +197,7 @@ pub fn parse_ptl(
         ));
       }
     } = flag;
-    let r_flag = matches!(
-      {
-        let checked_value_22 = r.read_flag()?;
-        checked_value_22
-      },
-      FlagBit::One
-    );
+    let r_flag = r.read_flag()?;
     *match <[_]>::get_mut(&mut sub_level, i) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
@@ -194,28 +208,18 @@ pub fn parse_ptl(
     } = r_flag;
   }
 
-  match ::core::primitive::bool::then_some(n > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(n), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       for _ in n..8 {
         r.skip(2)?;
       }
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   for i in 0..n {
-    match ::core::primitive::bool::then_some(
-      *match <[_]>::get(&sub_profile, i) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None => {
-          return ::core::result::Result::Err(crate::error::Error::Invalid(
-            ::core::convert::From::from("index or range outside the buffer"),
-          ));
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match sub_profile.get(i) {
+      Some(Bit::One) => {
         r.skip(u64::wrapping_add(
           u64::wrapping_add(
             u64::wrapping_add(
@@ -227,24 +231,16 @@ pub fn parse_ptl(
           1,
         ))?;
       }
-      ::core::option::Option::None => {}
+      Some(Bit::Zero) => {}
+      None => return invalid("index or range outside the buffer"),
     }
 
-    match ::core::primitive::bool::then_some(
-      *match <[_]>::get(&sub_level, i) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None => {
-          return ::core::result::Result::Err(crate::error::Error::Invalid(
-            ::core::convert::From::from("index or range outside the buffer"),
-          ));
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match sub_level.get(i) {
+      Some(Bit::One) => {
         r.skip(8)?;
       }
-      ::core::option::Option::None => {}
+      Some(Bit::Zero) => {}
+      None => return invalid("index or range outside the buffer"),
     }
   }
 
@@ -271,8 +267,8 @@ fn skip_sub_layer_hrd(r: &mut BitReader, cpb_cnt: u32, sub_pic: SyntaxField) -> 
 }
 
 struct HrdSyntax {
-  nal: FlagBit,
-  vcl: FlagBit,
+  nal: Bit,
+  vcl: Bit,
   sub_pic: SyntaxField,
 }
 
@@ -281,8 +277,8 @@ fn read_hrd_common(r: &mut BitReader, common: SyntaxField) -> Result<HrdSyntax> 
     SyntaxField::Present => {}
     SyntaxField::Absent => {
       return Ok(HrdSyntax {
-        nal: FlagBit::Zero,
-        vcl: FlagBit::Zero,
+        nal: Bit::Zero,
+        vcl: Bit::Zero,
         sub_pic: SyntaxField::Absent,
       });
     }
@@ -291,20 +287,20 @@ fn read_hrd_common(r: &mut BitReader, common: SyntaxField) -> Result<HrdSyntax> 
   let nal = r.read_flag()?;
   let vcl = r.read_flag()?;
   let sub_pic = match (nal, vcl) {
-    (FlagBit::Zero, FlagBit::Zero) => SyntaxField::Absent,
-    (FlagBit::One, _) | (FlagBit::Zero, FlagBit::One) => {
+    (Bit::Zero, Bit::Zero) => SyntaxField::Absent,
+    (Bit::One, _) | (Bit::Zero, Bit::One) => {
       let sub_pic = r.read_flag()?;
 
       match sub_pic {
-        FlagBit::One => r.skip(19)?,
-        FlagBit::Zero => {}
+        Bit::One => r.skip(19)?,
+        Bit::Zero => {}
       }
 
       r.skip(8)?;
 
       match sub_pic {
-        FlagBit::One => r.skip(4)?,
-        FlagBit::Zero => {}
+        Bit::One => r.skip(4)?,
+        Bit::Zero => {}
       }
 
       r.skip(15)?;
@@ -323,64 +319,40 @@ pub fn skip_hrd(
   let HrdSyntax { nal, vcl, sub_pic } = read_hrd_common(r, common)?;
 
   for _ in 0..=max_sub_layers_minus1 {
-    let fixed_general = matches!(
-      {
-        let checked_value_21 = r.read_flag()?;
-        checked_value_21
-      },
-      FlagBit::One
-    );
-    let fixed_cvs = match ::core::primitive::bool::then_some(!fixed_general, ()) {
-      ::core::option::Option::Some(()) => matches!(
-        {
-          let checked_value_22 = r.read_flag()?;
-          checked_value_22
-        },
-        FlagBit::One
-      ),
-      ::core::option::Option::None => true,
+    let fixed_general = r.read_flag()?;
+    let fixed_cvs = match fixed_general {
+      Bit::One => Bit::One,
+      Bit::Zero => r.read_flag()?,
     };
-    let mut low_delay = false;
-
-    match ::core::primitive::bool::then_some(fixed_cvs, ()) {
-      ::core::option::Option::Some(()) => {
+    let low_delay = match fixed_cvs {
+      Bit::One => {
         r.read_ue()?;
+        Bit::Zero
       }
-      ::core::option::Option::None => {
-        let flag = matches!(
-          {
-            let checked_value_23 = r.read_flag()?;
-            checked_value_23
-          },
-          FlagBit::One
-        );
-        low_delay = flag;
-      }
-    }
-
-    let mut cpb_cnt = 1;
-
-    match ::core::primitive::bool::then_some(!low_delay, ()) {
-      ::core::option::Option::Some(()) => {
+      Bit::Zero => r.read_flag()?,
+    };
+    let cpb_cnt = match low_delay {
+      Bit::One => 1,
+      Bit::Zero => {
         let ue = r.read_ue()?;
-        cpb_cnt = u32::wrapping_add(ue, 1);
-        ensure(cpb_cnt <= 32, || "cpb_cnt_minus1 out of range")?;
+        let count = u32::wrapping_add(ue, 1);
+        ensure(count <= 32, || "cpb_cnt_minus1 out of range")?;
+        count
       }
-      ::core::option::Option::None => {}
-    }
+    };
 
     match nal {
-      FlagBit::One => {
+      Bit::One => {
         skip_sub_layer_hrd(r, cpb_cnt, sub_pic)?;
       }
-      FlagBit::Zero => {}
+      Bit::Zero => {}
     }
 
     match vcl {
-      FlagBit::One => {
+      Bit::One => {
         skip_sub_layer_hrd(r, cpb_cnt, sub_pic)?;
       }
-      FlagBit::Zero => {}
+      Bit::Zero => {}
     }
   }
 
@@ -459,12 +431,12 @@ fn parse_video_usability_information(
   let overscan = r.read_flag()?;
 
   match overscan {
-    FlagBit::One => r.skip(1)?,
-    FlagBit::Zero => {}
+    Bit::One => r.skip(1)?,
+    Bit::Zero => {}
   }
 
   let signal = read_video_signal(r)?;
-  information.full_range = signal.range == FlagBit::One;
+  information.full_range = signal.range == Bit::One;
   information.colour_primaries = signal.colour_primaries;
   information.transfer_characteristics = signal.transfer_characteristics;
   information.matrix_coefficients = signal.matrix_coefficients;
@@ -472,49 +444,49 @@ fn parse_video_usability_information(
   let chroma_location = r.read_flag()?;
 
   match chroma_location {
-    FlagBit::One => {
+    Bit::One => {
       r.read_ue()?;
       r.read_ue()?;
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   r.skip(1)?;
   let field_sequence = r.read_flag()?;
-  information.field_seq = field_sequence == FlagBit::One;
+  information.field_seq = field_sequence == Bit::One;
   r.skip(1)?;
   let window = r.read_flag()?;
 
   match window {
-    FlagBit::One => {
+    Bit::One => {
       for _ in 0..4 {
         r.read_ue()?;
       }
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let timing = r.read_flag()?;
 
   match timing {
-    FlagBit::One => {
+    Bit::One => {
       let clock = read_video_usability_timing(r, max_sub_layers_minus1)?;
       information.timing = Some(clock);
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let restriction = r.read_flag()?;
 
   match restriction {
-    FlagBit::One => {
+    Bit::One => {
       r.skip(3)?;
 
       for _ in 0..5 {
         r.read_ue()?;
       }
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   Ok(information)
@@ -529,17 +501,17 @@ fn read_video_usability_timing(
   let proportional = r.read_flag()?;
 
   match proportional {
-    FlagBit::One => {
+    Bit::One => {
       r.read_ue()?;
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let hrd = r.read_flag()?;
 
   match hrd {
-    FlagBit::One => skip_hrd(r, SyntaxField::Present, max_sub_layers_minus1)?,
-    FlagBit::Zero => {}
+    Bit::One => skip_hrd(r, SyntaxField::Present, max_sub_layers_minus1)?,
+    Bit::Zero => {}
   }
 
   Ok((units, scale))
@@ -649,7 +621,7 @@ fn read_scaling_row(
     let mode = r.read_flag()?;
 
     match mode {
-      FlagBit::Zero => {
+      Bit::Zero => {
         let prediction = r.read_ue()?;
         let delta = u64::from(prediction).wrapping_mul(delta_step);
         ensure(
@@ -662,7 +634,7 @@ fn read_scaling_row(
         };
         inherit_scaling(row, dc, position)?;
       }
-      FlagBit::One => {
+      Bit::One => {
         let coefficients = match row.get_mut(at) {
           Some(coefficients) => coefficients,
           None => return invalid("index or range outside the buffer"),
@@ -821,15 +793,15 @@ impl StRps {
     let prediction = r.read_flag()?;
 
     match prediction {
-      FlagBit::Zero => parse_absolute_rps(r),
-      FlagBit::One => {
+      Bit::Zero => parse_absolute_rps(r),
+      Bit::One => {
         let Ok(set_count) = fixed_index(num_sets);
-        let delta = match (position == set_count).then_some(()) {
-          Some(()) => {
+        let delta = match Equality::from(position == set_count) {
+          Equality::Equal => {
             let encoded = r.read_ue()?;
             u64::from(encoded).wrapping_add(1)
           }
-          None => 1,
+          Equality::Unequal => 1,
         };
         ensure(delta <= position, || "delta_idx_minus1 out of range")?;
         let Ok(at) = index(position.wrapping_sub(delta));
@@ -883,7 +855,7 @@ fn read_rps_deltas(
     }
 
     let used = r.read_flag()?;
-    pictures.push((poc, used == FlagBit::One));
+    pictures.push((poc, used == Bit::One));
   }
 
   Ok(pictures)
@@ -900,8 +872,8 @@ fn parse_relative_rps(r: &mut BitReader, source: &StRps) -> Result<StRps> {
   let delta = read_rps_delta(r)?;
   ensure(delta <= 32768, || "abs_delta_rps_minus1 out of range")?;
   let delta_2 = match sign {
-    FlagBit::One => delta.wrapping_neg(),
-    FlagBit::Zero => delta,
+    Bit::One => delta.wrapping_neg(),
+    Bit::Zero => delta,
   };
   let negative = shift_pics(r, &source.s0, delta_2)?;
   let positive = shift_pics(r, &source.s1, delta_2)?;
@@ -952,12 +924,12 @@ fn read_shifted_pic(r: &mut BitReader, shifted_poc: i32) -> Result<Option<(i32, 
   let checked_value = r.read_flag()?;
 
   match checked_value {
-    FlagBit::One => Ok(Some((shifted_poc, true))),
-    FlagBit::Zero => {
+    Bit::One => Ok(Some((shifted_poc, true))),
+    Bit::Zero => {
       let retain = r.read_flag()?;
       Ok(match retain {
-        FlagBit::One => Some((shifted_poc, false)),
-        FlagBit::Zero => None,
+        Bit::One => Some((shifted_poc, false)),
+        Bit::Zero => None,
       })
     }
   }
@@ -1055,7 +1027,7 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
         let checked_value_18 = r.read_flag()?;
         checked_value_18
       },
-      FlagBit::One
+      Bit::One
     ),
     _ => false,
   };
@@ -1065,26 +1037,18 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
     width > 0 && height > 0 && width <= 16888 && height <= 16888,
     || format!("picture size {width}x{height} out of range"),
   )?;
-  let mut conf_win = (0, 0, 0, 0);
+  let conformance_window = r.read_flag()?;
+  let conf_win = match conformance_window {
+    Bit::One => {
+      let left = r.read_ue()?;
+      let right = r.read_ue()?;
+      let top = r.read_ue()?;
+      let bottom = r.read_ue()?;
 
-  let flag = matches!(
-    {
-      let checked_value_19 = r.read_flag()?;
-      checked_value_19
-    },
-    FlagBit::One
-  );
-
-  match ::core::primitive::bool::then_some(flag, ()) {
-    ::core::option::Option::Some(()) => {
-      let ue = r.read_ue()?;
-      let r_ue = r.read_ue()?;
-      let checked_value_5 = r.read_ue()?;
-      let checked_value_14 = r.read_ue()?;
-      conf_win = (ue, r_ue, checked_value_5, checked_value_14);
+      (left, right, top, bottom)
     }
-    ::core::option::Option::None => {}
-  }
+    Bit::Zero => (0, 0, 0, 0),
+  };
 
   let ue = r.read_ue()?;
   let bit_depth_luma = u32::wrapping_add(ue, 8);
@@ -1135,17 +1099,11 @@ fn read_sps_coding(r: &mut BitReader, format: &SpsFormat) -> Result<SpsCoding> {
     height,
     ..
   } = *format;
-  let ordering_all = matches!(
-    {
-      let checked_value_20 = r.read_flag()?;
-      checked_value_20
-    },
-    FlagBit::One
-  );
+  let ordering_all = r.read_flag()?;
   let (mut dpb, mut reorder, mut latency) = (1, 0, 0);
-  let start = match ::core::primitive::bool::then_some(ordering_all, ()) {
-    ::core::option::Option::Some(()) => 0,
-    ::core::option::Option::None => max_sub_layers_minus1,
+  let start = match ordering_all {
+    Bit::One => 0,
+    Bit::Zero => max_sub_layers_minus1,
   };
 
   for _ in start..=max_sub_layers_minus1 {
@@ -1212,7 +1170,7 @@ struct SpsPictureTools {
   pcm_bit_depth_chroma: u32,
   log2_min_pcm: u32,
   log2_max_pcm: u32,
-  pcm_loop_filter_disabled: FlagBit,
+  pcm_loop_filter_disabled: Bit,
 }
 
 fn read_sps_tools(
@@ -1232,20 +1190,14 @@ fn read_sps_tools(
 
   match scaling_list_enabled {
     PictureTool::Enabled => {
-      let r_flag = matches!(
-        {
-          let checked_value_22 = r.read_flag()?;
-          checked_value_22
-        },
-        FlagBit::One
-      );
+      let authored = r.read_flag()?;
 
-      scaling_list = Some(match ::core::primitive::bool::then_some(r_flag, ()) {
-        ::core::option::Option::Some(()) => {
+      scaling_list = Some(match authored {
+        Bit::One => {
           let lists = ScalingList::parse(r)?;
           lists
         }
-        ::core::option::Option::None => {
+        Bit::Zero => {
           let Ok(default_lists) = ScalingList::default_lists();
           default_lists
         }
@@ -1266,7 +1218,7 @@ fn read_sps_tools(
     mut log2_min_pcm,
     mut log2_max_pcm,
     mut pcm_loop_filter_disabled,
-  ) = (8, 8, 0, 0, FlagBit::Zero);
+  ) = (8, 8, 0, 0, Bit::Zero);
 
   match pcm {
     PictureTool::Enabled => {
@@ -1309,7 +1261,7 @@ struct SpsReferences {
   st_rps: Vec<StRps>,
   long_term_refs_present: SyntaxField,
   lt_ref_pics: Vec<(u32, bool)>,
-  temporal_mvp: FlagBit,
+  temporal_mvp: Bit,
   strong_intra_smoothing: PictureTool,
   vui: Option<Vui>,
 }
@@ -1346,7 +1298,7 @@ fn read_sps_references(r: &mut BitReader, format: &SpsFormat) -> Result<SpsRefer
             let checked_value_28 = r.read_flag()?;
             checked_value_28
           },
-          FlagBit::One
+          Bit::One
         );
         lt_ref_pics.push((r_bits, r_flag));
       }
@@ -1357,21 +1309,15 @@ fn read_sps_references(r: &mut BitReader, format: &SpsFormat) -> Result<SpsRefer
   let temporal_mvp = r.read_flag()?;
   let checked_value_30 = r.read_flag()?;
   let strong_intra_smoothing = PictureTool::from(checked_value_30);
-  let r_flag = matches!(
-    {
-      let checked_value_31 = r.read_flag()?;
-      checked_value_31
-    },
-    FlagBit::One
-  );
-  let vui = match ::core::primitive::bool::then_some(r_flag, ()) {
-    ::core::option::Option::Some(()) => {
+  let vui_present = r.read_flag()?;
+  let vui = match vui_present {
+    Bit::One => {
       let video_usability_information =
         parse_video_usability_information(r, max_sub_layers_minus1)?;
 
       Some(video_usability_information)
     }
-    ::core::option::Option::None => None,
+    Bit::Zero => None,
   };
   Ok(SpsReferences {
     st_rps,
@@ -1387,8 +1333,8 @@ fn read_sps_extensions(r: &mut BitReader) -> Result<(u8, bool)> {
   let present = r.read_flag()?;
 
   match present {
-    FlagBit::Zero => Ok((0, false)),
-    FlagBit::One => {
+    Bit::Zero => Ok((0, false)),
+    Bit::One => {
       let flags = r.read_byte()?;
       let has_range_extension = match flags & 0x80 {
         0x80 => {
@@ -1441,11 +1387,11 @@ impl Sps {
       pcm_bit_depth_chroma: tools.pcm_bit_depth_chroma,
       log2_min_pcm: tools.log2_min_pcm,
       log2_max_pcm: tools.log2_max_pcm,
-      pcm_loop_filter_disabled: tools.pcm_loop_filter_disabled == FlagBit::One,
+      pcm_loop_filter_disabled: tools.pcm_loop_filter_disabled == Bit::One,
       st_rps: references.st_rps,
       long_term_refs_present: references.long_term_refs_present,
       lt_ref_pics: references.lt_ref_pics,
-      temporal_mvp: references.temporal_mvp == FlagBit::One,
+      temporal_mvp: references.temporal_mvp == Bit::One,
       strong_intra_smoothing: references.strong_intra_smoothing,
       vui: references.vui,
       range_extension,
@@ -1453,25 +1399,26 @@ impl Sps {
     })
   }
 
+  pub(crate) fn colour_plane_layout(
+    &self,
+  ) -> core::result::Result<ColourPlaneLayout, console_core_never::Never> {
+    Ok(ColourPlaneLayout::from(self.separate_colour_plane))
+  }
+
   pub fn chroma_array_type(&self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.separate_colour_plane, ()) {
-        ::core::option::Option::Some(()) => 0,
-        ::core::option::Option::None => self.chroma_format_idc,
-      },
-    )
+    let Ok(layout) = self.colour_plane_layout();
+
+    Ok(match layout {
+      ColourPlaneLayout::Separate => 0,
+      ColourPlaneLayout::Combined => self.chroma_format_idc,
+    })
   }
 
   pub fn sub_width_c(&self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.chroma_format_idc == 1 || self.chroma_format_idc == 2,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => 2,
-        ::core::option::Option::None => 1,
-      },
-    )
+    Ok(match self.chroma_format_idc {
+      1 | 2 => 2,
+      _ => 1,
+    })
   }
 
   pub fn sub_height_c(&self) -> core::result::Result<u32, console_core_never::Never> {
@@ -1525,41 +1472,38 @@ impl Sps {
   }
 
   pub fn check_supported(&self) -> Result<()> {
-    match ::core::primitive::bool::then_some(self.chroma_format_idc != 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.chroma_format_idc {
+      1 => {}
+      _ => {
         return unsupported(format!(
           "chroma_format_idc {} (only 4:2:0)",
           self.chroma_format_idc
         ));
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      self.bit_depth_luma > 12 || self.bit_depth_chroma > 12,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (self.bit_depth_luma, self.bit_depth_chroma) {
+      (..=12, ..=12) => {}
+      (_, _) => {
         return unsupported(format!(
           "bit depth {}/{}",
           self.bit_depth_luma, self.bit_depth_chroma
         ));
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.range_extension, ()) {
-      ::core::option::Option::Some(()) => {
+    match ExtensionTools::from(self.range_extension) {
+      ExtensionTools::Unsupported => {
         return unsupported("SPS range extension tools");
       }
-      ::core::option::Option::None => {}
+      ExtensionTools::Base => {}
     }
 
-    match ::core::primitive::bool::then_some(self.extension_flags & 0x7f != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.extension_flags & 0x7f {
+      0 => {}
+      _ => {
         return unsupported("SPS multilayer / 3D / SCC extensions");
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())
@@ -1748,7 +1692,7 @@ struct PpsTiles {
   spacing: TileSpacing,
   column_widths: Vec<u32>,
   row_heights: Vec<u32>,
-  loop_filter_across_tiles: FlagBit,
+  loop_filter_across_tiles: Bit,
 }
 
 fn read_pps_tiles(r: &mut BitReader) -> Result<PpsTiles> {
@@ -1762,12 +1706,12 @@ fn read_pps_tiles(r: &mut BitReader) -> Result<PpsTiles> {
     spacing: TileSpacing::Uniform,
     column_widths: Vec::new(),
     row_heights: Vec::new(),
-    loop_filter_across_tiles: FlagBit::One,
+    loop_filter_across_tiles: Bit::One,
   };
 
   match tiles {
-    FlagBit::Zero => return Ok(result),
-    FlagBit::One => {}
+    Bit::Zero => return Ok(result),
+    Bit::One => {}
   }
 
   let columns = r.read_ue()?;
@@ -1781,8 +1725,8 @@ fn read_pps_tiles(r: &mut BitReader) -> Result<PpsTiles> {
   let uniform = r.read_flag()?;
 
   match uniform {
-    FlagBit::One => {}
-    FlagBit::Zero => {
+    Bit::One => {}
+    Bit::Zero => {
       result.spacing = TileSpacing::Explicit;
       result.column_widths = {
         let checked_value_16 = read_tile_spans(r, result.num_tile_columns)?;
@@ -1815,7 +1759,7 @@ struct PpsDeblocking {
   loop_filter_across_slices: bool,
   deblocking_control_present: SyntaxField,
   deblocking_override_enabled: PictureTool,
-  deblocking_disabled: FlagBit,
+  deblocking_disabled: Bit,
   beta_offset_div2: i32,
   tc_offset_div2: i32,
 }
@@ -1826,7 +1770,7 @@ fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
       let checked_value_23 = r.read_flag()?;
       checked_value_23
     },
-    FlagBit::One
+    Bit::One
   );
   let checked_value_24 = r.read_flag()?;
   let deblocking_control_present = SyntaxField::from(checked_value_24);
@@ -1835,7 +1779,7 @@ fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
     mut deblocking_disabled,
     mut beta_offset_div2,
     mut tc_offset_div2,
-  ) = (PictureTool::Disabled, FlagBit::Zero, 0, 0);
+  ) = (PictureTool::Disabled, Bit::Zero, 0, 0);
 
   match deblocking_control_present {
     SyntaxField::Present => {
@@ -1845,7 +1789,7 @@ fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
       deblocking_disabled = checked_value_3;
 
       match deblocking_disabled {
-        FlagBit::Zero => {
+        Bit::Zero => {
           let r_se = r.read_se()?;
           beta_offset_div2 = r_se;
           let checked_value_4 = r.read_se()?;
@@ -1855,7 +1799,7 @@ fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
             || "deblocking offsets out of range",
           )?;
         }
-        FlagBit::One => {}
+        Bit::One => {}
       }
     }
     SyntaxField::Absent => {}
@@ -1881,19 +1825,13 @@ struct PpsTail {
 }
 
 fn read_pps_tail(r: &mut BitReader, transform_skip: PictureTool) -> Result<PpsTail> {
-  let flag = matches!(
-    {
-      let checked_value_27 = r.read_flag()?;
-      checked_value_27
-    },
-    FlagBit::One
-  );
-  let scaling_list = match ::core::primitive::bool::then_some(flag, ()) {
-    ::core::option::Option::Some(()) => {
+  let scaling_list_present = r.read_flag()?;
+  let scaling_list = match scaling_list_present {
+    Bit::One => {
       let parse = ScalingList::parse(r)?;
       Some(parse)
     }
-    ::core::option::Option::None => None,
+    Bit::Zero => None,
   };
   let checked_value_28 = r.read_flag()?;
   let lists_modification_present = SyntaxField::from(checked_value_28);
@@ -1922,6 +1860,15 @@ enum ExtensionTools {
   Unsupported,
 }
 
+impl From<bool> for ExtensionTools {
+  fn from(unsupported: bool) -> Self {
+    match unsupported {
+      true => Self::Unsupported,
+      false => Self::Base,
+    }
+  }
+}
+
 fn read_pps_extensions(
   r: &mut BitReader,
   transform_skip: PictureTool,
@@ -1929,8 +1876,8 @@ fn read_pps_extensions(
   let present = r.read_flag()?;
 
   match present {
-    FlagBit::Zero => Ok((0, ExtensionTools::Base)),
-    FlagBit::One => {
+    Bit::Zero => Ok((0, ExtensionTools::Base)),
+    Bit::One => {
       let flags = r.read_byte()?;
       let tools = match flags & 0x80 {
         0x80 => read_pps_range_extension(r, transform_skip)?,
@@ -1952,7 +1899,7 @@ fn read_pps_range_extension(
   let cross_component = r.read_flag()?;
   let qp_offset_list = r.read_flag()?;
   Ok(match (log2_extra, cross_component, qp_offset_list) {
-    (0, FlagBit::Zero, FlagBit::Zero) => ExtensionTools::Base,
+    (0, Bit::Zero, Bit::Zero) => ExtensionTools::Base,
     _ => ExtensionTools::Unsupported,
   })
 }
@@ -1993,11 +1940,11 @@ impl Pps {
       uniform_spacing: tiles.spacing == TileSpacing::Uniform,
       column_widths: tiles.column_widths,
       row_heights: tiles.row_heights,
-      loop_filter_across_tiles: tiles.loop_filter_across_tiles == FlagBit::One,
+      loop_filter_across_tiles: tiles.loop_filter_across_tiles == Bit::One,
       loop_filter_across_slices: deblocking.loop_filter_across_slices,
       deblocking_control_present: deblocking.deblocking_control_present,
       deblocking_override_enabled: deblocking.deblocking_override_enabled,
-      deblocking_disabled: deblocking.deblocking_disabled == FlagBit::One,
+      deblocking_disabled: deblocking.deblocking_disabled == Bit::One,
       beta_offset_div2: deblocking.beta_offset_div2,
       tc_offset_div2: deblocking.tc_offset_div2,
       scaling_list: tail.scaling_list,
@@ -2010,18 +1957,18 @@ impl Pps {
   }
 
   pub fn check_supported(&self) -> Result<()> {
-    match ::core::primitive::bool::then_some(self.range_extension, ()) {
-      ::core::option::Option::Some(()) => {
+    match ExtensionTools::from(self.range_extension) {
+      ExtensionTools::Unsupported => {
         return unsupported("PPS range extension tools");
       }
-      ::core::option::Option::None => {}
+      ExtensionTools::Base => {}
     }
 
-    match ::core::primitive::bool::then_some(self.extension_flags & 0x7f != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.extension_flags & 0x7f {
+      0 => {}
+      _ => {
         return unsupported("PPS multilayer / 3D / SCC extensions");
       }
-      ::core::option::Option::None => {}
     }
 
     Ok(())

@@ -32,23 +32,22 @@
 //! every turn, before the press that turn carries is decided, so a turn that
 //! comes late to it has lost nothing.
 
-use console_core_places::LocalPlaces;
+use console_core_computer_concepts::Equality;
+use console_core_time::{Duration, monotonic_time};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
-use std::time::Duration;
 
-use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-use rustix::pipe::{PipeFlags, pipe_with};
+use rustix::event::{PollFd, PollFlags};
 
-use console_central_processing_unit_boost::{Boost, HighPowerMode, LocalBoost};
-use console_compositor::events::CompositorEvent;
-use console_core_atomic_writes::LocalFiles;
+use console_central_processing_unit_boost::{Boost, HighPowerMode};
+use console_compositor::{events::CompositorEvent, socket::Connection};
 use console_core_atomic_writes::Stored;
 use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
@@ -61,7 +60,7 @@ use console_input_controller::actions::{self, Table};
 use console_input_controller::binds::{self, KeyBinding};
 use console_input_controller::clock;
 use console_input_controller::effect::{
-  CompositorAction, Effect, Payload, Reconnected, WorkspaceTarget,
+  self, CompositorAction, Payload, Reconnected, WorkspaceTarget,
 };
 use console_input_controller::finding::{DeviceInfo, describe};
 use console_input_controller::mode::{Focused, Mode, WakeState};
@@ -69,13 +68,20 @@ use console_input_controller::reading::{From, POLL, Ranges, Wake};
 use console_input_controller::turning::{Closed, Plugged, READ, Took, Turning};
 use console_input_event_devices::{AbsoluteAxisCode, BusType, InputEvent, RelativeAxisCode};
 use console_input_gamepad::axis::Range;
-use console_operating_system_linux::input::{Device, InputId, Setup, Unmade, VirtualDevice};
-use console_operating_system_linux::input::{LocalInput, run_shared};
-use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
+use console_operating_system_linux::descriptor_wait;
+use console_operating_system_linux::input::{
+  self, Device, InputId, Setup, Unmade, VirtualDevice,
+};
+use console_operating_system_linux::latch::{self, Activity, Latch};
+use console_operating_system_linux::{Effect, run_shared};
 use console_program_contract::EventGroup;
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_program_lifetime::{Detached, let_go};
 use console_response_times::{LocalTiming, Note, Wait};
+use host::{Host, LocalHost, Notifications};
+
+#[path = "desktop/host.rs"]
+mod host;
 
 #[derive(Debug)]
 enum Unscrolled {
@@ -83,8 +89,9 @@ enum Unscrolled {
   Parse(PathBuf, String),
   Onscreen(console_onscreen::Error),
   Unbuilt(Unmade),
-  Unrung(rustix::io::Errno),
-  Unwaited(rustix::io::Errno),
+  Unrung(io::Error),
+  WakeCopy(io::Error),
+  Unwaited(io::Error),
 }
 
 impl std::fmt::Display for Unscrolled {
@@ -106,6 +113,7 @@ impl std::fmt::Display for Unscrolled {
           "nothing to hear the compositor on between presses: {fault}"
         )
       }
+      Unscrolled::WakeCopy(fault) => write!(to, "duplicating the wake pipe: {fault}"),
       Unscrolled::Unwaited(fault) => write!(to, "waiting for the next press: {fault}"),
     }
   }
@@ -120,36 +128,34 @@ impl std::convert::From<console_onscreen::Error> for Unscrolled {
 }
 
 fn main() -> std::process::ExitCode {
-  let out = match published() {
-    Ok(out) => out,
+  match serve().run(&mut LocalHost::default()) {
+    Ok(code) => code,
     Err(fault) => {
       eprintln!("controller-desktop: {fault}");
-      return std::process::ExitCode::FAILURE;
+
+      std::process::ExitCode::FAILURE
     }
-  };
+  }
+}
 
-  let (rung, ringing) = match pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK) {
-    Ok(ends) => ends,
-    Err(fault) => {
-      eprintln!("controller-desktop: {}", Unscrolled::Unrung(fault));
-      return std::process::ExitCode::FAILURE;
-    }
-  };
+#[must_use]
+fn serve<Dependency: Host>() -> impl Effect<std::process::ExitCode, Unscrolled, Dependency> {
+  serve_with
+}
 
-  let binds_ringing = match ringing.try_clone() {
-    Ok(copy) => copy,
-    Err(fault) => {
-      eprintln!("controller-desktop: duplicating the wake pipe: {fault}");
-
-      return std::process::ExitCode::FAILURE;
-    }
-  };
-
-  let machine = Machine::default();
-  let Ok(told) = device_paths();
+fn serve_with(host: &mut impl Host) -> Result<std::process::ExitCode, Unscrolled> {
+  let out = published(host.input())?;
+  let wake = latch::pipe().run(host.wakeups());
+  let Latch {
+    waiting: rung,
+    saying: ringing,
+  } = wake.map_err(Unscrolled::Unrung)?;
+  let binds_ringing =
+    run_shared(latch::duplicate_writer(), &ringing).map_err(Unscrolled::WakeCopy)?;
+  let Ok(told) = device_paths(host.places());
   let Ok(mut turning) = Turning::pointed_at(told);
 
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = console_core_places::home().run(host.places());
   let Ok(mut bound) = Bound::of(home.as_deref());
   let Ok(saying) = Sender::of(home.as_deref());
 
@@ -162,7 +168,7 @@ fn main() -> std::process::ExitCode {
   let Ok(()) = saying.using(was);
   let Ok(()) = settle_language();
 
-  match bound.look(&mut turning) {
+  match bound.look(&mut turning, host) {
     Ok(()) => {}
     Err(fault) => eprintln!("controller-desktop: {fault}"),
   }
@@ -170,21 +176,21 @@ fn main() -> std::process::ExitCode {
   let Ok((_watching, changed)) = subscribe(binds_ringing);
   let Ok((_reloading, reloaded)) = reloading(ringing);
   let Ok(_closing) = closing();
-  let Ok(plugging) = plugging(bound.at.as_deref());
+  let Ok(binding_path) = bound.watch.path();
+  let Ok(plugging) = host.changes(binding_path);
   let listening = Subscription { rung, plugging };
 
-  match look(&mut turning) {
+  match look(&mut turning, host) {
     Ok(_) => {}
     Err(fault) => eprintln!("controller-desktop: {fault}"),
   }
 
-  let Ok(was_awake) = WakeState::detect();
-  let Ok(hurrying) = LocalBoost::run(HighPowerMode::of(Path::new(
-    console_central_processing_unit_boost::CPUS,
-  )));
+  let Ok(was_awake) = host.awake();
+  let Ok(hurrying) =
+    HighPowerMode::of(Path::new(console_central_processing_unit_boost::CPUS)).run(host.power());
   let desktop = Desktop {
     out,
-    machine,
+    devices: BTreeMap::new(),
     turning,
     bound,
     holding: Vec::new(),
@@ -200,14 +206,23 @@ fn main() -> std::process::ExitCode {
     listening: &listening,
   };
 
-  match console_core_iteration::iterate(desktop, |desktop_2| turned(desktop_2, &heard)) {
-    Ok(ended) => ended,
+  let ended = console_core_iteration::iterate((desktop, host), |(state, services)| {
+    let Ok(next) = turned(state, &heard, services);
+
+    Ok(match next {
+      Step::Again(advanced) => Step::Again((advanced, services)),
+      Step::Halt(code) => Step::Halt(code),
+    })
+  });
+
+  Ok(match ended {
+    Ok(code) => code,
     Err(endless) => {
       eprintln!("controller-desktop: {endless}");
 
       std::process::ExitCode::FAILURE
     }
-  }
+  })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -218,7 +233,7 @@ enum Watcher {
 
 struct Desktop {
   out: VirtualDevice,
-  machine: Machine,
+  devices: BTreeMap<String, Device>,
   turning: Turning,
   bound: Bound,
   holding: Vec<(From, String)>,
@@ -238,6 +253,7 @@ struct Context<'a> {
 fn turned(
   mut desktop: Desktop,
   heard: &Context<'_>,
+  host: &mut impl Host,
 ) -> Result<Step<Desktop, std::process::ExitCode>, Never> {
   let word = match heard.changed.try_recv() {
     Ok(()) => Event::Came,
@@ -255,19 +271,19 @@ fn turned(
     (Event::Closed, Watcher::Gone) | (Event::Came | Event::None, _) => {}
   }
 
-  let Ok(awake) = WakeState::detect();
+  let Ok(awake) = host.awake();
 
-  let woke = awake != desktop.was_awake;
+  let wake_changed = Equality::from(awake == desktop.was_awake);
   desktop.was_awake = awake;
 
-  match ::core::primitive::bool::then_some(word == Event::Came || woke, ()) {
-    ::core::option::Option::Some(()) => {
+  match (word, wake_changed) {
+    (Event::Came, _) | (Event::None | Event::Closed, Equality::Unequal) => {
       heard.changed.try_iter().for_each(|()| {});
 
-      match look(&mut desktop.turning) {
+      match look(&mut desktop.turning, host) {
         Ok(letting_go) => {
           for what in &letting_go {
-            let Ok(started) = perform(what, &mut desktop.out, heard.saying);
+            let Ok(started) = perform(what, &mut desktop.out, heard.saying, host);
 
             desktop.running.extend(started);
           }
@@ -275,10 +291,10 @@ fn turned(
         Err(fault) => eprintln!("controller-desktop: {fault}"),
       }
     }
-    ::core::option::Option::None => {}
+    (Event::None | Event::Closed, Equality::Equal) => {}
   }
 
-  match desktop.bound.look(&mut desktop.turning) {
+  match desktop.bound.look(&mut desktop.turning, host) {
     Ok(()) => {}
     Err(fault) => eprintln!("controller-desktop: {fault}"),
   }
@@ -293,22 +309,25 @@ fn turned(
     Event::Came => {
       heard.reloaded.try_iter().for_each(|()| {});
 
-      let Ok(()) = desktop.bound.again();
+      let Ok(()) = desktop.bound.again(host.compositor());
     }
     Event::None | Event::Closed => {}
   }
 
-  let Ok(()) = handle_turn(Turn {
-    turning: &mut desktop.turning,
-    machine: &mut desktop.machine,
-    hurrying: &mut desktop.hurrying,
-    out: &mut desktop.out,
-    saying: heard.saying,
-    running: &mut desktop.running,
-  });
+  let Ok(()) = handle_turn(
+    Turn {
+      turning: &mut desktop.turning,
+      devices: &mut desktop.devices,
+      hurrying: &mut desktop.hurrying,
+      out: &mut desktop.out,
+      saying: heard.saying,
+      running: &mut desktop.running,
+    },
+    host,
+  );
 
-  let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-  let Ok(()) = LocalBoost::run(desktop.hurrying.settle(at));
+  let Ok(at) = run_shared(monotonic_time(), host.monotonic());
+  let Ok(()) = desktop.hurrying.settle(at).run(host.power());
   let Ok(still) = console_program_lifetime::LocalChildren::run(console_program_lifetime::reap(
     std::mem::take(&mut desktop.running),
   ));
@@ -323,19 +342,21 @@ fn turned(
     Boost::Off => Ok(wake),
   };
 
-  Ok(match wait(wake_2, &desktop.machine, heard.listening) {
-    Ok(Plugging::Some) => {
-      let Ok(()) = desktop.turning.hunt_now();
+  Ok(
+    match wait(wake_2, &desktop.devices, heard.listening).run(host) {
+      Ok(Activity::Signaled) => {
+        let Ok(()) = desktop.turning.hunt_now();
 
-      Step::Again(desktop)
-    }
-    Ok(Plugging::None) => Step::Again(desktop),
-    Err(fault) => {
-      eprintln!("controller-desktop: {fault}");
+        Step::Again(desktop)
+      }
+      Ok(Activity::Quiet) => Step::Again(desktop),
+      Err(fault) => {
+        eprintln!("controller-desktop: {fault}");
 
-      Step::Halt(std::process::ExitCode::FAILURE)
-    }
-  })
+        Step::Halt(std::process::ExitCode::FAILURE)
+      }
+    },
+  )
 }
 
 struct Subscription {
@@ -343,13 +364,21 @@ struct Subscription {
   plugging: Option<OwnedFd>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Plugging {
-  Some,
-  None,
+#[must_use]
+fn wait<'turn, Dependency: Notifications>(
+  wake: Wake,
+  devices: &'turn BTreeMap<String, Device>,
+  listening: &'turn Subscription,
+) -> impl Effect<Activity, Unscrolled, Dependency> {
+  move |host: &mut Dependency| wait_with(wake, devices, listening, host)
 }
 
-fn wait(wake: Wake, machine: &Machine, listening: &Subscription) -> Result<Plugging, Unscrolled> {
+fn wait_with(
+  wake: Wake,
+  devices: &BTreeMap<String, Device>,
+  listening: &Subscription,
+  host: &mut impl Notifications,
+) -> Result<Activity, Unscrolled> {
   let patience = match wake {
     Wake::OnInput => None,
     Wake::Within(seconds) => {
@@ -357,10 +386,12 @@ fn wait(wake: Wake, machine: &Machine, listening: &Subscription) -> Result<Plugg
         Ok(long) => long,
         Err(_not_a_length) => Duration::ZERO,
       };
-      let Ok(tv_sec) = console_core_number_conversion::fitted::<u64, Secs>(long.as_secs());
-      let Ok(tv_nsec) = console_core_number_conversion::fitted::<u32, Nsecs>(long.subsec_nanos());
+      let Ok(max_seconds) = console_core_number_conversion::fitted(rustix::event::Secs::MAX);
 
-      Some(Timespec { tv_sec, tv_nsec })
+      Some(Duration::new(
+        long.as_secs().min(max_seconds),
+        long.subsec_nanos(),
+      ))
     }
   };
 
@@ -373,85 +404,118 @@ fn wait(wake: Wake, machine: &Machine, listening: &Subscription) -> Result<Plugg
       .map(|plugging| PollFd::new(plugging, PollFlags::IN)),
   );
   watch.extend(
-    machine
-      .open
+    devices
       .values()
       .map(|device| PollFd::new(device, PollFlags::IN)),
   );
 
-  match poll(&mut watch, patience.as_ref()) {
-    Ok(_ready) => {}
-    Err(rustix::io::Errno::INTR) => return Ok(Plugging::None),
+  match descriptor_wait::wait(&mut watch, patience).run(host) {
+    Ok(descriptor_wait::Wake::Ready | descriptor_wait::Wake::TimedOut) => {}
+    Ok(descriptor_wait::Wake::Interrupted) => return Ok(Activity::Quiet),
     Err(fault) => return Err(Unscrolled::Unwaited(fault)),
   }
 
-  let Ok(_rung) = emptied(&listening.rung);
+  let Ok(_rung) = host.drain(&listening.rung);
 
   Ok(match &listening.plugging {
     Some(plugging) => {
-      let Ok(heard) = emptied(plugging);
+      let Ok(activity) = host.drain(plugging);
 
-      heard
+      activity
     }
-    None => Plugging::None,
+    None => Activity::Quiet,
   })
 }
 
-fn emptied(from: &OwnedFd) -> Result<Plugging, Never> {
-  let ended =
-    console_core_iteration::iterate(([0_u8; 4096], Plugging::None), |(mut room, heard)| {
-      Ok(match rustix::io::read(from, &mut room) {
-        Ok(0) => Step::Halt(heard),
-        Err(_the_read_failed) => Step::Halt(heard),
-        Ok(_) => Step::Again((room, Plugging::Some)),
-      })
-    });
+#[cfg(test)]
+mod wait_tests {
+  use super::*;
+  use console_operating_system_linux::descriptor_wait::Polling;
+  use console_operating_system_linux::latch::LocalWakeups;
 
-  Ok(match ended {
-    Ok(heard) => heard,
-    Err(_endless) => Plugging::None,
-  })
-}
+  #[derive(Debug, PartialEq, Eq)]
+  enum Drained {
+    Compositor,
+    Changes,
+  }
 
-fn plugging(bindings: Option<&Path>) -> Result<Option<OwnedFd>, Never> {
-  let listening = match inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK) {
-    Ok(listening) => listening,
-    Err(fault) => {
-      eprintln!(
-        "controller-desktop: nothing plugged in will be looked for until something is pressed: {fault}"
-      );
+  struct PollFixture<'listening> {
+    listening: &'listening Subscription,
+    wake: descriptor_wait::Wake,
+    timeout: Option<Duration>,
+    drained: Vec<Drained>,
+  }
 
-      return Ok(None);
+  impl Polling for PollFixture<'_> {
+    fn wait(
+      &mut self,
+      _descriptors: &mut [PollFd<'_>],
+      timeout: Option<Duration>,
+    ) -> io::Result<descriptor_wait::Wake> {
+      self.timeout = timeout;
+
+      Ok(self.wake)
     }
-  };
-
-  let input = console_operating_system_linux::input::device::INPUT;
-
-  match inotify::add_watch(&listening, input, WatchFlags::CREATE | WatchFlags::ATTRIB) {
-    Ok(_) => {}
-    Err(fault) => eprintln!("controller-desktop: {input}: {fault}"),
   }
 
-  let folder = bindings.and_then(Path::parent);
-  let written =
-    WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE | WatchFlags::DELETE;
+  impl Notifications for PollFixture<'_> {
+    fn drain(&mut self, from: &OwnedFd) -> Result<Activity, Never> {
+      let which = match Equality::from(std::ptr::eq(from, &self.listening.rung)) {
+        Equality::Equal => Drained::Compositor,
+        Equality::Unequal => {
+          assert!(
+            self
+              .listening
+              .plugging
+              .as_ref()
+              .is_some_and(|watch| std::ptr::eq(from, watch))
+          );
 
-  match folder.map(|folder_2| (folder_2, inotify::add_watch(&listening, folder_2, written))) {
-    Some((_, Ok(_))) | None => {}
-    Some((folder_3, Err(fault))) => eprintln!(
-      "controller-desktop: {}: {fault}; the bindings are read again at the next press",
-      folder_3.display()
-    ),
+          Drained::Changes
+        }
+      };
+      self.drained.push(which);
+
+      Ok(Activity::Signaled)
+    }
   }
 
-  Ok(Some(listening))
+  #[test]
+  fn an_interrupted_wait_leaves_notifications_for_the_next_turn() -> Result<(), Unscrolled> {
+    let signals = LocalWakeups::run(latch::pipe()).map_err(Unscrolled::Unrung)?;
+    let changes = LocalWakeups::run(latch::pipe()).map_err(Unscrolled::Unrung)?;
+    let listening = Subscription {
+      rung: signals.waiting,
+      plugging: Some(changes.waiting),
+    };
+    let devices = BTreeMap::new();
+    let mut poll = PollFixture {
+      listening: &listening,
+      wake: descriptor_wait::Wake::Interrupted,
+      timeout: None,
+      drained: Vec::new(),
+    };
+
+    let interrupted = wait(Wake::OnInput, &devices, &listening).run(&mut poll)?;
+    assert_eq!(interrupted, Activity::Quiet);
+    assert_eq!(poll.timeout, None);
+    assert!(poll.drained.is_empty());
+
+    poll.wake = descriptor_wait::Wake::Ready;
+    let ready = wait(Wake::Within(POLL), &devices, &listening).run(&mut poll)?;
+    assert_eq!(ready, Activity::Signaled);
+    assert_eq!(poll.timeout, Some(Duration::from_millis(20)));
+    assert_eq!(poll.drained, [Drained::Compositor, Drained::Changes]);
+
+    Ok(())
+  }
 }
 
 #[must_use]
-fn ring(say: &SyncSender<()>, ringing: &OwnedFd) -> Result<Delivery, Never> {
+fn ring(say: &SyncSender<()>, ringing: &File) -> Result<Delivery, Never> {
   Ok(match say.try_send(()) {
     Ok(()) => {
-      let _already_ringing = rustix::io::write(ringing, &[1]);
+      let _already_ringing = run_shared(latch::signal(), ringing);
       Delivery::Sent
     }
     Err(TrySendError::Full(())) => Delivery::Sent,
@@ -461,30 +525,34 @@ fn ring(say: &SyncSender<()>, ringing: &OwnedFd) -> Result<Delivery, Never> {
 
 struct Turn<'a> {
   turning: &'a mut Turning,
-  machine: &'a mut Machine,
+  devices: &'a mut BTreeMap<String, Device>,
   hurrying: &'a mut HighPowerMode,
   out: &'a mut VirtualDevice,
   saying: &'a Sender,
   running: &'a mut Vec<Detached>,
 }
 
-fn handle_turn(turn: Turn<'_>) -> Result<(), Never> {
+fn handle_turn(turn: Turn<'_>, host: &mut impl Host) -> Result<(), Never> {
   let Ok(mut waiting) = LocalTiming::run(console_response_times::Waiting::here(Wait {
     who: "controller",
     what: "press",
   }));
 
-  let Ok(now) = clock::now();
-  let Ok(decided) = turn.turning.turn(turn.machine, now);
+  let Ok(now) = run_shared(clock::now(), host.controller_time());
+  let mut machine = Machine {
+    open: turn.devices,
+    input: host.input(),
+  };
+  let Ok(decided) = turn.turning.turn(&mut machine, now);
   let mut what_for = Decided::None;
 
   let Ok(()) = LocalTiming::run(waiting.mark("deciding"));
 
   for what in decided {
     match &what {
-      Effect::Run(arguments) => {
-        let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-        let Ok(()) = LocalBoost::run(turn.hurrying.boost(at));
+      effect::Effect::Run(arguments) => {
+        let Ok(at) = run_shared(monotonic_time(), host.monotonic());
+        let Ok(()) = turn.hurrying.boost(at).run(host.power());
 
         match (what_for, arguments.split_first()) {
           (Decided::None | Decided::Some, Some((program, _))) => {
@@ -498,14 +566,14 @@ fn handle_turn(turn: Turn<'_>) -> Result<(), Never> {
 
         what_for = Decided::ToStart;
       }
-      Effect::Dispatch(_) => {
-        let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-        let Ok(()) = LocalBoost::run(turn.hurrying.boost(at));
+      effect::Effect::Dispatch(_) => {
+        let Ok(at) = run_shared(monotonic_time(), host.monotonic());
+        let Ok(()) = turn.hurrying.boost(at).run(host.power());
 
         what_for = Decided::ToStart;
       }
-      Effect::Reconnected(_) => {}
-      Effect::Frame(_) | Effect::Tell(_) | Effect::Using(_) => {
+      effect::Effect::Reconnected(_) => {}
+      effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Using(_) => {
         what_for = match what_for {
           Decided::None => Decided::Some,
           Decided::Some | Decided::ToStart => what_for,
@@ -513,7 +581,7 @@ fn handle_turn(turn: Turn<'_>) -> Result<(), Never> {
       }
     }
 
-    let Ok(started) = perform(&what, turn.out, turn.saying);
+    let Ok(started) = perform(&what, turn.out, turn.saying, host);
 
     turn.running.extend(started);
   }
@@ -547,53 +615,146 @@ enum Event {
   Closed,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`read` is whether the bindings have ever been looked for and `written` is when the file last changed; a home with no bindings file is read and has no time, which is the pair saying two different things rather than one twice"
-  )
-)]
 struct Bound {
-  at: Option<PathBuf>,
-  written: Option<std::time::SystemTime>,
-  read: bool,
+  watch: BindingWatch,
   handed: Vec<KeyBinding>,
+}
+
+enum BindingWatch {
+  DefaultsPending,
+  DefaultsApplied,
+  File {
+    at: PathBuf,
+    observed: BindingVersion,
+  },
+}
+
+#[derive(PartialEq, Eq)]
+enum BindingVersion {
+  Unseen,
+  Missing,
+  Modified(std::time::SystemTime),
+}
+
+enum BindingRefresh {
+  Unchanged,
+  Read,
+  Failed(std::io::Error),
+}
+
+impl BindingVersion {
+  fn observe(
+    &mut self,
+    metadata: std::io::Result<std::time::SystemTime>,
+  ) -> Result<BindingRefresh, Never> {
+    let version = match metadata {
+      Ok(when) => Self::Modified(when),
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => Self::Missing,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          *self = Self::Missing;
+          return Ok(BindingRefresh::Failed(fault));
+        }
+      },
+    };
+
+    Ok(match Equality::from(*self == version) {
+      Equality::Equal => BindingRefresh::Unchanged,
+      Equality::Unequal => {
+        *self = version;
+        BindingRefresh::Read
+      }
+    })
+  }
+}
+
+#[cfg(test)]
+mod binding_version_tests {
+  use super::*;
+
+  #[test]
+  fn replacement_reloads_after_a_missing_or_unreadable_file() -> std::io::Result<()> {
+    let updated = std::time::UNIX_EPOCH
+      .checked_add(Duration::from_secs(3))
+      .ok_or_else(|| std::io::Error::other("test timestamp is out of range"))?;
+    let mut version = BindingVersion::Unseen;
+
+    assert!(matches!(
+      version.observe(Ok(updated)),
+      Ok(BindingRefresh::Read)
+    ));
+    assert!(matches!(
+      version.observe(Ok(updated)),
+      Ok(BindingRefresh::Unchanged)
+    ));
+    assert!(matches!(
+      version.observe(Err(std::io::Error::from(std::io::ErrorKind::NotFound))),
+      Ok(BindingRefresh::Read)
+    ));
+    assert!(matches!(
+      version.observe(Ok(updated)),
+      Ok(BindingRefresh::Read)
+    ));
+    assert!(matches!(
+      version.observe(Err(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied
+      ))),
+      Ok(BindingRefresh::Failed(_))
+    ));
+    assert!(matches!(
+      version.observe(Ok(updated)),
+      Ok(BindingRefresh::Read)
+    ));
+
+    Ok(())
+  }
+}
+
+impl BindingWatch {
+  fn path(&self) -> Result<Option<&Path>, Never> {
+    Ok(match self {
+      Self::DefaultsPending | Self::DefaultsApplied => None,
+      Self::File { at, .. } => Some(at),
+    })
+  }
 }
 
 impl Bound {
   fn of(home: Option<&Path>) -> Result<Self, Never> {
-    let at = match home {
-      Some(home_2) => {
-        let Ok(at) = console_input_bindings::moved::path_in(home_2);
-
-        Some(at)
+    let watch = match home {
+      Some(directory) => {
+        let Ok(at) = console_input_bindings::moved::path_in(directory);
+        BindingWatch::File {
+          at,
+          observed: BindingVersion::Unseen,
+        }
       }
-      None => None,
+      None => BindingWatch::DefaultsPending,
     };
-
     Ok(Self {
-      at,
-      written: None,
-      read: false,
+      watch,
       handed: Vec::new(),
     })
   }
 
-  fn hand_over(&mut self, table: &Table) -> Result<(), Never> {
+  fn hand_over(&mut self, table: &Table, compositor: &mut impl Connection) -> Result<(), Never> {
     let Ok(wanted) = binds::desired_binds(table);
 
-    self.give(wanted)
+    self.give(wanted, compositor)
   }
 
-  fn again(&mut self) -> Result<(), Never> {
+  fn again(&mut self, compositor: &mut impl Connection) -> Result<(), Never> {
     let wanted = self.handed.clone();
 
-    self.give(wanted)
+    self.give(wanted, compositor)
   }
 
-  fn give(&mut self, wanted: Vec<KeyBinding>) -> Result<(), Never> {
-    let Ok(holding) = binds::current_binds();
+  fn give(
+    &mut self,
+    wanted: Vec<KeyBinding>,
+    compositor: &mut impl Connection,
+  ) -> Result<(), Never> {
+    let Ok(holding) = binds::current_binds_with().run(compositor);
 
     match &holding {
       binds::Holding::These(_) => {}
@@ -621,7 +782,7 @@ impl Bound {
     }
 
     let Ok(sent) = binds::commands_to_send(&wanted, &self.handed, &holding);
-    let Ok(went) = binds::send(&sent);
+    let Ok(went) = binds::send(&sent).run(compositor);
 
     match went {
       binds::Went::Through => {}
@@ -635,50 +796,31 @@ impl Bound {
     Ok(())
   }
 
-  fn look(&mut self, turning: &mut Turning) -> Result<(), Unscrolled> {
-    let at = match &self.at {
-      Some(at) => at.clone(),
-      None => {
-        match ::core::primitive::bool::then_some(self.read, ()) {
-          ::core::option::Option::Some(()) => return Ok(()),
-          ::core::option::Option::None => {}
-        }
-
-        self.read = true;
-
+  fn look(&mut self, turning: &mut Turning, host: &mut impl Host) -> Result<(), Unscrolled> {
+    let at = match &mut self.watch {
+      BindingWatch::DefaultsApplied => return Ok(()),
+      BindingWatch::DefaultsPending => {
+        self.watch = BindingWatch::DefaultsApplied;
         let Ok(ours) = Table::ours();
-        let Ok(()) = self.hand_over(&ours);
-
+        let Ok(()) = self.hand_over(&ours, host.compositor());
         return Ok(());
+      }
+      BindingWatch::File { at, observed } => {
+        let metadata = console_core_atomic_writes::filesystem::metadata(at.as_path())
+          .run(host.files())
+          .and_then(|held| held.modified());
+
+        let Ok(refresh) = observed.observe(metadata);
+
+        match refresh {
+          BindingRefresh::Unchanged => return Ok(()),
+          BindingRefresh::Read => at.clone(),
+          BindingRefresh::Failed(fault) => return Err(Unscrolled::Read(at.clone(), fault)),
+        }
       }
     };
 
-    let written = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    )
-    .and_then(|held| held.modified())
-    {
-      Ok(when) => Some(when),
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => None,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          self.written = None;
-          self.read = true;
-
-          return Err(Unscrolled::Read(at, fault));
-        }
-      },
-    };
-
-    match ::core::primitive::bool::then_some(self.read && written == self.written, ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
-    }
-
-    self.written = written;
-    self.read = true;
-
-    let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at));
+    let Ok(held) = console_core_atomic_writes::read(&at).run(host.files());
 
     let said = match held {
       Stored::Text(said) => said,
@@ -702,7 +844,7 @@ impl Bound {
         }
 
         let Ok(table) = Table::of(&jobs);
-        let Ok(()) = self.hand_over(&table);
+        let Ok(()) = self.hand_over(&table, host.compositor());
         let Ok(()) = turning.bound_by(table);
       }
       Err(fault) => eprintln!("controller-desktop: {}: {fault}", at.display()),
@@ -712,7 +854,7 @@ impl Bound {
   }
 }
 
-fn subscribe(ringing: OwnedFd) -> Result<(Subscriptions, Receiver<()>), Never> {
+fn subscribe(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
   let Ok(subscription) = again::layers_with(move || {
     let Ok(delivery) = ring(&say, &ringing);
@@ -723,7 +865,7 @@ fn subscribe(ringing: OwnedFd) -> Result<(Subscriptions, Receiver<()>), Never> {
   Ok((subscription, heard))
 }
 
-fn reloading(ringing: OwnedFd) -> Result<(Subscriptions, Receiver<()>), Never> {
+fn reloading(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
   let Ok(subscription) = again::about_with(
     &EventGroup::Compositor,
@@ -749,7 +891,8 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
     subscription::LocalSubscriptions::run(subscription::connect(&[EventGroup::Compositor]));
   let Ok((stop, received)) = subscriber.split();
   let started = LocalThreads::run(Fiber::start(stop, move || {
-    let Ok(open) = open_now();
+    let mut compositor = console_compositor::LocalCompositor::default();
+    let Ok(open) = open_now(&mut compositor);
     let Ok(mut placed) = console_input_controller::closing::workspaces_by_window(&open);
 
     #[cfg_attr(
@@ -771,8 +914,8 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
 
       match stirred {
         CompositorEvent::WindowClosed(address) => {
-          let Ok(open_2) = open_now();
-          let Ok(front) = front_now();
+          let Ok(open_2) = open_now(&mut compositor);
+          let Ok(front) = front_now(&mut compositor);
           let Ok(to) = console_input_controller::closing::goes_to(
             placed.get(&address).copied(),
             front,
@@ -782,10 +925,13 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
 
           match to {
             Some(id) => {
-              let Ok(()) = dispatch(CompositorAction::MoveWorkspace {
-                target: WorkspaceTarget::Number(id),
-                carrying: Payload::None,
-              });
+              let Ok(()) = dispatch(
+                CompositorAction::MoveWorkspace {
+                  target: WorkspaceTarget::Number(id),
+                  carrying: Payload::None,
+                },
+                &mut compositor,
+              );
             }
             None => {}
           }
@@ -795,7 +941,7 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
           placed = now;
         }
         CompositorEvent::WindowOpened(_) | CompositorEvent::WindowMoved => {
-          let Ok(open_3) = open_now();
+          let Ok(open_3) = open_now(&mut compositor);
           let Ok(now) = console_input_controller::closing::workspaces_by_window(&open_3);
 
           placed = now;
@@ -826,11 +972,9 @@ fn closing() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
   })
 }
 
-fn open_now() -> Result<Vec<console_compositor::Window>, Never> {
+fn open_now(compositor: &mut impl Connection) -> Result<Vec<console_compositor::Window>, Never> {
   Ok(
-    match console_compositor::LocalCompositor::run(console_compositor::ask(
-      console_compositor::Clients,
-    )) {
+    match console_compositor::ask(console_compositor::Clients).run(compositor) {
       Ok(open) => open,
       Err(fault) => {
         eprintln!("controller-desktop: {fault}");
@@ -841,37 +985,33 @@ fn open_now() -> Result<Vec<console_compositor::Window>, Never> {
   )
 }
 
-fn front_now() -> Result<Option<i64>, Never> {
+fn front_now(compositor: &mut impl Connection) -> Result<Option<i64>, Never> {
   Ok(
-    match console_compositor::LocalCompositor::run(console_compositor::ask(
-      console_compositor::ActiveWorkspace,
-    )) {
+    match console_compositor::ask(console_compositor::ActiveWorkspace).run(compositor) {
       Ok(front) => front.map(|workspace| workspace.id),
       Err(_the_compositor_would_not_say_which_one_is_in_front) => None,
     },
   )
 }
 
-fn focused_now() -> Result<Focused, Never> {
-  Ok(
-    match console_compositor::LocalCompositor::run(console_onscreen::in_front()) {
-      Ok(focused) => focused,
-      Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
-    },
-  )
+fn focused_now(compositor: &mut impl Connection) -> Result<Focused, Never> {
+  Ok(match console_onscreen::in_front().run(compositor) {
+    Ok(focused) => focused,
+    Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
+  })
 }
 
-fn look(turning: &mut Turning) -> Result<Vec<Effect>, Unscrolled> {
-  let screens = console_compositor::LocalCompositor::run(console_onscreen::screens())?;
-  let Ok(awake) = WakeState::detect();
+fn look(turning: &mut Turning, host: &mut impl Host) -> Result<Vec<effect::Effect>, Unscrolled> {
+  let screens = console_onscreen::screens().run(host.compositor())?;
+  let Ok(awake) = host.awake();
 
-  let Ok(focused) = focused_now();
+  let Ok(focused) = focused_now(host.compositor());
   let Ok(mode) = Mode::detect(&screens, awake, focused);
   let was = turning.held.mode;
 
-  match ::core::primitive::bool::then_some(was == mode, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(was == mode) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       let up: Vec<&str> = screens
         .iter()
         .map(|layer| layer.namespace.as_str())
@@ -889,14 +1029,14 @@ fn look(turning: &mut Turning) -> Result<Vec<Effect>, Unscrolled> {
   Ok(now_in)
 }
 
-#[derive(Default)]
-struct Machine {
-  open: BTreeMap<String, Device>,
+struct Machine<'input, Input> {
+  open: &'input mut BTreeMap<String, Device>,
+  input: &'input mut Input,
 }
 
-impl Plugged for Machine {
-  fn every(&self) -> Vec<DeviceInfo> {
-    let Ok(every) = LocalInput::run(Device::every());
+impl<Input: input::Service> Plugged for Machine<'_, Input> {
+  fn every(&mut self) -> Vec<DeviceInfo> {
+    let Ok(every) = Device::every().run(self.input);
 
     every
       .iter()
@@ -909,15 +1049,17 @@ impl Plugged for Machine {
   }
 
   fn open(&mut self, path: &str) -> Took {
-    match ::core::primitive::bool::then_some(self.open.contains_key(path), ()) {
-      ::core::option::Option::Some(()) => return Took::Acquired,
-      ::core::option::Option::None => {}
+    match Membership::from(self.open.contains_key(path)) {
+      Membership::Included => return Took::Acquired,
+      Membership::Excluded => {}
     }
 
-    let opened = LocalInput::run(Device::open(Path::new(path))).and_then(|device| {
-      run_shared(Device::nonblocking(), &device)?;
-      Ok(device)
-    });
+    let opened = Device::open(Path::new(path))
+      .run(self.input)
+      .and_then(|device| {
+        run_shared(Device::nonblocking(), &device)?;
+        Ok(device)
+      });
 
     match opened {
       Ok(device) => {
@@ -978,8 +1120,7 @@ impl Plugged for Machine {
       None => return Err(Closed),
     };
 
-    let arrived = match console_operating_system_linux::Effect::run(Device::read_events(), device)
-    {
+    let arrived = match Device::read_events().run(device) {
       Ok(arrived) => Ok(arrived),
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::WouldBlock) {
         ::core::cmp::Ordering::Equal => Ok(Vec::new()),
@@ -998,11 +1139,13 @@ impl Plugged for Machine {
   }
 }
 
-fn device_paths() -> Result<BTreeMap<From, String>, Never> {
+fn device_paths(
+  places: &mut impl console_core_places::Locations,
+) -> Result<BTreeMap<From, String>, Never> {
   let mut out = BTreeMap::new();
 
   for which in READ {
-    let Ok(told) = console_core_places::LocalPlaces::run(which.path_from_environment());
+    let Ok(told) = which.path_from_environment().run(places);
 
     match told {
       Some(path) => {
@@ -1022,9 +1165,9 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
   let is: BTreeSet<&str> = now.iter().map(|(_, at)| at.as_str()).collect();
 
   for (which, path) in &now {
-    match ::core::primitive::bool::then_some(was.contains(path.as_str()), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Membership::from(was.contains(path.as_str())) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(name) = which.said();
 
         eprintln!("controller-desktop: reading the {name} at {path}");
@@ -1033,9 +1176,9 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
   }
 
   for (which, path) in holding.iter() {
-    match ::core::primitive::bool::then_some(is.contains(path.as_str()), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Membership::from(is.contains(path.as_str())) {
+      Membership::Included => {}
+      Membership::Excluded => {
         let Ok(name) = which.said();
 
         eprintln!("controller-desktop: the {name} at {path} has gone");
@@ -1048,7 +1191,7 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
   Ok(())
 }
 
-fn published() -> Result<VirtualDevice, Unscrolled> {
+fn published(input: &mut impl input::Service) -> Result<VirtualDevice, Unscrolled> {
   let Ok(sends) = actions::sends();
   let setup = Setup {
     name: "controller-desktop".to_string(),
@@ -1068,16 +1211,19 @@ fn published() -> Result<VirtualDevice, Unscrolled> {
     ..Setup::default()
   };
 
-  LocalInput::run(VirtualDevice::create(&setup)).map_err(Unscrolled::Unbuilt)
+  VirtualDevice::create(&setup)
+    .run(input)
+    .map_err(Unscrolled::Unbuilt)
 }
 
 fn perform(
-  what: &Effect,
+  what: &effect::Effect,
   out: &mut VirtualDevice,
   saying: &Sender,
+  host: &mut impl Host,
 ) -> Result<Option<Detached>, Never> {
   match what {
-    Effect::Frame(frame) => {
+    effect::Effect::Frame(frame) => {
       let events: Vec<InputEvent> = frame
         .iter()
         .map(|written| InputEvent {
@@ -1087,20 +1233,20 @@ fn perform(
         })
         .collect();
 
-      match console_operating_system_linux::Effect::run(VirtualDevice::emit(&events), out) {
+      match VirtualDevice::emit(&events).run(out) {
         Ok(()) => {}
         Err(fault) => eprintln!("controller-desktop: nothing came out: {fault}"),
       }
 
       Ok(None)
     }
-    Effect::Run(arguments) => run(arguments),
-    Effect::Dispatch(action) => {
-      let Ok(()) = dispatch(*action);
+    effect::Effect::Run(arguments) => run(arguments),
+    effect::Effect::Dispatch(action) => {
+      let Ok(()) = dispatch(*action, host.compositor());
 
       Ok(None)
     }
-    Effect::Tell(said) => {
+    effect::Effect::Tell(said) => {
       match console_onscreen::send_to_home(*said) {
         Ok(()) => {}
         Err(fault) => eprintln!("controller-desktop: the home screen was not told: {fault}"),
@@ -1108,12 +1254,12 @@ fn perform(
 
       Ok(None)
     }
-    Effect::Using(on) => {
+    effect::Effect::Using(on) => {
       let Ok(()) = saying.using(*on);
 
       Ok(None)
     }
-    Effect::Reconnected(back) => {
+    effect::Effect::Reconnected(back) => {
       let Ok(()) = reconnected(*back);
 
       Ok(None)
@@ -1121,8 +1267,8 @@ fn perform(
   }
 }
 
-fn dispatch(action: CompositorAction) -> Result<(), Never> {
-  let Ok(taken) = console_compositor::LocalCompositor::run(action.dispatch());
+fn dispatch(action: CompositorAction, compositor: &mut impl Connection) -> Result<(), Never> {
+  let Ok(taken) = action.dispatch().run(compositor);
 
   match taken {
     console_compositor::DispatchResult::Success => {}
@@ -1206,16 +1352,21 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
   let Ok(keyboard) = InternalProgram::KeyboardToggle.name();
   let Ok(keyboard_path) = InternalProgram::KeyboardToggle.path();
 
-  match ((program == keyboard || program == keyboard_path) && rest.is_empty()).then_some(()) {
-    Some(()) => match console_input_alphabets::keyboard_socket::LocalKeyboardSocket::run(
-      console_input_alphabets::keyboard_socket::toggle(),
-    ) {
-      Ok(()) => return Ok(None),
-      Err(fault) => {
-        console_core_logging::debug!("toggling the keyboard through its launcher: {fault}");
+  match (
+    Equality::from(program == keyboard || program == keyboard_path),
+    rest,
+  ) {
+    (Equality::Equal, []) => {
+      match console_input_alphabets::keyboard_socket::LocalKeyboardSocket::run(
+        console_input_alphabets::keyboard_socket::toggle(),
+      ) {
+        Ok(()) => return Ok(None),
+        Err(fault) => {
+          console_core_logging::debug!("toggling the keyboard through its launcher: {fault}");
+        }
       }
-    },
-    None => {}
+    }
+    (Equality::Equal, [_, ..]) | (Equality::Unequal, _) => {}
   }
 
   let Ok(panel) = resident_panel(program);
@@ -1233,7 +1384,7 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
   }
 
   eprintln!("controller-desktop: {}", arguments.join(" "));
-  let mut starting = Command::new(program);
+  let Ok(mut starting) = console_core_external_programs::command_for(program);
   starting
     .args(rest)
     .stdout(Stdio::null())
@@ -1267,4 +1418,18 @@ fn resident_panel(program: &str) -> Result<Option<&'static str>, Never> {
 
     (program == name || program == path).then_some(panel)
   }))
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

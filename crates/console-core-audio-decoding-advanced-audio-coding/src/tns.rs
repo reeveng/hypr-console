@@ -8,7 +8,8 @@
 use std::f32::consts;
 
 use console_core_audio_decoding_interfaces::errors::Result;
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::fitted;
 
 use crate::ics::IcsInfo;
@@ -77,8 +78,8 @@ impl Filter {
   ) -> Result<Self> {
     let downward = bs.read_flag()?;
     let direction = match downward {
-      FlagBit::One => Direction::Downward,
-      FlagBit::Zero => Direction::Upward,
+      Bit::One => Direction::Downward,
+      Bit::Zero => Direction::Upward,
     };
     let compress = bs.read_flag()?;
     let (resolution_bits, factor_base) = match resolution {
@@ -86,8 +87,8 @@ impl Filter {
       Resolution::Coarse => (3, 4),
     };
     let bits = match compress {
-      FlagBit::One => resolution_bits.saturating_sub(1),
-      FlagBit::Zero => resolution_bits,
+      Bit::One => resolution_bits.saturating_sub(1),
+      Bit::Zero => resolution_bits,
     };
     let reflection = Reflection {
       bits,
@@ -187,8 +188,8 @@ impl Tns {
     let present = bs.read_flag()?;
 
     match present {
-      FlagBit::Zero => Ok(None),
-      FlagBit::One => {
+      Bit::Zero => Ok(None),
+      Bit::One => {
         let tns = Self::read_filters(bs, info)?;
 
         Ok(Some(tns))
@@ -211,8 +212,8 @@ impl Tns {
           let fine = bs.read_flag()?;
 
           match fine {
-            FlagBit::One => Resolution::Fine,
-            FlagBit::Zero => Resolution::Coarse,
+            Bit::One => Resolution::Fine,
+            Bit::Zero => Resolution::Coarse,
           }
         }
       };

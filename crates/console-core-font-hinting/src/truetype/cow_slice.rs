@@ -30,20 +30,22 @@ impl<'a> CowSlice<'a> {
     immutable: &'a [i32],
     mutable: &'a mut [i32],
   ) -> Result<Self, CowSliceSizeMismatchError> {
-    match ::core::primitive::bool::then_some(immutable.len() == mutable.len(), ()) {
-      ::core::option::Option::Some(()) => Ok(Self {
+    match ::core::cmp::PartialOrd::partial_cmp(&(immutable.len()), &(mutable.len())) {
+      Some(::core::cmp::Ordering::Equal) => Ok(Self {
         state: BufferState::Borrowed { immutable, mutable },
       }),
-      ::core::option::Option::None => Err(CowSliceSizeMismatchError(
-        {
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(immutable.len());
-          value
-        },
-        {
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(mutable.len());
-          value
-        },
-      )),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
+        Err(CowSliceSizeMismatchError(
+          {
+            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(immutable.len());
+            value
+          },
+          {
+            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(mutable.len());
+            value
+          },
+        ))
+      }
     }
   }
 

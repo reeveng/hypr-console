@@ -75,10 +75,7 @@ impl KeyboardCommand {
   pub fn cadence(self) -> Result<Cadence, Never> {
     let Ok(direction) = self.direction();
 
-    Ok(match direction {
-      Some(_) => MOVING,
-      None => TYPING,
-    })
+    Ok(direction.map_or(TYPING, |_| MOVING))
   }
 }
 
@@ -213,22 +210,26 @@ pub fn from_stick(
   let (low, high) = range;
   let Ok(pushed) = console_input_gamepad::axis::part(value, Range { low, high });
 
-  match ::core::primitive::bool::then_some(pushed.abs() < DEADZONE, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(pushed.abs()), &(DEADZONE)) {
+    Some(::core::cmp::Ordering::Less) => return Ok(None),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   Ok(match axis {
     AbsoluteAxisCode::ABS_X | AbsoluteAxisCode::ABS_RX => {
-      match ::core::primitive::bool::then_some(pushed < 0.0, ()) {
-        ::core::option::Option::Some(()) => Some(KeyboardCommand::Left),
-        ::core::option::Option::None => Some(KeyboardCommand::Right),
+      match ::core::cmp::PartialOrd::partial_cmp(&(pushed), &(0.0)) {
+        Some(::core::cmp::Ordering::Less) => Some(KeyboardCommand::Left),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Some(KeyboardCommand::Right)
+        }
       }
     }
     AbsoluteAxisCode::ABS_Y | AbsoluteAxisCode::ABS_RY => {
-      match ::core::primitive::bool::then_some(pushed < 0.0, ()) {
-        ::core::option::Option::Some(()) => Some(KeyboardCommand::Up),
-        ::core::option::Option::None => Some(KeyboardCommand::Down),
+      match ::core::cmp::PartialOrd::partial_cmp(&(pushed), &(0.0)) {
+        Some(::core::cmp::Ordering::Less) => Some(KeyboardCommand::Up),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Some(KeyboardCommand::Down)
+        }
       }
     }
     _ => None,

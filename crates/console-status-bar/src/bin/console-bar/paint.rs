@@ -7,7 +7,7 @@ use console_core_geometry::{Point, Size};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
+use console_draw_painting::text::FontCatalog;
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
@@ -21,7 +21,7 @@ use console_status_bar::showing::{
 };
 use console_status_bar::state::BarState;
 
-use super::waking;
+use super::{Membership, host::WorkerServices, waking};
 
 #[derive(Clone)]
 struct Snapshot {
@@ -67,8 +67,8 @@ impl Snapshot {
   fn compare(&self, scene: Scene<'_>, scale: Scale) -> Result<SceneChange, Never> {
     let Ok(model) = compare_model(&self.held, scene.held);
 
-    Ok(
-      match (self.scale == scale
+    Ok(SceneChange::from(
+      self.scale == scale
         && self.wearing == scene.wearing
         && self.room == scene.room
         && self.fitting == scene.fitting
@@ -76,13 +76,8 @@ impl Snapshot {
         && self.focus == scene.focus
         && &self.preferences == scene.preferences
         && self.slots == scene.slots
-        && model == SceneChange::Same)
-        .then_some(())
-      {
-        Some(()) => SceneChange::Same,
-        None => SceneChange::Changed,
-      },
-    )
+        && model == SceneChange::Same,
+    ))
   }
 }
 
@@ -90,6 +85,15 @@ impl Snapshot {
 enum SceneChange {
   Same,
   Changed,
+}
+
+impl From<bool> for SceneChange {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Same,
+      false => Self::Changed,
+    }
+  }
 }
 
 fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Never> {
@@ -106,10 +110,7 @@ fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Nev
       .filter(readings)
       .eq(after.readings.iter().filter(readings));
 
-  Ok(match same.then_some(()) {
-    Some(()) => SceneChange::Same,
-    None => SceneChange::Changed,
-  })
+  Ok(SceneChange::from(same))
 }
 
 struct Job {
@@ -264,10 +265,12 @@ impl Last {
     let Ok(pointer) = surface.pointer_pixel();
     let Ok(target) = self.drawn.hit_at(pointer);
     let Ok(feedback) = self.hover.observe(target.copied());
-    let over_sound = target.filter(|hit| hit.action == BarAction::Settings(SettingsTab::Sound));
+    let over_sound = Membership::from(
+      target.is_some_and(|hit| hit.action == BarAction::Settings(SettingsTab::Sound)),
+    );
     let tiles = match over_sound {
-      Some(_) => None,
-      None => self.tiles.as_ref(),
+      Membership::Included => None,
+      Membership::Excluded => self.tiles.as_ref(),
     };
 
     match (feedback, unchanged, tiles, self.volume, volume) {
@@ -374,13 +377,13 @@ pub(super) struct Painter {
 }
 
 impl Painter {
-  pub(super) fn start() -> io::Result<Self> {
-    let pipe = latch::LocalWakeups::run(latch::pipe())?;
+  pub(super) fn start(services: &mut impl WorkerServices) -> io::Result<Self> {
+    let pipe = console_operating_system_linux::Effect::run(latch::pipe(), services.wakeups())?;
     let (send, answers) = sync_channel(1);
-    let worker = console_concurrency::HostWorkers::run(LatestValue::start(
-      "bar device pixels".to_owned(),
-      move |work| prepare(work, &send, &pipe.saying),
-    ))?;
+    let painting = LatestValue::start("bar device pixels".to_owned(), move |work| {
+      prepare(work, &send, &pipe.saying)
+    });
+    let worker = console_operating_system_linux::Effect::run(painting, services.workers())?;
     let Ok(initial) = State::initialize(&(), None);
 
     Ok(Self {
@@ -422,23 +425,28 @@ impl Painter {
     &mut self,
     surface: &mut Surface,
     scene: Scene<'_>,
+    services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
-    self.draw_scene(surface, scene)?;
+    self.draw_scene(surface, scene, services)?;
     let hovered = self.last.as_ref().and_then(|last| {
       let Ok(target) = last.hover.target();
 
       target
     });
-    let cursor = match hovered {
-      Some(_) => PointerCursor::Hand,
-      None => PointerCursor::Default,
-    };
+    let cursor = hovered
+      .as_ref()
+      .map_or(PointerCursor::Default, |_| PointerCursor::Hand);
     let Ok(()) = surface.set_pointer_cursor(cursor);
 
     Ok(())
   }
 
-  fn draw_scene(&mut self, surface: &mut Surface, scene: Scene<'_>) -> Result<(), SurfaceError> {
+  fn draw_scene(
+    &mut self,
+    surface: &mut Surface,
+    scene: Scene<'_>,
+    services: &mut impl WorkerServices,
+  ) -> Result<(), SurfaceError> {
     let Ok(scale) = surface.scale();
     let Ok(volume) = Volume::observed(scene.held);
 
@@ -452,7 +460,7 @@ impl Painter {
 
     match change {
       SceneChange::Same => {
-        let Ok(()) = self.finished();
+        let Ok(()) = self.finished(services);
 
         match self.last.as_mut() {
           Some(last) => return last.draw(surface, scene, volume),
@@ -462,7 +470,7 @@ impl Painter {
       SceneChange::Changed => {}
     }
 
-    self.rebuild(surface, scene, scale, volume)
+    self.rebuild(surface, scene, scale, volume, services)
   }
 
   fn rebuild(
@@ -471,6 +479,7 @@ impl Painter {
     scene: Scene<'_>,
     scale: Scale,
     volume: Option<Volume>,
+    services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
     let Ok(configured) = surface.logical();
     let logical = match configured {
@@ -501,29 +510,34 @@ impl Painter {
       tiles: None,
       path,
     });
-    let Ok(()) = self.request(Request::Invalidate(job));
-    let Ok(()) = self.finished();
+    let Ok(()) = self.request(Request::Invalidate(job), services);
+    let Ok(()) = self.finished(services);
 
     Ok(())
   }
 
-  fn finished(&mut self) -> Result<(), Never> {
-    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.wake));
+  fn finished(&mut self, services: &mut impl WorkerServices) -> Result<(), Never> {
+    let Ok(()) =
+      console_operating_system_linux::Effect::run(latch::drain(&self.wake), services.wakeups());
 
     match self.answers.try_recv() {
-      Ok(answer) => self.request(Request::Finished(answer)),
+      Ok(answer) => self.request(Request::Finished(answer), services),
       Err(TryRecvError::Empty) => Ok(()),
-      Err(TryRecvError::Disconnected) => self.request(Request::Stopped),
+      Err(TryRecvError::Disconnected) => self.request(Request::Stopped, services),
     }
   }
 
-  fn request(&mut self, request: Request) -> Result<(), Never> {
+  fn request(
+    &mut self,
+    request: Request,
+    services: &mut impl WorkerServices,
+  ) -> Result<(), Never> {
     let Ok(next) = State::handle(std::mem::replace(&mut self.state, State::Idle), request);
     self.state = next.state;
 
     match next.effect {
       Some(Effect::Prepare { job, fonts }) => {
-        let Ok(()) = self.schedule(job, fonts);
+        let Ok(()) = self.schedule(job, fonts, services);
       }
       Some(Effect::Install(answer)) => match (
         self.last.as_mut(),
@@ -542,10 +556,15 @@ impl Painter {
     Ok(())
   }
 
-  fn schedule(&mut self, job: Job, font_request: WorkerFonts) -> Result<(), Never> {
+  fn schedule(
+    &mut self,
+    job: Job,
+    font_request: WorkerFonts,
+    services: &mut impl WorkerServices,
+  ) -> Result<(), Never> {
     let fonts = match font_request {
       WorkerFonts::Share => {
-        let Ok(catalog) = LocalFontEnvironment::run(FontCatalog::for_another_draw_thread());
+        let Ok(catalog) = services.fonts();
 
         Some(catalog)
       }

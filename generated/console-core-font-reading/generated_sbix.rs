@@ -1,5 +1,3 @@
-
-
 use crate::codegen_prelude::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck :: AnyBitPattern)]
@@ -296,17 +294,20 @@ impl ReadArgs for Sbix<'_> {
 }
 
 impl<'a> FontReadWithArgs<'a> for Sbix<'a> {
-    fn read_with_args(data: FontData<'a>, args: &u16) -> Result<Self, ReadError> {
-        let num_glyphs = *args;
+  fn read_with_args(data: FontData<'a>, args: &u16) -> Result<Self, ReadError> {
+    let num_glyphs = *args;
 
-        let Ok(value_4) = data.len();
+    let Ok(value_4) = data.len();
 
-        match ::core::primitive::bool::then_some(value_4 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data, num_glyphs })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_4), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data, num_glyphs })
+  }
 }
 
 impl<'a> Sbix<'a> {
@@ -452,17 +453,20 @@ impl ReadArgs for Strike<'_> {
 }
 
 impl<'a> FontReadWithArgs<'a> for Strike<'a> {
-    fn read_with_args(data: FontData<'a>, args: &u16) -> Result<Self, ReadError> {
-        let num_glyphs = *args;
+  fn read_with_args(data: FontData<'a>, args: &u16) -> Result<Self, ReadError> {
+    let num_glyphs = *args;
 
-        let Ok(value_7) = data.len();
+    let Ok(value_7) = data.len();
 
-        match ::core::primitive::bool::then_some(value_7 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data, num_glyphs })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_7), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data, num_glyphs })
+  }
 }
 
 impl<'a> Strike<'a> {
@@ -582,15 +586,18 @@ impl<'a> MinByteRange<'a> for GlyphData<'a> {
 }
 
 impl<'a> FontRead<'a> for GlyphData<'a> {
-    fn read(data: FontData<'a>) -> Result<Self, ReadError> {
-        let Ok(value_10) = data.len();
+  fn read(data: FontData<'a>) -> Result<Self, ReadError> {
+    let Ok(value_10) = data.len();
 
-        match ::core::primitive::bool::then_some(value_10 < Self::MIN_SIZE, ()) { ::core::option::Option::Some(()) => {
-            return Err(ReadError::OutOfBounds);
-        }, ::core::option::Option::None => {} }
-
-        Ok(Self { data })
+    match ::core::cmp::PartialOrd::partial_cmp(&(value_10), &(Self::MIN_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
+
+    Ok(Self { data })
+  }
 }
 
 #[derive(Clone)]

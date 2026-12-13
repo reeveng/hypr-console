@@ -15,7 +15,7 @@ use crate::transform::Transform;
 use crate::util::FloatExt;
 use crate::xref::XRef;
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Deref;
@@ -55,7 +55,7 @@ impl<'a> Pages<'a> {
     xref: &'a XRef,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let mut pages = vec![];
-    let mut visited = BTreeSet::new();
+    let mut visited = BTreeMap::new();
     let Ok(page_context) = PagesContext::new();
     let Ok(empty) = Dict::empty();
     let Ok(resources) = Resources::new(empty, None, ctx);
@@ -128,22 +128,24 @@ fn resolve_pages<'a>(
   entries: &mut Vec<Page<'a>>,
   mut ctx: PagesContext,
   resources: Resources<'a>,
-  visited: &mut BTreeSet<ObjectIdentifier>,
+  visited: &mut BTreeMap<ObjectIdentifier, ()>,
   depth: u16,
 ) -> core::result::Result<Option<()>, console_core_never::Never> {
-  match ::core::primitive::bool::then_some(depth > MAX_PAGE_TREE_DEPTH, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(depth), &(MAX_PAGE_TREE_DEPTH)) {
+    Some(::core::cmp::Ordering::Greater) => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(id) = pages_dict.obj_id();
 
   match id {
-    Some(object_id) => match visited.insert(object_id).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    Some(object_id) => match visited.entry(object_id) {
+      Entry::Vacant(fresh) => {
+        fresh.insert(());
+      }
+      Entry::Occupied(_) => return Ok(None),
     },
     None => {}
   }
@@ -409,78 +411,28 @@ impl<'a> Page<'a> {
   }
 
   pub fn base_dimensions(&self) -> core::result::Result<(f32, f32), console_core_never::Never> {
-    let crop_box = {
-      let Ok(explicit_value) = self.intersected_crop_box();
-      explicit_value
-    };
+    let Ok(crop_box) = self.intersected_crop_box();
+    let Ok(width) = crop_box.width();
+    let Ok(height) = crop_box.height();
+    let Ok(rounded_width) = console_core_number_conversion::nearest_f32_from_f64(width);
+    let Ok(rounded_height) = console_core_number_conversion::nearest_f32_from_f64(height);
+    let Ok(width_zero) = rounded_width.is_nearly_zero();
+    let Ok(height_zero) = rounded_height.is_nearly_zero();
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        matches!(
-          {
-            let Ok(explicit_value) =
-              match ::console_core_number_conversion::nearest_f32_from_f64({
-                let Ok(explicit_value) = crop_box.width();
-                explicit_value
-              }) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              }
-              .is_nearly_zero();
-            explicit_value
-          },
-          crate::IsNearlyZeroAnswer::Yes
-        ) || matches!(
-          {
-            let Ok(explicit_value) =
-              match ::console_core_number_conversion::nearest_f32_from_f64({
-                let Ok(explicit_value) = crop_box.height();
-                explicit_value
-              }) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              }
-              .is_nearly_zero();
-            explicit_value
-          },
-          crate::IsNearlyZeroAnswer::Yes
-        ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => (
-          match ::console_core_number_conversion::nearest_f32_from_f64({
-            let Ok(explicit_value) = A4.width();
-            explicit_value
-          }) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          },
-          match ::console_core_number_conversion::nearest_f32_from_f64({
-            let Ok(explicit_value) = A4.height();
-            explicit_value
-          }) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          },
-        ),
-        ::core::option::Option::None => (
-          match ::console_core_number_conversion::nearest_f32_from_f64(
-            ({
-              let Ok(explicit_value) = crop_box.width();
-              explicit_value
-            })
-            .max(1.0),
-          ) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          },
-          match ::console_core_number_conversion::nearest_f32_from_f64(
-            ({
-              let Ok(explicit_value) = crop_box.height();
-              explicit_value
-            })
-            .max(1.0),
-          ) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          },
-        ),
-      },
-    )
+    let (base_width, base_height) = match (width_zero, height_zero) {
+      (crate::IsNearlyZeroAnswer::Yes, _) | (_, crate::IsNearlyZeroAnswer::Yes) => {
+        let Ok(default_width) = A4.width();
+        let Ok(default_height) = A4.height();
+        (default_width, default_height)
+      }
+      (crate::IsNearlyZeroAnswer::No, crate::IsNearlyZeroAnswer::No) => {
+        (width.max(1.0), height.max(1.0))
+      }
+    };
+    let Ok(base_width_2) = console_core_number_conversion::nearest_f32_from_f64(base_width);
+    let Ok(base_height_2) = console_core_number_conversion::nearest_f32_from_f64(base_height);
+
+    Ok((base_width_2, base_height_2))
   }
 
   pub fn render_dimensions(&self) -> core::result::Result<(f32, f32), console_core_never::Never> {

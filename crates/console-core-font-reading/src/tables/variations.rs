@@ -6,8 +6,79 @@ use super::{
   glyf::{PointCoord, PointFlags, PointMarker},
   gvar::GlyphDelta,
 };
+use console_core_computer_concepts::Equality;
 
 pub const NO_VARIATION_INDEX: u32 = 0xFFFFFFFF;
+
+enum AxisEffect {
+  Neutral,
+  Scale,
+}
+
+impl From<bool> for AxisEffect {
+  fn from(unchanged: bool) -> Self {
+    match unchanged {
+      true => Self::Neutral,
+      false => Self::Scale,
+    }
+  }
+}
+
+enum AxisBounds {
+  Invalid,
+  Usable,
+}
+
+impl From<bool> for AxisBounds {
+  fn from(invalid: bool) -> Self {
+    match invalid {
+      true => Self::Invalid,
+      false => Self::Usable,
+    }
+  }
+}
+
+enum RegionPosition {
+  Outside,
+  Within,
+}
+
+impl From<bool> for RegionPosition {
+  fn from(outside: bool) -> Self {
+    match outside {
+      true => Self::Outside,
+      false => Self::Within,
+    }
+  }
+}
+
+enum DeltaKind {
+  Point,
+  Scalar,
+}
+
+impl From<bool> for DeltaKind {
+  fn from(point_delta: bool) -> Self {
+    match point_delta {
+      true => Self::Point,
+      false => Self::Scalar,
+    }
+  }
+}
+
+enum DeltaWordWidth {
+  Long,
+  Short,
+}
+
+impl From<bool> for DeltaWordWidth {
+  fn from(long_words: bool) -> Self {
+    match long_words {
+      true => Self::Long,
+      false => Self::Short,
+    }
+  }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeltaSetIndex {
@@ -271,15 +342,15 @@ impl<'a> TupleVariationHeader<'a> {
   pub fn peak_tuple(&self) -> Option<Tuple<'a>> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match ::core::primitive::bool::then_some(tuple_index.embedded_peak_tuple(), ()) {
-      ::core::option::Option::Some(()) => {
+    match Presence::from(tuple_index.embedded_peak_tuple()) {
+      Presence::Present => {
         let Ok(range) = self.peak_tuple_byte_range();
 
         let Ok(tuple_in) = self.tuple_in(range);
 
         tuple_in
       }
-      ::core::option::Option::None => None,
+      Presence::Absent => None,
     }
   }
 
@@ -295,15 +366,15 @@ impl<'a> TupleVariationHeader<'a> {
   pub fn intermediate_start_tuple(&self) -> Option<Tuple<'a>> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match ::core::primitive::bool::then_some(tuple_index.intermediate_region(), ()) {
-      ::core::option::Option::Some(()) => {
+    match Presence::from(tuple_index.intermediate_region()) {
+      Presence::Present => {
         let Ok(range) = self.intermediate_start_tuple_byte_range();
 
         let Ok(tuple_in) = self.tuple_in(range);
 
         tuple_in
       }
-      ::core::option::Option::None => None,
+      Presence::Absent => None,
     }
   }
 
@@ -319,15 +390,15 @@ impl<'a> TupleVariationHeader<'a> {
   pub fn intermediate_end_tuple(&self) -> Option<Tuple<'a>> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match ::core::primitive::bool::then_some(tuple_index.intermediate_region(), ()) {
-      ::core::option::Option::Some(()) => {
+    match Presence::from(tuple_index.intermediate_region()) {
+      Presence::Present => {
         let Ok(range) = self.intermediate_end_tuple_byte_range();
 
         let Ok(tuple_in) = self.tuple_in(range);
 
         tuple_in
       }
-      ::core::option::Option::None => None,
+      Presence::Absent => None,
     }
   }
 
@@ -371,16 +442,14 @@ impl<'a> TupleVariationHeader<'a> {
     Ok(::core::primitive::u64::wrapping_add(
       ::core::primitive::u64::wrapping_add(
         FIXED_LEN,
-        match ::core::primitive::bool::then_some(index.embedded_peak_tuple(), ()) {
-          ::core::option::Option::Some(()) => tuple_byte_len,
-          ::core::option::Option::None => Default::default(),
+        match Presence::from(index.embedded_peak_tuple()) {
+          Presence::Present => tuple_byte_len,
+          Presence::Absent => 0,
         },
       ),
-      match ::core::primitive::bool::then_some(index.intermediate_region(), ()) {
-        ::core::option::Option::Some(()) => {
-          ::core::primitive::u64::wrapping_mul(tuple_byte_len, 2)
-        }
-        ::core::option::Option::None => Default::default(),
+      match Presence::from(index.intermediate_region()) {
+        Presence::Present => tuple_byte_len.wrapping_mul(2),
+        Presence::Absent => 0,
       },
     ))
   }
@@ -652,11 +721,11 @@ impl Iterator for PackedPointNumbersIter<'_> {
       _ => {}
     }
 
-    match ::core::primitive::bool::then_some(self.count == self.seen, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(self.count == self.seen) {
+      Equality::Equal => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     match (1, &mut self.seen) {
@@ -899,18 +968,18 @@ impl<'a> PackedDeltaFetcher<'a> {
 
   #[inline(always)]
   fn ensure_run(&mut self) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(self.run_count > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.run_count), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.pos >= self.end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(self.end)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         return Err(ReadError::OutOfBounds);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(value_54) = console_core_number_conversion::index(self.pos);
@@ -943,14 +1012,14 @@ impl<'a> PackedDeltaFetcher<'a> {
     let Ok(width) = self.value_type.byte_width();
     let needed = ::core::primitive::u64::wrapping_mul(self.run_count, width);
 
-    match ::core::primitive::bool::then_some(
-      ::core::primitive::u64::wrapping_add(self.pos, needed) > self.end,
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(::core::primitive::u64::wrapping_add(self.pos, needed)),
+      &(self.end),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         return Err(ReadError::OutOfBounds);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     Ok(())
@@ -959,11 +1028,11 @@ impl<'a> PackedDeltaFetcher<'a> {
   pub fn skip(&mut self, mut n: u64) -> Result<(), ReadError> {
     match self.remaining_total {
       Some(remaining_total) => {
-        match ::core::primitive::bool::then_some(n > remaining_total, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(n), &(remaining_total)) {
+          Some(::core::cmp::Ordering::Greater) => {
             return Err(ReadError::OutOfBounds);
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
 
         self.remaining_total = Some(::core::primitive::u64::wrapping_sub(remaining_total, n));
@@ -1276,10 +1345,10 @@ impl<'a> DeltaRunIter<'a> {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.remaining_in_run != 0, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(self.value_type != DeltaRunType::Zero, ()) {
-          ::core::option::Option::Some(()) => {
+    match Equality::from(self.remaining_in_run == 0) {
+      Equality::Unequal => {
+        match self.value_type {
+          DeltaRunType::I8 | DeltaRunType::I16 | DeltaRunType::I32 => {
             let ::core::result::Result::Ok(()) =
               self.cursor.advance_by(::core::primitive::u64::wrapping_mul(
                 {
@@ -1293,12 +1362,12 @@ impl<'a> DeltaRunIter<'a> {
                 },
               ));
           }
-          ::core::option::Option::None => {}
+          DeltaRunType::Zero => {}
         }
 
         self.remaining_in_run = 0;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let Ok(remaining_bytes) = self.cursor.remaining_bytes();
@@ -1309,8 +1378,8 @@ impl<'a> DeltaRunIter<'a> {
         Ok(None) => break,
       }
 
-      match ::core::primitive::bool::then_some(self.value_type != DeltaRunType::Zero, ()) {
-        ::core::option::Option::Some(()) => {
+      match self.value_type {
+        DeltaRunType::I8 | DeltaRunType::I16 | DeltaRunType::I32 => {
           let ::core::result::Result::Ok(()) =
             self.cursor.advance_by(::core::primitive::u64::wrapping_mul(
               {
@@ -1324,7 +1393,7 @@ impl<'a> DeltaRunIter<'a> {
               },
             ));
         }
-        ::core::option::Option::None => {}
+        DeltaRunType::Zero => {}
       }
 
       self.remaining_in_run = 0;
@@ -1376,12 +1445,12 @@ impl<'a> DeltaRunIter<'a> {
 
           let Ok(next_control) = self.read_next_control();
 
-          match ::core::primitive::bool::then_some(next_control.is_none(), ()) {
-            ::core::option::Option::Some(()) => {
+          match Presence::from(next_control.is_some()) {
+            Presence::Absent => {
               self.limit = Some(0);
               break;
             }
-            ::core::option::Option::None => {}
+            Presence::Present => {}
           }
 
           remaining = {
@@ -1537,11 +1606,11 @@ impl<'a> Iterator for TupleVariationHeaderIter<'a> {
 
   #[inline(always)]
   fn next(&mut self) -> Option<Self::Item> {
-    match ::core::primitive::bool::then_some(self.current == self.n_headers, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(self.current == self.n_headers) {
+      Equality::Equal => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     match (1, &mut self.current) {
@@ -1678,11 +1747,11 @@ where
   ) -> core::result::Result<Option<TupleVariation<'a, T>>, console_core_never::Never> {
     let Ok(tuple_count) = self.parent.tuple_count();
 
-    match ::core::primitive::bool::then_some(tuple_count == self.current, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(tuple_count == self.current) {
+      Equality::Equal => {
         return Ok(None);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     match (1, &mut self.current) {
@@ -1844,15 +1913,15 @@ where
   pub fn has_deltas_for_all_points(&self) -> bool {
     let Ok(tuple_index) = self.header.tuple_index();
 
-    match ::core::primitive::bool::then_some(tuple_index.private_point_numbers(), ()) {
-      ::core::option::Option::Some(()) => {
+    match Presence::from(tuple_index.private_point_numbers()) {
+      Presence::Present => {
         PackedPointNumbers {
           data: self.serialized_data,
         }
         .count()
           == 0
       }
-      ::core::option::Option::None => match &self.shared_point_numbers {
+      Presence::Absent => match &self.shared_point_numbers {
         Some(shared) => shared.count() == 0,
         None => false,
       },
@@ -1966,19 +2035,18 @@ where
     let inter_start = self.header.intermediate_start_tuple();
     let inter_end = self.header.intermediate_end_tuple();
 
-    match ::core::primitive::bool::then_some(
-      peak.len()
-        != ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(self.axis_count);
-          migrated_value
-        }),
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(peak.len()),
+      &({
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, u64>(self.axis_count);
+        migrated_value
+      }),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal) => {}
     }
 
     for i in 0..self.axis_count {
@@ -2009,11 +2077,11 @@ where
         migrated_value
       };
 
-      match ::core::primitive::bool::then_some(peak_2 == 0 || peak_2 == coord, ()) {
-        ::core::option::Option::Some(()) => {
+      match AxisEffect::from(peak_2 == 0 || peak_2 == coord) {
+        AxisEffect::Neutral => {
           continue;
         }
-        ::core::option::Option::None => {}
+        AxisEffect::Scale => {}
       }
 
       match coord {
@@ -2046,21 +2114,20 @@ where
             migrated_value
           };
 
-          match ::core::primitive::bool::then_some(
+          match AxisBounds::from(
             start > peak_2 || peak_2 > end || (start < 0 && end > 0 && peak_2 != 0),
-            (),
           ) {
-            ::core::option::Option::Some(()) => {
+            AxisBounds::Invalid => {
               continue;
             }
-            ::core::option::Option::None => {}
+            AxisBounds::Usable => {}
           }
 
-          match ::core::primitive::bool::then_some(coord < start || coord > end, ()) {
-            ::core::option::Option::Some(()) => {
+          match RegionPosition::from(coord < start || coord > end) {
+            RegionPosition::Outside => {
               return None;
             }
-            ::core::option::Option::None => {}
+            RegionPosition::Within => {}
           }
 
           let (numerator, denominator) = match coord.cmp(&peak_2) {
@@ -2082,14 +2149,11 @@ where
           scalar *= distance / extent;
         }
         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
-          match ::core::primitive::bool::then_some(
-            coord < peak_2.min(0) || coord > peak_2.max(0),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match RegionPosition::from(coord < peak_2.min(0) || coord > peak_2.max(0)) {
+            RegionPosition::Outside => {
               return None;
             }
-            ::core::option::Option::None => {}
+            RegionPosition::Within => {}
           }
 
           scalar *= (match ::console_core_number_conversion::nearest_f32_from_i64(
@@ -2132,9 +2196,9 @@ where
       _ => {
         let Ok(explicit_value) = PackedDeltas::new(
           packed_deltas,
-          match ::core::primitive::bool::then_some(T::is_point(), ()) {
-            ::core::option::Option::Some(()) => ::core::primitive::u64::wrapping_mul(count, 2),
-            ::core::option::Option::None => count,
+          match DeltaKind::from(T::is_point()) {
+            DeltaKind::Point => ::core::primitive::u64::wrapping_mul(count, 2),
+            DeltaKind::Scalar => count,
           },
         );
         explicit_value
@@ -2151,20 +2215,16 @@ where
   ) -> core::result::Result<(PackedPointNumbers<'a>, FontData<'a>), console_core_never::Never> {
     let Ok(tuple_index) = self.header.tuple_index();
 
-    Ok(
-      match ::core::primitive::bool::then_some(tuple_index.private_point_numbers(), ()) {
-        ::core::option::Option::Some(()) => {
-          PackedPointNumbers::split_off_front(self.serialized_data)
-        }
-        ::core::option::Option::None => (
-          match &self.shared_point_numbers {
-            Some(points) => points.clone(),
-            None => PackedPointNumbers::default(),
-          },
-          self.serialized_data,
-        ),
-      },
-    )
+    Ok(match Presence::from(tuple_index.private_point_numbers()) {
+      Presence::Present => PackedPointNumbers::split_off_front(self.serialized_data),
+      Presence::Absent => (
+        match &self.shared_point_numbers {
+          Some(points) => points.clone(),
+          None => PackedPointNumbers::default(),
+        },
+        self.serialized_data,
+      ),
+    })
   }
 }
 
@@ -2177,8 +2237,8 @@ impl TupleVariation<'_, GlyphDelta> {
     let Ok((_, packed_deltas)) = self.point_numbers_and_packed_deltas();
     let Ok(mut cursor) = packed_deltas.cursor();
 
-    match ::core::primitive::bool::then_some(scalar == Fixed::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(scalar == Fixed::ONE) {
+      Equality::Equal => {
         read_dense_deltas(&mut cursor, deltas, |delta, new_delta| {
           delta.x += D::from_i32(new_delta);
         })?;
@@ -2186,7 +2246,7 @@ impl TupleVariation<'_, GlyphDelta> {
           delta.y += D::from_i32(new_delta);
         })?;
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         read_dense_deltas(&mut cursor, deltas, |delta, new_delta| {
           let Ok(value_14) = Fixed::from_i32(new_delta);
 
@@ -2217,8 +2277,8 @@ impl TupleVariation<'_, GlyphDelta> {
       migrated_value
     };
 
-    match ::core::primitive::bool::then_some(scalar == Fixed::ONE, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(scalar == Fixed::ONE) {
+      Equality::Equal => {
         read_sparse_deltas(
           &mut cursor,
           &point_numbers,
@@ -2254,7 +2314,7 @@ impl TupleVariation<'_, GlyphDelta> {
           },
         )?;
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         read_sparse_deltas(
           &mut cursor,
           &point_numbers,
@@ -2484,11 +2544,11 @@ fn compute_scalar<'a>(
     },
   };
 
-  match ::core::primitive::bool::then_some(peak.len() != axis_count, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(peak.len()), &(axis_count)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal) => {}
   }
 
   let intermediate = header.intermediate_tuples();
@@ -2540,11 +2600,11 @@ fn compute_scalar<'a>(
           None => F2Dot14::ZERO,
         };
 
-        match ::core::primitive::bool::then_some(coord <= start || coord >= end, ()) {
-          ::core::option::Option::Some(()) => {
+        match RegionPosition::from(coord <= start || coord >= end) {
+          RegionPosition::Outside => {
             return Ok(None);
           }
-          ::core::option::Option::None => {}
+          RegionPosition::Within => {}
         }
 
         let Ok(coord_2) = coord.to_fixed();
@@ -2571,14 +2631,13 @@ fn compute_scalar<'a>(
         }
       }
       ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(
+        match RegionPosition::from(
           coord < peak_4.min(F2Dot14::ZERO) || coord > peak_4.max(F2Dot14::ZERO),
-          (),
         ) {
-          ::core::option::Option::Some(()) => {
+          RegionPosition::Outside => {
             return Ok(None);
           }
-          ::core::option::Option::None => {}
+          RegionPosition::Within => {}
         }
 
         let coord_3 = coord.to_fixed();
@@ -2622,14 +2681,14 @@ where
   ) -> core::result::Result<TupleDeltaIter<'a, T>, console_core_never::Never> {
     let mut points_2 = points.iter();
     let next_point = points_2.next();
-    let values = match ::core::primitive::bool::then_some(T::is_point(), ()) {
-      ::core::option::Option::Some(()) => {
+    let values = match DeltaKind::from(T::is_point()) {
+      DeltaKind::Point => {
         let Ok(x_deltas) = deltas.x_deltas();
         let Ok(y_deltas) = deltas.y_deltas();
 
         TupleDeltaValues::Points(x_deltas, y_deltas)
       }
-      ::core::option::Option::None => TupleDeltaValues::Scalars(deltas.iter()),
+      DeltaKind::Scalar => TupleDeltaValues::Scalars(deltas.iter()),
     };
 
     Ok(TupleDeltaIter {
@@ -2879,14 +2938,9 @@ impl ItemVariationStore<'_> {
     index: DeltaSetIndex,
     coords: &[F2Dot14],
   ) -> Result<i32, ReadError> {
-    match ::core::primitive::bool::then_some(
-      coords.is_empty() || index == DeltaSetIndex::NO_VARIATION_INDEX,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(0);
-      }
-      ::core::option::Option::None => {}
+    match (coords, index) {
+      ([], _) | (_, DeltaSetIndex::NO_VARIATION_INDEX) => return Ok(0),
+      _ => {}
     }
 
     let Ok(item_variation_data) = self.item_variation_data();
@@ -3116,14 +3170,11 @@ impl<'a> VariationRegion<'a> {
 
       let Ok(end) = value_31.to_fixed();
 
-      match ::core::primitive::bool::then_some(
-        start > peak_2 || peak_2 > end || start < ZERO && end > ZERO,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match AxisBounds::from(start > peak_2 || peak_2 > end || (start < ZERO && end > ZERO)) {
+        AxisBounds::Invalid => {
           continue;
         }
-        ::core::option::Option::None => {}
+        AxisBounds::Usable => {}
       }
 
       let Ok(value_77) = console_core_number_conversion::index(i);
@@ -3137,9 +3188,9 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => ZERO,
       };
 
-      match (coord < start || coord > end).then_some(()) {
-        Some(()) => return ZERO,
-        None => {}
+      match RegionPosition::from(coord < start || coord > end) {
+        RegionPosition::Outside => return ZERO,
+        RegionPosition::Within => {}
       }
 
       let (distance, width) = match coord.cmp(&peak_2) {
@@ -3183,14 +3234,11 @@ impl<'a> VariationRegion<'a> {
 
       let Ok(end) = value_35.to_f32();
 
-      match ::core::primitive::bool::then_some(
-        start > peak_2 || peak_2 > end || start < 0.0 && end > 0.0,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match AxisBounds::from(start > peak_2 || peak_2 > end || (start < 0.0 && end > 0.0)) {
+        AxisBounds::Invalid => {
           continue;
         }
-        ::core::option::Option::None => {}
+        AxisBounds::Usable => {}
       }
 
       let Ok(value_78) = console_core_number_conversion::index(i);
@@ -3204,9 +3252,9 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => 0.0,
       };
 
-      match (coord < start || coord > end).then_some(()) {
-        Some(()) => return 0.0,
-        None => {}
+      match RegionPosition::from(coord < start || coord > end) {
+        RegionPosition::Outside => return 0.0,
+        RegionPosition::Within => {}
       }
 
       match coord.partial_cmp(&peak_2) {
@@ -3329,9 +3377,9 @@ impl<'a> ItemVariationData<'a> {
       migrated_value
     };
     let long_words = word_delta_count & 0x8000 != 0;
-    let (word_size, small_size) = match ::core::primitive::bool::then_some(long_words, ()) {
-      ::core::option::Option::Some(()) => (4, 2),
-      ::core::option::Option::None => (2, 1),
+    let (word_size, small_size) = match DeltaWordWidth::from(long_words) {
+      DeltaWordWidth::Long => (4, 2),
+      DeltaWordWidth::Short => (2, 1),
     };
     let long_delta_count = {
       let Ok(migrated_value) =
@@ -3382,11 +3430,11 @@ impl Iterator for ItemDeltas<'_> {
   type Item = i32;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match ::core::primitive::bool::then_some(self.pos >= self.len, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(self.len)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let pos = self.pos;
@@ -4254,14 +4302,10 @@ mod tests {
     )?;
     let mut count = 0u64;
 
-    for tuple in gvar_data.tuples() {
-      match ::core::primitive::bool::then_some(!tuple.has_deltas_for_all_points(), ()) {
-        ::core::option::Option::Some(()) => {
-          continue;
-        }
-        ::core::option::Option::None => {}
-      }
-
+    for tuple in gvar_data
+      .tuples()
+      .filter(|tuple| tuple.has_deltas_for_all_points())
+    {
       let iter_deltas = tuple
         .deltas()
         .map(|delta| (delta.x_delta, delta.y_delta))
@@ -4323,14 +4367,10 @@ mod tests {
     )?;
     let mut count = 0u64;
 
-    for tuple in gvar_data.tuples() {
-      match ::core::primitive::bool::then_some(tuple.has_deltas_for_all_points(), ()) {
-        ::core::option::Option::Some(()) => {
-          continue;
-        }
-        ::core::option::Option::None => {}
-      }
-
+    for tuple in gvar_data
+      .tuples()
+      .filter(|tuple| !tuple.has_deltas_for_all_points())
+    {
       let iter_deltas = tuple.deltas().collect::<Vec<_>>();
       let max_modified_point = {
         let fixture_value = crate::test_support::fixture_value(

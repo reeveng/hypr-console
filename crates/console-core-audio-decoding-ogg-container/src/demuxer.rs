@@ -20,7 +20,7 @@ use console_core_iteration::Step;
 use std::cmp::Ordering;
 use std::io::{Seek, SeekFrom};
 
-use crate::logical::LogicalStream;
+use crate::logical::{LogicalStream, PacketQueue};
 use crate::mappings;
 use crate::page::{OGG_PAGE_MAX_SIZE, PageReader, StreamStart};
 use crate::physical::{self, ByteRange, Streams};
@@ -212,13 +212,13 @@ fn headers_step(mut state: Headers<'_>) -> Stepped<Headers<'_>, Identified> {
         let Ok(()) = state.metadata.push(revision);
       }
 
-      let Ok(peeked) = stream.peek_packet();
+      let Ok(packets) = stream.packet_queue();
 
-      match peeked {
-        ::core::option::Option::Some(_) => {
+      match packets {
+        PacketQueue::Ready => {
           return Ok(Step::Halt(Ok((state.streams, state.byte_range_start))));
         }
-        ::core::option::Option::None => {}
+        PacketQueue::Empty => {}
       }
     }
     None => {}

@@ -4,6 +4,7 @@
 //! [`Rgba8`] stores those channels in byte order. [`rgba_pixels`] borrows the
 //! complete pixels in a packed RGBA byte slice, and [`rgba_pixels_mut`]
 //! borrows them mutably.
+//! [`copy_rotated_region`] reorders complete pixels without interpreting their channels.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -19,7 +20,9 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
 pub mod prediction;
+mod rotation;
 mod rows;
+pub use rotation::{PixelTarget, copy_rotated_region};
 pub use rows::{RowLayout, RowLayoutError, copy_clamped_window};
 
 pub const BYTES_PER_PIXEL: u32 = 4;
@@ -34,6 +37,28 @@ pub fn rgba_pixels_mut(bytes: &mut [u8]) -> Result<&mut [Rgba8], Never> {
   Ok(bytes.as_chunks_mut().0)
 }
 
+#[doc = "Replace RGB with rounded BT.601 luma and preserve alpha."]
+pub fn grayscale_rgba(pixels: &mut [Rgba8]) -> Result<(), Never> {
+  for [red, green, blue, _alpha] in pixels {
+    let luma = u32::from(*red)
+      .wrapping_mul(299)
+      .wrapping_add(u32::from(*green).wrapping_mul(587))
+      .wrapping_add(u32::from(*blue).wrapping_mul(114))
+      .wrapping_add(500)
+      .wrapping_div(1000);
+    let Ok(gray) = fitted(luma);
+    *red = gray;
+    *green = gray;
+    *blue = gray;
+  }
+
+  Ok(())
+}
+
+#[cfg(kani)]
+#[path = "../proofs/grayscale.rs"]
+mod grayscale_laws;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackedPixels {
   pub size: Size<u32>,
@@ -46,21 +71,25 @@ pub enum Packing {
   Mismatched,
 }
 
-impl PackedPixels {
-  pub fn packing(&self) -> Result<Packing, Never> {
-    let Ok(available) = fitted::<_, u64>(self.bytes.len());
-    let area = ::core::primitive::u64::wrapping_mul(
-      u64::from(self.size.width),
-      u64::from(self.size.height),
-    );
+impl Packing {
+  pub fn rgba(size: Size<u32>, bytes: &[u8]) -> Result<Self, Never> {
+    let Ok(available) = fitted::<_, u64>(bytes.len());
+    let area =
+      ::core::primitive::u64::wrapping_mul(u64::from(size.width), u64::from(size.height));
     let required = area
       .checked_mul(u64::from(BYTES_PER_PIXEL))
       .filter(|required| *required == available);
 
     Ok(match (area, required) {
-      (0, _) | (_, None) => Packing::Mismatched,
-      (_, Some(_)) => Packing::Complete,
+      (0, _) | (_, None) => Self::Mismatched,
+      (_, Some(_)) => Self::Complete,
     })
+  }
+}
+
+impl PackedPixels {
+  pub fn packing(&self) -> Result<Packing, Never> {
+    Packing::rgba(self.size, &self.bytes)
   }
 
   pub fn pixels(&self) -> Result<&[Rgba8], Never> {

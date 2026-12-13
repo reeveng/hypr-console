@@ -56,6 +56,7 @@
 //! keyboard is the only way to type. It is the ordinary answer to a question
 //! asked slightly too late, and the loop goes round again.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -97,13 +98,6 @@ pub struct Screen {
   board: Board,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "every one of these is a separate thing wayland has or has not said yet -- a surface configured, a frame owed, a size known, a keyboard manager bound, a close asked for, a pointer down -- and they arrive in any order, so there is no state here that names them together"
-  )
-)]
 pub struct Board {
   compositor: wl_compositor::WlCompositor,
   shm: wl_shm::WlShm,
@@ -112,13 +106,12 @@ pub struct Board {
   pub seat: wl_seat::WlSeat,
   up: Option<Up>,
   frames: Frames,
-  pub size: Option<(u32, u32)>,
   scale: Scale,
-  pub closed: bool,
+  closed: Closed,
   pub typing: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
   pub pointer_events: Vec<PointerEvent>,
   pointer_at: (f64, f64),
-  pointer_down: bool,
+  pointer_button: PointerButton,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,10 +126,20 @@ pub enum Closed {
   No,
 }
 
+impl From<bool> for Closed {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 struct Up {
   surface: wl_surface::WlSurface,
   layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
   fractional: Option<FractionalSurface>,
+  configured: Option<(u32, u32)>,
 }
 
 struct Fractional {
@@ -278,13 +281,12 @@ impl Screen {
       seat,
       up: None,
       frames: Frames::default(),
-      size: None,
       scale: Scale::ONE,
-      closed: false,
+      closed: Closed::No,
       typing,
       pointer_events: Vec::new(),
       pointer_at: (0.0, 0.0),
-      pointer_down: false,
+      pointer_button: PointerButton::Released,
     };
     Ok(Screen {
       connection,
@@ -299,10 +301,12 @@ impl Screen {
   }
 
   fn show_layer(&mut self, tall: u32) -> Result<(), SurfaceError> {
-    match ::core::primitive::bool::then_some(self.board.up.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
-    }
+    let Ok(showing) = self.visibility();
+
+    match showing {
+      Showing::Yes => return Ok(()),
+      Showing::No => {}
+    };
 
     let hand = self.queue.handle();
     let surface = self.board.compositor.create_surface(&hand, ());
@@ -334,26 +338,26 @@ impl Screen {
     layer.set_exclusive_zone(zone);
     surface.commit();
 
-    self.board.size = None;
     self.board.up = Some(Up {
       surface,
       layer,
       fractional,
+      configured: None,
     });
 
     self.flush().map(|_pending_output_is_retried_in_wait| ())
   }
 
   pub fn expect_scale(&mut self, scale: Scale) -> Result<(), Never> {
-    self.board.scale = match &self.board.fractional {
-      Some(_) => scale,
-      None => {
+    self.board.scale = self.board.fractional.as_ref().map_or_else(
+      || {
         let Ok(steps) = scale.hundred_twentieths();
         let Ok(integer) = Scale::of(steps.div_ceil(Scale::WHOLE).saturating_mul(Scale::WHOLE));
 
         integer
-      }
-    };
+      },
+      |_| scale,
+    );
 
     Ok(())
   }
@@ -370,23 +374,19 @@ impl Screen {
     };
 
     let Ok(()) = up.destroy();
-    self.board.size = None;
     self.board.pointer_events.clear();
-    self.board.pointer_down = false;
+    self.board.pointer_button = PointerButton::Released;
     self.board.frames.scratch = PaintScratch::default();
 
     Ok(())
   }
 
   pub fn visibility(&self) -> Result<Showing, Never> {
-    Ok(match self.board.up {
-      Some(_) => Showing::Yes,
-      None => Showing::No,
-    })
+    Ok(self.board.up.as_ref().map_or(Showing::No, |_| Showing::Yes))
   }
 
   pub fn size(&self) -> Result<Option<(u32, u32)>, Never> {
-    Ok(self.board.size)
+    Ok(self.board.up.as_ref().and_then(|up| up.configured))
   }
 
   pub fn scale(&self) -> Result<Scale, Never> {
@@ -412,12 +412,7 @@ impl Screen {
   }
 
   pub fn closed(&self) -> Result<Closed, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.board.closed, ()) {
-        ::core::option::Option::Some(()) => Closed::Yes,
-        ::core::option::Option::None => Closed::No,
-      },
-    )
+    Ok(self.board.closed)
   }
 
   #[must_use]
@@ -484,9 +479,9 @@ impl Screen {
       None => return Ok(Drawn::NotYet),
     };
     let frame = match self.board.frames.kept.as_mut() {
-      Some((kept, frame)) => match (*kept == target).then_some(()) {
-        Some(()) => frame,
-        None => return Ok(Drawn::NotYet),
+      Some((kept, frame)) => match Equality::from(*kept == target) {
+        Equality::Equal => frame,
+        Equality::Unequal => return Ok(Drawn::NotYet),
       },
       None => return Ok(Drawn::NotYet),
     };
@@ -512,9 +507,9 @@ impl Screen {
     let size = target.device;
     let Ok(prepared_size) = prepared.size();
 
-    match (size == prepared_size).then_some(()) {
-      Some(()) => {}
-      None => return Ok(Drawn::NotYet),
+    match Equality::from(size == prepared_size) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Drawn::NotYet),
     }
 
     let storage = ShmBuffer::import_prepared(&self.board.shm, &self.queue.handle(), prepared)
@@ -555,7 +550,7 @@ impl Screen {
   #[must_use]
   pub fn wait_with(
     also: &[BorrowedFd<'_>],
-    until: Option<std::time::Duration>,
+    until: Option<console_core_time::Duration>,
   ) -> impl Effect<u32, SurfaceError, Self> {
     move |screen: &mut Self| screen.wait_for_events(also, until)
   }
@@ -563,7 +558,7 @@ impl Screen {
   fn wait_for_events(
     &mut self,
     also: &[BorrowedFd<'_>],
-    until: Option<std::time::Duration>,
+    until: Option<console_core_time::Duration>,
   ) -> Result<u32, SurfaceError> {
     let dispatched = self
       .queue
@@ -602,7 +597,7 @@ impl Screen {
     let wait = match until {
       None => None,
       Some(duration) => {
-        let long = duration.max(std::time::Duration::from_millis(1));
+        let long = duration.max(console_core_time::Duration::from_millis(1));
         let Ok(seconds) = fitted::<u64, Secs>(long.as_secs());
         let Ok(nanoseconds) = fitted::<u32, Nsecs>(long.subsec_nanos());
 
@@ -629,12 +624,12 @@ impl Screen {
       }
     };
 
-    match ::core::primitive::bool::then_some(answer.revents().contains(PollFlags::IN), ()) {
-      ::core::option::Option::Some(()) => match guard.read() {
+    match Membership::from(answer.revents().contains(PollFlags::IN)) {
+      Membership::Included => match guard.read() {
         Ok(_) => {}
         Err(fault) => retry_when_ready(fault)?,
       },
-      ::core::option::Option::None => drop(guard),
+      Membership::Excluded => drop(guard),
     }
 
     self
@@ -642,26 +637,22 @@ impl Screen {
       .dispatch_pending(&mut self.board)
       .map_err(SurfaceError::Closed)?;
 
-    match ::core::primitive::bool::then_some(
-      answer
-        .revents()
-        .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Err(SurfaceError::Hung),
-      ::core::option::Option::None => {}
-    }
+    (!(answer
+      .revents()
+      .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)))
+    .then_some(())
+    .ok_or_else(|| SurfaceError::Hung)?;
 
     let mut spoke = 0u32;
 
     for (bit, polled) in watch.iter().skip(1).enumerate() {
-      match ::core::primitive::bool::then_some(polled.revents().contains(PollFlags::IN), ()) {
-        ::core::option::Option::Some(()) => {
+      match Membership::from(polled.revents().contains(PollFlags::IN)) {
+        Membership::Included => {
           let Ok(bit_2) = fitted::<_, u32>(bit);
 
           spoke |= 1u32.wrapping_shl(bit_2);
         }
-        ::core::option::Option::None => {}
+        Membership::Excluded => {}
       }
     }
 
@@ -692,20 +683,21 @@ impl Screen {
 }
 
 fn retry_when_ready(fault: WaylandError) -> Result<(), SurfaceError> {
-  let blocked = match &fault {
-    WaylandError::Io(why) => why.kind() == std::io::ErrorKind::WouldBlock,
-    WaylandError::Protocol(_) => false,
+  let issue = match &fault {
+    WaylandError::Io(why) => Some(why.kind()),
+    WaylandError::Protocol(_) => None,
   };
 
-  match bool::then_some(blocked, ()) {
-    Some(()) => Ok(()),
-    None => Err(SurfaceError::Closed(DispatchError::Backend(fault))),
+  match issue {
+    Some(std::io::ErrorKind::WouldBlock) => Ok(()),
+    Some(_) | None => Err(SurfaceError::Closed(DispatchError::Backend(fault))),
   }
 }
 
 impl Board {
   fn target(&self) -> Result<Option<Target>, Never> {
-    Ok(self.size.map(|(width, height)| {
+    let configured = self.up.as_ref().and_then(|up| up.configured);
+    Ok(configured.map(|(width, height)| {
       let logical = Size { width, height };
       let Ok(device) = self.scale.device(logical);
 
@@ -805,10 +797,15 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Board {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
-    match (board.up.as_ref().map(|up| &up.layer) == Some(layer)).then_some(()) {
-      Some(()) => {}
+    let up = match board.up.as_mut() {
+      Some(up) => up,
       None => return,
-    }
+    };
+
+    match Equality::from(&up.layer == layer) {
+      Equality::Equal => {}
+      Equality::Unequal => return,
+    };
 
     match event {
       zwlr_layer_surface_v1::Event::Configure {
@@ -817,19 +814,17 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Board {
         height,
       } => {
         layer.ack_configure(serial);
-        board.size = Some((width, height));
+        up.configured = Some((width, height));
       }
       zwlr_layer_surface_v1::Event::Closed => {
-        board.closed = true;
+        board.closed = Closed::Yes;
 
         match board.up.take() {
-          Some(up) => {
-            let Ok(()) = up.destroy();
+          Some(closed) => {
+            let Ok(()) = closed.destroy();
           }
           None => {}
         }
-
-        board.size = None;
       }
       _ => {}
     }
@@ -860,13 +855,13 @@ impl Dispatch<wl_surface::WlSurface, ()> for Board {
           .filter(|up| up.fractional.is_none())
           .map(|up| &up.surface);
 
-        match (integer_surface == Some(surface)).then_some(()) {
-          Some(()) => {
+        match Equality::from(integer_surface == Some(surface)) {
+          Equality::Equal => {
             let Ok(integer) = fitted::<_, u32>(factor.max(1));
             let Ok(scale) = Scale::of(integer.saturating_mul(Scale::WHOLE));
             board.scale = scale;
           }
-          None => {}
+          Equality::Unequal => {}
         }
       }
       _ => {}
@@ -932,9 +927,9 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Board {
       (Some(frame), true) => {
         let Ok(stored) = frame.storage.buffer();
 
-        match (stored == buffer).then_some(()) {
-          Some(()) => frame.use_ = Attached::Released,
-          None => {}
+        match Equality::from(stored == buffer) {
+          Equality::Equal => frame.use_ = Attached::Released,
+          Equality::Unequal => {}
         }
       }
       (None, _) | (_, false) => {}
@@ -965,20 +960,20 @@ impl Dispatch<wl_seat::WlSeat, ()> for Board {
           client::WEnum::Unknown(_) => return,
         };
 
-        match ::core::primitive::bool::then_some(has.contains(wl_seat::Capability::Touch), ()) {
-          ::core::option::Option::Some(()) => {
+        match Membership::from(has.contains(wl_seat::Capability::Touch)) {
+          Membership::Included => {
             seat.get_touch(hand, ());
           }
-          ::core::option::Option::None => {
+          Membership::Excluded => {
             {};
           }
         }
 
-        match ::core::primitive::bool::then_some(has.contains(wl_seat::Capability::Pointer), ()) {
-          ::core::option::Option::Some(()) => {
+        match Membership::from(has.contains(wl_seat::Capability::Pointer)) {
+          Membership::Included => {
             seat.get_pointer(hand, ());
           }
-          ::core::option::Option::None => {
+          Membership::Excluded => {
             {};
           }
         }
@@ -1049,39 +1044,34 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Board {
       } => {
         board.pointer_at = (surface_x, surface_y);
 
-        match ::core::primitive::bool::then_some(board.pointer_down, ()) {
-          ::core::option::Option::Some(()) => {
+        match board.pointer_button {
+          PointerButton::Pressed => {
             board.pointer_events.push(PointerEvent::Moved {
               x: surface_x,
               y: surface_y,
             });
           }
-          ::core::option::Option::None => {}
+          PointerButton::Released => {}
         }
       }
       wl_pointer::Event::Button { state, .. } => {
-        let down = matches!(
+        board.pointer_button = PointerButton::from(matches!(
           state,
           client::WEnum::Value(wl_pointer::ButtonState::Pressed)
-        );
-        board.pointer_down = down;
+        ));
         let (x, y) = board.pointer_at;
-        board
-          .pointer_events
-          .push(match ::core::primitive::bool::then_some(down, ()) {
-            ::core::option::Option::Some(()) => PointerEvent::Down { x, y },
-            ::core::option::Option::None => PointerEvent::Up,
-          });
+        board.pointer_events.push(match board.pointer_button {
+          PointerButton::Pressed => PointerEvent::Down { x, y },
+          PointerButton::Released => PointerEvent::Up,
+        });
       }
-      wl_pointer::Event::Leave { .. } => {
-        match ::core::primitive::bool::then_some(board.pointer_down, ()) {
-          ::core::option::Option::Some(()) => {
-            board.pointer_down = false;
-            board.pointer_events.push(PointerEvent::Up);
-          }
-          ::core::option::Option::None => {}
+      wl_pointer::Event::Leave { .. } => match board.pointer_button {
+        PointerButton::Pressed => {
+          board.pointer_button = PointerButton::Released;
+          board.pointer_events.push(PointerEvent::Up);
         }
-      }
+        PointerButton::Released => {}
+      },
       _ => {}
     }
   }
@@ -1121,5 +1111,33 @@ mod tests {
       .ok_or("KEYBOARD in what is on the screen")?;
 
     Ok(name)
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
+enum PointerButton {
+  Pressed,
+  Released,
+}
+
+impl ::core::convert::From<bool> for PointerButton {
+  fn from(pressed: bool) -> Self {
+    match pressed {
+      true => Self::Pressed,
+      false => Self::Released,
+    }
   }
 }

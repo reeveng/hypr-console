@@ -14,6 +14,7 @@ use console_core_number_conversion::index;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 const TOOLCHAIN: &str = "nightly-2026-05-28";
@@ -51,7 +52,9 @@ fn workspace() -> Result<PathBuf, Failure> {
     .parent()
     .and_then(Path::parent)
     .ok_or_else(|| io::Error::other("the development tasks crate has no workspace parent"))?;
-  let root = above.canonicalize()?;
+  let root = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&above),
+  )?;
 
   Ok(root)
 }
@@ -74,9 +77,9 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
   let output =
     console_program_lifetime::Effect::run(console_program_lifetime::capture_output(), command)?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => Ok(output.stdout),
-    None => {
+  match output.status.code() {
+    Some(0) => Ok(output.stdout),
+    Some(_) | None => {
       let diagnostics = String::from_utf8(output.stderr)?;
       Err(Box::new(io::Error::other(format!(
         "{command:?} exited with {}\n{diagnostics}",
@@ -90,9 +93,9 @@ fn checked(command: &mut Command) -> Result<(), Failure> {
   let status =
     console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Box::new(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(Box::new(io::Error::other(format!(
       "{command:?} exited with {status}"
     )))),
   }
@@ -317,10 +320,7 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
     checked(fetch.args(["fetch", "--locked", "--manifest-path", "Cargo.toml"]))?;
   }
 
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
     packages(root, paths)
   })?;
@@ -338,6 +338,11 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
   }
 
   let previous = baseline?;
+
+  match paths.iter().find(|path| path.starts_with(RULES)) {
+    Some(_changed_rule) => use_head_lints(checkout)?,
+    None => {}
+  }
 
   for root in [&checkout.root, &checkout.baseline] {
     let Ok(mut fetch) = cargo(root);
@@ -383,6 +388,24 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
   })
 }
 
+fn use_head_lints(checkout: &Checkout) -> Result<(), Failure> {
+  let Ok(mut head) = git(&checkout.root);
+  let hash = output(head.args(["rev-parse", "--verify", "HEAD"]))?;
+  let revision = String::from_utf8(hash)?;
+  let Ok(mut restore) = git(&checkout.baseline);
+  checked(restore.args([
+    "restore",
+    "--source",
+    revision.trim(),
+    "--staged",
+    "--worktree",
+    "--",
+    RULES,
+  ]))?;
+
+  Ok(())
+}
+
 fn run_audit(
   command: &Path,
   root: &Path,
@@ -390,7 +413,7 @@ fn run_audit(
   packages: &[String],
   baseline: Option<&Path>,
 ) -> Result<ExitStatus, Failure> {
-  let mut run = Command::new(command);
+  let Ok(mut run) = console_core_external_programs::command_for(command);
   run
     .env("RUSTUP_TOOLCHAIN", TOOLCHAIN)
     .current_dir(root)
@@ -450,14 +473,28 @@ enum Diagnostic {
   Regression,
 }
 
+enum DiagnosticFile {
+  Matching,
+  Other,
+}
+
+impl From<bool> for DiagnosticFile {
+  fn from(matching: bool) -> Self {
+    match matching {
+      true => Self::Matching,
+      false => Self::Other,
+    }
+  }
+}
+
 impl Diagnostic {
-  fn matches(self, path: &Path) -> Result<Option<()>, Never> {
+  fn matches(self, path: &Path) -> Result<DiagnosticFile, Never> {
     let matching = match self {
       Self::Compiler => path.extension() == Some(OsStr::new("stderr")),
       Self::Regression => path.file_name() == Some(OsStr::new("regressions.json")),
     };
 
-    Ok(matching.then_some(()))
+    Ok(DiagnosticFile::from(matching))
   }
 
   fn print(self, file: fs::File) -> io::Result<()> {
@@ -475,11 +512,11 @@ impl Diagnostic {
         let mut tail = VecDeque::with_capacity(60);
 
         for line in lines {
-          match (tail.len() == limit).then_some(()) {
-            Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(tail.len()), &(limit)) {
+            Some(::core::cmp::Ordering::Equal) => {
               let _oldest = tail.pop_front();
             }
-            None => {}
+            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {}
           }
 
           let text = line?;
@@ -505,14 +542,14 @@ fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
     let Ok(matching) = kind.matches(&path);
 
     match matching {
-      Some(()) => {
+      DiagnosticFile::Matching => {
         eprintln!("{}", path.display());
         let file = console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::open_read_only(path),
         )?;
         kind.print(file)?;
       }
-      None => {}
+      DiagnosticFile::Other => {}
     }
   }
 

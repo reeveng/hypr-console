@@ -49,6 +49,48 @@
 
 use console_core_never::Never;
 
+enum PieceLabel {
+  UnitName,
+  FriendlyName,
+}
+
+impl From<bool> for PieceLabel {
+  fn from(unit_name: bool) -> Self {
+    match unit_name {
+      true => Self::UnitName,
+      false => Self::FriendlyName,
+    }
+  }
+}
+
+enum UpdateRecord {
+  Unfinished,
+  Finished,
+}
+
+impl From<bool> for UpdateRecord {
+  fn from(unfinished: bool) -> Self {
+    match unfinished {
+      true => Self::Unfinished,
+      false => Self::Finished,
+    }
+  }
+}
+
+enum DiskSpace {
+  Cramped,
+  Enough,
+}
+
+impl From<bool> for DiskSpace {
+  fn from(cramped: bool) -> Self {
+    match cramped {
+      true => Self::Cramped,
+      false => Self::Enough,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
   pub said: String,
@@ -72,12 +114,10 @@ impl Piece {
   }
 
   fn label(&self) -> Result<String, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.said == self.unit, ()) {
-        ::core::option::Option::Some(()) => self.unit.clone(),
-        ::core::option::Option::None => format!("{} ({})", self.said, self.unit),
-      },
-    )
+    Ok(match PieceLabel::from(self.said == self.unit) {
+      PieceLabel::UnitName => self.unit.clone(),
+      PieceLabel::FriendlyName => format!("{} ({})", self.said, self.unit),
+    })
   }
 }
 
@@ -100,26 +140,28 @@ pub struct Standing {
 
 impl Standing {
   pub fn health(&self) -> Result<Health, Never> {
-    let quiet = self.unfinished.is_none()
-      && self.midway.is_empty()
-      && self.leftovers.is_empty()
-      && self.cramped.is_none()
-      && self.adrift.is_empty()
-      && self.failing.is_empty()
-      && self.restarted.is_empty();
-
-    Ok(match ::core::primitive::bool::then_some(quiet, ()) {
-      ::core::option::Option::Some(()) => Health::Healthy,
-      ::core::option::Option::None => Health::Unhealthy,
-    })
+    Ok(
+      match (
+        &self.unfinished,
+        &self.cramped,
+        self.midway.as_slice(),
+        self.leftovers.as_slice(),
+        self.adrift.as_slice(),
+        self.failing.as_slice(),
+        self.restarted.as_slice(),
+      ) {
+        (None, None, [], [], [], [], []) => Health::Healthy,
+        _ => Health::Unhealthy,
+      },
+    )
   }
 
   pub fn problem(&self) -> Result<Option<(String, String)>, Never> {
     let Ok(health) = self.health();
 
-    match ::core::primitive::bool::then_some(health == Health::Healthy, ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match health {
+      Health::Healthy => return Ok(None),
+      Health::Unhealthy => {}
     }
 
     let mut lines: Vec<String> = Vec::new();
@@ -212,9 +254,9 @@ impl Standing {
   }
 
   fn summary(&self) -> Result<String, Never> {
-    match ::core::primitive::bool::then_some(self.unfinished.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Update didn't finish".to_string()),
-      ::core::option::Option::None => {}
+    match UpdateRecord::from(self.unfinished.is_some()) {
+      UpdateRecord::Unfinished => return Ok("Update didn't finish".to_string()),
+      UpdateRecord::Finished => {}
     }
 
     match self.midway.len() {
@@ -227,9 +269,9 @@ impl Standing {
       0 => {}
     }
 
-    match ::core::primitive::bool::then_some(self.cramped.is_some(), ()) {
-      ::core::option::Option::Some(()) => return Ok("Running out of room".to_string()),
-      ::core::option::Option::None => {}
+    match DiskSpace::from(self.cramped.is_some()) {
+      DiskSpace::Cramped => return Ok("Running out of room".to_string()),
+      DiskSpace::Enough => {}
     }
 
     match self.adrift.len() {

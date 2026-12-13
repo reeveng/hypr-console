@@ -58,10 +58,12 @@ pub fn filter_word_tap_row(
   maximum: u16,
 ) -> Result<(), TapSpanOutsideSource> {
   let (step, bias) = match direction {
-    WordTapDirection::Horizontal => match (maximum > 2047).then_some(()) {
-      Some(()) => (1, 40),
-      None => (1, 34),
-    },
+    WordTapDirection::Horizontal => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(maximum), &(2047)) {
+        Some(::core::cmp::Ordering::Greater) => (1, 40),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (1, 34),
+      }
+    }
     WordTapDirection::Vertical(pitch) => (pitch, 32),
   };
   let coefficients = taps.map(i16::from);

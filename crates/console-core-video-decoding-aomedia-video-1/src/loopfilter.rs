@@ -2,7 +2,7 @@
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::iclip;
-use crate::include::dav1d::picture::PicOffset;
+use crate::include::dav1d::picture::{PicOffset, PictureGuardMode};
 use crate::src::cpu::CpuFlags;
 use crate::src::error::{Rav1dError, Rav1dResult};
 use crate::src::internal::Rav1dFrameData;
@@ -571,15 +571,10 @@ impl<'a> FilterPictureWindow<'a> {
     let Ok(width) = index(self.size.width);
     let Ok(height) = index(self.size.height);
     let Ok(width_bytes) = index(self.size.width.wrapping_mul(pixel_bytes));
+    let Ok(layout) = self.anchor.data.guard_mode();
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        self.anchor.data.guard_mode(),
-        Ok(crate::include::dav1d::picture::PictureGuardMode::SeparateRows)
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match layout {
+      PictureGuardMode::SeparateRows => {
         let Ok(first) = index(self.first);
         let Ok(first_byte) = index(self.first.wrapping_mul(pixel_bytes));
         self.anchor.data.dm().probe_eval_rect(
@@ -617,7 +612,7 @@ impl<'a> FilterPictureWindow<'a> {
           }
         }
       }
-      ::core::option::Option::None => {
+      PictureGuardMode::WholeHull => {
         let Ok(hull) = indices(self.hull.clone());
         let guard = self.anchor.data.slice::<BD, _>(hull);
         let Ok(first_byte) = index(self.hull.start.wrapping_mul(pixel_bytes));
@@ -958,27 +953,46 @@ struct ShortEdge {
   bit_depth_shift: u8,
 }
 
+enum EdgeVariance {
+  High,
+  Low,
+}
+
+impl From<bool> for EdgeVariance {
+  fn from(high: bool) -> Self {
+    match high {
+      true => Self::High,
+      false => Self::Low,
+    }
+  }
+}
+
+enum EdgeFilter {
+  Apply,
+  Skip,
+}
+
+impl From<bool> for EdgeFilter {
+  fn from(apply: bool) -> Self {
+    match apply {
+      true => Self::Apply,
+      false => Self::Skip,
+    }
+  }
+}
+
 fn filter_short_edge<BD: BitDepth, T: LfTaps<BD>>(
   taps: &mut T,
   lane: i64,
   edge: ShortEdge,
   bd: BD,
 ) -> Result<(), console_core_never::Never> {
-  enum EdgeVariance {
-    High,
-    Low,
-  }
-
   let [p1, p0, q0, q1] = edge.taps;
   let h = edge.variance_threshold;
   let bitdepth_min_8 = edge.bit_depth_shift;
-  let variance = match (i32::wrapping_sub(p1, p0).abs() > h
-    || i32::wrapping_sub(q1, q0).abs() > h)
-    .then_some(())
-  {
-    Some(()) => EdgeVariance::High,
-    None => EdgeVariance::Low,
-  };
+  let variance = EdgeVariance::from(
+    i32::wrapping_sub(p1, p0).abs() > h || i32::wrapping_sub(q1, q0).abs() > h,
+  );
 
   fn iclip_diff(
     v: c_int,
@@ -1082,35 +1096,33 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
         i32::wrapping_shr(i32::wrapping_sub(p1, q1).abs(), 1_u32),
       ) <= e;
 
-    match ::core::primitive::bool::then_some(wd > 4, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(4)) {
+      Some(::core::cmp::Ordering::Greater) => {
         p2 = get_dst(-3);
         q2 = get_dst(2);
 
         fm &= i32::wrapping_sub(p2, p1).abs() <= i && i32::wrapping_sub(q2, q1).abs() <= i;
 
-        match ::core::primitive::bool::then_some(wd > 6, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(6)) {
+          Some(::core::cmp::Ordering::Greater) => {
             p3 = get_dst(-4);
             q3 = get_dst(3);
 
             fm &= i32::wrapping_sub(p3, p2).abs() <= i && i32::wrapping_sub(q3, q2).abs() <= i;
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(!fm, ()) {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match EdgeFilter::from(fm) {
+      EdgeFilter::Skip => continue,
+      EdgeFilter::Apply => {}
     }
 
-    match ::core::primitive::bool::then_some(wd >= 16, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(16)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         p6 = get_dst(-7);
         p5 = get_dst(-6);
         p4 = get_dst(-5);
@@ -1125,24 +1137,24 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
           && i32::wrapping_sub(q5, q0).abs() <= f
           && i32::wrapping_sub(q6, q0).abs() <= f;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(wd >= 6, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(6)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         flat8in = i32::wrapping_sub(p2, p0).abs() <= f
           && i32::wrapping_sub(p1, p0).abs() <= f
           && i32::wrapping_sub(q1, q0).abs() <= f
           && i32::wrapping_sub(q2, q0).abs() <= f;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(wd >= 8, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(8)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         flat8in &= i32::wrapping_sub(p3, p0).abs() <= f && i32::wrapping_sub(q3, q0).abs() <= f;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let store = |target: &mut T, point: Point<i64>, sample: i32| -> Result<(), Never> {
@@ -1150,8 +1162,8 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
       Ok(())
     };
 
-    match ::core::primitive::bool::then_some(wd >= 16 && flat8out && flat8in, ()) {
-      ::core::option::Option::Some(()) => {
+    match (wd, flat8in, flat8out) {
+      (16.., true, true) => {
         let Ok(()) = store(
           &mut *taps,
           Point { x: -6, y: lane },
@@ -1644,13 +1656,8 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
             4_u32,
           ),
         );
-        continue;
       }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(wd >= 8 && flat8in, ()) {
-      ::core::option::Option::Some(()) => {
+      (8.., true, _) => {
         let Ok(()) = store(
           &mut *taps,
           Point { x: -3, y: lane },
@@ -1789,13 +1796,8 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
             3_u32,
           ),
         );
-        continue;
       }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(wd == 6 && flat8in, ()) {
-      ::core::option::Option::Some(()) => {
+      (6, true, _) => {
         let Ok(()) = store(
           &mut *taps,
           Point { x: -2, y: lane },
@@ -1876,21 +1878,20 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
             3_u32,
           ),
         );
-        continue;
       }
-      ::core::option::Option::None => {}
+      (_, _, _) => {
+        let Ok(()) = filter_short_edge(
+          taps,
+          lane,
+          ShortEdge {
+            taps: [p1, p0, q0, q1],
+            variance_threshold: h,
+            bit_depth_shift: bitdepth_min_8,
+          },
+          bd,
+        );
+      }
     }
-
-    let Ok(()) = filter_short_edge(
-      taps,
-      lane,
-      ShortEdge {
-        taps: [p1, p0, q0, q1],
-        variance_threshold: h,
-        bit_depth_shift: bitdepth_min_8,
-      },
-      bd,
-    );
   }
 
   Ok(())
@@ -1900,6 +1901,15 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
 pub(crate) enum HV {
   H,
   V,
+}
+
+impl From<bool> for HV {
+  fn from(horizontal: bool) -> Self {
+    match horizontal {
+      true => Self::H,
+      false => Self::V,
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, FromRepr)]

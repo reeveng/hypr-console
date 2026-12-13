@@ -46,7 +46,7 @@ bitdepth_8 = []
 c-ffi = [
     "unchecked",
     "dav1d-compat",
-    "dep:rustix",
+    "dep:console-operating-system-error-numbers",
     "dep:console-concurrency",
 ]
 dav1d-compat = []
@@ -85,6 +85,10 @@ workspace = true
 [dependencies.console-core-never]
 workspace = true
 
+[dependencies.console-core-state-machine]
+path = "../console-core-state-machine"
+default-features = false
+
 [dependencies.console-core-number-conversion]
 workspace = true
 
@@ -93,6 +97,15 @@ workspace = true
 features = ["std"]
 
 [dependencies.console-core-aomedia-video-1-digital-signal-processing]
+workspace = true
+
+[dependencies.console-core-aomedia-video-1-entropy-decoding]
+workspace = true
+
+[dependencies.console-core-aomedia-video-1-quantization]
+workspace = true
+
+[dependencies.console-core-iteration]
 workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies.console-core-aomedia-video-1-digital-signal-processing-x86]
@@ -164,10 +177,14 @@ path = "../console-core-checksums"
 [dev-dependencies.console-concurrency]
 workspace = true
 
-[target.'cfg(any(all(unix, not(any(target_os = "l4re", target_os = "qurt"))), target_os = "wasi"))'.dependencies.rustix]
-version = "1.1"
-optional = true
-
 [dev-dependencies]
+console-waiting.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-external-programs.workspace = true
 console-core-processes.workspace = true
+console-program-lifetime.workspace = true
+
+[dependencies]
+console-operating-system-error-numbers = { workspace = true, optional = true }
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true

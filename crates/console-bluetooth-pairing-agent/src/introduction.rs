@@ -45,6 +45,7 @@ use console_bus::connection::ConnectionError;
 use console_bus::messages::Message;
 use console_bus::properties::ObjectPath;
 use console_bus::replies::Received;
+use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::Address;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
@@ -208,9 +209,9 @@ fn replied(
 ) -> Result<State, Never> {
   let Ok(awaited) = awaiting(&state.stage);
 
-  match ::core::primitive::bool::then_some(awaited == Some(method), ()) {
-    ::core::option::Option::None => Ok(state),
-    ::core::option::Option::Some(()) => {
+  match Equality::from(awaited == Some(method)) {
+    Equality::Unequal => Ok(state),
+    Equality::Equal => {
       let State {
         address,
         agent,

@@ -167,6 +167,26 @@ pub struct Layout {
   pub primary: bool,
 }
 
+pub(crate) enum LayoutRole {
+  Alphabet,
+  Overlay,
+}
+
+impl From<bool> for LayoutRole {
+  fn from(primary: bool) -> Self {
+    match primary {
+      true => Self::Alphabet,
+      false => Self::Overlay,
+    }
+  }
+}
+
+impl Layout {
+  pub(crate) fn role(&self) -> Result<LayoutRole, Never> {
+    Ok(LayoutRole::from(self.primary))
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placed {
   pub at: u32,
@@ -320,34 +340,35 @@ pub fn toward(
     let along = match step.x.signum() {
       1 => origin.x - (selected_at.x + selected_size.width),
       -1 => selected_at.x - (origin.x + size.width),
-      _ => match ::core::primitive::bool::then_some(step.y > 0, ()) {
-        ::core::option::Option::Some(()) => origin.y - (selected_at.y + selected_size.height),
-        ::core::option::Option::None => selected_at.y - (origin.y + size.height),
+      _ => match ::core::cmp::PartialOrd::partial_cmp(&(step.y), &(0)) {
+        Some(::core::cmp::Ordering::Greater) => origin.y - (selected_at.y + selected_size.height),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          selected_at.y - (origin.y + size.height)
+        }
       },
     };
-    let Ok(LogicalPixels(across)) = match ::core::primitive::bool::then_some(step.x != 0, ()) {
-      ::core::option::Option::Some(()) => {
-        gap(origin.y..=origin.y + size.height, LogicalPixels(middle.y))
-      }
-      ::core::option::Option::None => {
-        gap(origin.x..=origin.x + size.width, LogicalPixels(middle.x))
-      }
+    let Ok(LogicalPixels(across)) = match step.x {
+      0 => gap(origin.x..=origin.x + size.width, LogicalPixels(middle.x)),
+      _ => gap(origin.y..=origin.y + size.height, LogicalPixels(middle.y)),
     };
 
     (along, along + across * 3.0)
   };
 
-  for ahead in [true, false] {
+  enum SearchSide {
+    Ahead,
+    Behind,
+  }
+
+  for side in [SearchSide::Ahead, SearchSide::Behind] {
     let best = keys
       .iter()
       .filter(|key| key.at != selected.at)
       .map(|key| (key.at, scored(key)))
-      .filter(
-        |(_, (along, _))| match ::core::primitive::bool::then_some(ahead, ()) {
-          ::core::option::Option::Some(()) => *along >= 0.0,
-          ::core::option::Option::None => *along < 0.0,
-        },
-      )
+      .filter(|(_, (along, _))| match side {
+        SearchSide::Ahead => *along >= 0.0,
+        SearchSide::Behind => *along < 0.0,
+      })
       .min_by(|one, other| one.1.1.total_cmp(&other.1.1));
 
     match best {

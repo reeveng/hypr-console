@@ -45,6 +45,7 @@
 //! a cost paid for a sentence no one has to act on yet.
 
 use console_core_never::Never;
+use std::collections::BTreeSet;
 
 const GIGABYTE: u64 = 1024 * 1024 * 1024;
 
@@ -131,19 +132,14 @@ pub fn free_in(said: &str) -> Result<Left, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit028_no_search_in_a_loop",
-  allow(
-    explicit028_no_search_in_a_loop,
-    reason = "the roots are the few places a folder can be measured against, and the lines are what `du` said about one of them"
-  )
-)]
 pub fn places_in(said: &str, roots: &[String]) -> Result<Vec<Place>, Never> {
+  let root_paths: BTreeSet<&str> = roots.iter().map(String::as_str).collect();
+
   Ok(
     said
       .lines()
       .filter_map(|line| line.split_once('\t'))
-      .filter(|(_, at)| !roots.iter().any(|root| root == at.trim()))
+      .filter(|(_, at)| !root_paths.contains(at.trim()))
       .filter_map(|(size, at)| {
         let bytes = match size.trim().parse::<u64>() {
           Ok(bytes) => bytes,
@@ -177,9 +173,9 @@ fn short_of(
   went: &[Place],
   said: impl FnOnce(Short) -> String,
 ) -> Result<Room, Never> {
-  match ::core::primitive::bool::then_some(free >= enough, ()) {
-    ::core::option::Option::Some(()) => return Ok(Room::Enough),
-    ::core::option::Option::None => {}
+  match free.cmp(&enough) {
+    std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => return Ok(Room::Enough),
+    std::cmp::Ordering::Less => {}
   }
 
   let Ok(left) = words(free);

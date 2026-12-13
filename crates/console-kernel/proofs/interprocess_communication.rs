@@ -347,3 +347,86 @@ fn reply_and_receive_has_no_next_request_until_the_client_takes_the_reply() {
   let Ok(dequeued) = Call::handle(next.state, Event::Receive(incoming));
   assert!(dequeued.effect == Some(Effect::Received));
 }
+
+#[kani::proof]
+fn client_exit_refunds_once_and_an_old_reply_cannot_settle_its_replacement() {
+  let first = RequestIdentifier(kani::any());
+  let next = RequestIdentifier(kani::any());
+  kani::assume(first.0 > 0 && next.0 > first.0);
+  let request = Packet {
+    identifier: first,
+    operation: operation(),
+    value: kani::any(),
+  };
+  let replacement = Packet {
+    identifier: next,
+    value: kani::any(),
+    ..request
+  };
+
+  let Ok(queued) = Call::handle(State::EMPTY, Event::Submit(request));
+  let received: bool = kani::any();
+  let active = match received {
+    true => {
+      let Ok(delivered) = Call::handle(queued.state, Event::Receive(request));
+      delivered.state
+    }
+    false => queued.state,
+  };
+  let Ok(exited) = Call::handle(active, Event::ClientExit);
+  let Ok(slot) = exited.state.slot();
+  assert_eq!(slot, Slot::Free);
+  let Ok(reserved) = exited.state.reserved();
+  assert_eq!(reserved, 0);
+  let cleanup = match received {
+    true => QueueCleanup::None,
+    false => QueueCleanup::DiscardRequest,
+  };
+  assert_eq!(
+    exited.effect,
+    Some(Effect::Refunded {
+      receipt: Receipt {
+        packet: request,
+        outcome: Outcome::PeerExited
+      },
+      cleanup,
+    })
+  );
+  let Ok(duplicate) = Call::handle(exited.state, Event::ClientExit);
+  assert_eq!(duplicate.effect, None);
+
+  let Ok(queued) = Call::handle(duplicate.state, Event::Submit(replacement));
+  let Ok(active) = Call::handle(queued.state, Event::Receive(replacement));
+  let Ok(late) = Call::handle(
+    active.state,
+    Event::Reply {
+      identifier: first,
+      value: kani::any(),
+    },
+  );
+  assert_eq!(late.state, active.state);
+  assert_eq!(late.effect, None);
+  let Ok(reserved) = late.state.reserved();
+  assert_eq!(reserved, 1);
+
+  let value = kani::any();
+  let Ok(settled) = Call::handle(
+    late.state,
+    Event::Reply {
+      identifier: next,
+      value,
+    },
+  );
+  assert_eq!(
+    settled.effect,
+    Some(Effect::Refunded {
+      receipt: Receipt {
+        packet: replacement,
+        outcome: Outcome::Reply(value)
+      },
+      cleanup: QueueCleanup::None,
+    })
+  );
+  let Ok(reserved) = settled.state.reserved();
+  assert_eq!(reserved, 0);
+}

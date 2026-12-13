@@ -149,18 +149,13 @@ pub fn latin() -> Result<&'static Alphabet, Never> {
 
 pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
   let asked: Vec<&str> = said.split(',').map(str::trim).collect();
-  let mut kept: Vec<&'static Alphabet> = Vec::new();
 
-  for alphabet in &EVERY {
-    let wanted = alphabet.key == LATIN || asked.contains(&alphabet.key);
-
-    match ::core::primitive::bool::then_some(wanted, ()) {
-      ::core::option::Option::Some(()) => kept.push(alphabet),
-      ::core::option::Option::None => {}
-    }
-  }
-
-  Ok(kept)
+  Ok(
+    EVERY
+      .iter()
+      .filter(|alphabet| alphabet.key == LATIN || asked.contains(&alphabet.key))
+      .collect(),
+  )
 }
 
 #[must_use]
@@ -191,16 +186,30 @@ pub fn choose<Dependency: Store>(keys: &[&str]) -> impl Effect<(), Never, Depend
   }
 }
 
-pub fn toggle(now: &[&'static Alphabet], key: &str) -> Result<Vec<&'static str>, Never> {
-  let held = now.iter().any(|alphabet| alphabet.key == key);
+enum Selection {
+  Selected,
+  Absent,
+}
 
-  let keys: Vec<&str> = match ::core::primitive::bool::then_some(held, ()) {
-    ::core::option::Option::Some(()) => now
+impl From<bool> for Selection {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Selected,
+      false => Self::Absent,
+    }
+  }
+}
+
+pub fn toggle(now: &[&'static Alphabet], key: &str) -> Result<Vec<&'static str>, Never> {
+  let selection = Selection::from(now.iter().any(|alphabet| alphabet.key == key));
+
+  let keys: Vec<&str> = match selection {
+    Selection::Selected => now
       .iter()
       .map(|alphabet| alphabet.key)
       .filter(|kept| *kept != key)
       .collect(),
-    ::core::option::Option::None => {
+    Selection::Absent => {
       let mut keys: Vec<&str> = now.iter().map(|alphabet| alphabet.key).collect();
 
       keys.push(key);

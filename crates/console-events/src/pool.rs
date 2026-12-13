@@ -1,9 +1,7 @@
 //! Who is listening to what, and what the last word on each event group was.
 //!
-//! All of it, and nothing else. There is no socket in this file and no thread:
-//! the pool is arithmetic over two maps, so what happens when two programs
-//! want the same event group and one of them goes away can be asked on a laptop
-//! instead of by opening twenty-five subscriptions and counting.
+//! Each publication looks up the listeners for its event group. Disconnects
+//! use the client's own subscriptions to remove it from those groups.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +13,7 @@ pub type Who = u64;
 #[derive(Debug, Default)]
 pub struct Pool {
   subscribers: BTreeMap<Who, BTreeSet<EventGroup>>,
+  listeners: BTreeMap<EventGroup, BTreeSet<Who>>,
   last: BTreeMap<EventGroup, String>,
   next: Who,
 }
@@ -30,7 +29,9 @@ impl Pool {
   }
 
   pub fn remove(&mut self, who: Who) -> Result<(), Never> {
-    self.subscribers.remove(&who);
+    for event_group in self.subscribers.remove(&who).into_iter().flatten() {
+      let Ok(()) = self.remove_listener(who, &event_group);
+    }
 
     Ok(())
   }
@@ -48,6 +49,11 @@ impl Pool {
     };
 
     let _ = event_groups.insert(event_group.clone());
+    let _ = self
+      .listeners
+      .entry(event_group.clone())
+      .or_default()
+      .insert(who);
 
     Ok(last.map(|text| Change { event_group, text }))
   }
@@ -60,6 +66,34 @@ impl Pool {
       None => {}
     }
 
+    self.remove_listener(who, event_group)
+  }
+
+  fn remove_listener(&mut self, who: Who, event_group: &EventGroup) -> Result<(), Never> {
+    enum Subscription {
+      Retire,
+      Keep,
+    }
+
+    let subscription = match self.listeners.get_mut(event_group) {
+      Some(listeners) => {
+        let _ = listeners.remove(&who);
+
+        match listeners.len() {
+          0 => Subscription::Retire,
+          1.. => Subscription::Keep,
+        }
+      }
+      None => Subscription::Keep,
+    };
+
+    match subscription {
+      Subscription::Retire => {
+        let _ = self.listeners.remove(event_group);
+      }
+      Subscription::Keep => {}
+    }
+
     Ok(())
   }
 
@@ -70,16 +104,17 @@ impl Pool {
 
     Ok(
       self
-        .subscribers
-        .iter()
-        .filter(|(_, event_groups)| event_groups.contains(&change.event_group))
-        .map(|(who, _)| *who)
+        .listeners
+        .get(&change.event_group)
+        .into_iter()
+        .flatten()
+        .copied()
         .collect(),
     )
   }
 
   pub fn event_groups(&self) -> Result<BTreeSet<EventGroup>, Never> {
-    Ok(self.subscribers.values().flatten().cloned().collect())
+    Ok(self.listeners.keys().cloned().collect())
   }
 
   pub fn last(&self, event_group: &EventGroup) -> Result<Option<&str>, Never> {

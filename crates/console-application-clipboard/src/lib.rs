@@ -1,5 +1,5 @@
+use console_core_time::Duration;
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::time::Duration;
 
 use console_compositor::{ActiveWindow, DispatchResult, Layers};
 use console_core_arguments::{Command, Flag, Operands, Takes};
@@ -22,7 +22,7 @@ mod wayland;
 use history::{Capture, Preview};
 pub use ipc::{ClipboardServices, Effect, LocalClipboard};
 use ipc::{Reply, Request};
-pub use wayland::{WatchServices, read_system_text, watch};
+pub use wayland::{SelectionServices, TransferPipes, WatchServices, read_system_text, watch};
 
 pub const WHO: &str = "console-clipboard";
 pub const WATCH: Flag = Flag {

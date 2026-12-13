@@ -134,10 +134,7 @@ fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec
     None => palette.first(),
   };
 
-  match reached {
-    Some(_) => {}
-    None => return Err(GifError::Corrupt),
-  }
+  let _present = reached.as_ref().ok_or(GifError::Corrupt)?;
 
   let Ok(colors) = colors(palette, frame.clear);
   #[cfg_attr(

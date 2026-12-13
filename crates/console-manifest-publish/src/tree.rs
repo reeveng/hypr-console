@@ -47,6 +47,15 @@ pub enum Fork {
   No,
 }
 
+impl From<bool> for Fork {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub fn is_fork(name: &str) -> Result<Fork, Never> {
   among(&FORKS, name)
 }
@@ -56,10 +65,7 @@ fn among(forks: &[&str], name: &str) -> Result<Fork, Never> {
     .iter()
     .any(|fork| name == fork.trim_start_matches('/') || name.ends_with(fork));
 
-  Ok(match ::core::primitive::bool::then_some(built, ()) {
-    ::core::option::Option::Some(()) => Fork::Yes,
-    ::core::option::Option::None => Fork::No,
-  })
+  Ok(Fork::from(built))
 }
 
 pub fn binary_forks(tracked: impl IntoIterator<Item = String>) -> Result<Vec<String>, Never> {

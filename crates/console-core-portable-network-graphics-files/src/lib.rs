@@ -37,6 +37,7 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 mod chunks;
 mod filters;
@@ -206,13 +207,9 @@ fn write_channels(header: &Header, raw: &[u8], text: &[Text<'_>]) -> Result<Vec<
   let Ok(length) = console_core_number_conversion::fixed_index(raw.len());
   let expected = row_bytes.checked_mul(u64::from(size.height));
 
-  match ::core::primitive::bool::then_some(
-    expected == Some(length) && size.width > 0 && size.height > 0,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(PngError::Mismatched),
-  }
+  (expected == Some(length) && size.width > 0 && size.height > 0)
+    .then_some(())
+    .ok_or_else(|| PngError::Mismatched)?;
 
   let Ok(filtered) = filters::filtered(raw, header);
   let packed = packed(&filtered)?;
@@ -228,9 +225,9 @@ fn affordable(header: &Header, filtered: u64) -> Result<u64, PngError> {
   let area = u64::from(header.size.width).saturating_mul(u64::from(header.size.height));
   let rgba = area.saturating_mul(u64::from(BYTES_PER_PIXEL));
 
-  match ::core::primitive::bool::then_some(rgba.saturating_add(filtered) <= MOST_BYTES, ()) {
-    ::core::option::Option::Some(()) => Ok(rgba),
-    ::core::option::Option::None => Err(PngError::TooLarge),
+  match ::core::cmp::PartialOrd::partial_cmp(&(rgba.saturating_add(filtered)), &(MOST_BYTES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Ok(rgba),
+    Some(::core::cmp::Ordering::Greater) | None => Err(PngError::TooLarge),
   }
 }
 
@@ -245,8 +242,8 @@ fn unpacked(packed: Vec<u8>, filtered: u64) -> Result<Vec<u8>, PngError> {
     Err(_damaged) => return Err(PngError::Corrupt),
   };
 
-  match ::core::primitive::bool::then_some(u64::try_from(unpacked.len()) == Ok(filtered), ()) {
-    ::core::option::Option::Some(()) => Ok(unpacked),
-    ::core::option::Option::None => Err(PngError::Truncated),
+  match Equality::from(u64::try_from(unpacked.len()) == Ok(filtered)) {
+    Equality::Equal => Ok(unpacked),
+    Equality::Unequal => Err(PngError::Truncated),
   }
 }

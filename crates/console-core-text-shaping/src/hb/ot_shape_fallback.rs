@@ -3,12 +3,12 @@ use read_fonts::types::GlyphId;
 use super::buffer::{GlyphPosition, hb_buffer_t};
 use super::face::GlyphExtents;
 use super::font_funcs::FontFuncsDispatch;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::unicode::*;
 use super::{Direction, hb_font_t};
 
 struct FallbackShapeContext<'a, 'x, 'u> {
-  plan: &'a hb_ot_shape_plan_t,
+  plan: &'a ShapePlan,
   face: &'a hb_font_t<'a>,
   buffer: &'x mut hb_buffer_t,
   adjust_offsets_when_zeroing: bool,
@@ -16,8 +16,6 @@ struct FallbackShapeContext<'a, 'x, 'u> {
 }
 
 fn recategorize_combining_class(u: u32, mut class: u8) -> u8 {
-  use modified_combining_class as mcc;
-
   match class >= 200 {
     true => {
       return class;
@@ -51,51 +49,51 @@ fn recategorize_combining_class(u: u32, mut class: u8) -> u8 {
   }
 
   match class {
-    mcc::CCC10 => combining_class::Below,
-    mcc::CCC11 => combining_class::Below,
-    mcc::CCC12 => combining_class::Below,
-    mcc::CCC13 => combining_class::Below,
-    mcc::CCC14 => combining_class::Below,
-    mcc::CCC15 => combining_class::Below,
-    mcc::CCC16 => combining_class::Below,
-    mcc::CCC17 => combining_class::Below,
-    mcc::CCC18 => combining_class::Below,
-    mcc::CCC20 => combining_class::Below,
-    mcc::CCC22 => combining_class::Below,
-    mcc::CCC23 => combining_class::AttachedAbove,
-    mcc::CCC24 => combining_class::AboveRight,
-    mcc::CCC25 => combining_class::AboveLeft,
-    mcc::CCC19 => combining_class::AboveLeft,
-    mcc::CCC26 => combining_class::Above,
-    mcc::CCC21 => class,
+    modified_combining_class::CCC10 => combining_class::Below,
+    modified_combining_class::CCC11 => combining_class::Below,
+    modified_combining_class::CCC12 => combining_class::Below,
+    modified_combining_class::CCC13 => combining_class::Below,
+    modified_combining_class::CCC14 => combining_class::Below,
+    modified_combining_class::CCC15 => combining_class::Below,
+    modified_combining_class::CCC16 => combining_class::Below,
+    modified_combining_class::CCC17 => combining_class::Below,
+    modified_combining_class::CCC18 => combining_class::Below,
+    modified_combining_class::CCC20 => combining_class::Below,
+    modified_combining_class::CCC22 => combining_class::Below,
+    modified_combining_class::CCC23 => combining_class::AttachedAbove,
+    modified_combining_class::CCC24 => combining_class::AboveRight,
+    modified_combining_class::CCC25 => combining_class::AboveLeft,
+    modified_combining_class::CCC19 => combining_class::AboveLeft,
+    modified_combining_class::CCC26 => combining_class::Above,
+    modified_combining_class::CCC21 => class,
 
-    mcc::CCC27 => combining_class::Above,
-    mcc::CCC28 => combining_class::Above,
-    mcc::CCC30 => combining_class::Above,
-    mcc::CCC31 => combining_class::Above,
-    mcc::CCC33 => combining_class::Above,
-    mcc::CCC34 => combining_class::Above,
-    mcc::CCC35 => combining_class::Above,
-    mcc::CCC36 => combining_class::Above,
-    mcc::CCC29 => combining_class::Below,
-    mcc::CCC32 => combining_class::Below,
+    modified_combining_class::CCC27 => combining_class::Above,
+    modified_combining_class::CCC28 => combining_class::Above,
+    modified_combining_class::CCC30 => combining_class::Above,
+    modified_combining_class::CCC31 => combining_class::Above,
+    modified_combining_class::CCC33 => combining_class::Above,
+    modified_combining_class::CCC34 => combining_class::Above,
+    modified_combining_class::CCC35 => combining_class::Above,
+    modified_combining_class::CCC36 => combining_class::Above,
+    modified_combining_class::CCC29 => combining_class::Below,
+    modified_combining_class::CCC32 => combining_class::Below,
 
-    mcc::CCC103 => combining_class::BelowRight,
-    mcc::CCC107 => combining_class::AboveRight,
+    modified_combining_class::CCC103 => combining_class::BelowRight,
+    modified_combining_class::CCC107 => combining_class::AboveRight,
 
-    mcc::CCC118 => combining_class::Below,
-    mcc::CCC122 => combining_class::Above,
+    modified_combining_class::CCC118 => combining_class::Below,
+    modified_combining_class::CCC122 => combining_class::Above,
 
-    mcc::CCC129 => combining_class::Below,
-    mcc::CCC130 => combining_class::Above,
-    mcc::CCC132 => combining_class::Below,
+    modified_combining_class::CCC129 => combining_class::Below,
+    modified_combining_class::CCC130 => combining_class::Above,
+    modified_combining_class::CCC132 => combining_class::Below,
 
     _ => class,
   }
 }
 
 pub fn _hb_ot_shape_fallback_mark_position_recategorize_marks(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   _: &hb_font_t,
   buffer: &mut hb_buffer_t,
 ) {
@@ -470,7 +468,7 @@ fn position_cluster(ctx: &mut FallbackShapeContext, start: usize, end: usize) {
 }
 
 pub fn position_marks<'a, 'x>(
-  plan: &'a hb_ot_shape_plan_t,
+  plan: &'a ShapePlan,
   face: &'a hb_font_t<'a>,
   buffer: &'x mut hb_buffer_t,
   adjust_offsets_when_zeroing: bool,
@@ -504,16 +502,14 @@ pub fn position_marks<'a, 'x>(
   position_cluster(&mut ctx, start, len);
 }
 
-pub fn _hb_ot_shape_fallback_kern(_: &hb_ot_shape_plan_t, _: &hb_font_t, _: &mut hb_buffer_t) {}
+pub fn _hb_ot_shape_fallback_kern(_: &ShapePlan, _: &hb_font_t, _: &mut hb_buffer_t) {}
 
 pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
-  plan: &'a hb_ot_shape_plan_t,
+  plan: &'a ShapePlan,
   face: &'a hb_font_t<'a>,
   buffer: &'x mut hb_buffer_t,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
 ) {
-  use super::unicode::hb_unicode_funcs_t as t;
-
   let _ = plan;
   let len = buffer.len;
   let horizontal = buffer.direction.is_horizontal();
@@ -523,13 +519,13 @@ pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
       true => {
         let space_type = info.unicode_space_fallback_type();
         match space_type {
-          t::SPACE_EM
-          | t::SPACE_EM_2
-          | t::SPACE_EM_3
-          | t::SPACE_EM_4
-          | t::SPACE_EM_5
-          | t::SPACE_EM_6
-          | t::SPACE_EM_16 => {
+          hb_unicode_funcs_t::SPACE_EM
+          | hb_unicode_funcs_t::SPACE_EM_2
+          | hb_unicode_funcs_t::SPACE_EM_3
+          | hb_unicode_funcs_t::SPACE_EM_4
+          | hb_unicode_funcs_t::SPACE_EM_5
+          | hb_unicode_funcs_t::SPACE_EM_6
+          | hb_unicode_funcs_t::SPACE_EM_16 => {
             let length = (({
               let Ok(migrated_value) =
                 console_core_number_conversion::wrapped::<_, i32>(face.units_per_em);
@@ -554,7 +550,7 @@ pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
             }
           }
 
-          t::SPACE_4_EM_18 => {
+          hb_unicode_funcs_t::SPACE_4_EM_18 => {
             let length = ({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
                 (({
@@ -576,7 +572,7 @@ pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
             }
           }
 
-          t::SPACE_FIGURE => {
+          hb_unicode_funcs_t::SPACE_FIGURE => {
             for u in '0'..='9' {
               match font_funcs.nominal_glyph(u as u32) {
                 Some(glyph) => {
@@ -595,7 +591,7 @@ pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
             }
           }
 
-          t::SPACE_PUNCTUATION => {
+          hb_unicode_funcs_t::SPACE_PUNCTUATION => {
             let punct = font_funcs
               .nominal_glyph('.' as u32)
               .or_else(|| font_funcs.nominal_glyph(',' as u32));
@@ -613,7 +609,7 @@ pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
             }
           }
 
-          t::SPACE_NARROW => match horizontal {
+          hb_unicode_funcs_t::SPACE_NARROW => match horizontal {
             true => {
               pos.x_advance /= 2;
             }

@@ -85,7 +85,7 @@
 //! `a_switch_names_the_thing_and_its_two_states_are_told_apart`, and
 //! `the_word_for_going_ahead_is_short_and_stands_for_nothing`.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 pub use console_core_effect::portable::Effect;
 use console_core_never::Never;

@@ -203,6 +203,20 @@ fn affine(samples: &mut [f32], [gain_bits, offset_bits]: [u32; 2]) -> Result<u64
   Ok(written)
 }
 
+enum ColorTransform {
+  Reversible,
+  Irreversible,
+}
+
+impl From<bool> for ColorTransform {
+  fn from(reversible: bool) -> Self {
+    match reversible {
+      true => Self::Reversible,
+      false => Self::Irreversible,
+    }
+  }
+}
+
 #[target_feature(enable = "avx2,fma")]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
@@ -234,14 +248,14 @@ fn color<const REVERSIBLE: bool>(
       let y = _mm256_loadu_ps(r.as_ptr());
       let cb = _mm256_sub_ps(_mm256_loadu_ps(g.as_ptr()), offset_vector);
       let cr = _mm256_sub_ps(_mm256_loadu_ps(b.as_ptr()), offset_vector);
-      let [red, green, blue] = match REVERSIBLE.then_some(()) {
-        Some(()) => {
+      let [red, green, blue] = match ColorTransform::from(REVERSIBLE) {
+        ColorTransform::Reversible => {
           let correction =
             _mm256_floor_ps(_mm256_mul_ps(_mm256_add_ps(cr, cb), _mm256_set1_ps(0.25)));
           let green = _mm256_sub_ps(y, correction);
           [_mm256_add_ps(cr, green), green, _mm256_add_ps(cb, green)]
         }
-        None => [
+        ColorTransform::Irreversible => [
           _mm256_fmadd_ps(cr, cr_r, y),
           _mm256_fmadd_ps(cr, cr_g, _mm256_fmadd_ps(cb, cb_g, y)),
           _mm256_fmadd_ps(cb, cb_b, y),

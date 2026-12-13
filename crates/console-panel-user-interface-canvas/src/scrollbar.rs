@@ -1,5 +1,7 @@
 //! Vertical scrollbars for lists, using their viewport height and scroll range.
 
+use core::cmp::Ordering;
+
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Size};
 use console_core_never::Never;
@@ -40,19 +42,51 @@ pub struct Press {
   pub scroll: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Viewport {
   pub area: Area,
   pub scroll: i32,
   pub maximum: i32,
 }
 
+impl Viewport {
+  pub(crate) fn reveal(self, target: Area) -> Result<Option<i32>, Never> {
+    let left = target.origin.x.max(self.area.origin.x);
+    let right = target.origin.x.saturating_add(target.size.width);
+    let view_right = self.area.origin.x.saturating_add(self.area.size.width);
+
+    match (
+      left.cmp(&right.min(view_right)),
+      target.size.height,
+      self.area.size.height,
+    ) {
+      (Ordering::Less, 1.., 1..) => {}
+      (Ordering::Equal | Ordering::Greater, _, _)
+      | (Ordering::Less, ..=0, _)
+      | (Ordering::Less, 1.., ..=0) => return Ok(None),
+    }
+
+    let top = target.origin.y.saturating_sub(self.area.origin.y);
+    let height = target.size.height.min(self.area.size.height);
+    let bottom = top.saturating_add(height);
+    let adjustment = top
+      .min(0)
+      .saturating_add(bottom.saturating_sub(self.area.size.height).max(0));
+    let offset = self
+      .scroll
+      .saturating_add(adjustment)
+      .clamp(0, self.maximum.max(0));
+    Ok(Some(offset))
+  }
+}
+
 impl Scrollbar {
   pub fn new(view: Viewport) -> Result<Option<Self>, Never> {
     let height = view.area.size.height.saturating_sub(12);
 
-    match (view.maximum > 0 && height > 1 && view.area.size.width >= GUTTER).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match (view.maximum, height, view.area.size.width.cmp(&GUTTER)) {
+      (1.., 2.., Ordering::Equal | Ordering::Greater) => {}
+      (..=0, _, _) | (1.., ..=1, _) | (1.., 2.., Ordering::Less) => return Ok(None),
     }
 
     let Ok(right) = view.area.right();
@@ -132,8 +166,8 @@ impl Scrollbar {
 
     let offset = at.y - f64::from(self.thumb.origin.y);
     let height = f64::from(self.thumb.size.height);
-    let press = match (0.0..height).contains(&offset).then_some(()) {
-      Some(()) => {
+    let press = match RangeMembership::from((0.0..height).contains(&offset)) {
+      RangeMembership::Within => {
         let Ok(travel) = self.travel();
         let exact_top = f64::from(self.track.origin.y)
           + f64::from(travel) * (f64::from(self.scroll) / f64::from(self.maximum));
@@ -142,7 +176,7 @@ impl Scrollbar {
           scroll: None,
         }
       }
-      None => {
+      RangeMembership::Outside => {
         let grab = Grab(height * 0.5);
         let Ok(position) = self.position(at, grab);
         Press {
@@ -221,5 +255,19 @@ mod tests {
     );
     assert!(matches!(bar.press(Point { x: 339.0, y: 200.0 }), Ok(None)));
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

@@ -22,9 +22,9 @@
 
 use alloc::vec::Vec;
 use console_core_never::Never;
+use console_core_time::Duration;
 #[cfg(feature = "std")]
 use console_core_time::{MonotonicClock, monotonic_time};
-use core::time::Duration;
 #[cfg(feature = "std")]
 use std::time::Instant;
 
@@ -45,6 +45,16 @@ pub struct SystemMonotonicClock;
 
 #[cfg(feature = "std")]
 impl SystemMonotonicClock {
+  pub fn observe() -> Result<Instant, Never> {
+    Self::run(monotonic_time())
+  }
+
+  pub fn elapsed_since(began: Instant) -> Result<Duration, Never> {
+    let Ok(now) = Self::observe();
+
+    Ok(now.saturating_duration_since(began))
+  }
+
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, &'static Self>,
   ) -> Result<Value, Failure> {
@@ -79,7 +89,7 @@ impl LiveClock {
   }
 
   pub fn started() -> Result<LiveClock, Never> {
-    let Ok(began) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
+    let Ok(began) = SystemMonotonicClock::observe();
     Ok(LiveClock { began })
   }
 }
@@ -87,8 +97,7 @@ impl LiveClock {
 #[cfg(feature = "std")]
 impl Clock for LiveClock {
   fn elapsed(&self) -> Result<Duration, Never> {
-    let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
-    Ok(now.saturating_duration_since(self.began))
+    SystemMonotonicClock::elapsed_since(self.began)
   }
 
   fn pause(&mut self, gap: Duration) -> Result<(), Never> {

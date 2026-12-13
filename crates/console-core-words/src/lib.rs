@@ -164,32 +164,27 @@ fn variant_words(variant: &Variant) -> Result<Spelled, Error> {
 
   let mut words = Vec::new();
 
-  for attribute in &variant.attrs {
-    let word_attribute = attribute.path().get_ident().filter(|name| *name == "words");
+  for attribute in variant
+    .attrs
+    .iter()
+    .filter(|attribute| attribute.path().is_ident("words"))
+  {
+    let said =
+      attribute.parse_args_with(Punctuated::<MetaNameValue, Token![,]>::parse_terminated)?;
 
-    match word_attribute {
-      Some(_) => {
-        let read =
-          attribute.parse_args_with(Punctuated::<MetaNameValue, Token![,]>::parse_terminated);
+    for one in said {
+      let named = match one.path.get_ident() {
+        Some(name) => Ok(name.clone()),
+        None => Err(Error::new_spanned(
+          &one.path,
+          "a word is said as `name = \"the word\"`",
+        )),
+      };
 
-        let said = read?;
+      let name = named?;
+      let word = syn::parse2::<LitStr>(one.value.to_token_stream())?;
 
-        for one in said {
-          let named = match one.path.get_ident() {
-            Some(name) => Ok(name.clone()),
-            None => Err(Error::new_spanned(
-              &one.path,
-              "a word is said as `name = \"the word\"`",
-            )),
-          };
-
-          let name = named?;
-          let word = syn::parse2::<LitStr>(one.value.to_token_stream())?;
-
-          words.push((name, word));
-        }
-      }
-      None => {}
+      words.push((name, word));
     }
   }
 
@@ -251,18 +246,15 @@ fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error
 
   for one in spelled {
     for (name, _) in &one.words {
-      let shared = match asked.get(&name.to_string()) {
-        Some(_) => Ok(()),
-        None => Err(Error::new_spanned(
+      let _shared = asked.get(&name.to_string()).ok_or_else(|| {
+        Error::new_spanned(
           name,
           format!(
             "`{}` says nothing called `{name}`, and every variant says the same words",
             first.variant
           ),
-        )),
-      };
-
-      shared?;
+        )
+      })?;
     }
   }
 

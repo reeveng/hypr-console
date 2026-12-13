@@ -9,6 +9,7 @@ license.workspace = true
 portable = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 

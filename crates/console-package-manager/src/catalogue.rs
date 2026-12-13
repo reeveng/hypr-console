@@ -500,9 +500,9 @@ pub fn name_in_profile(entry: &ProfileEntry) -> Result<Package, Never> {
 }
 
 fn aur_results(services: &mut impl PackageServices, query: &str) -> io::Result<Matches> {
-  match (query.chars().count() >= 3).then_some(()) {
-    Some(()) => {}
-    None => return Ok(Matches::default()),
+  match ::core::cmp::PartialOrd::partial_cmp(&(query.chars().count()), &(3)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less) | None => return Ok(Matches::default()),
   }
 
   let words: Vec<_> = query.split_whitespace().collect();
@@ -670,6 +670,20 @@ struct Desktop {
   path: std::path::PathBuf,
 }
 
+enum DesktopVisibility {
+  ListedApplication,
+  HiddenOrUnsupported,
+}
+
+impl From<bool> for DesktopVisibility {
+  fn from(listed: bool) -> Self {
+    match listed {
+      true => Self::ListedApplication,
+      false => Self::HiddenOrUnsupported,
+    }
+  }
+}
+
 fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, Desktop>, Never> {
   let mut apps = BTreeMap::new();
   let files = match system::applications::desktop_entries().run(services.pacman()) {
@@ -694,13 +708,15 @@ fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, 
       None => continue,
     };
 
-    match (fields.get("Type") == Some(&"Application")
-      && !["Hidden", "NoDisplay", "Terminal"]
-        .iter()
-        .any(|key| fields.get(key) == Some(&"true")))
-    .then_some(())
-    {
-      Some(()) => {
+    let visibility = DesktopVisibility::from(
+      fields.get("Type") == Some(&"Application")
+        && !["Hidden", "NoDisplay", "Terminal"]
+          .iter()
+          .any(|key| fields.get(key) == Some(&"true")),
+    );
+
+    match visibility {
+      DesktopVisibility::ListedApplication => {
         let description = match fields.get("Comment") {
           Some(comment) => (*comment).to_owned(),
           None => String::new(),
@@ -711,7 +727,7 @@ fn desktop_apps(services: &mut impl PackageServices) -> Result<BTreeMap<String, 
           path,
         });
       }
-      None => {}
+      DesktopVisibility::HiddenOrUnsupported => {}
     }
   }
 

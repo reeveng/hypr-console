@@ -1,4 +1,5 @@
 use crate::{ScaleFactor, derive_settings};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
@@ -16,6 +17,7 @@ use console_core_portable_document_interpreter::{
   LumaData, MaskType, Paint, PaintOperation, PathDrawMode, RgbData, SoftMask, StrokeProps,
 };
 use kurbo::{Affine, BezPath, Point, Rect, Shape, Vec2};
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello_cpu::color::palette::css::{BLACK, TRANSPARENT};
@@ -158,31 +160,29 @@ impl<'cache> Renderer<'cache> {
     let mut line_width = stroke_props.line_width.max(0.01);
     let transformed_width = line_width * min_factor;
 
-    match ::core::primitive::bool::then_some(
-      {
-        transformed_width < threshold
-          && matches!(self.surface, Surface::Canvas)
-          && matches!(self.glyph, GlyphContext::Ordinary)
-      },
-      (),
+    match (
+      transformed_width.partial_cmp(&threshold),
+      &self.surface,
+      &self.glyph,
     ) {
-      ::core::option::Option::Some(()) => {
+      (Some(Ordering::Less), Surface::Canvas, GlyphContext::Ordinary) => {
         line_width /= transformed_width;
         line_width *= threshold;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let widest = 4.0 * (f32::from(self.ctx.width()) + f32::from(self.ctx.height()));
 
-    match ::core::primitive::bool::then_some(
-      min_factor.is_finite() && min_factor > 0.0 && line_width * min_factor > widest,
-      (),
+    match (
+      min_factor.is_finite(),
+      min_factor.partial_cmp(&0.0),
+      (line_width * min_factor).partial_cmp(&widest),
     ) {
-      ::core::option::Option::Some(()) => {
+      (true, Some(Ordering::Greater), Some(Ordering::Greater)) => {
         line_width = widest / min_factor;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let stroke = kurbo::Stroke {
@@ -296,18 +296,18 @@ impl<'cache> Renderer<'cache> {
       ImageData::Luma(_) => count_3,
     };
 
-    match (rgb_samples == expected).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match Equality::from(rgb_samples == expected) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(()),
     }
 
     match alpha_data.as_ref() {
       Some(alpha) => {
         let Ok(samples) = fitted::<_, u64>(alpha.data.len());
 
-        match (samples == count_3).then_some(()) {
-          Some(()) => {}
-          None => return Ok(()),
+        match Equality::from(samples == count_3) {
+          Equality::Equal => {}
+          Equality::Unequal => return Ok(()),
         }
       }
       None => {}
@@ -319,14 +319,14 @@ impl<'cache> Renderer<'cache> {
       Interpolation::Nearest => ImageQuality::Low,
     };
 
-    let (alpha, mut transparency) = match &alpha_data {
-      Some(_) => (AlphaChannel::Present, Transparency::Possible),
-      None => {
+    let (alpha, mut transparency) = alpha_data.as_ref().map_or_else(
+      || {
         let Ok(transparency) = self.image_transparency();
 
         (AlphaChannel::Absent, transparency)
-      }
-    };
+      },
+      |_| (AlphaChannel::Present, Transparency::Possible),
+    );
     let resampling = Resampling::from(x_scale < 1.0 || y_scale < 1.0);
     let (new_width, new_height) = match resampling {
       Resampling::Downsample => {
@@ -522,14 +522,32 @@ impl<'cache> Renderer<'cache> {
     };
     let Ok(length) = fitted::<_, u64>(rgba.len());
 
-    match (length == u64::from(width).saturating_mul(u64::from(height))).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match Equality::from(length == u64::from(width).saturating_mul(u64::from(height))) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(()),
     }
 
     let pixmap = Pixmap::from_parts_with_opacity(rgba, width, height, bool::from(transparency));
 
     self.draw_pixmap(pixmap, quality, cur_transform * additional_transform)
+  }
+
+  fn with_paint_clip(
+    &mut self,
+    clip: Option<BezPath>,
+    fill: FillRule,
+    draw: impl FnOnce(&mut RenderContext),
+  ) -> Result<(), Never> {
+    match clip {
+      Some(path) => {
+        let Ok(()) = self.push_clip_path_inner(&path, fill);
+        draw(&mut self.ctx);
+        self.ctx.pop_clip_path();
+      }
+      None => draw(&mut self.ctx),
+    }
+
+    Ok(())
   }
 
   fn push_clip_path_inner(&mut self, clip_path: &BezPath, fill: FillRule) -> Result<(), Never> {
@@ -698,21 +716,9 @@ impl<'cache> Renderer<'cache> {
         let Ok(clip_path) =
           self.set_paint(paint, &stencil_rect.to_path(0.1), PaintOperation::Stroke);
 
-        match clip_path.as_ref() {
-          Some(clip_path_2) => {
-            let Ok(()) = self.push_clip_path_inner(clip_path_2, FillRule::NonZero);
-          }
-          ::core::option::Option::None => {}
-        }
-
-        self.ctx.fill_rect(&stencil_rect);
-
-        match clip_path {
-          Some(_) => {
-            self.ctx.pop_clip_path();
-          }
-          None => {}
-        }
+        let Ok(()) = self.with_paint_clip(clip_path, FillRule::NonZero, |ctx| {
+          ctx.fill_rect(&stencil_rect);
+        });
 
         self.ctx.pop_layer();
       }
@@ -842,18 +848,18 @@ impl<'cache> Renderer<'cache> {
     let mut resources = vello_cpu::Resources::default();
     renderer.ctx.render_to_pixmap(&mut resources, &mut pixmap);
 
-    match (horizontal.stride.0 < 0.0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(horizontal.stride.0), &(0.0)) {
+      Some(::core::cmp::Ordering::Less) => {
         initial *= Affine::new([-1.0, 0.0, 0.0, 1.0, f64::from(horizontal.scaled.0), 0.0])
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match (vertical.stride.0 < 0.0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(vertical.stride.0), &(0.0)) {
+      Some(::core::cmp::Ordering::Less) => {
         initial *= Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(vertical.scaled.0)])
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let Ok(brush) = repeated_pixmap(pixmap);
@@ -878,21 +884,9 @@ impl<'cache> Renderer<'cache> {
 
     let Ok(clip_path) = self.set_paint(paint, path, PaintOperation::Stroke);
 
-    match clip_path.as_ref() {
-      Some(clip_path_2) => {
-        let Ok(()) = self.push_clip_path_inner(clip_path_2, FillRule::NonZero);
-      }
-      ::core::option::Option::None => {}
-    }
-
-    self.ctx.stroke_path(path);
-
-    match clip_path {
-      Some(_) => {
-        self.ctx.pop_clip_path();
-      }
-      None => {}
-    }
+    let Ok(()) = self.with_paint_clip(clip_path, FillRule::NonZero, |ctx| {
+      ctx.stroke_path(path);
+    });
 
     Ok(())
   }
@@ -910,21 +904,9 @@ impl<'cache> Renderer<'cache> {
 
     let Ok(clip_path) = self.set_paint(paint, path, PaintOperation::Fill);
 
-    match clip_path.as_ref() {
-      Some(clip_path_2) => {
-        let Ok(()) = self.push_clip_path_inner(clip_path_2, fill_rule);
-      }
-      ::core::option::Option::None => {}
-    }
-
-    self.ctx.fill_path(path);
-
-    match clip_path {
-      Some(_) => {
-        self.ctx.pop_clip_path();
-      }
-      None => {}
-    }
+    let Ok(()) = self.with_paint_clip(clip_path, fill_rule, |ctx| {
+      ctx.fill_path(path);
+    });
 
     Ok(())
   }
@@ -1177,21 +1159,9 @@ impl<'a> Device<'a> for Renderer<'_> {
 
         let Ok(clip_path) = self.set_paint(paint, &path, PaintOperation::Fill);
 
-        match clip_path.as_ref() {
-          Some(clip_path_2) => {
-            let Ok(()) = self.push_clip_path_inner(clip_path_2, *fill_rule);
-          }
-          ::core::option::Option::None => {}
-        }
-
-        self.ctx.fill_rect(rect);
-
-        match clip_path {
-          Some(_) => {
-            self.ctx.pop_clip_path();
-          }
-          None => {}
-        }
+        let Ok(()) = self.with_paint_clip(clip_path, *fill_rule, |ctx| {
+          ctx.fill_rect(rect);
+        });
       }
       PathDrawMode::Stroke(s) => {
         let Ok(()) = Self::stroke_path(self, &path, transform, paint, s, StrokeTarget::Path);
@@ -1229,16 +1199,14 @@ impl<'a> Device<'a> for Renderer<'_> {
 fn image_area(size: Size<u32>) -> Result<Option<u32>, Never> {
   let count = u64::from(size.width).saturating_mul(u64::from(size.height));
 
-  Ok(
-    match (count != 0 && count <= MAX_IMAGE_PIXELS).then_some(()) {
-      Some(()) => {
-        let Ok(pixels) = fitted(count);
+  Ok(match count {
+    1..=MAX_IMAGE_PIXELS => {
+      let Ok(pixels) = fitted(count);
 
-        Some(pixels)
-      }
-      None => None,
-    },
-  )
+      Some(pixels)
+    }
+    _ => None,
+  })
 }
 
 fn mask_color(mask: &LumaData, channel: u8) -> Result<Option<ImageData>, Never> {
@@ -1253,9 +1221,9 @@ fn mask_color(mask: &LumaData, channel: u8) -> Result<Option<ImageData>, Never> 
     None => return Ok(None),
   }
 
-  match (Some(length) == area).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match Equality::from(Some(length) == area) {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(None),
   }
 
   Ok(Some(ImageData::Rgb(RgbData {
@@ -1603,9 +1571,13 @@ pub fn tiling_cell_scale(cell: TileCell) -> Result<ScaleFactor, Never> {
   let cap = f32::from(cell.maximum_pixels);
 
   Ok(
-    match (step.is_finite() && step > 0.0 && cell.scale.0 * step > cap).then_some(()) {
-      Some(()) => ScaleFactor(cap / step),
-      None => cell.scale,
+    match (
+      step.is_finite(),
+      step.partial_cmp(&0.0),
+      (cell.scale.0 * step).partial_cmp(&cap),
+    ) {
+      (true, Some(Ordering::Greater), Some(Ordering::Greater)) => ScaleFactor(cap / step),
+      _ => cell.scale,
     },
   )
 }

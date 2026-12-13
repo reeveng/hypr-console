@@ -6,15 +6,18 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-time.workspace = true
 console-input-event-devices.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 rustix.workspace = true
 
 [dev-dependencies]
+console-core-atomic-writes.workspace = true
 console-core-temporary-directories.workspace = true
 
 [lints]

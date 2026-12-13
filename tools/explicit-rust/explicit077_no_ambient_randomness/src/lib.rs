@@ -7,6 +7,11 @@
 
 extern crate rustc_hir;
 
+#[path = "../../shared/ambient_randomness.rs"]
+mod ambient_randomness;
+
+use ambient_randomness::from_nowhere;
+
 use clippy_utils::diagnostics::span_lint_and_help;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind};
@@ -18,26 +23,6 @@ dylint_linting::declare_late_lint! {
     pub EXPLICIT077_NO_AMBIENT_RANDOMNESS,
     Warn,
     "randomness no caller provided; hand in the random bytes or seed"
-}
-
-fn from_nowhere(path: &str) -> Option<&'static str> {
-    let (owner, name) = path.rsplit_once("::")?;
-
-    match (owner, name) {
-        ("rand", "random" | "random_bool" | "random_iter" | "random_range" | "random_ratio")
-        | ("rand" | "rand::rngs::thread", "thread_rng" | "rng") => Some(
-            "the generator is an input no caller named, and a decision read from it cannot be \
-             replayed",
-        ),
-        (
-            "getrandom",
-            "fill" | "fill_uninit" | "getrandom" | "getrandom_uninit" | "u32" | "u64",
-        )
-        | ("rustix::rand" | "rustix::rand::getrandom", "getrandom") => {
-            Some("the bytes are an input no caller named, and cannot be read again")
-        }
-        _ => None,
-    }
 }
 
 fn what_is_called(cx: &LateContext<'_>, expr: &Expr<'_>) -> Option<String> {

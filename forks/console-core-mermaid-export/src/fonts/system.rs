@@ -376,7 +376,7 @@ mod tests {
     fn huge_declared_cmap_ranges_are_never_enumerated() {
         for format in [12, 13] {
             let bytes = oversized_range_cmap(format);
-            let control = OperationControl::new().with_deadline(std::time::Duration::from_secs(1));
+            let control = OperationControl::new().with_deadline(console_core_time::Duration::from_secs(1));
             let started = std::time::Instant::now();
             let mut consumed = 0;
             let snapshot = snapshot_cmap(
@@ -389,7 +389,7 @@ mod tests {
             assert_eq!(snapshot.len(), 40);
             assert_eq!(consumed, 40);
             assert!(cmap_supports(&snapshot, 'A', &control).unwrap());
-            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+            assert!(started.elapsed() < console_core_time::Duration::from_secs(1));
             control
                 .terminal_checkpoint_at(OperationPhase::Admission)
                 .unwrap();

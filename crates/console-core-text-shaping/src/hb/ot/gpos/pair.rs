@@ -175,7 +175,7 @@ impl Apply for PairPosFormat1<'_> {
                 let explicit_value = format1;
                 explicit_value
               }),
-            ) == Some(true);
+            ) == Some(super::Adjustment::Changed);
             let worked2 = has_record2
               && super::apply_value(
                 ctx,
@@ -196,7 +196,7 @@ impl Apply for PairPosFormat1<'_> {
                   let explicit_value = format2;
                   explicit_value
                 }),
-              ) == Some(true);
+              ) == Some(super::Adjustment::Changed);
             return success(ctx, &mut buf_idx, worked1, worked2, has_record2);
           }
         },
@@ -382,7 +382,7 @@ impl Apply for PairPosFormat2<'_> {
         let explicit_value = format1;
         explicit_value
       }),
-    ) == Some(true);
+    ) == Some(super::Adjustment::Changed);
     let worked2 = has_record2
       && super::apply_value(
         ctx,
@@ -397,7 +397,7 @@ impl Apply for PairPosFormat2<'_> {
           let explicit_value = format2;
           explicit_value
         }),
-      ) == Some(true);
+      ) == Some(super::Adjustment::Changed);
     success(ctx, &mut buf_idx, worked1, worked2, has_record2)
   }
 

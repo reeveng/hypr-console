@@ -95,15 +95,15 @@ impl<'a> ProgramState<'a> {
   pub fn leave(&mut self) -> Result<(), HintErrorKind> {
     let mut record = self.call_stack.pop()?;
 
-    match ::core::primitive::bool::then_some(record.current_count > 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(record.current_count), &(1)) {
+      Some(::core::cmp::Ordering::Greater) => {
         record.current_count = record.current_count.saturating_sub(1);
         let Ok(range) = record.definition.code_range();
         let pc = u64::from(range.start);
         self.decoder.pc = pc;
         self.call_stack.push(record)?;
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         self.current = record.caller_program;
         let Ok(bytes) = self.bytecode.get(record.caller_program);
         self.decoder.bytecode = bytes;

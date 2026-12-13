@@ -17,6 +17,7 @@ use crate::x_object::{
   FormXObject, ImageXObject, XObject, draw_form_xobject, draw_image_xobject, draw_xobject,
 };
 use crate::{BlendMode, FillRule};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_portable_document_syntax::content::TypedIter;
 use console_core_portable_document_syntax::content::ops::TypedInstruction;
@@ -251,14 +252,14 @@ fn draw_annotation_form<'a>(
     annot_rect.y0 - sy * transformed_rect.y0,
   ]);
 
-  match (transformed_rect.is_finite()
-    && transformed_rect.width() > 0.0
-    && transformed_rect.height() > 0.0
-    && affine.is_finite())
-  .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(()),
+  match (
+    transformed_rect.is_finite(),
+    transformed_rect.width().partial_cmp(&0.0),
+    transformed_rect.height().partial_cmp(&0.0),
+    affine.is_finite(),
+  ) {
+    (true, Some(core::cmp::Ordering::Greater), Some(core::cmp::Ordering::Greater), true) => {}
+    _ => return Ok(()),
   }
 
   let Ok(()) = context.save_state();
@@ -939,11 +940,8 @@ fn execute_operation<'a>(
       let Ok(cs) = resolve_color_space(context, resources, instruction.0);
       let Ok(is_pattern) = cs.is_pattern();
 
-      match ::core::primitive::bool::then_some(
-        !matches!(is_pattern, crate::PatternSpace::Pattern),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match is_pattern {
+        crate::PatternSpace::NotPattern => {
           ({
             let Ok(explicit_value) = context.get_mut();
             explicit_value
@@ -951,7 +949,7 @@ fn execute_operation<'a>(
           .graphics_state
           .stroke_pattern = None;
         }
-        ::core::option::Option::None => {}
+        crate::PatternSpace::Pattern => {}
       }
 
       let Ok(initial_color) = cs.initial_color();
@@ -972,11 +970,8 @@ fn execute_operation<'a>(
       let Ok(cs) = resolve_color_space(context, resources, instruction.0);
       let Ok(is_pattern) = cs.is_pattern();
 
-      match ::core::primitive::bool::then_some(
-        !matches!(is_pattern, crate::PatternSpace::Pattern),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match is_pattern {
+        crate::PatternSpace::NotPattern => {
           ({
             let Ok(explicit_value) = context.get_mut();
             explicit_value
@@ -984,7 +979,7 @@ fn execute_operation<'a>(
           .graphics_state
           .non_stroke_pattern = None;
         }
-        ::core::option::Option::None => {}
+        crate::PatternSpace::Pattern => {}
       }
 
       let Ok(initial_color) = cs.initial_color();
@@ -1205,34 +1200,15 @@ fn execute_operation<'a>(
       .text_matrix = m_2;
     }
     TypedInstruction::EndText(_) => {
-      let has_outline = ({
-        let Ok(explicit_value) = context.get();
-        explicit_value
-      })
-      .text_state
-      .clip_paths
-      .segments()
-      .next()
-      .is_some();
+      let Ok(state) = context.get();
+      let paths = &state.text_state.clip_paths;
+      let clip = paths.segments().next().map(|_| state.ctm * paths.clone());
 
-      match ::core::primitive::bool::then_some(has_outline, ()) {
-        ::core::option::Option::Some(()) => {
-          let clip_path = ({
-            let Ok(explicit_value) = context.get();
-            explicit_value
-          })
-          .ctm
-            * ({
-              let Ok(explicit_value) = context.get();
-              explicit_value
-            })
-            .text_state
-            .clip_paths
-            .clone();
-
+      match clip {
+        Some(clip_path) => {
           let Ok(()) = context.push_clip_path(clip_path, FillRule::NonZero, device);
         }
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       ({
@@ -1621,9 +1597,9 @@ fn append_line(context: &mut Context<'_>, point: Point) -> Result<(), Never> {
   context.last_point = point;
   let mut endpoint = point;
 
-  match (previous == point).then_some(()) {
-    Some(()) => endpoint.x += 0.0001,
-    None => {}
+  match Equality::from(previous == point) {
+    Equality::Equal => endpoint.x += 0.0001,
+    Equality::Unequal => {}
   }
 
   context.path.line_to(endpoint);

@@ -398,16 +398,16 @@ impl Compute {
     });
     let receiving = Arc::clone(&mailbox);
     let (done, stopped) = deferred();
-    let worker = thread::Builder::new()
-      .name(String::from("console-compute"))
-      .spawn(move || {
-        let owner = Owner {
-          mailbox: &receiving,
-        };
-        let Ok(()) = drive(&receiving);
-        drop(owner);
-        done.complete(());
-      })?;
+    let builder = thread::Builder::new().name(String::from("console-compute"));
+    let thread = console_program_lifetime::threads::spawn(builder, move || {
+      let owner = Owner {
+        mailbox: &receiving,
+      };
+      let Ok(()) = drive(&receiving);
+      drop(owner);
+      done.complete(());
+    });
+    let worker = console_program_lifetime::threads::LocalThreads::run(thread)?;
     let Ok(()) = console_program_lifetime::threads::let_go(worker);
 
     Ok(Self {

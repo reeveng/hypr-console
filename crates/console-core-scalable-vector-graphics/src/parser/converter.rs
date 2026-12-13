@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_paths::{StrictNormalized, StrictNum};
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
@@ -28,6 +29,21 @@ use crate::*;
 pub(crate) enum PaintScope {
   Normal,
   ClipOutline,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DefinitionReuse {
+  Shared,
+  PerObject,
+}
+
+impl From<bool> for DefinitionReuse {
+  fn from(reusable: bool) -> Self {
+    match reusable {
+      true => Self::Shared,
+      false => Self::PerObject,
+    }
+  }
 }
 
 #[derive(Clone, Default)]
@@ -295,9 +311,9 @@ fn generate_id(
     let Ok(candidate) = NonEmptyString::with_numeric_suffix(prefix, *sequence);
     let Ok(id) = candidate.get();
 
-    match reserved_ids.get(id) {
-      Some(_) => {}
-      None => return Ok(candidate),
+    match crate::Presence::from(reserved_ids.contains(id)) {
+      crate::Presence::Present => {}
+      crate::Presence::Absent => return Ok(candidate),
     }
   }
 
@@ -487,32 +503,26 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
     &self,
     opt: &crate::Options,
   ) -> core::result::Result<crate::IsVisibleElementAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        ({
-          let Ok(explicit_value) = self.attribute(AId::Display);
-          explicit_value
-        }) != Some("none")
-          && matches!(
-            {
-              let Ok(explicit_value) = self.has_valid_transform(AId::Transform);
-              explicit_value
-            },
-            crate::HasValidTransformAnswer::Yes
-          )
-          && matches!(
-            {
-              let Ok(explicit_value) = super::switch::is_condition_passed(*self, opt);
-              explicit_value
-            },
-            crate::IsConditionPassedAnswer::Yes
-          ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsVisibleElementAnswer::Yes,
-        ::core::option::Option::None => crate::IsVisibleElementAnswer::No,
-      },
-    )
+    Ok(crate::IsVisibleElementAnswer::from(
+      ({
+        let Ok(explicit_value) = self.attribute(AId::Display);
+        explicit_value
+      }) != Some("none")
+        && matches!(
+          {
+            let Ok(explicit_value) = self.has_valid_transform(AId::Transform);
+            explicit_value
+          },
+          crate::HasValidTransformAnswer::Yes
+        )
+        && matches!(
+          {
+            let Ok(explicit_value) = super::switch::is_condition_passed(*self, opt);
+            explicit_value
+          },
+          crate::IsConditionPassedAnswer::Yes
+        ),
+    ))
   }
 }
 
@@ -609,10 +619,9 @@ pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<
     background,
   );
 
-  match ::core::primitive::bool::then_some(cache.depth_limit_reached, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::ElementsLimitReached),
-    ::core::option::Option::None => {}
-  }
+  (!(cache.depth_limit_reached))
+    .then_some(())
+    .ok_or_else(|| Error::ElementsLimitReached)?;
 
   finish_document(&mut tree, cache)?;
 
@@ -751,10 +760,9 @@ fn finish_document(tree: &mut Tree, mut cache: Cache) -> Result<(), Error> {
     &mut cache,
   );
 
-  match ::core::primitive::bool::then_some(cache.depth_limit_reached, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::ElementsLimitReached),
-    ::core::option::Option::None => {}
-  }
+  (!(cache.depth_limit_reached))
+    .then_some(())
+    .ok_or_else(|| Error::ElementsLimitReached)?;
 
   let Ok(()) = tree.collect_definitions();
   let Ok(_geometry_bounds) = tree.root.calculate_bounding_boxes();
@@ -818,16 +826,22 @@ enum ViewportSizing {
   FromContentBounds,
 }
 
+enum ViewBoxSource {
+  Authored,
+  Default,
+}
+
 fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing), Error> {
   let Ok(author_width) = svg.attribute(AId::Width);
   let Ok(author_height) = svg.attribute(AId::Height);
   let Ok(author_viewbox) = svg.parse_viewbox();
-  let view_box = match author_viewbox {
-    Some(bounds) => bounds,
+  let (view_box, source) = match author_viewbox {
+    Some(bounds) => (bounds, ViewBoxSource::Authored),
     None => {
       let Ok(default) = NonZeroRect::from_xywh(0.0, 0.0, 100.0, 100.0);
+      let bounds = default.ok_or(Error::InvalidSize)?;
 
-      default.ok_or(Error::InvalidSize)?
+      (bounds, ViewBoxSource::Default)
     }
   };
   let state = State {
@@ -850,8 +864,8 @@ fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing
   let Ok(reference_width) = view_box.width();
   let Ok(reference_height) = view_box.height();
 
-  let (w, h, sizing) = match author_viewbox {
-    Some(_) => {
+  let (w, h, sizing) = match source {
+    ViewBoxSource::Authored => {
       let Ok(w) = viewport_dimension(svg, AId::Width, width, UserLength(reference_width), &state);
       let Ok(h) = viewport_dimension(
         svg,
@@ -875,7 +889,7 @@ fn resolve_svg_size(svg: SvgNode, opt: &Options) -> Result<(Size, ViewportSizing
         (_, _) => (w, h, ViewportSizing::Explicit),
       }
     }
-    None => {
+    ViewBoxSource::Default => {
       let Ok(w) = units::convert_user_length(width, svg, AId::Width, &state);
       let Ok(h) = units::convert_user_length(height, svg, AId::Height, &state);
       let sizing = match (width.unit, height.unit) {
@@ -997,78 +1011,51 @@ pub(crate) fn convert_element(
     None => return Ok(()),
   };
 
-  match ::core::primitive::bool::then_some(
-    !matches!(
-      {
-        let Ok(explicit_value) = tag_name.is_graphic();
-        explicit_value
-      },
-      crate::IsGraphicAnswer::Yes
-    ) && !matches!(tag_name, EId::G | EId::Switch | EId::Svg),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  let Ok(graphic) = tag_name.is_graphic();
+
+  match (graphic, tag_name) {
+    (crate::IsGraphicAnswer::Yes, _)
+    | (crate::IsGraphicAnswer::No, EId::G | EId::Switch | EId::Svg) => {}
+    (crate::IsGraphicAnswer::No, _) => return Ok(()),
   }
 
-  match ::core::primitive::bool::then_some(
-    !matches!(
-      {
-        let Ok(explicit_value) = node.is_visible_element(state.opt);
-        explicit_value
-      },
-      crate::IsVisibleElementAnswer::Yes
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match {
+    let Ok(explicit_value) = node.is_visible_element(state.opt);
+    explicit_value
+  } {
+    crate::IsVisibleElementAnswer::No => {
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    crate::IsVisibleElementAnswer::Yes => {}
   }
 
-  match ::core::primitive::bool::then_some(tag_name == EId::Use, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(tag_name == EId::Use) {
+    Equality::Equal => {
       ({
         let Ok(explicit_value) = super::use_node::convert(node, state, cache, parent);
         explicit_value
       });
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(tag_name == EId::Switch, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(tag_name == EId::Switch) {
+    Equality::Equal => {
       ({
         let Ok(explicit_value) = super::switch::convert(node, state, cache, parent);
         explicit_value
       });
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    tag_name == EId::Svg
-      && ({
-        let Ok(explicit_value) = node.parent_element();
-        explicit_value
-      })
-      .is_some(),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      ({
-        let Ok(explicit_value) = super::use_node::convert_svg(node, state, cache, parent);
-        explicit_value
-      });
+  let Ok(ancestor) = node.parent_element();
 
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  match (tag_name, ancestor) {
+    (EId::Svg, Some(_)) => return super::use_node::convert_svg(node, state, cache, parent),
+    (_, _) => {}
   }
 
   match {
@@ -1200,47 +1187,35 @@ pub(crate) fn convert_clip_path_elements(
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(
-      !matches!(
-        {
-          let Ok(explicit_value) = tag_name.is_graphic();
-          explicit_value
-        },
-        crate::IsGraphicAnswer::Yes
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match {
+      let Ok(explicit_value) = tag_name.is_graphic();
+      explicit_value
+    } {
+      crate::IsGraphicAnswer::No => {
         continue;
       }
-      ::core::option::Option::None => {}
+      crate::IsGraphicAnswer::Yes => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      !matches!(
-        {
-          let Ok(explicit_value) = node.is_visible_element(state.opt);
-          explicit_value
-        },
-        crate::IsVisibleElementAnswer::Yes
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match {
+      let Ok(explicit_value) = node.is_visible_element(state.opt);
+      explicit_value
+    } {
+      crate::IsVisibleElementAnswer::No => {
         continue;
       }
-      ::core::option::Option::None => {}
+      crate::IsVisibleElementAnswer::Yes => {}
     }
 
-    match ::core::primitive::bool::then_some(tag_name == EId::Use, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(tag_name == EId::Use) {
+      Equality::Equal => {
         ({
           let Ok(explicit_value) = super::use_node::convert(node, state, cache, parent);
           explicit_value
         });
         continue;
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     match {
@@ -1344,6 +1319,15 @@ pub(crate) enum GroupRequirement {
   AsNeeded,
 }
 
+impl From<bool> for GroupRequirement {
+  fn from(required: bool) -> Self {
+    match required {
+      true => Self::Required,
+      false => Self::AsNeeded,
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
@@ -1379,13 +1363,13 @@ pub(crate) fn convert_group(
     || matches!(named, GroupElement::GroupOrUse)
     || matches!(requirement, GroupRequirement::Required);
 
-  match required.then_some(()) {
-    Some(()) => {
+  match GroupRequirement::from(required) {
+    GroupRequirement::Required => {
       let Ok(_) = group.calculate_bounding_boxes();
 
       Ok(Some(group))
     }
-    None => {
+    GroupRequirement::AsNeeded => {
       parent.children.append(&mut group.children);
 
       Ok(None)
@@ -1560,7 +1544,6 @@ fn convert_path(
     Some(value) => value,
     None => Visibility::Visible,
   };
-  let mut paint_visibility = visibility;
   let Ok(authored_rendering) = node.find_attribute(AId::ShapeRendering);
   let rendering_mode = match authored_rendering {
     Some(mode) => mode,
@@ -1574,12 +1557,10 @@ fn convert_path(
   let Ok(paint_order) = svg_paint_order_to_usvg(raw_paint_order);
   let path_transform = parent.abs_transform;
 
-  match ::core::primitive::bool::then_some(fill.is_none() && stroke.is_none(), ()) {
-    ::core::option::Option::Some(()) => {
-      paint_visibility = Visibility::Hidden;
-    }
-    ::core::option::Option::None => {}
-  }
+  let paint_visibility = match (&fill, &stroke) {
+    (None, None) => Visibility::Hidden,
+    (_, _) => visibility,
+  };
 
   match fill.as_mut() {
     Some(fill_3) => match fill_3.context_element {
@@ -1645,17 +1626,10 @@ fn convert_path(
 
   let mut marker = None;
 
-  match ::core::primitive::bool::then_some(
-    matches!(
-      {
-        let Ok(explicit_value) = marker::is_valid(node);
-        explicit_value
-      },
-      crate::IsValidAnswer::Yes
-    ) && visibility == Visibility::Visible,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  let Ok(marker_validity) = marker::is_valid(node);
+
+  match (marker_validity, visibility) {
+    (crate::IsValidAnswer::Yes, Visibility::Visible) => {
       let mut marker_group = Group {
         abs_transform: parent.abs_transform,
         ..({
@@ -1706,7 +1680,7 @@ fn convert_path(
       });
       marker = Some(marker_group);
     }
-    ::core::option::Option::None => {}
+    (_, _) => {}
   }
 
   let id = match state.parent_markers.len() {
@@ -1768,27 +1742,22 @@ fn append_single_paint_path(
   path: &Path,
   parent: &mut Group,
 ) -> core::result::Result<(), console_core_never::Never> {
-  match paint_order_kind {
-    PaintOrderKind::Fill => match ::core::primitive::bool::then_some(path.fill.is_some(), ()) {
-      ::core::option::Option::Some(()) => {
-        let mut fill_path = path.clone();
-        fill_path.stroke = None;
-        fill_path.id = String::new();
-        parent.children.push(Node::Path(Box::new(fill_path)));
-      }
-      ::core::option::Option::None => {}
-    },
-    PaintOrderKind::Stroke => match ::core::primitive::bool::then_some(path.stroke.is_some(), ())
-    {
-      ::core::option::Option::Some(()) => {
-        let mut stroke_path = path.clone();
-        stroke_path.fill = None;
-        stroke_path.id = String::new();
-        parent.children.push(Node::Path(Box::new(stroke_path)));
-      }
-      ::core::option::Option::None => {}
-    },
-    PaintOrderKind::Markers => {}
+  match (paint_order_kind, &path.fill, &path.stroke) {
+    (PaintOrderKind::Fill, Some(_), _) => {
+      let mut fill_path = path.clone();
+      fill_path.stroke = None;
+      fill_path.id = String::new();
+      parent.children.push(Node::Path(Box::new(fill_path)));
+    }
+    (PaintOrderKind::Stroke, _, Some(_)) => {
+      let mut stroke_path = path.clone();
+      stroke_path.fill = None;
+      stroke_path.id = String::new();
+      parent.children.push(Node::Path(Box::new(stroke_path)));
+    }
+    (PaintOrderKind::Fill, None, _)
+    | (PaintOrderKind::Stroke, _, None)
+    | (PaintOrderKind::Markers, _, _) => {}
   }
 
   Ok(())

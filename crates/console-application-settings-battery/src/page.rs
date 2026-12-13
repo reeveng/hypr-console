@@ -1,46 +1,41 @@
-use crate::rows::{battery_rows, charge_limit_rows, inactivity_rows};
+use crate::rows::{battery_rows, charge_limit_rows, immediate_power_rows, inactivity_rows};
 use console_application_settings_controls::level::{Step, apply_step};
 use console_application_settings_controls::rows::{adjustment, computed};
+use console_battery::alert_settings::{AlertSettings, levels, set_level};
 use console_battery::{Levels, PowerSource, charge_limit::Limit};
+use console_battery_alert_settings::LocalAlertSettings;
 use console_core_atomic_writes::Effect;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_linux::battery::{self, LocalBattery, Service};
-use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
+use console_operating_system_battery::charge_limit::{ChargeLimits, available};
+use console_operating_system_battery::{Battery, power_source};
+use console_operating_system_battery_local::LocalBattery;
 use console_panel_user_interface::page::{Level, Page};
+use console_panel_user_interface::running::{background, run_output};
 
 fn guard(step: console_battery::Step) -> Result<Level, Never> {
   adjustment(move |way| {
-    let Ok(()) = LocalBattery::run(adjust_guard(step, Step(way)));
+    let Ok(()) = LocalAlertSettings::run(adjust_guard(step, Step(way)));
   })
 }
 
 #[must_use]
-fn adjust_guard<Dependency: Service>(
+fn adjust_guard<Dependency: AlertSettings>(
   step: console_battery::Step,
   direction: Step,
 ) -> impl Effect<(), Never, Dependency> {
   move |service: &mut Dependency| {
-    let Ok(levels) = battery::levels().run(service);
-    let Ok(at) = levels.at(step);
+    let Ok(current) = levels().run(service);
+    let Ok(at) = current.at(step);
     let Ok(going) = apply_step(at, direction);
-    let Ok(_) = battery::set_level(levels, step, going).run(service);
+    let Ok(_) = set_level(current, step, going).run(service);
 
     Ok(())
   }
 }
 
-const PROFILE: &str = "power profile";
-
 fn battery_tab() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(profile) =
-    LocalObservations::run(run_and_note(PROFILE, Program::Powerprofilesctl, &["get"]));
-
-  battery_controls(&profile)
-}
-
-fn battery_meanwhile() -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(profile) = LocalObservations::run(last(PROFILE));
+  let Ok(profile) = background(run_output(Program::Powerprofilesctl, &["get"]));
 
   battery_controls(&profile)
 }
@@ -52,11 +47,12 @@ struct BatteryStatus {
 }
 
 #[must_use]
-fn battery_status<Dependency: Service>() -> impl Effect<BatteryStatus, Never, Dependency> {
-  |service: &mut Dependency| {
-    let Ok(guard_levels) = battery::levels().run(service);
-    let Ok(charge_limits) = battery::charge_limit::available().run(service);
-    let Ok(source) = battery::power_source().run(service);
+fn battery_status<Settings: AlertSettings, Provider: Battery + ChargeLimits>()
+-> impl Effect<BatteryStatus, Never, (Settings, Provider)> {
+  |(settings, battery): &mut (Settings, Provider)| {
+    let Ok(guard_levels) = levels().run(settings);
+    let Ok(charge_limits) = available().run(battery);
+    let Ok(source) = power_source().run(battery);
 
     Ok(BatteryStatus {
       guard_levels,
@@ -69,7 +65,7 @@ fn battery_status<Dependency: Service>() -> impl Effect<BatteryStatus, Never, De
 fn battery_controls(
   profile: &str,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(status) = LocalBattery::run(battery_status());
+  let Ok(status) = battery_status().run(&mut (LocalAlertSettings, LocalBattery));
   let Ok(mut rows) = battery_rows(Some(profile), status.guard_levels, guard);
   let Ok(limits) = charge_limit_rows(status.charge_limits);
   rows.extend(limits);
@@ -83,8 +79,26 @@ pub fn page(title: &str) -> Result<Page, Never> {
   let Ok(page) = Page::new(title, asked);
 
   page.meanwhile(move || {
-    let Ok(rows) = battery_meanwhile();
+    let Ok(rows) = immediate_power_rows();
 
     rows
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::page;
+  use console_panel_user_interface::page::Rows;
+
+  #[test]
+  fn opening_shows_power_actions_while_the_worker_loads_battery_controls() -> Result<(), &'static str> {
+    let Ok(battery) = page("Battery");
+    let immediate = battery.meanwhile.ok_or("power actions must be available on entry")?;
+    let actions: Vec<_> = immediate().into_iter().map(|row| row.says).collect();
+
+    assert_eq!(actions, ["Sleep", "Restart", "Shut Down", "Log Out"]);
+    assert!(matches!(battery.rows, Rows::Computed(_)));
+
+    Ok(())
+  }
 }

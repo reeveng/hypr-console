@@ -29,7 +29,7 @@ pub(in crate::svg::parity::flowchart) struct FlowchartViewboxBoundsRequest<
     pub timing: RenderTiming,
     pub theme_resource_policy: &'borrow crate::diagram_theme::ThemeResourcePolicy,
     pub marker_plan: &'borrow super::defs::FlowchartMarkerEmissionPlan,
-    pub viewbox_edge_curve_bounds: &'borrow mut std::time::Duration,
+    pub viewbox_edge_curve_bounds: &'borrow mut console_core_time::Duration,
     pub detail: &'borrow mut FlowchartRenderDetails,
     pub edge_path_cache:
         &'borrow mut FixedMap<crate::flowchart::FlowchartEdgeKey, FlowchartEdgePathCacheEntry>,

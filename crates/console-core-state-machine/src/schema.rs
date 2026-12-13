@@ -14,10 +14,6 @@
 
 use alloc::{string::String, vec::Vec};
 use core::fmt;
-#[cfg(all(feature = "std", unix))]
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-#[cfg(all(feature = "std", unix))]
-use std::path::PathBuf;
 
 use console_core_bytes::{Bytes, Cursor};
 use console_core_never::Never;
@@ -154,36 +150,55 @@ impl Serializable for u8 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one implementation template supplies five integer types with matching big-endian encoding and checked fixed-width decoding, keeping the wire format and truncation handling identical"
-  )
-)]
-macro_rules! numbers {
-    ($(($number:ty, $read:ident)),*) => {
-        $(
-            impl Serializable for $number {
-                fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
-                    encoder.bytes(&self.to_be_bytes())
-                }
+impl Serializable for u16 {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(&self.to_be_bytes())
+  }
 
-                fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
-                    decoder.cursor.$read().map_err(|_| ParseError::Truncated)
-                }
-            }
-        )*
-    };
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    decoder.cursor.u16_be().map_err(|_| ParseError::Truncated)
+  }
 }
 
-numbers!(
-  (u16, u16_be),
-  (u32, u32_be),
-  (u64, u64_be),
-  (i32, i32_be),
-  (i64, i64_be)
-);
+impl Serializable for u32 {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(&self.to_be_bytes())
+  }
+
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    decoder.cursor.u32_be().map_err(|_| ParseError::Truncated)
+  }
+}
+
+impl Serializable for u64 {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(&self.to_be_bytes())
+  }
+
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    decoder.cursor.u64_be().map_err(|_| ParseError::Truncated)
+  }
+}
+
+impl Serializable for i32 {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(&self.to_be_bytes())
+  }
+
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    decoder.cursor.i32_be().map_err(|_| ParseError::Truncated)
+  }
+}
+
+impl Serializable for i64 {
+  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
+    encoder.bytes(&self.to_be_bytes())
+  }
+
+  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    decoder.cursor.i64_be().map_err(|_| ParseError::Truncated)
+  }
+}
 
 impl Serializable for Bytes {
   fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
@@ -204,21 +219,6 @@ impl Serializable for String {
     let bytes = decoder.bytes()?;
 
     bytes.into_utf8().map_err(|_not_text| ParseError::NotText)
-  }
-}
-
-#[cfg(all(feature = "std", unix))]
-impl Serializable for PathBuf {
-  fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
-    encoder.counted(self.as_os_str().as_bytes())
-  }
-
-  fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
-    let bytes = decoder.bytes()?;
-
-    let Ok(raw) = bytes.into_vec();
-
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(raw)))
   }
 }
 

@@ -155,18 +155,27 @@ impl<'de> Deserialize<'de> for Set {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "the persisted format accepts legacy follow and scene keys before converting them to a selection"
-  )
-)]
 struct WantedFields {
-  follow: bool,
+  follow: SelectionPreference,
   picture: Text,
   #[serde(default)]
   scene: Option<Text>,
+}
+
+#[derive(Deserialize)]
+#[serde(from = "bool")]
+enum SelectionPreference {
+  Follow,
+  Pin,
+}
+
+impl From<bool> for SelectionPreference {
+  fn from(follow: bool) -> Self {
+    match follow {
+      true => Self::Follow,
+      false => Self::Pin,
+    }
+  }
 }
 
 impl<'de> Deserialize<'de> for Wanted {
@@ -187,10 +196,10 @@ impl<'de> Deserialize<'de> for Wanted {
       }
       None => None,
     };
-    let selection = match (fields.follow.then_some(()), scene) {
-      (Some(()), _) => Selection::Following,
-      (None, Some(name)) => Selection::Live(name),
-      (None, None) => Selection::Still,
+    let selection = match (fields.follow, scene) {
+      (SelectionPreference::Follow, _) => Selection::Following,
+      (SelectionPreference::Pin, Some(name)) => Selection::Live(name),
+      (SelectionPreference::Pin, None) => Selection::Still,
     };
 
     Ok(Self {

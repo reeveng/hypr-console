@@ -21,6 +21,48 @@ use crate::up_to_date::UpToDate;
 
 pub use console_manifest_migrations::USER;
 
+enum OwnerText {
+  Found,
+  Missing,
+}
+
+impl From<bool> for OwnerText {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
+}
+
+enum FileContents {
+  Identical,
+  Different,
+}
+
+impl From<bool> for FileContents {
+  fn from(identical: bool) -> Self {
+    match identical {
+      true => Self::Identical,
+      false => Self::Different,
+    }
+  }
+}
+
+enum FileOwner {
+  User,
+  Root,
+}
+
+impl From<bool> for FileOwner {
+  fn from(user: bool) -> Self {
+    match user {
+      true => Self::User,
+      false => Self::Root,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct User<'a>(pub &'a str);
 
@@ -103,19 +145,17 @@ pub fn content_on_machine(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never>
     Err(_not_text) => return Ok(held.to_vec()),
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(text.contains(USER), ()) {
-      ::core::option::Option::Some(()) => text.replace(USER, user.0).into_bytes(),
-      ::core::option::Option::None => held.to_vec(),
-    },
-  )
+  Ok(match OwnerText::from(text.contains(USER)) {
+    OwnerText::Found => text.replace(USER, user.0).into_bytes(),
+    OwnerText::Missing => held.to_vec(),
+  })
 }
 
 pub fn content_as_declared(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never> {
   Ok(match std::str::from_utf8(held) {
-    Ok(text) => match ::core::primitive::bool::then_some(text.contains(user.0), ()) {
-      ::core::option::Option::Some(()) => text.replace(user.0, USER).into_bytes(),
-      ::core::option::Option::None => held.to_vec(),
+    Ok(text) => match OwnerText::from(text.contains(user.0)) {
+      OwnerText::Found => text.replace(user.0, USER).into_bytes(),
+      OwnerText::Missing => held.to_vec(),
     },
     Err(_not_text) => held.to_vec(),
   })
@@ -154,9 +194,9 @@ pub fn state(
         Written::Always => {
           let Ok(content) = content_on_machine(&held, user);
 
-          match ::core::primitive::bool::then_some(content == there, ()) {
-            ::core::option::Option::Some(()) => State::Ok,
-            ::core::option::Option::None => State::Differs,
+          match FileContents::from(content == there) {
+            FileContents::Identical => State::Ok,
+            FileContents::Different => State::Differs,
           }
         }
       },
@@ -174,12 +214,10 @@ pub fn owner_of(live: impl AsRef<Path>, user: User<'_>) -> Result<String, Never>
       .is_ok_and(|inside| !inside.as_os_str().is_empty())
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(under(&marked) || under(&theirs), ()) {
-      ::core::option::Option::Some(()) => user.0.to_string(),
-      ::core::option::Option::None => "root".to_string(),
-    },
-  )
+  Ok(match FileOwner::from(under(&marked) || under(&theirs)) {
+    FileOwner::User => user.0.to_string(),
+    FileOwner::Root => "root".to_string(),
+  })
 }
 
 pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
@@ -264,14 +302,8 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit102_no_mode_after_making",
-    expect(
-      explicit102_no_mode_after_making,
-      reason = "the test deliberately changes and restores an existing directory mode to check that concurrent loss of read access is returned as a fault"
-    )
-  )]
   fn a_file_no_one_here_may_read_is_not_a_file_that_is_missing() -> Result<(), Failure> {
+    use console_core_atomic_writes::{Effect, filesystem};
     use std::os::unix::fs::PermissionsExt;
 
     let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
@@ -290,14 +322,17 @@ mod tests {
       "the same file, while it can be read"
     );
 
-    std::fs::set_permissions(here.join("live"), std::fs::Permissions::from_mode(0o000))?;
+    let directory = LocalFiles::run(filesystem::open_read_only(here.join("live")))?;
+    filesystem::set_file_permissions(std::fs::Permissions::from_mode(0o000))
+      .run(&mut &directory)?;
 
     let shut = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(&live),
     )
     .map_err(|fault| fault.kind());
     let said = state(&source, at, LIVING_HERE, Written::Always);
-    std::fs::set_permissions(here.join("live"), std::fs::Permissions::from_mode(0o755))?;
+    filesystem::set_file_permissions(std::fs::Permissions::from_mode(0o755))
+      .run(&mut &directory)?;
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       &here,
     ))?;

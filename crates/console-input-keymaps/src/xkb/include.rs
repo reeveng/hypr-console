@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 mod error;
 
@@ -35,12 +36,17 @@ pub(crate) struct IncludeGroup {
   pub(crate) group: GroupIdx,
 }
 
+enum IncludePosition {
+  First,
+  Following,
+}
+
 pub(crate) struct IncludeIter<'a> {
   interner: &'a mut Interner,
   s: CodeSlice<'static>,
   pos: u32,
   span_lo: SpanUnit,
-  first: bool,
+  position: IncludePosition,
 }
 
 pub(crate) fn parse_include(
@@ -54,7 +60,7 @@ pub(crate) fn parse_include(
     interner,
     pos: 0,
     span_lo: include.span.lo.saturating_add(1),
-    first: true,
+    position: IncludePosition::First,
   })
 }
 
@@ -67,11 +73,11 @@ impl Iterator for IncludeIter<'_> {
     let Ok(start) = first_from(bytes, self.pos, |byte| !byte.is_ascii_whitespace());
     self.pos = start;
 
-    match ::core::primitive::bool::then_some(self.pos >= end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(end)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         return None;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let written = Written {
@@ -89,8 +95,8 @@ impl Iterator for IncludeIter<'_> {
     let written_file = captures.file;
     let mm = captures.mm;
 
-    match ::core::primitive::bool::then_some(mm.is_none() && !self.first, ()) {
-      ::core::option::Option::Some(()) => {
+    match (&self.position, mm) {
+      (IncludePosition::Following, None) => {
         let span = Span {
           lo: written_file.span.lo,
           hi: written_file.span.lo.saturating_add(1),
@@ -98,7 +104,7 @@ impl Iterator for IncludeIter<'_> {
         let Ok(missing_merge_mode) = missing_merge_mode(span);
         return Some(Err(missing_merge_mode));
       }
-      ::core::option::Option::None => {}
+      (IncludePosition::First, _) | (IncludePosition::Following, Some(_)) => {}
     }
 
     let Ok(file_name) = self.interner.intern(&written_file.val);
@@ -116,7 +122,7 @@ impl Iterator for IncludeIter<'_> {
         return Some(Err(invalid));
       }
     };
-    self.first = false;
+    self.position = IncludePosition::Following;
     Some(Ok(Include {
       merge_mode: mm,
       file,
@@ -214,17 +220,17 @@ fn capture(written: Written<'_>, from: u32) -> Result<Capture<'_>, Spanned<Parse
     matches!(byte, b'(' | b'|' | b'+' | b'^' | b':')
   });
   let Ok(after_file) = byte_at(bytes, file_end);
-  let map = match ::core::primitive::bool::then_some(after_file == Some(b'('), ()) {
-    ::core::option::Option::Some(()) => map_at(written, file_end)?,
-    ::core::option::Option::None => Part {
+  let map = match Equality::from(after_file == Some(b'(')) {
+    Equality::Equal => map_at(written, file_end)?,
+    Equality::Unequal => Part {
       written: None,
       after: file_end,
     },
   };
   let Ok(after_map) = byte_at(bytes, map.after);
-  let group = match ::core::primitive::bool::then_some(after_map == Some(b':'), ()) {
-    ::core::option::Option::Some(()) => group_at(written, map.after)?,
-    ::core::option::Option::None => Part {
+  let group = match Equality::from(after_map == Some(b':')) {
+    Equality::Equal => group_at(written, map.after)?,
+    Equality::Unequal => Part {
       written: None,
       after: map.after,
     },
@@ -268,8 +274,8 @@ fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncl
   let map_start = open.saturating_add(1);
   let Ok(map_end) = first_from(bytes, map_start, |byte| byte == b')');
 
-  match ::core::primitive::bool::then_some(map_end >= end, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(map_end), &(end)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       let Ok(at) = written.at(map_end);
       let Ok(unterminated_map_name) = unterminated_map_name(Span {
         lo: at,
@@ -277,7 +283,7 @@ fn map_at(written: Written<'_>, open: u32) -> Result<Part<'_>, Spanned<ParseIncl
       });
       return Err(unterminated_map_name);
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   let Ok(map) = written.part(map_start..map_end);

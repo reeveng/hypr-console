@@ -24,6 +24,7 @@
 //! `Arrival` is the one place that says which vectors come back and which are
 //! the end of the run.
 
+use console_core_computer_concepts::Equality;
 use core::fmt;
 use core::mem::{offset_of, size_of};
 
@@ -362,9 +363,11 @@ impl Gate {
   }
 
   pub fn of(first_stub: Address, vector: Vector) -> Result<Self, TableError> {
-    match ::core::primitive::bool::then_some(vector.0 < VECTORS, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(TableError::InvalidVector(vector)),
+    match ::core::cmp::PartialOrd::partial_cmp(&(vector.0), &(VECTORS)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Err(TableError::InvalidVector(vector));
+      }
     }
 
     let offset = vector.0.checked_mul(STUB.0).ok_or(TableError::Overflow)?;
@@ -373,14 +376,14 @@ impl Gate {
       .checked_add(offset)
       .ok_or(TableError::Overflow)?;
 
-    let stack = match ::core::primitive::bool::then_some(vector == DOUBLE_FAULT, ()) {
-      ::core::option::Option::Some(()) => Stack::DoubleFault,
-      ::core::option::Option::None => Stack::Interrupted,
+    let stack = match Equality::from(vector == DOUBLE_FAULT) {
+      Equality::Equal => Stack::DoubleFault,
+      Equality::Unequal => Stack::Interrupted,
     };
 
-    let privilege = match ::core::primitive::bool::then_some(vector == USER_SYSCALL, ()) {
-      ::core::option::Option::Some(()) => USER_PRIVILEGE,
-      ::core::option::Option::None => 0,
+    let privilege = match Equality::from(vector == USER_SYSCALL) {
+      Equality::Equal => USER_PRIVILEGE,
+      Equality::Unequal => 0,
     };
     let Ok(gate) = Gate::with_privilege(Address(handler), stack, privilege);
 
@@ -405,9 +408,11 @@ pub fn stack_top(start: Address, length: ByteCount) -> Result<Address, TableErro
     .checked_sub(end.rem_euclid(STACK_ALIGNMENT))
     .ok_or(TableError::Overflow)?;
 
-  match ::core::primitive::bool::then_some(top > start.0, ()) {
-    ::core::option::Option::Some(()) => Ok(Address(top)),
-    ::core::option::Option::None => Err(TableError::Empty),
+  match ::core::cmp::PartialOrd::partial_cmp(&(top), &(start.0)) {
+    Some(::core::cmp::Ordering::Greater) => Ok(Address(top)),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      Err(TableError::Empty)
+    }
   }
 }
 

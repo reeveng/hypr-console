@@ -1,6 +1,6 @@
 //! Direction sums for the AV1 constrained directional enhancement filter.
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::rite;
 use console_core_aomedia_video_1_digital_signal_processing::cdef::{
   DirectionBounds, DirectionSums,
@@ -17,8 +17,8 @@ fn accumulate8(
   let Ok(offset) = index(start);
   let remaining = sums.get_mut(offset..).ok_or(DirectionBounds)?;
   let chunk = remaining.first_chunk_mut::<8>().ok_or(DirectionBounds)?;
-  let current = safe_simd::vld1q_s16(chunk);
-  safe_simd::vst1q_s16(chunk, vaddq_s16(current, samples));
+  let current = aarch64::vld1q_s16(chunk);
+  aarch64::vst1q_s16(chunk, vaddq_s16(current, samples));
 
   Ok(())
 }
@@ -32,8 +32,8 @@ fn accumulate4(
   let Ok(offset) = index(start);
   let remaining = sums.get_mut(offset..).ok_or(DirectionBounds)?;
   let chunk = remaining.first_chunk_mut::<4>().ok_or(DirectionBounds)?;
-  let current = safe_simd::vld1_s16(chunk);
-  safe_simd::vst1_s16(chunk, vadd_s16(current, samples));
+  let current = aarch64::vld1_s16(chunk);
+  aarch64::vst1_s16(chunk, vadd_s16(current, samples));
 
   Ok(())
 }
@@ -67,6 +67,6 @@ pub fn find_cdef_direction(
   }
 
   let mut vertical_sums = [0; 8];
-  safe_simd::vst1q_s16(&mut vertical_sums, vertical);
+  aarch64::vst1q_s16(&mut vertical_sums, vertical);
   sums.finish(vertical_sums, variance)
 }

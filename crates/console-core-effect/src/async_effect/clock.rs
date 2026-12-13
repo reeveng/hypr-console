@@ -1,9 +1,9 @@
 //! Runtime timers share deadlines and use the same registration for live and test time.
 
+use console_core_time::Duration;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use core::time::Duration;
 use std::sync::{Arc, Condvar};
 use std::thread;
 use std::vec::Vec;
@@ -90,10 +90,9 @@ impl TestClock {
     let (ready, _) =
       unpoison(changed.wait_timeout_while(timers.lock(), limit, |state| below_target(state)));
 
-    match below_target(&ready).then_some(()) {
-      Some(()) => Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
-      None => Ok(()),
-    }
+    (!below_target(&ready))
+      .then_some(())
+      .ok_or(std::io::Error::from(std::io::ErrorKind::TimedOut))
   }
 }
 
@@ -152,7 +151,7 @@ impl Clock {
     Ok(Sleep {
       clock: self,
       deadline,
-      registration: None,
+      registration: Registration::Unregistered,
     })
   }
 
@@ -204,10 +203,15 @@ impl Clock {
     reason = "a pending sleep holds an identity to deregister on cancellation"
   )
 )]
+enum Registration {
+  Unregistered,
+  Registered(Arc<Timer>),
+}
+
 pub(super) struct Sleep {
   clock: Clock,
   deadline: Duration,
-  registration: Option<Arc<Timer>>,
+  registration: Registration,
 }
 
 impl Future for Sleep {
@@ -225,9 +229,9 @@ impl Future for Sleep {
       Clock::Test(_) => timers.now,
     };
 
-    match (sleep.deadline <= now).then_some(()) {
-      Some(()) => Poll::Ready(()),
-      None => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(sleep.deadline), &(now)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Poll::Ready(()),
+      Some(::core::cmp::Ordering::Greater) | None => {
         let Ok(()) = Sleep::register(
           &sleep.clock,
           sleep.deadline,
@@ -253,19 +257,19 @@ impl Sleep {
   fn register(
     clock: &Clock,
     deadline: Duration,
-    registration: &mut Option<Arc<Timer>>,
+    registration: &mut Registration,
     timers: &mut Timers,
     waker: &Waker,
   ) -> Result<(), Never> {
     match registration {
-      Some(_) => {}
-      None => {
+      Registration::Registered(_) => {}
+      Registration::Unregistered => {
         let timer = Arc::new(Timer {
           deadline,
           waker: waker.clone(),
         });
         timers.sleepers.push(Arc::clone(&timer));
-        *registration = Some(timer);
+        *registration = Registration::Registered(timer);
 
         match clock {
           Clock::Test(test) => test.0.1.notify_all(),
@@ -288,14 +292,14 @@ impl Sleep {
 impl Drop for Sleep {
   fn drop(&mut self) {
     match &self.registration {
-      Some(timer) => {
+      Registration::Registered(timer) => {
         let Ok(registry) = self.clock.timers();
         registry
           .lock()
           .sleepers
           .retain(|active| !Arc::ptr_eq(active, timer));
       }
-      None => {}
+      Registration::Unregistered => {}
     }
   }
 }

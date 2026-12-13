@@ -32,6 +32,20 @@ const NO_ATOM: Error = Error::DecodeError("isomp4: no atom is open to read");
 
 const ATOM_SIZE_INVALID: Error = Error::DecodeError("isomp4: atom size is invalid");
 
+enum Required {
+  Missing,
+  Seen,
+}
+
+impl Required {
+  fn checked(self, missing: Error) -> Result<()> {
+    match self {
+      Self::Seen => Ok(()),
+      Self::Missing => Err(missing),
+    }
+  }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Kind(pub [u8; 4]);
 

@@ -453,9 +453,11 @@ impl ReadBytes for MediaSourceStream {
               None => Step::Halt(end_of_stream()),
             }
           }
-          Err(fault) => match bool::then_some(fault.kind() == io::ErrorKind::Interrupted, ()) {
-            Some(()) => Step::Again((stream, rest)),
-            None => Step::Halt(Err(fault)),
+          Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+            ::core::cmp::Ordering::Equal => Step::Again((stream, rest)),
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+              Step::Halt(Err(fault))
+            }
           },
         },
       })

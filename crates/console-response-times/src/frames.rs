@@ -32,7 +32,8 @@
 //! at all. It is counted beside the frames so that whether it happens can be
 //! read rather than argued about.
 
-use std::time::Duration;
+use console_core_computer_concepts::Equality;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -156,25 +157,22 @@ impl Frames {
     &mut self,
   ) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| {
-      match self.input {
-        Some(_) => {}
+      self.input = match self.input {
+        Some(held) => Some(held),
         None => {
           let Ok(now) = services.monotonic();
-          self.input = now;
+
+          now
         }
-      }
+      };
 
       Ok(())
     }
   }
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
-    match { ::core::primitive::bool::then_some(self.input.take().is_some(), ()) } {
-      ::core::option::Option::Some(()) => {
-        self.without_frame = self.without_frame.saturating_add(1);
-      }
-      ::core::option::Option::None => {}
-    }
+    let unanswered = u64::from(self.input.take().is_some());
+    self.without_frame = self.without_frame.saturating_add(unanswered);
 
     Ok(())
   }
@@ -221,13 +219,8 @@ impl Frames {
 
   pub fn discarded(&mut self, committed: Committed) -> Result<(), Never> {
     self.discarded = self.discarded.saturating_add(1);
-
-    match { ::core::primitive::bool::then_some(committed.input.is_some(), ()) } {
-      ::core::option::Option::Some(()) => {
-        self.discarded_responses = self.discarded_responses.saturating_add(1);
-      }
-      ::core::option::Option::None => {}
-    }
+    let responses = u64::from(committed.input.is_some());
+    self.discarded_responses = self.discarded_responses.saturating_add(responses);
 
     Ok(())
   }
@@ -249,9 +242,9 @@ impl Frames {
   ) -> Result<(), Never> {
     self.presented = self.presented.saturating_add(1);
 
-    match ::core::primitive::bool::then_some(presented.clock == MONOTONIC, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(()),
+    match Equality::from(presented.clock == MONOTONIC) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(()),
     }
 
     let timed = Timed {
@@ -282,8 +275,8 @@ impl Frames {
         self.responses = self.responses.saturating_add(1);
         self.slowest_response = self.slowest_response.max(response);
 
-        match { ::core::primitive::bool::then_some(response > RESPONSE_BUDGET, ()) } {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(response), &(RESPONSE_BUDGET)) {
+          Some(::core::cmp::Ordering::Greater) => {
             self.over_budget = self.over_budget.saturating_add(1);
             let handling = committed
               .at
@@ -302,7 +295,7 @@ impl Frames {
             })
             .run(services);
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
       }
       ::core::option::Option::None => {}
@@ -430,9 +423,9 @@ fn microseconds(took: Duration) -> Result<u64, Never> {
 }
 
 pub fn missed(timed: Timed) -> Result<u64, Never> {
-  let refresh = match ::core::primitive::bool::then_some(timed.refresh.is_zero(), ()) {
-    ::core::option::Option::Some(()) => FELT,
-    ::core::option::Option::None => timed.refresh,
+  let refresh = match timed.refresh {
+    Duration::ZERO => FELT,
+    measured => measured,
   };
   let took = timed.painted.saturating_add(timed.composited);
 

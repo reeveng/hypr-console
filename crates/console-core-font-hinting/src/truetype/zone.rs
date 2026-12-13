@@ -1,6 +1,8 @@
 //! Glyph zones.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
+use core::cmp::Ordering;
 use read_fonts::{
   tables::glyf::{PointFlags, PointMarker},
   types::{F26Dot6, Point},
@@ -8,7 +10,7 @@ use read_fonts::{
 
 use super::{
   error::HintErrorKind,
-  graphics::{CoordAxis, GraphicsState},
+  graphics::{CompatibilityPhase, CoordAxis, GraphicsState},
   math,
 };
 
@@ -40,6 +42,11 @@ pub enum ZonePointer {
 pub enum PointTouch {
   Touched,
   Untouched,
+}
+
+pub(super) enum PointAccess {
+  Check,
+  SkipOutOfBounds,
 }
 
 impl TryFrom<i32> for ZonePointer {
@@ -318,8 +325,8 @@ impl<'a> Zone<'a> {
       }
     }
 
-    match (previous_touched == first_touched).then_some(()) {
-      Some(()) => {
+    match Equality::from(previous_touched == first_touched) {
+      Equality::Equal => {
         return self.iup_shift(
           axis,
           ShiftRegion {
@@ -329,7 +336,7 @@ impl<'a> Zone<'a> {
           },
         );
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     self.iup_interpolate(
@@ -367,12 +374,9 @@ impl<'a> Zone<'a> {
       reference,
     } = region;
 
-    match ::core::primitive::bool::then_some(
-      start > end || start > reference || reference > end,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match (start.cmp(&reference), reference.cmp(&end)) {
+      (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {}
+      _ => return Ok(()),
     }
 
     let current = self.point(reference)?;
@@ -381,8 +385,8 @@ impl<'a> Zone<'a> {
     let Ok(original_2) = scaled_coordinate(original, axis);
     let delta = current_2 - original_2;
 
-    match ::core::primitive::bool::then_some(delta != F26Dot6::ZERO, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(delta == F26Dot6::ZERO) {
+      Equality::Unequal => {
         let Ok(range) = console_core_number_conversion::indices_inclusive(start..=end);
         let points = self
           .points
@@ -399,7 +403,7 @@ impl<'a> Zone<'a> {
           let Ok(()) = set_scaled_coordinate(point, axis, current_3 + delta);
         }
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     Ok(())
@@ -418,12 +422,13 @@ impl<'a> Zone<'a> {
     } = region;
     let Ok(max_points) = console_core_number_conversion::fitted::<_, u64>(self.points.len());
 
-    match ::core::primitive::bool::then_some(
-      start > end || ref1 >= max_points || ref2 >= max_points,
-      (),
+    match (
+      start.cmp(&end),
+      ref1.cmp(&max_points),
+      ref2.cmp(&max_points),
     ) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+      (Ordering::Less | Ordering::Equal, Ordering::Less, Ordering::Less) => {}
+      _ => return Ok(()),
     }
 
     let Ok(unscaled1) = self.unscaled(ref1);
@@ -431,12 +436,12 @@ impl<'a> Zone<'a> {
     let Ok(mut unscaled1_2) = unscaled_coordinate(unscaled1, axis);
     let Ok(mut unscaled2_2) = unscaled_coordinate(unscaled2, axis);
 
-    match ::core::primitive::bool::then_some(unscaled1_2 > unscaled2_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(unscaled1_2), &(unscaled2_2)) {
+      Some(::core::cmp::Ordering::Greater) => {
         core::mem::swap(&mut unscaled1_2, &mut unscaled2_2);
         core::mem::swap(&mut ref1, &mut ref2);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let original1 = self.original(ref1)?;
@@ -479,30 +484,46 @@ impl<'a> Zone<'a> {
 }
 
 impl<'a> GraphicsState<'a> {
+  pub(super) fn point_access<const N: usize>(
+    &self,
+    points: [(ZonePointer, u64); N],
+  ) -> Result<PointAccess, Never> {
+    match self.is_pedantic {
+      crate::Pedantry::Strict => Ok(PointAccess::Check),
+      crate::Pedantry::Lenient => {
+        let Ok(bounds) = self.point_bounds(points);
+
+        Ok(match bounds {
+          crate::PointBounds::Within => PointAccess::Check,
+          crate::PointBounds::Outside => PointAccess::SkipOutOfBounds,
+        })
+      }
+    }
+  }
+
   pub fn point_bounds<const N: usize>(
     &self,
     pairs: [(ZonePointer, u64); N],
   ) -> Result<crate::PointBounds, Never> {
     for (zp, index) in pairs {
-      match ::core::primitive::bool::then_some(
-        index
-          > ({
-            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-              {
-                let Ok(value) = self.zone(zp);
-                value
-              }
-              .points
-              .len(),
-            );
-            value
-          }),
-        (),
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(index),
+        &({
+          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
+            {
+              let Ok(value) = self.zone(zp);
+              value
+            }
+            .points
+            .len(),
+          );
+          value
+        }),
       ) {
-        ::core::option::Option::Some(()) => {
+        Some(::core::cmp::Ordering::Greater) => {
           return Ok(crate::PointBounds::Outside);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
     }
 
@@ -640,13 +661,7 @@ impl GraphicsState<'_> {
     point_ix: u64,
     distance: F26Dot6,
   ) -> Result<(), HintErrorKind> {
-    let compatible = matches!(
-      self.backward_compatibility,
-      crate::BackwardCompatibility::Enabled
-    );
-    let compatible_after_interpolation = compatible
-      && matches!(self.did_iup_x, crate::InterpolationProgress::Applied)
-      && matches!(self.did_iup_y, crate::InterpolationProgress::Applied);
+    let Ok(phase) = self.compatibility_phase();
     let [twilight, glyph] = &mut self.zones;
     let target = match zone {
       ZonePointer::Twilight => twilight,
@@ -656,17 +671,19 @@ impl GraphicsState<'_> {
 
     match self.freedom_axis {
       CoordAxis::X => {
-        match (!compatible).then_some(()) {
-          Some(()) => point.x += distance,
-          None => {}
+        match phase {
+          CompatibilityPhase::Disabled => point.x += distance,
+          CompatibilityPhase::BeforeInterpolation | CompatibilityPhase::AfterInterpolation => {}
         }
 
         target.touch(point_ix, CoordAxis::X)?;
       }
       CoordAxis::Y => {
-        match (!compatible_after_interpolation).then_some(()) {
-          Some(()) => point.y += distance,
-          None => {}
+        match phase {
+          CompatibilityPhase::AfterInterpolation => {}
+          CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
+            point.y += distance
+          }
         }
 
         target.touch(point_ix, CoordAxis::Y)?;
@@ -675,9 +692,13 @@ impl GraphicsState<'_> {
         let fv = self.freedom_vector;
         let Ok(bits) = distance.to_bits();
 
-        match (fv.x, compatible) {
-          (0, _) | (_, true) => {}
-          (multiplier, false) => {
+        match (fv.x, phase) {
+          (0, _)
+          | (
+            _,
+            CompatibilityPhase::BeforeInterpolation | CompatibilityPhase::AfterInterpolation,
+          ) => {}
+          (multiplier, CompatibilityPhase::Disabled) => {
             let Ok(delta) = displacement_on_axis(math::ProductRatio {
               value: bits,
               multiplier,
@@ -692,9 +713,12 @@ impl GraphicsState<'_> {
           _ => target.touch(point_ix, CoordAxis::X)?,
         }
 
-        match (fv.y, compatible_after_interpolation) {
-          (0, _) | (_, true) => {}
-          (multiplier, false) => {
+        match (fv.y, phase) {
+          (0, _) | (_, CompatibilityPhase::AfterInterpolation) => {}
+          (
+            multiplier,
+            CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation,
+          ) => {
             let current = target.point_mut(point_ix)?;
             let Ok(delta) = displacement_on_axis(math::ProductRatio {
               value: bits,
@@ -722,27 +746,18 @@ impl GraphicsState<'_> {
     dy: F26Dot6,
     touch: Touch,
   ) -> Result<(), HintErrorKind> {
-    let back_compat = self.backward_compatibility;
-    let back_compat_and_did_iup = matches!(back_compat, crate::BackwardCompatibility::Enabled)
-      && matches!(self.did_iup_x, crate::InterpolationProgress::Applied)
-      && matches!(self.did_iup_y, crate::InterpolationProgress::Applied);
+    let Ok(phase) = self.compatibility_phase();
     let fv = self.freedom_vector;
     let Ok(zone) = self.zp2_mut();
 
-    match ::core::primitive::bool::then_some(fv.x != 0, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(
-          !matches!(back_compat, crate::BackwardCompatibility::Enabled),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            {
-              let answer = zone.point_mut(point_ix)?;
-              answer
-            }
-            .x += dx;
+    match Equality::from(fv.x == 0) {
+      Equality::Unequal => {
+        match phase {
+          CompatibilityPhase::Disabled => {
+            let point = zone.point_mut(point_ix)?;
+            point.x += dx;
           }
-          ::core::option::Option::None => {}
+          CompatibilityPhase::BeforeInterpolation | CompatibilityPhase::AfterInterpolation => {}
         }
 
         match touch {
@@ -752,20 +767,17 @@ impl GraphicsState<'_> {
           crate::truetype::graphics::Touch::Retain => {}
         }
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
-    match ::core::primitive::bool::then_some(fv.y != 0, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(!back_compat_and_did_iup, ()) {
-          ::core::option::Option::Some(()) => {
-            {
-              let answer = zone.point_mut(point_ix)?;
-              answer
-            }
-            .y += dy;
+    match Equality::from(fv.y == 0) {
+      Equality::Unequal => {
+        match phase {
+          CompatibilityPhase::AfterInterpolation => {}
+          CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
+            let point = zone.point_mut(point_ix)?;
+            point.y += dy;
           }
-          ::core::option::Option::None => {}
         }
 
         match touch {
@@ -775,7 +787,7 @@ impl GraphicsState<'_> {
           crate::truetype::graphics::Touch::Retain => {}
         }
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     Ok(())
@@ -844,21 +856,17 @@ impl CoordAxis {
 }
 
 fn scaled_coordinate(point: Point<F26Dot6>, axis: CoordAxis) -> Result<F26Dot6, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(axis == CoordAxis::X, ()) {
-      ::core::option::Option::Some(()) => point.x,
-      ::core::option::Option::None => point.y,
-    },
-  )
+  Ok(match Equality::from(axis == CoordAxis::X) {
+    Equality::Equal => point.x,
+    Equality::Unequal => point.y,
+  })
 }
 
 fn unscaled_coordinate(point: Point<i32>, axis: CoordAxis) -> Result<i32, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(axis == CoordAxis::X, ()) {
-      ::core::option::Option::Some(()) => point.x,
-      ::core::option::Option::None => point.y,
-    },
-  )
+  Ok(match Equality::from(axis == CoordAxis::X) {
+    Equality::Equal => point.x,
+    Equality::Unequal => point.y,
+  })
 }
 
 fn set_scaled_coordinate(
@@ -866,9 +874,9 @@ fn set_scaled_coordinate(
   axis: CoordAxis,
   coordinate: F26Dot6,
 ) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(axis == CoordAxis::X, ()) {
-    ::core::option::Option::Some(()) => point.x = coordinate,
-    ::core::option::Option::None => point.y = coordinate,
+  match Equality::from(axis == CoordAxis::X) {
+    Equality::Equal => point.x = coordinate,
+    Equality::Unequal => point.y = coordinate,
   }
 
   Ok(())
@@ -899,12 +907,9 @@ impl CoordinateInterpolation {
   fn new(anchors: CoordinateAnchors) -> Result<Self, Never> {
     let [current1, current2] = anchors.current;
     let [unscaled1, unscaled2] = anchors.unscaled;
-    let scale = match ::core::primitive::bool::then_some(
-      current1 == current2 || unscaled1 == unscaled2,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => CoordinateScale::Constant,
-      ::core::option::Option::None => {
+    let scale = match (current1.cmp(&current2), unscaled1.cmp(&unscaled2)) {
+      (Ordering::Equal, _) | (_, Ordering::Equal) => CoordinateScale::Constant,
+      _ => {
         let Ok(numerator) = (current2 - current1).to_bits();
         let denominator = unscaled2.wrapping_sub(unscaled1);
         let Ok(scale) = math::div(math::Ratio {
@@ -986,24 +991,8 @@ mod tests {
       contours: &[],
       flags: &mut [on_curve, off_curve, off_curve, on_curve],
     };
-    zone
-      .set_on_curve(
-        0..2,
-        match ::core::primitive::bool::then_some(true, ()) {
-          ::core::option::Option::Some(()) => crate::CurveKind::On,
-          ::core::option::Option::None => crate::CurveKind::Off,
-        },
-      )
-      .required()?;
-    zone
-      .set_on_curve(
-        2..4,
-        match ::core::primitive::bool::then_some(false, ()) {
-          ::core::option::Option::Some(()) => crate::CurveKind::On,
-          ::core::option::Option::None => crate::CurveKind::Off,
-        },
-      )
-      .required()?;
+    zone.set_on_curve(0..2, crate::CurveKind::On).required()?;
+    zone.set_on_curve(2..4, crate::CurveKind::Off).required()?;
     assert_eq!(zone.flags, &[on_curve, on_curve, off_curve, off_curve]);
 
     Ok(())
@@ -1396,16 +1385,8 @@ mod tests {
 
     gs.did_iup_x = crate::InterpolationProgress::Applied;
     gs.did_iup_y = crate::InterpolationProgress::Applied;
-    gs.move_zp2_point(
-      point_ix,
-      dx,
-      dy,
-      match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::truetype::graphics::Touch::Mark,
-        ::core::option::Option::None => crate::truetype::graphics::Touch::Retain,
-      },
-    )
-    .required()?;
+    gs.move_zp2_point(point_ix, dx, dy, crate::truetype::graphics::Touch::Retain)
+      .required()?;
     let required = (*match &gs.zones {
       [_, element, ..] => element,
     })
@@ -1416,16 +1397,8 @@ mod tests {
     gs.backward_compatibility = crate::BackwardCompatibility::Disabled;
     gs.did_iup_x = crate::InterpolationProgress::Pending;
     gs.did_iup_y = crate::InterpolationProgress::Pending;
-    gs.move_zp2_point(
-      point_ix,
-      dx,
-      dy,
-      match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::truetype::graphics::Touch::Mark,
-        ::core::option::Option::None => crate::truetype::graphics::Touch::Retain,
-      },
-    )
-    .required()?;
+    gs.move_zp2_point(point_ix, dx, dy, crate::truetype::graphics::Touch::Retain)
+      .required()?;
     let point = (*match &gs.zones {
       [_, element, ..] => element,
     })

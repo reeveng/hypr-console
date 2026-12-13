@@ -52,6 +52,29 @@ enum Follow {
   Skip,
 }
 
+impl From<bool> for Follow {
+  fn from(read: bool) -> Self {
+    match read {
+      true => Self::Read,
+      false => Self::Skip,
+    }
+  }
+}
+
+enum Checksum {
+  Verify,
+  Skip,
+}
+
+impl From<bool> for Checksum {
+  fn from(verify: bool) -> Self {
+    match verify {
+      true => Self::Verify,
+      false => Self::Skip,
+    }
+  }
+}
+
 impl Pass {
   fn follows(self, id: u32) -> Result<Follow, Never> {
     Ok(match (self, id) {
@@ -164,9 +187,11 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
   pub(crate) fn step(mut self) -> Result<Step<Self, Self>, Error> {
     let segment_end = self.file.segment_end;
 
-    match ::core::primitive::bool::then_some(self.at < segment_end, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Step::Halt(self)),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.at), &(segment_end)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(Step::Halt(self));
+      }
     }
 
     let found = self.window.header(Span {
@@ -213,15 +238,20 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
   fn cluster(mut self, header: &Header) -> Result<Step<Self, Self>, Error> {
     let segment_end = self.file.segment_end;
 
-    match self.file.first_cluster {
-      Some(_) => {}
-      None => {
+    let follow_headers = self
+      .file
+      .first_cluster
+      .map_or(Follow::Read, |_| Follow::Skip);
+
+    match follow_headers {
+      Follow::Skip => {}
+      Follow::Read => {
         self.file.first_cluster = Some(header.at);
         self.follow_seek_head(Pass::Headers)?;
 
-        match ::core::primitive::bool::then_some(self.options.index, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => return Ok(Step::Halt(self)),
+        match Follow::from(self.options.index) {
+          Follow::Read => {}
+          Follow::Skip => return Ok(Step::Halt(self)),
         }
       }
     }
@@ -236,15 +266,15 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
     )?;
     let Ok(data_start) = header.data_start();
 
-    match (self.options.verify_crc, header.size) {
-      (true, Size::Known(_)) => {
+    match (Checksum::from(self.options.verify_crc), header.size) {
+      (Checksum::Verify, Size::Known(_)) => {
         let data = self.window.read_vec(Span {
           start: data_start,
           end: info.end,
         })?;
         let Ok(()) = check_crc(self.file, header.at, &data);
       }
-      (true, Size::Unknown) | (false, _) => {}
+      (Checksum::Verify, Size::Unknown) | (Checksum::Skip, _) => {}
     }
 
     let Ok(cluster) = fitted::<_, u32>(self.file.clusters.len());
@@ -312,10 +342,9 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
         (Follow::Read, None) | (Follow::Skip, _) => continue,
       };
 
-      match ::core::primitive::bool::then_some(self.parsed.contains(&at) || at >= segment_end, ())
-      {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => {}
+      match Follow::from(!self.parsed.contains(&at) && at < segment_end) {
+        Follow::Skip => continue,
+        Follow::Read => {}
       }
 
       let found = self.window.header(Span {
@@ -357,9 +386,9 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       ElementBounds::Within => {}
     }
 
-    match ::core::primitive::bool::then_some(self.parsed.insert(header.at), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(end),
+    match Follow::from(self.parsed.insert(header.at)) {
+      Follow::Read => {}
+      Follow::Skip => return Ok(end),
     }
 
     let size = end.saturating_sub(start);
@@ -374,11 +403,11 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       (_, false) => {
         let data = self.window.read_vec(Span { start, end })?;
 
-        match ::core::primitive::bool::then_some(self.options.verify_crc, ()) {
-          ::core::option::Option::Some(()) => {
+        match Checksum::from(self.options.verify_crc) {
+          Checksum::Verify => {
             let Ok(()) = check_crc(self.file, header.at, &data);
           }
-          ::core::option::Option::None => {}
+          Checksum::Skip => {}
         }
 
         let Ok(()) = read_level1(self.file, header.id, &data);

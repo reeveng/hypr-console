@@ -1,0 +1,27 @@
+error: `std::env::args_os` reaches process arguments outside its owning boundary
+  --> $DIR/library.rs:4:13
+   |
+LL |     let _ = std::env::args_os();
+   |             ^^^^^^^^^^^^^^^^^
+   |
+   = help: read process arguments at the executable entry point and pass them to `console_core_arguments::read` or `read_with`
+   = note: `#[deny(explicit108_owned_host_operations)]` on by default
+
+error: `eprintln` reaches library diagnostics outside its owning boundary
+  --> $DIR/library.rs:5:5
+   |
+LL |     eprintln!("a diagnostic");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: send library diagnostics through `console_core_logging`. Return `Effect::Print` for user-facing program output
+
+error: `dbg` reaches library diagnostics outside its owning boundary
+  --> $DIR/library.rs:6:5
+   |
+LL |     dbg!("debugging");
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = help: send library diagnostics through `console_core_logging`. Return `Effect::Print` for user-facing program output
+
+error: aborting due to 3 previous errors
+

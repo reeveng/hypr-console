@@ -32,9 +32,9 @@ impl<'a> FontReadWithArgs<'a> for Metadata<'a> {
 
     let data_2 = value_1.ok_or(ReadError::OutOfBounds)?;
 
-    match ::core::primitive::bool::then_some([DLNG, SLNG].contains(&tag), ()) {
-      ::core::option::Option::Some(()) => VarLenArray::read(data_2).map(Metadata::ScriptLangTags),
-      ::core::option::Option::None => {
+    match Membership::from([DLNG, SLNG].contains(&tag)) {
+      Membership::Included => VarLenArray::read(data_2).map(Metadata::ScriptLangTags),
+      Membership::Excluded => {
         let Ok(value_2) = data_2.as_bytes();
 
         Ok(Metadata::Other(value_2))
@@ -171,5 +171,19 @@ mod tests {
     check_script_lang_tags(design_languages, &["en-latn", "latn"])?;
     check_script_lang_tags(supported_languages, &["latn"])?;
     ::core::result::Result::Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

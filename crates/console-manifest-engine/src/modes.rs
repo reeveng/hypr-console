@@ -6,26 +6,46 @@
 
 use console_core_never::Never;
 
+enum SudoPolicy {
+  PolicyFile,
+  OtherFile,
+}
+
+impl From<bool> for SudoPolicy {
+  fn from(policy_file: bool) -> Self {
+    match policy_file {
+      true => Self::PolicyFile,
+      false => Self::OtherFile,
+    }
+  }
+}
+
+enum ExecutablePath {
+  OnPath,
+  Elsewhere,
+}
+
+impl From<bool> for ExecutablePath {
+  fn from(on_path: bool) -> Self {
+    match on_path {
+      true => Self::OnPath,
+      false => Self::Elsewhere,
+    }
+  }
+}
+
 pub fn of(live: &str, head: &[u8]) -> Result<u32, Never> {
-  match {
-    ::core::primitive::bool::then_some(
-      live == "/etc/sudoers" || live.starts_with("/etc/sudoers.d/"),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match SudoPolicy::from(live == "/etc/sudoers" || live.starts_with("/etc/sudoers.d/")) {
+    SudoPolicy::PolicyFile => {
       return Ok(0o440);
     }
-    ::core::option::Option::None => {}
+    SudoPolicy::OtherFile => {}
   }
 
   Ok(
-    match ::core::primitive::bool::then_some(
-      live.contains("/bin/") || live.contains("/sbin/"),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => 0o755,
-      ::core::option::Option::None => match head {
+    match ExecutablePath::from(live.contains("/bin/") || live.contains("/sbin/")) {
+      ExecutablePath::OnPath => 0o755,
+      ExecutablePath::Elsewhere => match head {
         [b'#', b'!', ..] => 0o755,
         [0x7f, b'E', b'L', b'F', ..] => 0o755,
         _ => 0o644,

@@ -16,6 +16,7 @@ use crate::reading::Reader;
 use crate::refinement;
 use crate::regions::RegionInfo;
 use crate::standard::Standard;
+use crate::symbols::Entropy;
 
 const MAX_INSTANCES: u32 = 10_000;
 
@@ -557,9 +558,9 @@ fn strip(
   strip.t = top;
 
   for step in 0..=settings.instances.saturating_add(1) {
-    match ::core::primitive::bool::then_some(count > settings.instances, ()) {
-      ::core::option::Option::Some(()) => return Err(DecodeError::TooManySymbols),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(count), &(settings.instances)) {
+      Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::TooManySymbols),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let next = match step {
@@ -611,9 +612,9 @@ pub(crate) fn decode_with(
   settings: &Settings,
   region: &mut Bitmap,
 ) -> Result<(), DecodeError> {
-  match ::core::primitive::bool::then_some(settings.instances > MAX_INSTANCES, ()) {
-    ::core::option::Option::Some(()) => return Err(DecodeError::TooManyInstances),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(settings.instances), &(MAX_INSTANCES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::TooManyInstances),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let size = 1i32
@@ -625,9 +626,9 @@ pub(crate) fn decode_with(
   let mut count = 0u32;
 
   for _strip in 0..settings.instances {
-    match ::core::primitive::bool::then_some(count >= settings.instances, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(count), &(settings.instances)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let counted = strip(
@@ -680,9 +681,12 @@ fn offset_of(bits: u16) -> Result<i8, Never> {
   Ok(i8::from_be_bytes([extended]))
 }
 
-fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, bool), DecodeError> {
+fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, Entropy), DecodeError> {
   let word = reader.u16()?;
-  let huffman = word & 0x0001 != 0;
+  let entropy = match word & 0x0001 {
+    0 => Entropy::Decoder,
+    _ => Entropy::Huffman,
+  };
   let refining = match word & 0x0002 {
     0 => Refining::Forbidden,
     _ => Refining::Allowed,
@@ -721,7 +725,7 @@ fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, bool), DecodeError>
     instances: 0,
   };
 
-  Ok((settings, huffman))
+  Ok((settings, entropy))
 }
 
 pub(crate) fn parse<'a>(
@@ -729,14 +733,14 @@ pub(crate) fn parse<'a>(
   symbols: u32,
 ) -> Result<Header<'a>, DecodeError> {
   let info = RegionInfo::parse(reader)?;
-  let (mut settings, huffman) = parse_flags(reader)?;
-  let selections = match ::core::primitive::bool::then_some(huffman, ()) {
-    ::core::option::Option::Some(()) => {
+  let (mut settings, entropy) = parse_flags(reader)?;
+  let selections = match entropy {
+    Entropy::Huffman => {
       let parsed = Selections::parse(reader)?;
 
       Some(parsed)
     }
-    ::core::option::Option::None => None,
+    Entropy::Decoder => None,
   };
 
   match (settings.refining, settings.refinement.template) {

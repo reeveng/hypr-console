@@ -19,7 +19,7 @@ default = ["desktop"]
 desktop = [
     "dep:console-core-arguments",
     "dep:console-core-logging",
-    "dep:console-operating-system-linux",
+    "dep:console-operating-system-calculator",
     "dep:console-panel-user-interface",
 ]
 
@@ -34,8 +34,7 @@ console-core-state-machine = { path = "../console-core-state-machine", default-f
 console-core-words.workspace = true
 console-panel-user-interface = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-console-operating-system-linux = { workspace = true, optional = true }
+console-operating-system-calculator = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true

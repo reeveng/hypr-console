@@ -1,6 +1,9 @@
-use crate::{Path, Point, Transform};
+use crate::{FiniteF32, Path, Point, Transform};
 use crate::{StrictNormalized, StrictNum};
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
+use core::num::FpCategory;
 
 use crate::dash::StrokeDash;
 use crate::floating_point::{NonZeroPositiveF32, NormalizedF32, NormalizedF32Exclusive};
@@ -90,7 +93,7 @@ type CapProc = fn(
   pivot: Point,
   normal: Point,
   stop: Point,
-  other_path: Option<&PathBuilder>,
+  segment: SegmentShape,
   path: &mut PathBuilder,
 ) -> core::result::Result<(), console_core_never::Never>;
 
@@ -221,6 +224,11 @@ enum JoinProgress {
   Joined,
 }
 
+enum LineExtent {
+  Draw,
+  Skip,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum TangentAlignment {
   CoDirected,
@@ -337,34 +345,19 @@ impl PathStroker {
   pub fn compute_resolution_scale(
     ts: &Transform,
   ) -> core::result::Result<f32, console_core_never::Never> {
-    let Ok(point) = Point::from_xy(ts.sx, ts.kx);
-    let Ok(sx) = point.length();
-    let Ok(sy) = ({
-      let Ok(explicit_value) = Point::from_xy(ts.ky, ts.sy);
-      explicit_value
+    let Ok(horizontal) = Point::from_xy(ts.sx, ts.kx);
+    let Ok(vertical) = Point::from_xy(ts.ky, ts.sy);
+    let Ok(width) = horizontal.length();
+    let Ok(height) = vertical.length();
+    let scale = match (FiniteF32::new(width), FiniteF32::new(height)) {
+      (Some(finite_width), Some(finite_height)) => finite_width.get().max(finite_height.get()),
+      (None, _) | (_, None) => return Ok(1.0),
+    };
+
+    Ok(match scale.partial_cmp(&0.0) {
+      Some(Ordering::Greater) => scale,
+      Some(Ordering::Less | Ordering::Equal) | None => 1.0,
     })
-    .length();
-
-    match ::core::primitive::bool::then_some(sx.is_finite() && sy.is_finite(), ()) {
-      ::core::option::Option::Some(()) => {
-        let scale = sx.max(sy);
-
-        match ::core::cmp::PartialOrd::partial_cmp(
-          &::core::convert::identity(scale),
-          &::core::convert::identity(0.0),
-        ) {
-          ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-            return Ok(scale);
-          }
-          ::core::option::Option::Some(::core::cmp::Ordering::Less)
-          | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-          | ::core::option::Option::None => {}
-        }
-      }
-      ::core::option::Option::None => {}
-    }
-
-    Ok(1.0)
   }
 
   #[cfg_attr(
@@ -464,11 +457,11 @@ impl PathStroker {
         PathSegment::Close => {
           let Ok(close) = self.finish_closed_segment(stroke.line_cap, last_segment);
 
-          match (matches!(close, CloseStroke::ContinuesWithLine)).then_some(()) {
-            Some(()) => {
+          match close {
+            CloseStroke::ContinuesWithLine => {
               last_segment = SegmentShape::Line;
             }
-            None => {}
+            CloseStroke::EndsContour => {}
           }
         }
       }
@@ -482,30 +475,30 @@ impl PathStroker {
     cap: LineCap,
     last_segment: SegmentShape,
   ) -> Result<CloseStroke, Never> {
-    match ::core::primitive::bool::then_some(cap != LineCap::Butt, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(cap == LineCap::Butt) {
+      Equality::Unequal => {
         let Ok(move_only) = self.has_only_move_to();
 
-        match (matches!(move_only, crate::HasOnlyMoveToAnswer::Yes)).then_some(()) {
-          Some(()) => {
+        match move_only {
+          crate::HasOnlyMoveToAnswer::Yes => {
             let Ok(origin) = self.move_to_pt();
             let Ok(()) = self.line_to(origin, None);
 
             return Ok(CloseStroke::ContinuesWithLine);
           }
-          None => {}
+          crate::HasOnlyMoveToAnswer::No => {}
         }
 
         let Ok(empty) = self.is_current_contour_empty();
 
-        match (matches!(empty, crate::IsCurrentContourEmptyAnswer::Yes)).then_some(()) {
-          Some(()) => {
+        match empty {
+          crate::IsCurrentContourEmptyAnswer::Yes => {
             return Ok(CloseStroke::ContinuesWithLine);
           }
-          None => {}
+          crate::IsCurrentContourEmptyAnswer::No => {}
         }
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     let Ok(()) = self.close(last_segment);
@@ -527,14 +520,11 @@ impl PathStroker {
   }
 
   fn move_to(&mut self, p: Point) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      matches!(self.contour_phase, ContourPhase::Drawing),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match self.contour_phase {
+      ContourPhase::Drawing => {
         let Ok(()) = self.finish_contour(ContourEnd::Cap, SegmentShape::Other);
       }
-      ::core::option::Option::None => {}
+      ContourPhase::Vacant | ContourPhase::Moved => {}
     }
 
     self.contour_phase = ContourPhase::Moved;
@@ -545,64 +535,54 @@ impl PathStroker {
     Ok(())
   }
 
+  fn line_extent(&self, p: Point, iter: Option<&PathSegmentsIter>) -> Result<LineExtent, Never> {
+    let Ok(equals_within_tolerance) = self.prev_pt.equals_within_tolerance(
+      p,
+      crate::CoordinateTolerance(SCALAR_NEARLY_ZERO * self.metrics.tolerance),
+    );
+
+    match equals_within_tolerance {
+      crate::EqualsWithinToleranceAnswer::Yes => {}
+      crate::EqualsWithinToleranceAnswer::No => return Ok(LineExtent::Draw),
+    }
+
+    let Ok(butt_cap) = fn_ptr_eq(self.capper, butt_capper);
+
+    Ok(match (butt_cap, self.join_progress, iter) {
+      (crate::FnPtrEqAnswer::Yes, _, _) | (_, JoinProgress::Joined, _) => LineExtent::Skip,
+      (crate::FnPtrEqAnswer::No, JoinProgress::AtMove, Some(segments)) => {
+        let Ok(tangent) = segments.has_valid_tangent();
+
+        match tangent {
+          crate::HasValidTangentAnswer::Yes => LineExtent::Skip,
+          crate::HasValidTangentAnswer::No => LineExtent::Draw,
+        }
+      }
+      (crate::FnPtrEqAnswer::No, JoinProgress::AtMove, None) => LineExtent::Draw,
+    })
+  }
+
   fn line_to(
     &mut self,
     p: Point,
     iter: Option<&PathSegmentsIter>,
   ) -> core::result::Result<(), console_core_never::Never> {
-    let Ok(equals_within_tolerance) = self.prev_pt.equals_within_tolerance(
-      p,
-      crate::CoordinateTolerance(SCALAR_NEARLY_ZERO * self.metrics.tolerance),
-    );
-    let teeny_line = matches!(
-      equals_within_tolerance,
-      crate::EqualsWithinToleranceAnswer::Yes
-    );
+    let Ok(extent) = self.line_extent(p, iter);
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        {
-          let Ok(explicit_value) = fn_ptr_eq(self.capper, butt_capper);
-          explicit_value
-        },
-        crate::FnPtrEqAnswer::Yes
-      ) && teeny_line,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(
-      teeny_line
-        && (matches!(self.join_progress, JoinProgress::Joined)
-          || iter.map(|i| {
-            let Ok(has_valid_tangent) = i.has_valid_tangent();
-
-            matches!(has_valid_tangent, crate::HasValidTangentAnswer::Yes)
-          }) == Some(true)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match extent {
+      LineExtent::Draw => {}
+      LineExtent::Skip => return Ok(()),
     }
 
     let Ok(mut normal) = Point::zero();
     let Ok(mut unit_normal) = Point::zero();
     let Ok(pre_join_to) = self.pre_join_to(p, SegmentShape::Line, &mut normal, &mut unit_normal);
 
-    match ::core::primitive::bool::then_some(
-      !matches!(pre_join_to, crate::PreJoinToAnswer::Yes),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match pre_join_to {
+      crate::PreJoinToAnswer::No => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      crate::PreJoinToAnswer::Yes => {}
     }
 
     let Ok(()) = self.outer.line_to(p.x + normal.x, p.y + normal.y);
@@ -621,24 +601,32 @@ impl PathStroker {
     let quad = [self.prev_pt, p1, p2];
     let Ok((reduction, reduction_type)) = check_quad_linear(&quad);
 
-    match ::core::primitive::bool::then_some(reduction_type == ReductionType::Point, ()) {
-      ::core::option::Option::Some(()) => {
+    match reduction_type {
+      ReductionType::Point => {
         let Ok(()) = self.line_to(p2, None);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      ReductionType::Line
+      | ReductionType::Quad
+      | ReductionType::Degenerate
+      | ReductionType::Degenerate2
+      | ReductionType::Degenerate3 => {}
     }
 
-    match ::core::primitive::bool::then_some(reduction_type == ReductionType::Line, ()) {
-      ::core::option::Option::Some(()) => {
+    match reduction_type {
+      ReductionType::Line => {
         let Ok(()) = self.line_to(p2, None);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      ReductionType::Point
+      | ReductionType::Quad
+      | ReductionType::Degenerate
+      | ReductionType::Degenerate2
+      | ReductionType::Degenerate3 => {}
     }
 
-    match ::core::primitive::bool::then_some(reduction_type == ReductionType::Degenerate, ()) {
-      ::core::option::Option::Some(()) => {
+    match reduction_type {
+      ReductionType::Degenerate => {
         let Ok(()) = self.line_to(reduction, None);
         let save_joiner = self.joiner;
         self.joiner = round_joiner;
@@ -646,14 +634,22 @@ impl PathStroker {
         self.joiner = save_joiner;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      ReductionType::Point
+      | ReductionType::Line
+      | ReductionType::Quad
+      | ReductionType::Degenerate2
+      | ReductionType::Degenerate3 => {}
     }
 
-    match ::core::primitive::bool::then_some(reduction_type != ReductionType::Quad, ()) {
-      ::core::option::Option::Some(()) => {
+    match reduction_type {
+      ReductionType::Point
+      | ReductionType::Line
+      | ReductionType::Degenerate
+      | ReductionType::Degenerate2
+      | ReductionType::Degenerate3 => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      ReductionType::Quad => {}
     }
 
     let Ok(mut normal_ab) = Point::zero();
@@ -662,15 +658,12 @@ impl PathStroker {
     let Ok(mut unit_bc) = Point::zero();
     let Ok(pre_join_to) = self.pre_join_to(p1, SegmentShape::Other, &mut normal_ab, &mut unit_ab);
 
-    match ::core::primitive::bool::then_some(
-      !matches!(pre_join_to, crate::PreJoinToAnswer::Yes),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match pre_join_to {
+      crate::PreJoinToAnswer::No => {
         let Ok(()) = self.line_to(p2, None);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      crate::PreJoinToAnswer::Yes => {}
     }
 
     let mut quad_points = QuadConstruct::default();
@@ -689,30 +682,16 @@ impl PathStroker {
     );
     let Ok(_approximation) = self.stroke_curve(StrokeCurve::Quadratic(&quad), &mut quad_points);
 
-    let ok = matches!(
-      {
-        let Ok(explicit_value) = set_normal_unit_normal(
-          match quad {
-            [_, _explicit_element, ..] => _explicit_element,
-          },
-          match quad {
-            [_, _, _explicit_element, ..] => _explicit_element,
-          },
-          self.metrics,
-          &mut normal_bc,
-          &mut unit_bc,
-        );
-        explicit_value
-      },
-      crate::SetNormalUnitNormalAnswer::Yes
-    );
+    let [_, control, end] = quad;
+    let Ok(normalized) =
+      set_normal_unit_normal(control, end, self.metrics, &mut normal_bc, &mut unit_bc);
 
-    match ::core::primitive::bool::then_some(!ok, ()) {
-      ::core::option::Option::Some(()) => {
+    match normalized {
+      crate::SetNormalUnitNormalAnswer::No => {
         normal_bc = normal_ab;
         unit_bc = unit_ab;
       }
-      ::core::option::Option::None => {}
+      crate::SetNormalUnitNormalAnswer::Yes => {}
     }
 
     let Ok(()) = self.post_join_to(p2, normal_bc, unit_bc);
@@ -732,74 +711,43 @@ impl PathStroker {
     let Ok(mut tangent_pt) = Point::zero();
     let Ok(reduction_type) = check_cubic_linear(&cubic, &mut reduction, Some(&mut tangent_pt));
 
-    match ::core::primitive::bool::then_some(reduction_type == ReductionType::Point, ()) {
-      ::core::option::Option::Some(()) => {
+    match reduction_type {
+      ReductionType::Point | ReductionType::Line => {
         let Ok(()) = self.line_to(pt3, None);
         return Ok(());
       }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(reduction_type == ReductionType::Line, ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = self.line_to(pt3, None);
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(
-      ReductionType::Degenerate <= reduction_type && ReductionType::Degenerate3 >= reduction_type,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = self.line_to(
-          match reduction {
-            [_explicit_element, ..] => _explicit_element,
-          },
-          None,
-        );
+      ReductionType::Degenerate | ReductionType::Degenerate2 | ReductionType::Degenerate3 => {
+        let [first, second, third] = reduction;
+        let Ok(()) = self.line_to(first, None);
         let save_joiner = self.joiner;
         self.joiner = round_joiner;
 
-        match ::core::primitive::bool::then_some(ReductionType::Degenerate2 <= reduction_type, ())
-        {
-          ::core::option::Option::Some(()) => {
-            let Ok(()) = self.line_to(
-              match reduction {
-                [_, _explicit_element, ..] => _explicit_element,
-              },
-              None,
-            );
+        match reduction_type {
+          ReductionType::Degenerate2 | ReductionType::Degenerate3 => {
+            let Ok(()) = self.line_to(second, None);
           }
-          ::core::option::Option::None => {}
+          ReductionType::Point
+          | ReductionType::Line
+          | ReductionType::Quad
+          | ReductionType::Degenerate => {}
         }
 
-        match ::core::primitive::bool::then_some(ReductionType::Degenerate3 == reduction_type, ())
-        {
-          ::core::option::Option::Some(()) => {
-            let Ok(()) = self.line_to(
-              match reduction {
-                [_, _, _explicit_element, ..] => _explicit_element,
-              },
-              None,
-            );
+        match reduction_type {
+          ReductionType::Degenerate3 => {
+            let Ok(()) = self.line_to(third, None);
           }
-          ::core::option::Option::None => {}
+          ReductionType::Point
+          | ReductionType::Line
+          | ReductionType::Quad
+          | ReductionType::Degenerate
+          | ReductionType::Degenerate2 => {}
         }
 
         let Ok(()) = self.line_to(pt3, None);
         self.joiner = save_joiner;
         return Ok(());
       }
-      ::core::option::Option::None => {}
-    }
-
-    match ::core::primitive::bool::then_some(reduction_type != ReductionType::Quad, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+      ReductionType::Quad => {}
     }
 
     let Ok(mut normal_ab) = Point::zero();
@@ -813,15 +761,12 @@ impl PathStroker {
       &mut unit_ab,
     );
 
-    match ::core::primitive::bool::then_some(
-      !matches!(pre_join_to, crate::PreJoinToAnswer::Yes),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match pre_join_to {
+      crate::PreJoinToAnswer::No => {
         let Ok(()) = self.line_to(pt3, None);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      crate::PreJoinToAnswer::Yes => {}
     }
 
     let Ok(mut t_values) = path_geometry::new_t_values();
@@ -1169,16 +1114,8 @@ impl PathStroker {
     let Ok(updated_start) = degenerate_vector(beginning);
     let Ok(updated_end) = degenerate_vector(ending);
 
-    match (matches!(
-      (updated_start, updated_end),
-      (
-        crate::DegenerateVectorAnswer::No,
-        crate::DegenerateVectorAnswer::No
-      )
-    ))
-    .then_some(())
-    {
-      Some(()) => {
+    match (updated_start, updated_end) {
+      (crate::DegenerateVectorAnswer::No, crate::DegenerateVectorAnswer::No) => {
         let Ok(normalized) =
           set_normal_unit_normal2(ending, self.metrics, normal_cd, unit_normal_cd);
 
@@ -1187,7 +1124,7 @@ impl PathStroker {
           crate::SetNormalUnitNormal2Answer::No => {}
         }
       }
-      None => {}
+      (crate::DegenerateVectorAnswer::Yes, _) | (_, crate::DegenerateVectorAnswer::Yes) => {}
     }
 
     *normal_cd = normal_ab;
@@ -1204,11 +1141,11 @@ impl PathStroker {
     let Ok(()) = self.cubic_quad_ends(cubic, quad_points);
     let Ok(result_type) = self.intersect_ray(IntersectRayType::CtrlPt, quad_points);
 
-    match ::core::primitive::bool::then_some(result_type != ResultType::Quad, ()) {
-      ::core::option::Option::Some(()) => {
+    match result_type {
+      ResultType::Split | ResultType::Degenerate => {
         return Ok(result_type);
       }
-      ::core::option::Option::None => {}
+      ResultType::Quad => {}
     }
 
     let Ok(mut ray0) = Point::zero();
@@ -1224,43 +1161,41 @@ impl PathStroker {
     cubic: &[Point; 4],
     quad_points: &mut QuadConstruct,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(quad_points.tangent_start.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+    let [start, _, end] = &mut quad_points.quad;
+    let start_tangent = match quad_points.tangent_start {
+      Some(cached) => cached,
+      None => {
         let Ok(mut cubic_start_pt) = Point::zero();
         let Ok(mut tangent) = Point::zero();
         let Ok(()) = self.cubic_perp_ray(
           cubic,
           quad_points.start_t,
           &mut cubic_start_pt,
-          {
-            let [_explicit_part, ..] = &mut quad_points.quad;
-            _explicit_part
-          },
+          start,
           Some(&mut tangent),
         );
-        quad_points.tangent_start = Some(tangent);
-      }
-      ::core::option::Option::None => {}
-    }
 
-    match ::core::primitive::bool::then_some(quad_points.tangent_end.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+        tangent
+      }
+    };
+    let end_tangent = match quad_points.tangent_end {
+      Some(cached) => cached,
+      None => {
         let Ok(mut cubic_end_pt) = Point::zero();
         let Ok(mut tangent) = Point::zero();
         let Ok(()) = self.cubic_perp_ray(
           cubic,
           quad_points.end_t,
           &mut cubic_end_pt,
-          {
-            let [_, _, _explicit_part, ..] = &mut quad_points.quad;
-            _explicit_part
-          },
+          end,
           Some(&mut tangent),
         );
-        quad_points.tangent_end = Some(tangent);
+
+        tangent
       }
-      ::core::option::Option::None => {}
-    }
+    };
+    quad_points.tangent_start = Some(start_tangent);
+    quad_points.tangent_end = Some(end_tangent);
 
     Ok(())
   }
@@ -1279,11 +1214,8 @@ impl PathStroker {
     end: ContourEnd,
     current_segment: SegmentShape,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      matches!(self.contour_phase, ContourPhase::Drawing),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match self.contour_phase {
+      ContourPhase::Drawing => {
         match end {
           ContourEnd::Join => {
             let join = StrokeJoin {
@@ -1314,28 +1246,20 @@ impl PathStroker {
               Some(point) => point,
               None => Point::default(),
             };
-            let other_path = match current_segment {
-              SegmentShape::Line => Some(&self.inner),
-              SegmentShape::Other => None,
-            };
             let Ok(()) = (self.capper)(
               self.prev_pt,
               self.prev_normal,
               pt,
-              other_path,
+              current_segment,
               &mut self.outer,
             );
             let Ok(()) = self.outer.reverse_path_to(&self.inner);
 
-            let other_path_2 = match self.previous_segment {
-              SegmentShape::Line => Some(&self.inner),
-              SegmentShape::Other => None,
-            };
             let Ok(()) = (self.capper)(
               self.first_pt,
               -self.first_normal,
               self.first_outer_pt,
-              other_path_2,
+              self.previous_segment,
               &mut self.outer,
             );
             let Ok(()) = self.outer.close();
@@ -1344,16 +1268,15 @@ impl PathStroker {
 
         let Ok(is_empty) = self.cusper.is_empty();
 
-        match ::core::primitive::bool::then_some(!matches!(is_empty, crate::Emptiness::Empty), ())
-        {
-          ::core::option::Option::Some(()) => {
+        match is_empty {
+          crate::Emptiness::NonEmpty => {
             let Ok(()) = self.outer.push_path_builder(&self.cusper);
             let Ok(()) = self.cusper.clear();
           }
-          ::core::option::Option::None => {}
+          crate::Emptiness::Empty => {}
         }
       }
-      ::core::option::Option::None => {}
+      ContourPhase::Vacant | ContourPhase::Moved => {}
     }
 
     let Ok(()) = self.inner.clear();
@@ -1371,35 +1294,26 @@ impl PathStroker {
     normal: &mut Point,
     unit_normal: &mut Point,
   ) -> core::result::Result<crate::PreJoinToAnswer, console_core_never::Never> {
-    match (matches!(self.contour_phase, ContourPhase::Vacant)).then_some(()) {
-      Some(()) => {
+    match self.contour_phase {
+      ContourPhase::Vacant => {
         return Ok(crate::PreJoinToAnswer::No);
       }
-      None => {}
+      ContourPhase::Moved | ContourPhase::Drawing => {}
     }
 
     let prev_x = self.prev_pt.x;
     let prev_y = self.prev_pt.y;
 
-    let normal_set = matches!(
-      {
-        let Ok(explicit_value) =
-          set_normal_unit_normal(self.prev_pt, p, self.metrics, normal, unit_normal);
-        explicit_value
-      },
-      crate::SetNormalUnitNormalAnswer::Yes
-    );
+    let Ok(normal_set) =
+      set_normal_unit_normal(self.prev_pt, p, self.metrics, normal, unit_normal);
 
-    match ::core::primitive::bool::then_some(!normal_set, ()) {
-      ::core::option::Option::Some(()) => {
+    match normal_set {
+      crate::SetNormalUnitNormalAnswer::No => {
         let Ok(same_cap) = fn_ptr_eq(self.capper, butt_capper);
 
         match same_cap {
           crate::FnPtrEqAnswer::Yes => {
-            return Ok(match ::core::primitive::bool::then_some(false, ()) {
-              ::core::option::Option::Some(()) => crate::PreJoinToAnswer::Yes,
-              ::core::option::Option::None => crate::PreJoinToAnswer::No,
-            });
+            return Ok(crate::PreJoinToAnswer::No);
           }
           crate::FnPtrEqAnswer::No => {}
         }
@@ -1411,14 +1325,11 @@ impl PathStroker {
           explicit_value
         };
       }
-      ::core::option::Option::None => {}
+      crate::SetNormalUnitNormalAnswer::Yes => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      matches!(self.contour_phase, ContourPhase::Moved),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match self.contour_phase {
+      ContourPhase::Moved => {
         self.first_normal = *normal;
         self.first_unit_normal = *unit_normal;
         let Ok(point) = Point::from_xy(prev_x + normal.x, prev_y + normal.y);
@@ -1429,7 +1340,7 @@ impl PathStroker {
           .move_to(self.first_outer_pt.x, self.first_outer_pt.y);
         let Ok(()) = self.inner.move_to(prev_x - normal.x, prev_y - normal.y);
       }
-      ::core::option::Option::None => {
+      ContourPhase::Vacant | ContourPhase::Drawing => {
         let join = StrokeJoin {
           before: self.prev_unit_normal,
           pivot: self.prev_pt,
@@ -1446,10 +1357,7 @@ impl PathStroker {
 
     self.previous_segment = current_segment;
 
-    Ok(match ::core::primitive::bool::then_some(true, ()) {
-      ::core::option::Option::Some(()) => crate::PreJoinToAnswer::Yes,
-      ::core::option::Option::None => crate::PreJoinToAnswer::No,
-    })
+    Ok(crate::PreJoinToAnswer::Yes)
   }
 
   fn post_join_to(
@@ -1488,51 +1396,49 @@ impl PathStroker {
     quad: &[Point; 3],
     quad_points: &mut QuadConstruct,
   ) -> core::result::Result<ResultType, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(quad_points.tangent_start.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+    let [start, _, end] = &mut quad_points.quad;
+    let start_tangent = match quad_points.tangent_start {
+      Some(cached) => cached,
+      None => {
         let Ok(mut quad_start_pt) = Point::zero();
         let Ok(mut tangent) = Point::zero();
         let Ok(()) = self.quad_perp_ray(
           quad,
           quad_points.start_t,
           &mut quad_start_pt,
-          {
-            let [_explicit_part, ..] = &mut quad_points.quad;
-            _explicit_part
-          },
+          start,
           Some(&mut tangent),
         );
-        quad_points.tangent_start = Some(tangent);
-      }
-      ::core::option::Option::None => {}
-    }
 
-    match ::core::primitive::bool::then_some(quad_points.tangent_end.is_none(), ()) {
-      ::core::option::Option::Some(()) => {
+        tangent
+      }
+    };
+    let end_tangent = match quad_points.tangent_end {
+      Some(cached) => cached,
+      None => {
         let Ok(mut quad_end_pt) = Point::zero();
         let Ok(mut tangent) = Point::zero();
         let Ok(()) = self.quad_perp_ray(
           quad,
           quad_points.end_t,
           &mut quad_end_pt,
-          {
-            let [_, _, _explicit_part, ..] = &mut quad_points.quad;
-            _explicit_part
-          },
+          end,
           Some(&mut tangent),
         );
-        quad_points.tangent_end = Some(tangent);
+
+        tangent
       }
-      ::core::option::Option::None => {}
-    }
+    };
+    quad_points.tangent_start = Some(start_tangent);
+    quad_points.tangent_end = Some(end_tangent);
 
     let Ok(result_type) = self.intersect_ray(IntersectRayType::CtrlPt, quad_points);
 
-    match ::core::primitive::bool::then_some(result_type != ResultType::Quad, ()) {
-      ::core::option::Option::Some(()) => {
+    match result_type {
+      ResultType::Split | ResultType::Degenerate => {
         return Ok(result_type);
       }
-      ::core::option::Option::None => {}
+      ResultType::Quad => {}
     }
 
     let Ok(mut ray0) = Point::zero();
@@ -1552,15 +1458,12 @@ impl PathStroker {
   ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(set_length) = dxy.set_length(self.metrics.radius);
 
-    match ::core::primitive::bool::then_some(
-      !matches!(set_length, crate::SetLengthAnswer::Yes),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match set_length {
+      crate::SetLengthAnswer::No => {
         let Ok(point) = Point::from_xy(self.metrics.radius, 0.0);
         *dxy = point;
       }
-      ::core::option::Option::None => {}
+      crate::SetLengthAnswer::Yes => {}
     }
 
     let axis_flip = match self.stroke_type {
@@ -1617,8 +1520,8 @@ impl PathStroker {
     &mut self,
     quad_points: &QuadConstruct,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match ::core::primitive::bool::then_some(self.stroke_type == StrokeType::Outer, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.stroke_type {
+      StrokeType::Outer => {
         let Ok(()) = self.outer.line_to(
           {
             let [_, _, projected_element, ..] = &quad_points.quad;
@@ -1632,7 +1535,7 @@ impl PathStroker {
           .y,
         );
       }
-      ::core::option::Option::None => {
+      StrokeType::Inner => {
         let Ok(()) = self.inner.line_to(
           {
             let [_, _, projected_element, ..] = &quad_points.quad;
@@ -1717,14 +1620,8 @@ impl PathStroker {
 
     let Ok(denom) = a_len.cross(b_len);
 
-    match ::core::primitive::bool::then_some(
-      ::core::matches!(
-        ::core::primitive::f32::classify(denom),
-        ::core::num::FpCategory::Zero
-      ) || !denom.is_finite(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match denom.classify() {
+      FpCategory::Zero | FpCategory::Nan | FpCategory::Infinite => {
         let Ok(dot) = a_len.dot(b_len);
         quad_points.tangent_alignment = match ::core::cmp::PartialOrd::partial_cmp(
           &::core::convert::identity(dot),
@@ -1737,7 +1634,7 @@ impl PathStroker {
         };
         return Ok(ResultType::Degenerate);
       }
-      ::core::option::Option::None => {}
+      FpCategory::Normal | FpCategory::Subnormal => {}
     }
 
     quad_points.tangent_alignment = TangentAlignment::CoDirected;
@@ -1746,8 +1643,8 @@ impl PathStroker {
     let Ok(numer_b) = a_len.cross(ab0);
 
     match ::core::cmp::Ord::cmp(
-      &::core::convert::identity((numer_a >= 0.0)),
-      &::core::convert::identity((numer_b >= 0.0)),
+      &::core::convert::identity(numer_a >= 0.0),
+      &::core::convert::identity(numer_b >= 0.0),
     ) {
       ::core::cmp::Ordering::Equal => {
         let Ok(dist1) = pt_to_line(start, end, end_tangent);
@@ -1771,15 +1668,11 @@ impl PathStroker {
     }
 
     numer_a /= denom;
-    let valid_divide = numer_a > numer_a - 1.0;
 
-    match ::core::primitive::bool::then_some(valid_divide, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(
-          intersect_ray_type == IntersectRayType::CtrlPt,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+    match numer_a.partial_cmp(&(numer_a - 1.0)) {
+      Some(Ordering::Greater) => {
+        match intersect_ray_type {
+          IntersectRayType::CtrlPt => {
             {
               let [_, projected_element, ..] = &mut quad_points.quad;
               projected_element
@@ -1791,12 +1684,12 @@ impl PathStroker {
             }
             .y = start.y * (1.0 - numer_a) + start_tangent.y * numer_a;
           }
-          ::core::option::Option::None => {}
+          IntersectRayType::ResultType => {}
         }
 
         return Ok(ResultType::Quad);
       }
-      ::core::option::Option::None => {}
+      Some(Ordering::Less | Ordering::Equal) | None => {}
     }
 
     let Ok(dot) = a_len.dot(b_len);
@@ -1841,15 +1734,10 @@ impl PathStroker {
   fn has_only_move_to(
     &self,
   ) -> core::result::Result<crate::HasOnlyMoveToAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        matches!(self.contour_phase, ContourPhase::Moved),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::HasOnlyMoveToAnswer::Yes,
-        ::core::option::Option::None => crate::HasOnlyMoveToAnswer::No,
-      },
-    )
+    Ok(match self.contour_phase {
+      ContourPhase::Moved => crate::HasOnlyMoveToAnswer::Yes,
+      ContourPhase::Vacant | ContourPhase::Drawing => crate::HasOnlyMoveToAnswer::No,
+    })
   }
 
   fn is_current_contour_empty(
@@ -1857,26 +1745,20 @@ impl PathStroker {
   ) -> core::result::Result<crate::IsCurrentContourEmptyAnswer, console_core_never::Never> {
     let Ok(is_zero_length_since_point) = self.inner.is_zero_length_since_point(0);
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        matches!(
-          is_zero_length_since_point,
-          crate::IsZeroLengthSincePointAnswer::Yes
-        ) && matches!(
-          {
-            let Ok(explicit_value) = self
-              .outer
-              .is_zero_length_since_point(self.first_outer_pt_index_in_contour);
-            explicit_value
-          },
-          crate::IsZeroLengthSincePointAnswer::Yes
-        ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsCurrentContourEmptyAnswer::Yes,
-        ::core::option::Option::None => crate::IsCurrentContourEmptyAnswer::No,
-      },
-    )
+    Ok(crate::IsCurrentContourEmptyAnswer::from(
+      matches!(
+        is_zero_length_since_point,
+        crate::IsZeroLengthSincePointAnswer::Yes
+      ) && matches!(
+        {
+          let Ok(explicit_value) = self
+            .outer
+            .is_zero_length_since_point(self.first_outer_pt_index_in_contour);
+          explicit_value
+        },
+        crate::IsZeroLengthSincePointAnswer::Yes
+      ),
+    ))
   }
 }
 
@@ -1892,7 +1774,7 @@ fn butt_capper(
   _: Point,
   _: Point,
   stop: Point,
-  _: Option<&PathBuilder>,
+  _: SegmentShape,
   path: &mut PathBuilder,
 ) -> core::result::Result<(), console_core_never::Never> {
   let Ok(()) = crate::PathBuilder::line_to_pt(&mut *path, stop);
@@ -1904,7 +1786,7 @@ fn round_capper(
   pivot: Point,
   normal: Point,
   stop: Point,
-  _: Option<&PathBuilder>,
+  _: SegmentShape,
   path: &mut PathBuilder,
 ) -> core::result::Result<(), console_core_never::Never> {
   let mut parallel = normal;
@@ -1930,14 +1812,14 @@ fn square_capper(
   pivot: Point,
   normal: Point,
   stop: Point,
-  other_path: Option<&PathBuilder>,
+  segment: SegmentShape,
   path: &mut PathBuilder,
 ) -> core::result::Result<(), console_core_never::Never> {
   let mut parallel = normal;
   let Ok(()) = parallel.rotate_cw();
 
-  match other_path {
-    ::core::option::Option::Some(_) => {
+  match segment {
+    SegmentShape::Line => {
       let Ok(point) = Point::from_xy(
         pivot.x + normal.x + parallel.x,
         pivot.y + normal.y + parallel.y,
@@ -1948,7 +1830,7 @@ fn square_capper(
         pivot.y - normal.y + parallel.y,
       );
     }
-    ::core::option::Option::None => {
+    SegmentShape::Other => {
       let Ok(()) = path.line_to(
         pivot.x + normal.x + parallel.x,
         pivot.y + normal.y + parallel.y,
@@ -1978,9 +1860,11 @@ fn is_clockwise(
   after: Point,
 ) -> core::result::Result<crate::IsClockwiseAnswer, console_core_never::Never> {
   Ok(
-    match ::core::primitive::bool::then_some(before.x * after.y > before.y * after.x, ()) {
-      ::core::option::Option::Some(()) => crate::IsClockwiseAnswer::Yes,
-      ::core::option::Option::None => crate::IsClockwiseAnswer::No,
+    match ::core::cmp::PartialOrd::partial_cmp(&(before.x * after.y), &(before.y * after.x)) {
+      Some(::core::cmp::Ordering::Greater) => crate::IsClockwiseAnswer::Yes,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        crate::IsClockwiseAnswer::No
+      }
     },
   )
 }
@@ -2015,21 +1899,15 @@ fn classify_angle(UnitDot(dot): UnitDot) -> Result<AngleType, Never> {
     ) {
       ::core::option::Option::Some(::core::cmp::Ordering::Equal)
       | ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-        match ::core::primitive::bool::then_some(
-          (1.0 - dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => AngleType::NearlyLine,
-          ::core::option::Option::None => AngleType::Shallow,
+        match (1.0 - dot).is_nearly_zero() {
+          crate::ScalarProximity::WithinTolerance => AngleType::NearlyLine,
+          crate::ScalarProximity::OutsideTolerance => AngleType::Shallow,
         }
       }
       ::core::option::Option::Some(::core::cmp::Ordering::Less)
-      | ::core::option::Option::None => match ::core::primitive::bool::then_some(
-        (1.0 + dot).is_nearly_zero() == crate::ScalarProximity::WithinTolerance,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => AngleType::Nearly180,
-        ::core::option::Option::None => AngleType::Sharp,
+      | ::core::option::Option::None => match (1.0 + dot).is_nearly_zero() {
+        crate::ScalarProximity::WithinTolerance => AngleType::Nearly180,
+        crate::ScalarProximity::OutsideTolerance => AngleType::Sharp,
       },
     },
   )
@@ -2051,12 +1929,12 @@ fn bevel_joiner(join: StrokeJoin, mut builders: SwappableBuilders<'_>) -> Result
   let Ok(mut after) = join.after.scaled(join.metrics.radius);
   let Ok(clockwise) = is_clockwise(join.before, join.after);
 
-  match (matches!(clockwise, crate::IsClockwiseAnswer::No)).then_some(()) {
-    Some(()) => {
+  match clockwise {
+    crate::IsClockwiseAnswer::No => {
       let Ok(()) = builders.swap();
       after = -after;
     }
-    None => {}
+    crate::IsClockwiseAnswer::Yes => {}
   }
 
   let Ok(()) = builders.outer.line_to_pt(join.pivot + after);
@@ -2066,11 +1944,11 @@ fn bevel_joiner(join: StrokeJoin, mut builders: SwappableBuilders<'_>) -> Result
 fn round_joiner(join: StrokeJoin, mut builders: SwappableBuilders<'_>) -> Result<(), Never> {
   let Ok(angle) = angle_between([join.before, join.after]);
 
-  match ::core::primitive::bool::then_some(angle == AngleType::NearlyLine, ()) {
-    ::core::option::Option::Some(()) => {
+  match angle {
+    AngleType::NearlyLine => {
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    AngleType::Nearly180 | AngleType::Sharp | AngleType::Shallow => {}
   }
 
   let Ok(clockwise) = is_clockwise(join.before, join.after);
@@ -2134,24 +2012,26 @@ fn miter_joiner_inner(
 
   let Ok(clockwise) = is_clockwise(join.before, join.after);
 
-  match (matches!(clockwise, crate::IsClockwiseAnswer::No)).then_some(()) {
-    Some(()) => {
+  match clockwise {
+    crate::IsClockwiseAnswer::No => {
       let Ok(()) = builders.swap();
       join.before = -join.before;
       join.after = -join.after;
     }
-    None => {}
+    crate::IsClockwiseAnswer::Yes => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    matches!(dot.classify(), core::num::FpCategory::Zero) && reciprocal <= SCALAR_ROOT_2_OVER_2,
-    (),
+  match (
+    dot.classify(),
+    reciprocal.partial_cmp(&SCALAR_ROOT_2_OVER_2),
   ) {
-    ::core::option::Option::Some(()) => {
+    (FpCategory::Zero, Some(Ordering::Less | Ordering::Equal)) => {
       let Ok(mid) = (join.before + join.after).scaled(radius);
       return finish_miter_join(join, mid, builders);
     }
-    ::core::option::Option::None => {}
+    (FpCategory::Zero, Some(Ordering::Greater) | None)
+    | (FpCategory::Nan | FpCategory::Infinite | FpCategory::Subnormal | FpCategory::Normal, _) => {
+    }
   }
 
   let mut mid = match (angle, clockwise) {
@@ -2193,8 +2073,8 @@ fn finish_blunt_join(
   let radius = join.metrics.radius;
   let Ok(after) = join.after.scaled(radius);
 
-  match (matches!(overflow, MiterOverflow::Clip)).then_some(()) {
-    Some(()) => {
+  match overflow {
+    MiterOverflow::Clip => {
       let Ok(_normalization) = mid.normalize();
       let Ok(cosine) = join.before.dot(mid);
       let Ok(sine) = join.before.cross(mid);
@@ -2221,7 +2101,7 @@ fn finish_blunt_join(
       let Ok(()) = connect_previous_segment(join.previous, left, builders.outer);
       let Ok(()) = builders.outer.line_to_pt(right);
     }
-    None => {}
+    MiterOverflow::Bevel => {}
   }
 
   finish_join(join, after, builders)
@@ -2254,11 +2134,11 @@ fn finish_join(
   after: Point,
   builders: SwappableBuilders<'_>,
 ) -> Result<(), Never> {
-  match (matches!(join.current, SegmentShape::Other)).then_some(()) {
-    Some(()) => {
+  match join.current {
+    SegmentShape::Other => {
       let Ok(()) = builders.outer.line_to_pt(join.pivot + after);
     }
-    None => {}
+    SegmentShape::Line => {}
   }
 
   handle_inner_join(join.pivot, after, builders.inner)
@@ -2276,27 +2156,18 @@ fn set_normal_unit_normal(
     (after.y - before.y) * metrics.resolution,
   );
 
-  match ::core::primitive::bool::then_some(
-    !matches!(set_normalize, crate::SetNormalizeAnswer::Yes),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::SetNormalUnitNormalAnswer::Yes,
-        ::core::option::Option::None => crate::SetNormalUnitNormalAnswer::No,
-      });
+  match set_normalize {
+    crate::SetNormalizeAnswer::No => {
+      return Ok(crate::SetNormalUnitNormalAnswer::No);
     }
-    ::core::option::Option::None => {}
+    crate::SetNormalizeAnswer::Yes => {}
   }
 
   let Ok(()) = unit_normal.rotate_ccw();
   let Ok(scaled) = unit_normal.scaled(metrics.radius);
   *normal = scaled;
 
-  Ok(match ::core::primitive::bool::then_some(true, ()) {
-    ::core::option::Option::Some(()) => crate::SetNormalUnitNormalAnswer::Yes,
-    ::core::option::Option::None => crate::SetNormalUnitNormalAnswer::No,
-  })
+  Ok(crate::SetNormalUnitNormalAnswer::Yes)
 }
 
 fn set_normal_unit_normal2(
@@ -2307,39 +2178,25 @@ fn set_normal_unit_normal2(
 ) -> core::result::Result<crate::SetNormalUnitNormal2Answer, console_core_never::Never> {
   let Ok(set_normalize) = unit_normal.set_normalize(vec.x, vec.y);
 
-  match ::core::primitive::bool::then_some(
-    !matches!(set_normalize, crate::SetNormalizeAnswer::Yes),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::SetNormalUnitNormal2Answer::Yes,
-        ::core::option::Option::None => crate::SetNormalUnitNormal2Answer::No,
-      });
+  match set_normalize {
+    crate::SetNormalizeAnswer::No => {
+      return Ok(crate::SetNormalUnitNormal2Answer::No);
     }
-    ::core::option::Option::None => {}
+    crate::SetNormalizeAnswer::Yes => {}
   }
 
   let Ok(()) = unit_normal.rotate_ccw();
   let Ok(scaled) = unit_normal.scaled(metrics.radius);
   *normal = scaled;
 
-  Ok(match ::core::primitive::bool::then_some(true, ()) {
-    ::core::option::Option::Some(()) => crate::SetNormalUnitNormal2Answer::Yes,
-    ::core::option::Option::None => crate::SetNormalUnitNormal2Answer::No,
-  })
+  Ok(crate::SetNormalUnitNormal2Answer::Yes)
 }
 
 fn fn_ptr_eq(
   f1: CapProc,
   f2: CapProc,
 ) -> core::result::Result<crate::FnPtrEqAnswer, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(core::ptr::fn_addr_eq(f1, f2), ()) {
-      ::core::option::Option::Some(()) => crate::FnPtrEqAnswer::Yes,
-      ::core::option::Option::None => crate::FnPtrEqAnswer::No,
-    },
-  )
+  Ok(crate::FnPtrEqAnswer::from(core::ptr::fn_addr_eq(f1, f2)))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2379,15 +2236,9 @@ impl QuadConstruct {
     self.tangent_start = None;
     self.tangent_end = None;
 
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.start_t < self.mid_t && self.mid_t < self.end_t,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::InitAnswer::Yes,
-        ::core::option::Option::None => crate::InitAnswer::No,
-      },
-    )
+    Ok(crate::InitAnswer::from(
+      self.start_t < self.mid_t && self.mid_t < self.end_t,
+    ))
   }
 
   fn init_with_start(
@@ -2396,14 +2247,11 @@ impl QuadConstruct {
   ) -> core::result::Result<crate::InitWithStartAnswer, console_core_never::Never> {
     let Ok(init) = self.init(parent.start_t, parent.mid_t);
 
-    match ::core::primitive::bool::then_some(!matches!(init, crate::InitAnswer::Yes), ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(match ::core::primitive::bool::then_some(false, ()) {
-          ::core::option::Option::Some(()) => crate::InitWithStartAnswer::Yes,
-          ::core::option::Option::None => crate::InitWithStartAnswer::No,
-        });
+    match init {
+      crate::InitAnswer::No => {
+        return Ok(crate::InitWithStartAnswer::No);
       }
-      ::core::option::Option::None => {}
+      crate::InitAnswer::Yes => {}
     }
 
     *{
@@ -2414,10 +2262,7 @@ impl QuadConstruct {
     };
     self.tangent_start = parent.tangent_start;
 
-    Ok(match ::core::primitive::bool::then_some(true, ()) {
-      ::core::option::Option::Some(()) => crate::InitWithStartAnswer::Yes,
-      ::core::option::Option::None => crate::InitWithStartAnswer::No,
-    })
+    Ok(crate::InitWithStartAnswer::Yes)
   }
 
   fn init_with_end(
@@ -2426,14 +2271,11 @@ impl QuadConstruct {
   ) -> core::result::Result<crate::InitWithEndAnswer, console_core_never::Never> {
     let Ok(init) = self.init(parent.mid_t, parent.end_t);
 
-    match ::core::primitive::bool::then_some(!matches!(init, crate::InitAnswer::Yes), ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(match ::core::primitive::bool::then_some(false, ()) {
-          ::core::option::Option::Some(()) => crate::InitWithEndAnswer::Yes,
-          ::core::option::Option::None => crate::InitWithEndAnswer::No,
-        });
+    match init {
+      crate::InitAnswer::No => {
+        return Ok(crate::InitWithEndAnswer::No);
       }
-      ::core::option::Option::None => {}
+      crate::InitAnswer::Yes => {}
     }
 
     *{
@@ -2444,87 +2286,50 @@ impl QuadConstruct {
     };
     self.tangent_end = parent.tangent_end;
 
-    Ok(match ::core::primitive::bool::then_some(true, ()) {
-      ::core::option::Option::Some(()) => crate::InitWithEndAnswer::Yes,
-      ::core::option::Option::None => crate::InitWithEndAnswer::No,
-    })
+    Ok(crate::InitWithEndAnswer::Yes)
   }
 }
 
 fn check_quad_linear(
   quad: &[Point; 3],
 ) -> core::result::Result<(Point, ReductionType), console_core_never::Never> {
-  let degenerate_ab = matches!(
-    {
-      let Ok(explicit_value) = degenerate_vector(
-        *match quad {
-          [_, element, ..] => element,
-        } - *match quad {
-          [element, ..] => element,
-        },
-      );
-      explicit_value
-    },
-    crate::DegenerateVectorAnswer::Yes
-  );
-  let degenerate_bc = matches!(
-    {
-      let Ok(explicit_value) = degenerate_vector(
-        *match quad {
-          [_, _, element, ..] => element,
-        } - *match quad {
-          [_, element, ..] => element,
-        },
-      );
-      explicit_value
-    },
-    crate::DegenerateVectorAnswer::Yes
-  );
+  use crate::DegenerateVectorAnswer::{No, Yes};
 
-  match ::core::primitive::bool::then_some(degenerate_ab & degenerate_bc, ()) {
-    ::core::option::Option::Some(()) => {
+  let [start, control, end] = *quad;
+  let Ok(first_edge) = degenerate_vector(control - start);
+  let Ok(second_edge) = degenerate_vector(end - control);
+
+  match (first_edge, second_edge) {
+    (Yes, Yes) => {
       let Ok(zero) = Point::zero();
       return Ok((zero, ReductionType::Point));
     }
-    ::core::option::Option::None => {}
-  }
-
-  match ::core::primitive::bool::then_some(degenerate_ab | degenerate_bc, ()) {
-    ::core::option::Option::Some(()) => {
+    (Yes, No) | (No, Yes) => {
       let Ok(zero) = Point::zero();
       return Ok((zero, ReductionType::Line));
     }
-    ::core::option::Option::None => {}
+    (No, No) => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    !matches!(
-      {
-        let Ok(explicit_value) = quad_in_line(quad);
-        explicit_value
-      },
-      crate::QuadInLineAnswer::Yes
-    ),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match {
+    let Ok(explicit_value) = quad_in_line(quad);
+    explicit_value
+  } {
+    crate::QuadInLineAnswer::No => {
       let Ok(zero) = Point::zero();
       return Ok((zero, ReductionType::Quad));
     }
-    ::core::option::Option::None => {}
+    crate::QuadInLineAnswer::Yes => {}
   }
 
   let Ok(t) = path_geometry::find_quad_max_curvature(quad);
 
-  match ::core::primitive::bool::then_some(
-    t == NormalizedF32::ZERO || t == NormalizedF32::ONE,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match path_geometry::CurvePosition::from(t) {
+    path_geometry::CurvePosition::Start | path_geometry::CurvePosition::End => {
       let Ok(zero) = Point::zero();
       return Ok((zero, ReductionType::Line));
     }
-    ::core::option::Option::None => {}
+    path_geometry::CurvePosition::Interior => {}
   }
 
   let Ok(eval_quad_at) = path_geometry::eval_quad_at(quad, t);
@@ -2537,15 +2342,10 @@ fn degenerate_vector(
 ) -> core::result::Result<crate::DegenerateVectorAnswer, console_core_never::Never> {
   let Ok(can_normalize) = v.can_normalize();
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      !matches!(can_normalize, crate::CanNormalizeAnswer::Yes),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::DegenerateVectorAnswer::Yes,
-      ::core::option::Option::None => crate::DegenerateVectorAnswer::No,
-    },
-  )
+  Ok(match can_normalize {
+    crate::CanNormalizeAnswer::No => crate::DegenerateVectorAnswer::Yes,
+    crate::CanNormalizeAnswer::Yes => crate::DegenerateVectorAnswer::No,
+  })
 }
 
 fn cubic_fallback_direction(cubic: &[Point; 4], t: NormalizedF32) -> Result<Point, Never> {
@@ -2642,10 +2442,7 @@ fn quad_in_line(quad: &[Point; 3]) -> Result<crate::QuadInLineAnswer, Never> {
     distance <= tolerance
   });
 
-  Ok(match ::core::primitive::bool::then_some(all_on_line, ()) {
-    ::core::option::Option::Some(()) => crate::QuadInLineAnswer::Yes,
-    ::core::option::Option::None => crate::QuadInLineAnswer::No,
-  })
+  Ok(crate::QuadInLineAnswer::from(all_on_line))
 }
 
 fn pt_to_line(
@@ -2659,24 +2456,22 @@ fn pt_to_line(
   let Ok(denom) = dxy.dot(dxy);
   let t = numer / denom;
 
-  Ok(
-    match ::core::primitive::bool::then_some((0.0..=1.0).contains(&t), ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(hit) = Point::from_xy(
-          line_start.x * (1.0 - t) + line_end.x * t,
-          line_start.y * (1.0 - t) + line_end.y * t,
-        );
-        let Ok(distance_to_sqd) = hit.distance_to_sqd(pt);
+  Ok(match RangeMembership::from((0.0..=1.0).contains(&t)) {
+    RangeMembership::Within => {
+      let Ok(hit) = Point::from_xy(
+        line_start.x * (1.0 - t) + line_end.x * t,
+        line_start.y * (1.0 - t) + line_end.y * t,
+      );
+      let Ok(distance_to_sqd) = hit.distance_to_sqd(pt);
 
-        distance_to_sqd
-      }
-      ::core::option::Option::None => {
-        let Ok(distance_to_sqd) = pt.distance_to_sqd(line_start);
+      distance_to_sqd
+    }
+    RangeMembership::Outside => {
+      let Ok(distance_to_sqd) = pt.distance_to_sqd(line_start);
 
-        distance_to_sqd
-      }
-    },
-  )
+      distance_to_sqd
+    }
+  })
 }
 
 fn intersect_quad_ray<'a>(
@@ -2782,15 +2577,11 @@ fn sharp_angle(
 
   let Ok(set_length) = smaller.set_length(larger_len);
 
-  match ::core::primitive::bool::then_some(!matches!(set_length, crate::SetLengthAnswer::Yes), ())
-  {
-    ::core::option::Option::Some(()) => {
-      return Ok(match ::core::primitive::bool::then_some(false, ()) {
-        ::core::option::Option::Some(()) => crate::SharpAngleAnswer::Yes,
-        ::core::option::Option::None => crate::SharpAngleAnswer::No,
-      });
+  match set_length {
+    crate::SetLengthAnswer::No => {
+      return Ok(crate::SharpAngleAnswer::No);
     }
-    ::core::option::Option::None => {}
+    crate::SetLengthAnswer::Yes => {}
   }
 
   let Ok(dot) = smaller.dot(larger);
@@ -2821,10 +2612,7 @@ fn pt_in_quad_bounds(
     || point.y + tolerance < a.y.min(b.y).min(c.y)
     || point.y - tolerance > a.y.max(b.y).max(c.y);
 
-  Ok(match ::core::primitive::bool::then_some(outside, ()) {
-    ::core::option::Option::Some(()) => crate::PtInQuadBoundsAnswer::No,
-    ::core::option::Option::None => crate::PtInQuadBoundsAnswer::Yes,
-  })
+  Ok(crate::PtInQuadBoundsAnswer::from(!(outside)))
 }
 
 fn check_cubic_linear(
@@ -2847,8 +2635,8 @@ fn check_cubic_linear(
 
   let Ok(on_line) = cubic_in_line(cubic);
 
-  match (matches!(on_line, crate::CubicInLineAnswer::No)).then_some(()) {
-    Some(()) => {
+  match on_line {
+    crate::CubicInLineAnswer::No => {
       match tangent {
         Some(output) => {
           *output = match beginning {
@@ -2861,7 +2649,7 @@ fn check_cubic_linear(
 
       return Ok(ReductionType::Quad);
     }
-    None => {}
+    crate::CubicInLineAnswer::Yes => {}
   }
 
   let mut roots = [NormalizedF32::ZERO; 3];
@@ -2870,18 +2658,15 @@ fn check_cubic_linear(
   let mut available = reduction.iter_mut();
 
   for parameter in extrema {
-    match ::core::primitive::bool::then_some(parameter.get() <= 0.0 || parameter.get() >= 1.0, ())
-    {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match path_geometry::CurvePosition::from(*parameter) {
+      path_geometry::CurvePosition::Start | path_geometry::CurvePosition::End => continue,
+      path_geometry::CurvePosition::Interior => {}
     }
 
     let Ok(point) = path_geometry::eval_cubic_pos_at(cubic, *parameter);
 
-    match ::core::primitive::bool::then_some(point != start && point != end, ()) {
-      ::core::option::Option::Some(()) => {
+    match (Equality::from(point == start), Equality::from(point == end)) {
+      (Equality::Unequal, Equality::Unequal) => {
         let slot = match available.next() {
           Some(slot) => slot,
           None => break,
@@ -2889,7 +2674,7 @@ fn check_cubic_linear(
         *slot = point;
         count = count.saturating_add(1);
       }
-      ::core::option::Option::None => {}
+      (Equality::Equal, _) | (_, Equality::Equal) => {}
     }
   }
 
@@ -2945,10 +2730,7 @@ fn verify_cubic_controls(probes: &[LineProbe<'_>]) -> Result<crate::CubicInLineA
     distance <= tolerance
   });
 
-  Ok(match ::core::primitive::bool::then_some(all_on_line, ()) {
-    ::core::option::Option::Some(()) => crate::CubicInLineAnswer::Yes,
-    ::core::option::Option::None => crate::CubicInLineAnswer::No,
-  })
+  Ok(crate::CubicInLineAnswer::from(all_on_line))
 }
 
 #[cfg(test)]
@@ -3149,5 +2931,19 @@ mod tests {
     assert!(stroke_path.is_some());
 
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

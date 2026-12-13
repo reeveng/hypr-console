@@ -3,6 +3,8 @@
 //! and bytes to the sender. Receipt releases the message charge and moves
 //! only the handle charge to the receiver.
 
+use core::cmp::Ordering;
+
 use super::{
   Budget, ByteCount, HandleError, MESSAGE_BYTES_LIMIT, MESSAGE_COST, MESSAGE_HANDLES_LIMIT,
   WAITING_MESSAGES_LIMIT,
@@ -75,22 +77,23 @@ pub(super) struct MessageSize {
 }
 
 pub(super) fn message_cost(size: MessageSize) -> Result<u64, HandleError> {
-  match bool::then_some(
-    size.bytes <= u64::from(MESSAGE_BYTES_LIMIT)
-      && size.handles <= u64::from(MESSAGE_HANDLES_LIMIT),
-    (),
-  ) {
-    Some(()) => MESSAGE_COST
+  let bytes = size.bytes.cmp(&u64::from(MESSAGE_BYTES_LIMIT));
+  let handles = size.handles.cmp(&u64::from(MESSAGE_HANDLES_LIMIT));
+
+  match (bytes, handles) {
+    (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => MESSAGE_COST
       .0
       .checked_add(size.bytes)
       .ok_or(HandleError::OverBudget),
-    None => Err(HandleError::MessageTooLarge),
+    (Ordering::Greater, _) | (_, Ordering::Greater) => Err(HandleError::MessageTooLarge),
   }
 }
 
 pub(super) fn waiting_room(waiting: u64) -> Result<(), HandleError> {
-  match bool::then_some(waiting < u64::from(WAITING_MESSAGES_LIMIT), ()) {
-    Some(()) => Ok(()),
-    None => Err(HandleError::ChannelFull),
+  match ::core::cmp::PartialOrd::partial_cmp(&(waiting), &(u64::from(WAITING_MESSAGES_LIMIT))) {
+    Some(::core::cmp::Ordering::Less) => Ok(()),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+      Err(HandleError::ChannelFull)
+    }
   }
 }

@@ -1,8 +1,8 @@
 //! The average ADTS frame bitrate determines the length of a raw AAC stream.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
-use std::time::Duration;
 
 use console_core_audio_decoding_advanced_audio_coding::adts_frame;
 

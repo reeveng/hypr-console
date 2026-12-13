@@ -154,14 +154,28 @@ fn compiled(
     kind == DiagnosticKind::FileNotFound
   });
 
-  match ::core::primitive::bool::then_some(unknown, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match LayoutResolution::from(unknown) {
+    LayoutResolution::MissingSymbols => return Ok(None),
+    LayoutResolution::Resolved => {}
   }
 
   let Ok(text) = keymap.format();
 
   Ok(Some(text.to_string()))
+}
+
+enum LayoutResolution {
+  Resolved,
+  MissingSymbols,
+}
+
+impl From<bool> for LayoutResolution {
+  fn from(missing_symbols: bool) -> Self {
+    match missing_symbols {
+      true => Self::MissingSymbols,
+      false => Self::Resolved,
+    }
+  }
 }
 
 pub fn default_symbols_root() -> Result<std::path::PathBuf, Never> {
@@ -210,7 +224,9 @@ mod tests {
     let Ok(root) = default_symbols_root();
     let symbols = root.join("symbols");
 
-    match std::fs::read_dir(&symbols) {
+    match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(
+      &symbols,
+    )) {
       Ok(_installed_symbols) => {}
       Err(_no_installed_symbols) => {
         eprintln!("skipped: no xkb symbols at {}", symbols.display());
@@ -242,9 +258,16 @@ mod tests {
   fn a_language_the_system_has_no_symbols_for_is_not_offered() -> Result<(), Error> {
     let Ok(root) = default_symbols_root();
 
-    let thai_symbols = std::fs::File::open(root.join("symbols/th"))
-      .and_then(|file| file.metadata())
-      .map(|metadata| metadata.is_file());
+    let thai_symbols = LocalFiles::run(console_core_atomic_writes::filesystem::open_read_only(
+      root.join("symbols/th"),
+    ))
+    .and_then(|file| {
+      console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::file_metadata(),
+        &file,
+      )
+    })
+    .map(|metadata| metadata.is_file());
 
     match thai_symbols {
       Ok(true) => {}

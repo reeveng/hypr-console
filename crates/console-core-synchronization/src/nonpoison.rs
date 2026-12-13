@@ -37,6 +37,20 @@ pub fn try_guard<T>(result: TryLockResult<T>) -> Option<T> {
   }
 }
 
+enum WaitCondition {
+  Pending,
+  Ready,
+}
+
+impl From<bool> for WaitCondition {
+  fn from(waiting: bool) -> Self {
+    match waiting {
+      true => Self::Pending,
+      false => Self::Ready,
+    }
+  }
+}
+
 #[doc = "Recheck the predicate after each wake, including when the mutex is poisoned."]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
@@ -66,9 +80,11 @@ pub fn wait_while<'a, T>(
 ) -> MutexGuard<'a, T> {
   let outcome =
     core::iter::repeat(()).try_fold((guard, waiting), |(mut current, mut predicate), ()| {
-      match predicate(&mut current).then_some(()) {
-        Some(()) => ControlFlow::Continue((unpoison(cond.wait(current)), predicate)),
-        None => ControlFlow::Break((current, predicate)),
+      match WaitCondition::from(predicate(&mut current)) {
+        WaitCondition::Pending => {
+          ControlFlow::Continue((unpoison(cond.wait(current)), predicate))
+        }
+        WaitCondition::Ready => ControlFlow::Break((current, predicate)),
       }
     });
 

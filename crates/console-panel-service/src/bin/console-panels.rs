@@ -10,10 +10,21 @@
 //! a stand-in falls back to when this is not up, and what a check runs when it
 //! wants an opening that owes nothing to a daemon.
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_places::LocalPlaces;
+use console_operating_system_linux::Effect;
+use console_operating_system_linux::unix_stream::LocalSocket;
+use console_panel_service::host::LocalHost;
+
 fn main() -> std::process::ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
-  let Ok(code) = console_panel_service::asked_for(&asked);
+  let Ok(code) = console_panel_service::asked_for(&asked).run(&mut (
+    LocalSocket,
+    LocalPlaces,
+    LocalFiles,
+    LocalHost::default(),
+  ));
 
   code
 }

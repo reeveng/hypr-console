@@ -1,42 +1,18 @@
-//! Monotonic and wall-clock observations and local calendar dates supplied by a host.
+//! Durations, clock observations and local calendar dates.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
-use core::time::Duration;
+mod duration;
 
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnixTime {
-  BeforeEpoch(Duration),
-  SinceEpoch(Duration),
-}
-
-impl UnixTime {
-  pub const fn since_epoch_or_zero(self) -> Result<Duration, Never> {
-    Ok(match self {
-      Self::BeforeEpoch(_) => Duration::ZERO,
-      Self::SinceEpoch(duration) => duration,
-    })
-  }
-}
-
-pub trait WallClock {
-  fn now(&self) -> Result<UnixTime, Never>;
-}
+pub use duration::{Duration, SaturatingDuration};
 
 pub trait MonotonicClock {
   type Instant;
 
   fn now(&self) -> Result<Self::Instant, Never>;
-}
-
-#[must_use]
-pub fn wall_time<'dependency, TimeSource: WallClock + ?Sized>()
--> impl Effect<UnixTime, Never, &'dependency TimeSource> {
-  |clock: &mut &'dependency TimeSource| clock.now()
 }
 
 #[must_use]

@@ -244,19 +244,19 @@ fn block_prepared_class_css_keeps_shape_and_span_declaration_order() {
 
 #[derive(Default)]
 struct RejectEscapedAmpersand {
-    rejected: bool,
+    write_error: Option<fmt::Error>,
     writes_after_rejection: usize,
     retained: String,
 }
 
 impl RejectEscapedAmpersand {
     fn record_write(&mut self, value: &str) -> fmt::Result {
-        if self.rejected {
+        if self.write_error.is_some() {
             self.writes_after_rejection += 1;
             return Err(fmt::Error);
         }
         if value == "&amp;" {
-            self.rejected = true;
+            self.write_error = Some(fmt::Error);
             return Err(fmt::Error);
         }
         self.retained.push_str(value);
@@ -294,7 +294,7 @@ impl SvgOutput for RejectEscapedAmpersand {
     }
 
     fn checkpoint(&mut self) -> crate::Result<()> {
-        if self.rejected {
+        if self.write_error.is_some() {
             Err(crate::Error::InvalidModel {
                 message: "test SVG sink rejected the escaped ampersand".to_string(),
             })

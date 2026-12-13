@@ -79,6 +79,7 @@
 //! machine rather than the file.
 
 mod stills;
+pub mod transcode;
 
 use std::cmp::Ordering;
 use std::io::{self, Read};
@@ -89,14 +90,12 @@ use console_concurrency::Cores;
 pub use console_core_external_programs::Effect;
 use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_geometry::{Point, Rectangle, Size};
-use console_core_joint_photographic_experts_group_files::{JpegError, Task};
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
 use console_core_picture_scaling::{Scaling, Source, scaled};
-use console_core_raster_image_decoding::DecodeMode;
 pub use console_core_raster_image_decoding::Format;
+use console_core_raster_image_decoding::{DecodeExecutor, DecodeMode, Receiver, Serial};
 use console_core_shapes::Pixels;
-use console_core_webp_files::WebpError;
 use console_film_decoding::{Film, FilmError};
 
 pub const SVG: &str = "svg";
@@ -200,7 +199,9 @@ impl PictureSources for LocalPictureSources {
   )
 )]
 fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
-  let listed = std::fs::metadata(at)?;
+  let listed = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(at),
+  )?;
 
   match HeaderSource::from(listed.is_file()) {
     HeaderSource::RegularFile => {}
@@ -209,8 +210,13 @@ fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
     }
   }
 
-  let mut file = std::fs::File::open(at)?;
-  let opened = file.metadata()?;
+  let mut file = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(at),
+  )?;
+  let opened = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
+  )?;
 
   match HeaderSource::from(opened.is_file()) {
     HeaderSource::RegularFile => {}
@@ -258,36 +264,22 @@ fn drawn(
   covering: Size<u32>,
 ) -> Result<Option<Bitmap>, Never> {
   let (format, bytes) = opened;
-  let spread = match format {
-    Format::Jpeg => (covering.width.max(covering.height) >= SPREAD_FROM).then_some(()),
-    Format::Webp => Some(()),
-    Format::Png | Format::Gif => None,
+  let executor = match (
+    format,
+    covering.width.max(covering.height).cmp(&SPREAD_FROM),
+  ) {
+    (Format::Jpeg, Ordering::Greater | Ordering::Equal) | (Format::Webp, _) => {
+      DecodeWorkers::Parallel(cores)
+    }
+    (Format::Jpeg, Ordering::Less) | (Format::Png | Format::Gif, _) => DecodeWorkers::Serial,
   };
-  let parallel_cores = spread.map(|()| cores);
-  let jpeg = |tasks: &[Task<'_>]| match parallel_cores {
-    Some(workers) => on_every_core(workers, tasks),
-    None => tasks.iter().try_for_each(Task::done),
-  };
-  let webp = |tasks: &[console_core_webp_files::Task<'_>]| match parallel_cores {
-    Some(workers) => webp_on_every_core(workers, tasks),
-    None => tasks
-      .iter()
-      .try_for_each(console_core_webp_files::Task::done),
-  };
-  let jpeg_spread: Option<console_core_joint_photographic_experts_group_files::Spread<'_>> =
-    (format == Format::Jpeg && parallel_cores.is_some()).then_some(&jpeg);
-  let webp_spread: Option<console_core_webp_files::Spread<'_>> =
-    (format == Format::Webp && parallel_cores.is_some()).then_some(&webp);
 
   Ok(
-    match console_core_raster_image_decoding::decoded(
+    match console_core_raster_image_decoding::decoded_with(
       format,
       bytes,
-      DecodeMode::Standalone {
-        covering,
-        jpeg_spread,
-        webp_spread,
-      },
+      DecodeMode::Standalone { covering },
+      &executor,
     ) {
       Ok(bitmap) => Some(bitmap),
       Err(_decode_with_ffmpeg) => None,
@@ -393,7 +385,7 @@ fn whole_shrunk(
 
 struct Bands(Scaling);
 
-impl console_core_webp_files::Receiver for Bands {
+impl Receiver for Bands {
   fn received(&mut self, rgba: &[u8]) -> Result<(), Never> {
     self.0.received(rgba)
   }
@@ -406,7 +398,7 @@ fn webp_shrunk(
 ) -> Result<Option<Vec<u8>>, Never> {
   let (covering, shape, made) = wanted;
 
-  let had = match console_core_webp_files::measured(bytes) {
+  let had = match console_core_raster_image_decoding::measured(Format::Webp, bytes) {
     Ok(had) => had,
     Err(_unread) => return Ok(None),
   };
@@ -419,22 +411,15 @@ fn webp_shrunk(
   let Ok(scaling) = Scaling::new(region.size.width, kept, made);
   let mut bands = Bands(scaling);
 
-  let decoded = match covering.width.max(covering.height).cmp(&SPREAD_FROM) {
-    Ordering::Greater | Ordering::Equal => console_core_webp_files::decoded_in_bands(
-      bytes,
-      &|tasks| webp_on_every_core(cores, tasks),
-      (region, &mut bands),
-    ),
-    Ordering::Less => console_core_webp_files::decoded_in_bands(
-      bytes,
-      &|tasks| {
-        tasks
-          .iter()
-          .try_for_each(console_core_webp_files::Task::done)
-      },
-      (region, &mut bands),
-    ),
+  let executor = match covering.width.max(covering.height).cmp(&SPREAD_FROM) {
+    Ordering::Greater | Ordering::Equal => DecodeWorkers::Parallel(cores),
+    Ordering::Less => DecodeWorkers::Serial,
   };
+  let decoded = console_core_raster_image_decoding::decoded_webp_bands(
+    bytes,
+    &executor,
+    (region, &mut bands),
+  );
 
   match decoded {
     Ok(drawn) => match (drawn.width, drawn.height).cmp(&(had.width, had.height)) {
@@ -449,34 +434,25 @@ fn webp_shrunk(
   Ok(Some(rgba))
 }
 
-fn on_every_core(cores: Cores, tasks: &[Task<'_>]) -> Result<(), JpegError> {
-  spread_out(cores, tasks, (Task::done, JpegError::Corrupt))
+enum DecodeWorkers {
+  Serial,
+  Parallel(Cores),
 }
 
-fn webp_on_every_core(
-  cores: Cores,
-  tasks: &[console_core_webp_files::Task<'_>],
-) -> Result<(), WebpError> {
-  spread_out(
-    cores,
-    tasks,
-    (console_core_webp_files::Task::done, WebpError::Corrupt),
-  )
-}
-
-type Worker<T, E> = fn(&T) -> Result<(), E>;
-
-fn spread_out<T: Sync, E: Send>(
-  cores: Cores,
-  tasks: &[T],
-  doing: (Worker<T, E>, E),
-) -> Result<(), E> {
-  let (done, panicked) = doing;
-  let answered = console_concurrency::map(cores, tasks, done);
-
-  match answered {
-    Ok(answers) => answers.into_iter().collect(),
-    Err(_a_job_panicked) => Err(panicked),
+impl DecodeExecutor for DecodeWorkers {
+  fn run<Task: Sync, Error: Send>(
+    &self,
+    tasks: &[Task],
+    execute: impl Fn(&Task) -> Result<(), Error> + Sync,
+    worker_failed: Error,
+  ) -> Result<(), Error> {
+    match self {
+      Self::Serial => Serial.run(tasks, execute, worker_failed),
+      Self::Parallel(cores) => match console_concurrency::map(*cores, tasks, execute) {
+        Ok(answers) => answers.into_iter().collect(),
+        Err(_worker_failed) => Err(worker_failed),
+      },
+    }
   }
 }
 
@@ -687,9 +663,10 @@ fn fixture_path(extension: &str) -> Result<PathBuf, console_core_temporary_direc
   let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::private("picture"),
   )?;
-  let resolved = directory
-    .canonicalize()
-    .map_err(|fault| console_core_temporary_directories::Unmade::Making(directory, fault))?;
+  let resolved = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::canonicalize(&directory),
+  )
+  .map_err(|fault| console_core_temporary_directories::Unmade::Making(directory, fault))?;
 
   Ok(resolved.join("picture").with_extension(extension))
 }
@@ -1024,8 +1001,12 @@ mod tests {
   fn remove_fixture(at: &Path) -> std::io::Result<()> {
     let directory = at.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
 
-    std::fs::remove_file(at)?;
-    std::fs::remove_dir(directory)
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(at),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_directory(directory),
+    )
   }
 
   #[test]

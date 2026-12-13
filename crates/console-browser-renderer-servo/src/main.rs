@@ -14,7 +14,7 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_f64;
 use console_core_web_engine::{
-  Event, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
+  Event, FindDirection, FrameLayout, READER_SCRIPT, Request, decoded_request, encoded_event,
 };
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::pipe::{PipeFlags, pipe_with};
@@ -279,7 +279,8 @@ fn control(
     Request::Reload => view.reload(),
     Request::Stop => view.evaluate_javascript("window.stop()", |_| {}),
     Request::Zoom(percent) => view.set_page_zoom(f32::from(percent.clamp(25, 300)) / 100.0),
-    Request::Find { text, backward } => {
+    Request::Find { text, direction } => {
+      let backward = direction == FindDirection::Previous;
       let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
       let search = format!("window.find(\"{escaped}\", false, {backward}, true)");
       view.evaluate_javascript(&search, |_| {});
@@ -412,14 +413,28 @@ impl Renderer<'_> {
       (false, false) => {}
     }
 
-    match wake_events.contains(PollFlags::IN).then_some(()) {
-      Some(()) => {
+    match WakeSignal::from(wake_events.contains(PollFlags::IN)) {
+      WakeSignal::Received => {
         let _notification_bytes = rustix::io::read(self.wake_reader, &mut [0_u8; 1024]);
       }
-      None => {}
+      WakeSignal::Idle => {}
     }
 
     Ok(PollProgress::Continue)
+  }
+}
+
+enum WakeSignal {
+  Received,
+  Idle,
+}
+
+impl From<bool> for WakeSignal {
+  fn from(received: bool) -> Self {
+    match received {
+      true => Self::Received,
+      false => Self::Idle,
+    }
   }
 }
 

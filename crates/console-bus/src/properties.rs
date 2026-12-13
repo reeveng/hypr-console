@@ -22,6 +22,7 @@
 //! changed, rather than saying the signal itself: a service usually has
 //! something to do about a write before anybody should hear about it.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -294,9 +295,9 @@ fn set(message: &Message, properties: &mut Properties) -> Result<Response, Never
     May::No => return complaint(message, ValidationError::PropertyReadOnly, &name),
   }
 
-  match ::core::primitive::bool::then_some(shape == declared.shape, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(shape == declared.shape) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       return complaint(
         message,
         ValidationError::InvalidArgs,

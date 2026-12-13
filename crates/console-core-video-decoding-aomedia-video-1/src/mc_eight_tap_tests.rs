@@ -209,6 +209,8 @@ impl Fixture {
 
 #[test]
 fn eight_tap_backends_match_scalar_over_phases_filters_and_odd_strides() -> Rav1dResult {
+  use console_core_computer_concepts::Equality;
+
   let mut backends = vec![("scalar", MotionCompensation::default())];
   #[cfg(target_arch = "x86_64")]
   let candidates = [("AVX2", CpuFlags::AVX2), ("AVX-512", CpuFlags::AVX512ICL)];
@@ -222,9 +224,9 @@ fn eight_tap_backends_match_scalar_over_phases_filters_and_odd_strides() -> Rav1
     let Ok(flags) = flags_for_mask(mask.bits());
     let Ok(table) = Rav1dMCDSPContext::init(flags);
 
-    match core::ptr::fn_addr_eq(table.put, scalar.put).then_some(()) {
-      Some(()) => {}
-      None => backends.push((name, table)),
+    match Equality::from(core::ptr::fn_addr_eq(table.put, scalar.put)) {
+      Equality::Equal => {}
+      Equality::Unequal => backends.push((name, table)),
     }
   }
 

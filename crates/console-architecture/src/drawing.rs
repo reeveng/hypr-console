@@ -26,6 +26,7 @@
 //! stylesheets import and asks it for the names, so `theme/palette.toml` is
 //! still the one place a colour is decided.
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_never::Never;
@@ -286,10 +287,9 @@ fn packages_of_binaries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Neve
 fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Result<(), Never> {
   let Ok(id) = unit_id(&unit.name);
   let Ok(binaries) = packages_of_binaries(&architecture.facts);
-  let of = match ::core::primitive::bool::then_some(architecture.enabled.contains(&unit.name), ())
-  {
-    ::core::option::Option::Some(()) => Of::EnabledUnit,
-    ::core::option::Option::None => Of::Unit,
+  let of = match Membership::from(architecture.enabled.contains(&unit.name)) {
+    Membership::Included => Of::EnabledUnit,
+    Membership::Excluded => Of::Unit,
   };
   let Ok(()) = drawing.node(Node {
     id: id.clone(),
@@ -368,9 +368,9 @@ fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Resu
 
 fn event_group(drawing: &mut Drawing, named: &str) -> Result<String, Never> {
   let id = format!("event-group:{named}");
-  let label = match ::core::primitive::bool::then_some(named == ANY_EVENT_GROUP, ()) {
-    ::core::option::Option::Some(()) => "any event group its caller names",
-    ::core::option::Option::None => named,
+  let label = match Equality::from(named == ANY_EVENT_GROUP) {
+    Equality::Equal => "any event group its caller names",
+    Equality::Unequal => named,
   };
   let Ok(()) = drawing.node(Node {
     id: id.clone(),
@@ -434,13 +434,13 @@ fn fact(drawing: &mut Drawing, fact: &Fact) -> Result<(), Never> {
 
       (to, "asks")
     }
-    Kind::Socket => match ::core::primitive::bool::then_some(what == "Events", ()) {
-      ::core::option::Option::Some(()) => {
+    Kind::Socket => match Equality::from(what == "Events") {
+      Equality::Equal => {
         let Ok(to) = elsewhere(drawing, COMPOSITOR_EVENTS, Of::Compositor);
 
         (to, "names the socket")
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         let Ok(to) = elsewhere(drawing, COMPOSITOR, Of::Compositor);
 
         (to, "names the socket")
@@ -521,8 +521,8 @@ fn packages(drawing: &mut Drawing, architecture: &Architecture) -> Result<(), Ne
       None => String::new(),
     };
 
-    match ::core::primitive::bool::then_some(drawn.contains(&id), ()) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(drawn.contains(&id)) {
+      Membership::Included => {
         let Ok(()) = drawing.node(Node {
           id,
           look: Look {
@@ -531,7 +531,7 @@ fn packages(drawing: &mut Drawing, architecture: &Architecture) -> Result<(), Ne
           },
         });
       }
-      ::core::option::Option::None => {}
+      Membership::Excluded => {}
     }
   }
 
@@ -622,3 +622,17 @@ map.on('tap', (tapped) => {
 </script>
 </html>
 ";
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}

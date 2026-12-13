@@ -381,20 +381,19 @@ impl MacRomanMapping {
       ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
     }?;
 
-    match ::core::primitive::bool::then_some(
-      raw_c_2
-        < ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u16>(Self::START_REMAP);
-          migrated_value
-        }),
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(raw_c_2),
+      &({
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, u16>(Self::START_REMAP);
+        migrated_value
+      }),
     ) {
-      ::core::option::Option::Some(()) => Some({
+      Some(::core::cmp::Ordering::Less) => Some({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(raw_c_2);
         migrated_value
       }),
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         match MAC_ROMAN_ENCODE.binary_search_by_key(&raw_c_2, |(unic, _)| *unic) {
           Ok(idx) => <[_]>::get(&MAC_ROMAN_ENCODE, idx).map(|searched_entry| searched_entry.1),
           Err(_insertion_position) => None,

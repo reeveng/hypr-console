@@ -1,9 +1,10 @@
 //! The decisions between a control request, a decoded frame and the next wake.
 
+use console_core_time::Duration;
 use std::io;
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -266,7 +267,11 @@ mod tests {
   use super::*;
 
   fn test_now() -> Result<Instant, Never> {
-    Ok(Instant::now())
+    Ok({
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      now
+    })
   }
 
   #[test]

@@ -1,14 +1,13 @@
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::io;
 
-use console_bus::connection::{Bus, Deferred, NameRequestResult, Receiver, Sender};
-use console_bus::connection::{Effect, LocalBus};
+use console_bus::connection::{Bus, Connector, Effect, NameRequestResult, Receiver, Sender};
 use console_bus::messages::{
   ErrorName, Kind, Message, Signal, Truth, ValidationError, Value, Whom,
 };
 use console_core_never::Never;
 use console_lock_screen::idle::policy::{Inhibition, Inhibitor, Request, Session};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::{Failure, Result};
 
@@ -26,10 +25,16 @@ pub struct Login {
 }
 
 impl Login {
-  pub fn connect() -> Result<(Self, Inhibition)> {
-    let mut watch = Bus::system().run(&mut LocalBus)?;
+  #[must_use]
+  pub fn connect<Dependency: Connector>() -> impl Effect<(Self, Inhibition), Failure, Dependency>
+  {
+    |connector: &mut Dependency| Self::connect_with(connector)
+  }
+
+  fn connect_with(connector: &mut impl Connector) -> Result<(Self, Inhibition)> {
+    let mut watch = Bus::system().run(connector)?;
     Bus::subscribe("type='signal',sender='org.freedesktop.login1'").run(&mut watch)?;
-    let mut query = Bus::system().run(&mut LocalBus)?;
+    let mut query = Bus::system().run(connector)?;
     let Ok(session) = Message::call(&Whom {
       to: LOGIN,
       at: LOGIN_PATH,
@@ -82,7 +87,7 @@ impl Login {
   }
 
   pub fn next(&mut self) -> Result<Option<Request>> {
-    let received = ready(&mut self.incoming)?;
+    let received = Receiver::receive_if_ready().run(&mut self.incoming)?;
     let Ok(request) = match received.as_ref() {
       Some(message) => self.request(message),
       None => Ok(None),
@@ -120,15 +125,15 @@ impl Login {
           Some(PROPERTIES),
           Some("PropertiesChanged"),
           [Value::Word(interface), changed, _],
-        ) => match (interface == MANAGER).then_some(()) {
-          Some(()) => {
+        ) => match Equality::from(interface == MANAGER) {
+          Equality::Equal => {
             let Ok(value) = changed.keyed(BLOCK_INHIBITED);
             let Ok(now) = value.map(inhibition).transpose();
             now
               .flatten()
               .map(|state| Request::Inhibit(Inhibitor::Logind, state))
           }
-          None => None,
+          Equality::Unequal => None,
         },
         (Kind::Signal, Some(path), Some(SESSION), Some("Lock"), []) => {
           (path == self.path).then_some(Request::LockRequested)
@@ -156,48 +161,14 @@ impl Login {
 fn inhibition(value: &Value) -> core::result::Result<Option<Inhibition>, Never> {
   let Ok(word) = value.text();
 
-  Ok(word.map(|inhibited| {
-    match inhibited
-      .split(':')
-      .any(|entry| entry == "idle")
-      .then_some(())
-    {
-      Some(()) => Inhibition::Held,
-      None => Inhibition::Clear,
-    }
-  }))
+  Ok(word.map(|inhibited| Inhibition::from(inhibited.split(':').any(|entry| entry == "idle"))))
 }
 
 fn truth(session: Session) -> core::result::Result<Truth, Never> {
   Ok(match session {
     Session::Locked => Truth::Yes,
-    Session::Unlocked => Truth::No,
+    Session::Unlocked | Session::Securing => Truth::No,
   })
-}
-
-fn ready(receiver: &mut Receiver) -> Result<Option<Message>> {
-  let Ok(deferred) = receiver.deferred();
-
-  match deferred {
-    Deferred::Ready => {
-      return Receiver::receive()
-        .run(receiver)
-        .map(Some)
-        .map_err(Failure::from);
-    }
-    Deferred::Empty => {}
-  }
-
-  let mut watched = [PollFd::new(receiver, PollFlags::IN)];
-
-  match poll(&mut watched, Some(&Timespec::default())) {
-    Ok(0) | Err(rustix::io::Errno::INTR) => Ok(None),
-    Ok(_ready) => Receiver::receive()
-      .run(receiver)
-      .map(Some)
-      .map_err(Failure::from),
-    Err(fault) => Err(Failure::from(fault)),
-  }
 }
 
 const SCREEN_SAVER: &str = "org.freedesktop.ScreenSaver";
@@ -207,13 +178,17 @@ const DBUS: &str = "org.freedesktop.DBus";
 pub struct ScreenSaver {
   pub incoming: Receiver,
   outgoing: Sender,
-  cookies: BTreeMap<u32, String>,
-  last_cookie: u32,
+  state: Inhibitors,
 }
 
 impl ScreenSaver {
-  pub fn connect() -> Result<Option<Self>> {
-    let mut bus = Bus::session().run(&mut LocalBus)?;
+  #[must_use]
+  pub fn connect<Dependency: Connector>() -> impl Effect<Option<Self>, Failure, Dependency> {
+    |connector: &mut Dependency| Self::connect_with(connector)
+  }
+
+  fn connect_with(connector: &mut impl Connector) -> Result<Option<Self>> {
+    let mut bus = Bus::session().run(connector)?;
     Bus::subscribe("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''").run(&mut bus)?;
 
     let named = Bus::request_name(SCREEN_SAVER).run(&mut bus)?;
@@ -225,8 +200,7 @@ impl ScreenSaver {
         Ok(Some(Self {
           incoming,
           outgoing,
-          cookies: BTreeMap::new(),
-          last_cookie: 0,
+          state: Inhibitors::default(),
         }))
       }
       NameRequestResult::InQueue | NameRequestResult::Exists => {
@@ -238,22 +212,67 @@ impl ScreenSaver {
   }
 
   pub fn next(&mut self, session: Session) -> Result<Option<Request>> {
-    let before = self.cookies.is_empty();
-    let received = ready(&mut self.incoming)?;
+    let received = Receiver::receive_if_ready().run(&mut self.incoming)?;
 
-    match received {
-      Some(message) => self.handle(message, session)?,
+    let message = match received {
+      Some(message) => message,
       None => return Ok(None),
+    };
+    let Ok(turn) = self.state.handle(&message, session);
+
+    match turn.reply {
+      Some(reply) => {
+        let _serial = Sender::say(&reply).run(&mut &self.outgoing)?;
+      }
+      None => {}
     }
 
-    Ok(match (before, self.cookies.is_empty()) {
+    Ok(turn.request)
+  }
+
+  pub fn report(&self, session: Session) -> Result<()> {
+    let Ok(signal) = Message::signal(&Signal {
+      at: SCREEN_PATH,
+      on: SCREEN_SAVER,
+      name: "ActiveChanged",
+    });
+    let Ok(active) = truth(session);
+    let Ok(changed) = signal.carrying("b", vec![Value::Truth(active)]);
+    let _serial = Sender::say(&changed).run(&mut &self.outgoing)?;
+
+    Ok(())
+  }
+}
+
+#[derive(Default)]
+struct Inhibitors {
+  cookies: BTreeMap<u32, String>,
+  last_cookie: u32,
+}
+
+struct Turn {
+  reply: Option<Message>,
+  request: Option<Request>,
+}
+
+impl Inhibitors {
+  fn handle(&mut self, message: &Message, session: Session) -> core::result::Result<Turn, Never> {
+    let before = self.cookies.is_empty();
+    let Ok(reply) = self.reply(message, session);
+    let request = match (before, self.cookies.is_empty()) {
       (true, false) => Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Held)),
       (false, true) => Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Clear)),
       (false, false) | (true, true) => None,
-    })
+    };
+
+    Ok(Turn { reply, request })
   }
 
-  fn handle(&mut self, message: Message, session: Session) -> Result<()> {
+  fn reply(
+    &mut self,
+    message: &Message,
+    session: Session,
+  ) -> core::result::Result<Option<Message>, Never> {
     let answered = match (
       message.kind,
       message.path.as_deref(),
@@ -270,12 +289,12 @@ impl ScreenSaver {
         [_, Value::Word(owner), Value::Word(replacement)],
         Some(DBUS),
       ) => {
-        match replacement.is_empty().then_some(()) {
-          Some(()) => self.cookies.retain(|_, client| client != owner),
-          None => {}
+        match Emptiness::from(replacement.is_empty()) {
+          Emptiness::Empty => self.cookies.retain(|_, client| client != owner),
+          Emptiness::Nonempty => {}
         }
 
-        return Ok(());
+        return Ok(None);
       }
       (
         Kind::Call,
@@ -304,11 +323,11 @@ impl ScreenSaver {
         [Value::Unsigned32(cookie)],
         Some(client),
       ) => {
-        match (self.cookies.get(cookie).map(String::as_str) == Some(client)).then_some(()) {
-          Some(()) => {
+        match Equality::from(self.cookies.get(cookie).map(String::as_str) == Some(client)) {
+          Equality::Equal => {
             let _removed = self.cookies.remove(cookie);
           }
-          None => {}
+          Equality::Unequal => {}
         }
 
         message.answering()
@@ -351,25 +370,10 @@ impl ScreenSaver {
       (Kind::Call, _, _, _, _, _) => {
         message.complaining(ValidationError::UnknownMethod, "Unknown ScreenSaver method")
       }
-      (Kind::Signal | Kind::Answer | Kind::ErrorReply, _, _, _, _, _) => return Ok(()),
+      (Kind::Signal | Kind::Answer | Kind::ErrorReply, _, _, _, _, _) => return Ok(None),
     };
-    let Ok(reply) = answered;
-    let _serial = Sender::say(&reply).run(&mut &self.outgoing)?;
 
-    Ok(())
-  }
-
-  pub fn report(&self, session: Session) -> Result<()> {
-    let Ok(signal) = Message::signal(&Signal {
-      at: SCREEN_PATH,
-      on: SCREEN_SAVER,
-      name: "ActiveChanged",
-    });
-    let Ok(active) = truth(session);
-    let Ok(changed) = signal.carrying("b", vec![Value::Truth(active)]);
-    let _serial = Sender::say(&changed).run(&mut &self.outgoing)?;
-
-    Ok(())
+    answered.map(Some)
   }
 }
 
@@ -383,3 +387,96 @@ const INTROSPECTION: &str = r#"<node>
     <signal name="ActiveChanged"><arg type="b"/></signal>
   </interface>
 </node>"#;
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  enum Call {
+    Inhibit,
+    UnInhibit(u32),
+  }
+
+  fn call(sender: &str, request: Call) -> core::result::Result<Message, Never> {
+    let (member, signature, values) = match request {
+      Call::Inhibit => (
+        "Inhibit",
+        "ss",
+        vec![
+          Value::Word("app".to_owned()),
+          Value::Word("reason".to_owned()),
+        ],
+      ),
+      Call::UnInhibit(cookie) => ("UnInhibit", "u", vec![Value::Unsigned32(cookie)]),
+    };
+    let Ok(mut message) = Message::call(&Whom {
+      to: SCREEN_SAVER,
+      at: SCREEN_PATH,
+      on: SCREEN_SAVER,
+      calling: member,
+    });
+    message.sender = Some(sender.to_owned());
+
+    message.carrying(signature, values)
+  }
+
+  #[test]
+  fn inhibition_changes_only_when_the_first_owner_arrives_or_the_last_leaves() {
+    let mut state = Inhibitors::default();
+    let Ok(first) = call(":1.1", Call::Inhibit);
+    let Ok(second) = call(":1.2", Call::Inhibit);
+    let Ok(opened) = state.handle(&first, Session::Unlocked);
+    let Ok(added) = state.handle(&second, Session::Unlocked);
+    assert!(matches!(
+      opened.request,
+      Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Held))
+    ));
+    assert_eq!(
+      opened.reply.map(|message| message.values),
+      Some(vec![Value::Unsigned32(1)])
+    );
+    assert!(added.request.is_none());
+
+    let Ok(foreign_cookie) = call(":1.2", Call::UnInhibit(1));
+    let Ok(ignored) = state.handle(&foreign_cookie, Session::Unlocked);
+    let Ok(own_cookie) = call(":1.2", Call::UnInhibit(2));
+    let Ok(removed) = state.handle(&own_cookie, Session::Unlocked);
+    assert!(ignored.request.is_none());
+    assert!(removed.request.is_none());
+
+    let Ok(mut signal) = Message::signal(&Signal {
+      at: "/org/freedesktop/DBus",
+      on: DBUS,
+      name: "NameOwnerChanged",
+    });
+    signal.sender = Some(DBUS.to_owned());
+    let Ok(disconnected) = signal.carrying(
+      "sss",
+      vec![
+        Value::Word(":1.1".to_owned()),
+        Value::Word(":1.1".to_owned()),
+        Value::Word(String::new()),
+      ],
+    );
+    let Ok(closed) = state.handle(&disconnected, Session::Unlocked);
+    assert!(closed.reply.is_none());
+    assert!(matches!(
+      closed.request,
+      Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Clear))
+    ));
+  }
+}

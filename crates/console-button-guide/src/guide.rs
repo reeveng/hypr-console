@@ -395,9 +395,9 @@ pub fn compositor_shortcuts(table: &Table) -> Result<Option<Section>, Never> {
         None => entry.about.as_str(),
       };
 
-      match described.contains(&(entry.held, about)).then_some(()) {
-        Some(()) => None,
-        None => {
+      match Membership::from(described.contains(&(entry.held, about))) {
+        Membership::Included => None,
+        Membership::Excluded => {
           let Ok(line) = compositor_line(entry);
           Some(line)
         }
@@ -767,6 +767,20 @@ special-workspace-notes = "keyboard: super + alt + u"
 
     for section in every {
       assert!(!section.title.is_empty());
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
     }
   }
 }

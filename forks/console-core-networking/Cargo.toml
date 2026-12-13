@@ -10,6 +10,7 @@ publish = false
 portable = true
 
 [dependencies]
+console-core-time.workspace = true
 console-core-fixed-capacity-vectors.workspace = true
 console-core-logging = { workspace = true, default-features = false }
 

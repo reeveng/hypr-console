@@ -29,6 +29,7 @@
 //! exact rather than guessed.
 
 use alloc::{vec, vec::Vec};
+use console_core_computer_concepts::Equality;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -180,9 +181,11 @@ pub fn deflate(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
 
   let walked = iterate(started, |state| {
     Ok(
-      match ::core::primitive::bool::then_some(state.at < end, ()) {
-        ::core::option::Option::None => Step::Halt(Ok(state)),
-        ::core::option::Option::Some(()) => match advanced(bytes, state, &alphabet) {
+      match ::core::cmp::PartialOrd::partial_cmp(&(state.at), &(end)) {
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          Step::Halt(Ok(state))
+        }
+        Some(::core::cmp::Ordering::Less) => match advanced(bytes, state, &alphabet) {
           Ok(state_2) => Step::Again(state_2),
           Err(fault) => Step::Halt(Err(fault)),
         },
@@ -249,15 +252,15 @@ fn advanced(
 
   tokens.push(chosen.token);
 
-  match ::core::primitive::bool::then_some(held.saturating_add(1) >= SYMBOLS_A_BLOCK, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(held.saturating_add(1)), &(SYMBOLS_A_BLOCK)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       let raw = span(bytes, (from, chosen.past))?;
 
       block(&mut writer, (&tokens, raw), Block::Continues, alphabet)?;
       tokens.clear();
       from = chosen.past;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   Ok(Deflating {
@@ -296,16 +299,16 @@ fn chosen(
     }
   };
 
-  let (ahead, unfiled) = match ::core::primitive::bool::then_some(found_3.length < LAZY_BELOW, ())
-  {
-    ::core::option::Option::Some(()) => {
-      let Ok(ahead) = window.longest(bytes, next);
-      let Ok(()) = window.inserted(bytes, next);
+  let (ahead, unfiled) =
+    match ::core::cmp::PartialOrd::partial_cmp(&(found_3.length), &(LAZY_BELOW)) {
+      Some(::core::cmp::Ordering::Less) => {
+        let Ok(ahead) = window.longest(bytes, next);
+        let Ok(()) = window.inserted(bytes, next);
 
-      (ahead, next.saturating_add(1))
-    }
-    ::core::option::Option::None => (None, next),
-  };
+        (ahead, next.saturating_add(1))
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => (None, next),
+    };
 
   match ahead.map(|ahead_2| ahead_2.length > found_3.length) {
     Some(true) => {
@@ -351,9 +354,9 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
   let Ok(beyond) = index(beat);
 
   match (ahead.get(beyond), behind.get(beyond)) {
-    (Some(one), Some(other)) => match ::core::primitive::bool::then_some(one == other, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+    (Some(one), Some(other)) => match Equality::from(one == other) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(None),
     },
     (Some(_), None) | (None, _) => return Ok(None),
   }
@@ -444,9 +447,9 @@ impl Window {
     let Ok(link) = index(place & WINDOW.wrapping_sub(1));
 
     Ok(match self.chain.get(link) {
-      Some(Some(before)) => match ::core::primitive::bool::then_some(*before < place, ()) {
-        ::core::option::Option::Some(()) => Some(*before),
-        ::core::option::Option::None => None,
+      Some(Some(before)) => match ::core::cmp::PartialOrd::partial_cmp(&(*before), &(place)) {
+        Some(::core::cmp::Ordering::Less) => Some(*before),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
       },
       Some(None) | None => None,
     })
@@ -477,23 +480,20 @@ impl Window {
         None => break,
       };
 
-      match ::core::primitive::bool::then_some(
-        place < at && at.saturating_sub(place) <= WINDOW,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => break,
+      match at.saturating_sub(place) {
+        1..=WINDOW => {}
+        _distance => break,
       }
 
       let Ok(improved) = better(bytes, (ahead, at), (place, best));
       best = improved;
 
-      match ::core::primitive::bool::then_some(
-        best.is_some_and(|found| found.length >= GOOD_ENOUGH),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => break,
-        ::core::option::Option::None => {}
+      match best {
+        Some(BackReference {
+          length: GOOD_ENOUGH..,
+          ..
+        }) => break,
+        Some(BackReference { .. }) | None => {}
       }
 
       let Ok(previous) = self.earlier(place);
@@ -527,12 +527,12 @@ fn better(
   let Ok(reached) = reach((ahead, behind), beat);
 
   Ok(match reached {
-    Some(length) => match ::core::primitive::bool::then_some(length > beat, ()) {
-      ::core::option::Option::Some(()) => Some(BackReference {
+    Some(length) => match ::core::cmp::PartialOrd::partial_cmp(&(length), &(beat)) {
+      Some(::core::cmp::Ordering::Greater) => Some(BackReference {
         distance: at.saturating_sub(place),
         length,
       }),
-      ::core::option::Option::None => best,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => best,
     },
     None => best,
   })
@@ -720,13 +720,27 @@ fn used(lengths: &[u8], fewest: u32) -> Result<u32, Never> {
   Ok(after_the_last.max(fewest))
 }
 
+enum DistanceSymbols {
+  Unused,
+  Used,
+}
+
+impl From<bool> for DistanceSymbols {
+  fn from(unused: bool) -> Self {
+    match unused {
+      true => Self::Unused,
+      false => Self::Used,
+    }
+  }
+}
+
 fn header(counts: &Counts) -> Result<Header, DeflateError> {
   let lengths = book(Codebook::from_counts(&counts.lengths, LONGEST_CODE))?;
   let mut distance_counts = counts.distances.clone();
 
-  match ::core::primitive::bool::then_some(distance_counts.iter().all(|count| *count == 0), ()) {
-    ::core::option::Option::Some(()) => tallied(&mut distance_counts, 0)?,
-    ::core::option::Option::None => {}
+  match DistanceSymbols::from(distance_counts.iter().all(|count| *count == 0)) {
+    DistanceSymbols::Unused => tallied(&mut distance_counts, 0)?,
+    DistanceSymbols::Used => {}
   }
 
   let distances = book(Codebook::from_counts(&distance_counts, LONGEST_CODE))?;

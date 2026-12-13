@@ -722,7 +722,7 @@ mod document_context_contract {
             if cancelled {
                 control.cancel();
             } else {
-                assert!(control.set_deadline(std::time::Duration::ZERO));
+                assert!(control.set_deadline(console_core_time::Duration::ZERO));
                 assert!(control.checkpoint().is_err());
             }
             #[cfg(feature = "png")]

@@ -1,5 +1,6 @@
 //! Inter prediction sample interpolation (8.4.2.2) and weighted sample prediction (8.4.2.3).
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
@@ -207,8 +208,8 @@ pub fn mc_luma_win(
   layout: BlockLayout,
   fraction: Point<u32>,
 ) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some((fraction.x, fraction.y) == (0, 0), ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from((fraction.x, fraction.y) == (0, 0)) {
+    Equality::Equal => {
       for row in 0..layout.size.height {
         let Ok(samples) = plane_row(
           source,
@@ -226,7 +227,7 @@ pub fn mc_luma_win(
 
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   let mut sample_rows: [&[u8]; 21] = [&[]; 21];
@@ -244,13 +245,13 @@ pub fn mc_luma_win(
     *samples = stripe;
   }
 
-  match ::core::primitive::bool::then_some(fraction.x != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match fraction.x {
+    0 => {}
+    _ => {
       for (stripe, values) in sample_rows.iter().zip(&mut horizontal) {
         let Ok(()) = horizontal_taps(stripe, values, layout.size.width);
       }
     }
-    ::core::option::Option::None => {}
   }
 
   for (row, (samples, filtered)) in

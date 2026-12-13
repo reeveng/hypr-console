@@ -39,6 +39,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use console_core_never::Never;
 use reading::{Failure, Section, read, root, section};
 
+enum TomlLine {
+  Section,
+  Other,
+}
+
+impl From<bool> for TomlLine {
+  fn from(section: bool) -> Self {
+    match section {
+      true => Self::Section,
+      false => Self::Other,
+    }
+  }
+}
+
+enum ProgramWords {
+  WithFamily,
+  WithoutFamily,
+}
+
+impl From<bool> for ProgramWords {
+  fn from(with_family: bool) -> Self {
+    match with_family {
+      true => Self::WithFamily,
+      false => Self::WithoutFamily,
+    }
+  }
+}
+
 const THE_ENGINE: &str = "console";
 
 #[doc = "Installed notification panel command retained after it moved to the panel service."]
@@ -79,12 +107,12 @@ fn built_by() -> Result<BTreeMap<String, String>, Failure> {
     let mut inside = false;
 
     'lines: for line in said.lines().map(str::trim) {
-      match ::core::primitive::bool::then_some(line.starts_with('['), ()) {
-        ::core::option::Option::Some(()) => {
+      match TomlLine::from(line.starts_with('[')) {
+        TomlLine::Section => {
           inside = line == "[[bin]]";
           continue 'lines;
         }
-        ::core::option::Option::None => {}
+        TomlLine::Other => {}
       }
 
       let binary = match inside.then(|| line.strip_prefix("name")).flatten() {
@@ -110,9 +138,9 @@ fn subject(crate_: &str) -> Result<BTreeSet<String>, Never> {
 
   let kept = match words.split_first() {
     Some((first, rest)) => {
-      match ::core::primitive::bool::then_some(FAMILIES.contains(first) && !rest.is_empty(), ()) {
-        ::core::option::Option::Some(()) => rest.to_vec(),
-        ::core::option::Option::None => words,
+      match ProgramWords::from(FAMILIES.contains(first) && !rest.is_empty()) {
+        ProgramWords::WithFamily => rest.to_vec(),
+        ProgramWords::WithoutFamily => words,
       }
     }
     None => words,

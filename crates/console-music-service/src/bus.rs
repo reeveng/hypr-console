@@ -7,16 +7,9 @@
 //! rest of this tree is built and is right here -- a panel that has to be
 //! changed to meet its player would have made the swap unpressable.
 //!
-//! Everything is answered under one lock. A property read is short; a method
-//! that starts a song is not, because it reads what the song says and the
-//! picture on the front of it before any sound is made. Both used to be asked
-//! of ffprobe and ffmpeg at once, because most of what either cost was ffmpeg
-//! loading its libraries; they are read out of the file here now, one after the
-//! other, since a read with no program to start is not worth a thread. That is
-//! still a read of the song inside a bus call, and it is deliberate: the
-//! panel wants the title and the sleeve at the same moment it wants the sound,
-//! and a player that answered the call first and filled the card in afterwards
-//! would draw an empty card every time a song is pressed.
+//! The driver answers one request at a time. When a request starts a song,
+//! the effect reads its metadata and cover before replying. This lets the
+//! panel fill the now-playing card as playback starts.
 //!
 //! `PropertiesChanged` is emitted for the pair a listener actually acts on --
 //! what is playing, and whether it is. Nothing here polls to find out, and the
@@ -31,12 +24,9 @@
 //!
 //! ## What answers, and what carries the answer
 //!
-//! A message goes in and what to say back comes out. Nothing here opens a
-//! socket, so which property a name means, what a method does to the playlist
-//! and what comes back when a caller asks for something this player has never
-//! heard of are all questions a test can put with no bus anywhere -- which is
-//! the shape `console-notifications` already answers its own name in, and the
-//! reason both of them are readable at all.
+//! The driver supplies the player services and sends the reply returned by
+//! the effect. Tests can use the same entry point with their own services
+//! and inspect the reply without connecting to a bus.
 //!
 //! It was gio's before, and gio is glib, and glib is a main loop and a type
 //! system and an object system carried on a device for one program that draws
@@ -45,28 +35,30 @@
 //! needs beyond what a daemon needed is properties and introspection, which
 //! are two more members rather than another library.
 
+mod services;
+
 use console_bus::connection::{ConnectionError, Effect, Sender};
 use console_bus::messages::{Message, Signal, Truth, ValidationError, Value};
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{LocalFiles, Writer};
-use console_core_directory_listing::LocalDirectories;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Reader, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::{LocalPlaces, Locations};
-use console_core_randomness::{Randomness, SystemRandomness};
-use console_response_times::{LocalTiming, Wait, Waiting};
+use console_core_places::Locations;
+use console_core_randomness::Randomness;
+use console_response_times::{Wait, Waiting};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use crate::answers::{self, Reply, Song, Status};
 use crate::bookmark::{self, Bookmark, QueueSaved};
 use crate::library;
-use crate::loudness::{self, LocalLoudness};
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
 use crate::queue;
-use crate::sounding::{LocalPlayback, Sounding, Wanted};
+use crate::sounding::{Sounding, Wanted};
 use crate::{art, tags};
 use console_core_state_machine::Machine;
+
+pub use services::{LocalPlayer, PlayerServices};
 
 const CHANGED: &str = "org.freedesktop.DBus.Properties";
 
@@ -191,46 +183,68 @@ enum Restored {
   No,
 }
 
+pub enum PlaybackRequest<'a> {
+  OpenAlbum(&'a str),
+  OpenTracks(&'a str),
+  OpenTrack(&'a Path),
+  Ended,
+  SavePosition,
+}
+
 impl PlayerState {
-  pub fn new(sounding: Sounding, folder: Option<PathBuf>) -> Result<PlayerState, Never> {
-    let Ok(seed) = seed();
+  #[must_use]
+  pub fn new<Dependency: PlayerServices>(
+    sounding: Sounding,
+    folder: Option<PathBuf>,
+  ) -> impl Effect<PlayerState, Never, Dependency> {
+    move |services: &mut Dependency| Self::restore(sounding, folder, services)
+  }
+
+  fn restore(
+    sounding: Sounding,
+    folder: Option<PathBuf>,
+    services: &mut impl PlayerServices,
+  ) -> Result<PlayerState, Never> {
+    let Ok(seed) = seed(services.randomness());
+    let absolute_folder = match folder {
+      Some(supplied) => match services.absolute(&supplied) {
+        Ok(absolute) => Some(absolute),
+        Err(_unrooted) => Some(supplied),
+      },
+      None => None,
+    };
     let mut held = PlayerState {
       list: Playlist::default(),
       sounding,
       playing: Song::default(),
-      folder: folder.map(|supplied| match std::path::absolute(&supplied) {
-        Ok(absolute) => absolute,
-        Err(_unrooted) => supplied,
-      }),
+      folder: absolute_folder,
       turn: 0,
       saved_queue: None,
       queue_revision: seed.rotate_left(32),
       album: None,
     };
 
-    let Ok(()) = held.remembered();
+    let Ok(()) = held.remembered(services);
 
     Ok(held)
   }
 
-  fn remembered(&mut self) -> Result<(), Never> {
-    let Ok(kept) = bookmark::LocalBookmarks::run(bookmark::read());
+  fn remembered(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
+    let Ok(kept) = bookmark::read().run(services);
 
     let kept_3 = match kept {
       Some(kept_2) => kept_2,
       None => return Ok(()),
     };
 
-    let Ok(restored) = self.restore_queue(&kept_3);
+    let Ok(restored) = self.restore_queue(&kept_3, services);
 
     match restored {
       Restored::Yes => return Ok(()),
       Restored::No => {}
     }
 
-    let checked = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&kept_3.song),
-    ) {
+    let checked = match filesystem::metadata(&kept_3.song).run(services.files()) {
       Ok(checked) => checked,
       Err(fault) => {
         console_core_logging::debug!("could not restore {}: {fault}", kept_3.song.display());
@@ -252,29 +266,37 @@ impl PlayerState {
       },
     };
 
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+    let wait = Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
-    }));
-    let Ok(songs) = library::songs_under(&under).run(&mut (LocalDirectories, LocalFiles));
+    });
+    let Ok(mut waiting) = wait.run(services.timing());
+    let Ok(songs) = services.songs_under(&under);
 
-    let Ok(()) = LocalTiming::run(waiting.mark("walked"));
+    let Ok(()) = waiting.mark("walked").run(services.timing());
     let Ok(many) = fitted::<_, u64>(songs.len());
-    let Ok(seed) = seed();
+    let Ok(seed) = seed(services.randomness());
     let Ok(list) = self.list.open_library(songs, &kept_3.song, seed);
 
     self.list = list;
 
-    let Ok(()) = LocalTiming::run(waiting.mark("listed"));
-    let Ok(()) = self.describing(&kept_3.song, &mut waiting);
+    let Ok(()) = waiting.mark("listed").run(services.timing());
+    let Ok(()) = self.describing(&kept_3.song, &mut waiting, services);
     let Ok(()) = waiting.counted("songs", many);
-    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
+    let Ok(()) = waiting.done_if_felt().run(services.timing());
 
-    LocalPlayback::run(self.sounding.ready(&kept_3.song, kept_3.at))
+    self
+      .sounding
+      .ready(&kept_3.song, kept_3.at)
+      .run(services.playback())
   }
 
-  fn restore_queue(&mut self, kept: &Bookmark) -> Result<Restored, Never> {
-    let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::read_queue());
+  fn restore_queue(
+    &mut self,
+    kept: &Bookmark,
+    services: &mut impl PlayerServices,
+  ) -> Result<Restored, Never> {
+    let Ok(saved) = bookmark::read_queue().run(services);
     let queue = match saved {
       Some(queue) => queue,
       None => return Ok(Restored::No),
@@ -296,7 +318,7 @@ impl PlayerState {
     self.album = match context {
       Context::Library | Context::OrderedTracks => None,
       Context::Album => {
-        let Ok(gain) = LocalLoudness::run(loudness::album_gain(&checkpoint.songs));
+        let Ok(gain) = services.album_gain(&checkpoint.songs);
 
         gain
       }
@@ -306,24 +328,54 @@ impl PlayerState {
       Ordering::Equal => kept.at,
       Ordering::Less | Ordering::Greater => crate::Seconds(0.0),
     };
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+    let wait = Waiting::here(Wait {
       who: "music-player",
       what: "remembered",
-    }));
-    let Ok(()) = self.describing(&path, &mut waiting);
+    });
+    let Ok(mut waiting) = wait.run(services.timing());
+    let Ok(()) = self.describing(&path, &mut waiting, services);
     let Ok(gain) = self.gain();
-    let Ok(()) = LocalPlayback::run(self.sounding.ready_with_gain(&path, at, gain));
+    let Ok(()) = self
+      .sounding
+      .ready_with_gain(&path, at, gain)
+      .run(services.playback());
 
     Ok(Restored::Yes)
   }
 
-  pub fn remember(&mut self) -> Result<(), Never> {
+  #[must_use]
+  pub fn apply<'turn, Dependency: PlayerServices>(
+    &'turn mut self,
+    request: PlaybackRequest<'turn>,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(()) = match request {
+        PlaybackRequest::OpenAlbum(argument) => {
+          self.opened_sequence(argument, Context::Album, services)
+        }
+        PlaybackRequest::OpenTracks(argument) => {
+          self.opened_sequence(argument, Context::OrderedTracks, services)
+        }
+        PlaybackRequest::OpenTrack(path) => self.opened(path, services),
+        PlaybackRequest::Ended => {
+          let Ok(moved) = self.list.finished();
+
+          self.moved(moved, services)
+        }
+        PlaybackRequest::SavePosition => return self.remember_position(services),
+      };
+
+      self.remember(services)
+    }
+  }
+
+  fn remember(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     self.queue_revision = self.queue_revision.wrapping_add(1);
     let Ok(queue) = self.list.checkpoint();
 
     match (self.saved_queue.as_ref() != Some(&queue)).then_some(queue) {
       Some(updated) => {
-        let Ok(saved) = bookmark::LocalBookmarks::run(bookmark::write_queue(&updated));
+        let Ok(saved) = bookmark::write_queue(&updated).run(services);
 
         match saved {
           QueueSaved::Yes => self.saved_queue = Some(updated),
@@ -333,10 +385,14 @@ impl PlayerState {
       None => {}
     }
 
-    self.remember_position()
+    self.remember_position(services)
   }
 
-  fn edit_queue(&mut self, request: queue::Request) -> Result<(), Never> {
+  fn edit_queue(
+    &mut self,
+    request: queue::Request,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let Ok(result) = queue::PlaybackQueue::transition(std::mem::take(&mut self.list), request);
     self.list = result.state;
     let Ok(context) = self.list.context();
@@ -348,14 +404,14 @@ impl PlayerState {
 
     for effect in result.effects {
       match effect {
-        queue::Effect::Start => self.started()?,
+        queue::Effect::Start => self.started(services)?,
       }
     }
 
-    self.remember()
+    self.remember(services)
   }
 
-  pub fn remember_position(&self) -> Result<(), Never> {
+  fn remember_position(&self, services: &mut impl PlayerServices) -> Result<(), Never> {
     let Ok(song) = self.list.song();
 
     let song_3 = match song {
@@ -365,20 +421,17 @@ impl PlayerState {
 
     let Ok(at) = self.sounding.position();
 
-    bookmark::LocalBookmarks::run(bookmark::write(&song_3, crate::Seconds(at)))
+    bookmark::write(&song_3, crate::Seconds(at)).run(services)
   }
 
-  pub fn opened_album(&mut self, argument: &str) -> Result<(), Never> {
-    self.opened_sequence(argument, Context::Album)
-  }
-
-  pub fn opened_tracks(&mut self, argument: &str) -> Result<(), Never> {
-    self.opened_sequence(argument, Context::OrderedTracks)
-  }
-
-  fn opened_sequence(&mut self, argument: &str, context: Context) -> Result<(), Never> {
+  fn opened_sequence(
+    &mut self,
+    argument: &str,
+    context: Context,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     let Ok(saved) = library::album_paths(argument);
-    let library::AlbumQueue { mut tracks, first } = match saved {
+    let library::AlbumQueue { tracks, first } = match saved {
       Some(queue) => queue,
       None => return Ok(()),
     };
@@ -387,9 +440,18 @@ impl PlayerState {
       Some(path) => path.clone(),
       None => return Ok(()),
     };
-    tracks.retain(|track| LocalFiles::run(library::queueable(track)) == Ok(library::Playable::Yes));
+    let mut playable = Vec::new();
 
-    match RequestedTrack::from(tracks.contains(&path)) {
+    for track in tracks {
+      let Ok(available) = library::queueable(&track).run(services.files());
+
+      match available {
+        library::Playable::Yes => playable.push(track),
+        library::Playable::No => {}
+      }
+    }
+
+    match RequestedTrack::from(playable.contains(&path)) {
       RequestedTrack::InQueue => {}
       RequestedTrack::Missing => return Ok(()),
     }
@@ -397,29 +459,30 @@ impl PlayerState {
     let gain = match context {
       Context::Library | Context::OrderedTracks => None,
       Context::Album => {
-        let Ok(gain) = LocalLoudness::run(loudness::album_gain(&tracks));
+        let Ok(gain) = services.album_gain(&playable);
 
         gain
       }
     };
-    let Ok(list) = Playlist::sequence(tracks, &path, context);
+    let Ok(list) = Playlist::sequence(playable, &path, context);
     self.album = gain;
     self.list = list;
 
-    self.started()
+    self.started(services)
   }
 
-  pub fn opened(&mut self, at: &Path) -> Result<(), Never> {
+  fn opened(&mut self, at: &Path, services: &mut impl PlayerServices) -> Result<(), Never> {
     self.album = None;
-    let at_2 = match std::path::absolute(at) {
+    let at_2 = match services.absolute(at) {
       Ok(path) => path,
       Err(_unrooted) => return Ok(()),
     };
 
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+    let wait = Waiting::here(Wait {
       who: "music-player",
       what: "library",
-    }));
+    });
+    let Ok(mut waiting) = wait.run(services.timing());
     let under = match &self.folder {
       Some(folder) => folder.clone(),
       None => match at_2.parent() {
@@ -428,9 +491,9 @@ impl PlayerState {
       },
     };
 
-    let Ok(mut songs) = library::songs_under(&under).run(&mut (LocalDirectories, LocalFiles));
+    let Ok(mut songs) = services.songs_under(&under);
 
-    match crate::selection::Selection::load() {
+    match crate::selection::Selection::load().run(services.paths()) {
       Ok(selection) => songs.retain(|song| {
         song == &at_2 || selection.visibility(song) == Ok(crate::selection::Visibility::Included)
       }),
@@ -440,7 +503,7 @@ impl PlayerState {
     }
 
     let requested = (!songs.contains(&at_2)
-      && LocalFiles::run(library::queueable(&at_2)) == Ok(library::Playable::Yes))
+      && library::queueable(&at_2).run(services.files()) == Ok(library::Playable::Yes))
     .then(|| at_2.clone());
 
     match requested {
@@ -448,21 +511,21 @@ impl PlayerState {
       None => {}
     }
 
-    let Ok(()) = LocalTiming::run(waiting.mark("walked"));
+    let Ok(()) = waiting.mark("walked").run(services.timing());
     let Ok(many) = fitted::<_, u64>(songs.len());
-    let Ok(seed) = seed();
+    let Ok(seed) = seed(services.randomness());
     let Ok(list) = self.list.open_library(songs, &at_2, seed);
 
     self.list = list;
 
-    let Ok(()) = LocalTiming::run(waiting.mark("listed"));
+    let Ok(()) = waiting.mark("listed").run(services.timing());
     let Ok(()) = waiting.counted("songs", many);
-    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
+    let Ok(()) = waiting.done_if_felt().run(services.timing());
 
-    self.started()
+    self.started(services)
   }
 
-  pub fn started(&mut self) -> Result<(), Never> {
+  fn started(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     let Ok(song) = self.list.song();
 
     let song_3 = match song {
@@ -470,20 +533,20 @@ impl PlayerState {
       None => return Ok(()),
     };
 
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+    let wait = Waiting::here(Wait {
       who: "music-player",
       what: "song",
-    }));
-    let Ok(()) = self.describing(&song_3, &mut waiting);
-    let Ok(()) = LocalTiming::run(waiting.done_if_felt());
+    });
+    let Ok(mut waiting) = wait.run(services.timing());
+    let Ok(()) = self.describing(&song_3, &mut waiting, services);
+    let Ok(()) = waiting.done_if_felt().run(services.timing());
 
     let Ok(gain) = self.gain();
 
-    LocalPlayback::run(
-      self
-        .sounding
-        .play_album_track(&song_3, crate::Seconds(0.0), gain),
-    )
+    self
+      .sounding
+      .play_album_track(&song_3, crate::Seconds(0.0), gain)
+      .run(services.playback())
   }
 
   fn gain(&self) -> Result<Option<crate::loudness::AlbumGain>, Never> {
@@ -495,12 +558,16 @@ impl PlayerState {
     })
   }
 
-  fn describing(&mut self, song: &Path, waiting: &mut Waiting) -> Result<(), Never> {
+  fn describing(
+    &mut self,
+    song: &Path,
+    waiting: &mut Waiting,
+    services: &mut impl PlayerServices,
+  ) -> Result<(), Never> {
     self.turn = self.turn.saturating_add(1);
 
-    let Ok(Described { said, art }) =
-      described(song, self.turn).run(&mut (LocalPlaces, LocalFiles));
-    let Ok(()) = LocalTiming::run(waiting.mark("described"));
+    let Ok(Described { said, art }) = described(song, self.turn).run(services.paths());
+    let Ok(()) = waiting.mark("described").run(services.timing());
     let Ok(title) = title_or_filename(song, &said.title);
 
     self.playing = Song {
@@ -514,38 +581,29 @@ impl PlayerState {
     Ok(())
   }
 
-  pub fn onward(&mut self) -> Result<(), Never> {
-    let Ok(moved) = self.list.onward();
-
-    self.moved(moved)
-  }
-
-  pub fn back(&mut self) -> Result<(), Never> {
-    let Ok(moved) = self.list.back();
-
-    self.moved(moved)
-  }
-
-  pub fn finished(&mut self) -> Result<(), Never> {
-    let Ok(moved) = self.list.finished();
-
-    self.moved(moved)
-  }
-
-  fn moved(&mut self, moved: Moved) -> Result<(), Never> {
+  fn moved(&mut self, moved: Moved, services: &mut impl PlayerServices) -> Result<(), Never> {
     match moved {
-      Moved::Yes => self.started(),
-      Moved::No => LocalPlayback::run(self.sounding.wanting(Wanted::Stopped)),
+      Moved::Yes => self.started(services),
+      Moved::No => self
+        .sounding
+        .wanting(Wanted::Stopped)
+        .run(services.playback()),
     }
   }
 
-  pub fn play_pause(&mut self) -> Result<(), Never> {
+  fn play_pause(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     let Ok(wanted) = self.sounding.desired();
 
     match wanted {
-      Wanted::Playing => LocalPlayback::run(self.sounding.wanting(Wanted::Paused)),
-      Wanted::Paused => LocalPlayback::run(self.sounding.wanting(Wanted::Playing)),
-      Wanted::Stopped => self.started(),
+      Wanted::Playing => self
+        .sounding
+        .wanting(Wanted::Paused)
+        .run(services.playback()),
+      Wanted::Paused => self
+        .sounding
+        .wanting(Wanted::Playing)
+        .run(services.playback()),
+      Wanted::Stopped => self.started(services),
     }
   }
 
@@ -744,7 +802,12 @@ fn says_all(held: &PlayerState, on: &str) -> Result<Value, Never> {
   Ok(Value::List(listed))
 }
 
-fn player_told(held: &mut PlayerState, name: &str, value: &Value) -> Result<(), Never> {
+fn player_told(
+  held: &mut PlayerState,
+  name: &str,
+  value: &Value,
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
   match name {
     "LoopStatus" => {
       let Ok(said) = value.text();
@@ -757,14 +820,14 @@ fn player_told(held: &mut PlayerState, name: &str, value: &Value) -> Result<(), 
       let Ok(over) = answers::over_read(&said_3);
 
       let Ok(()) = held.list.repeat(over);
-      held.remember()
+      held.remember(services)
     }
     "Shuffle" => {
       let Ok(order) = shuffling(value);
-      let Ok(seed) = seed();
+      let Ok(seed) = seed(services.randomness());
 
       let Ok(()) = held.list.shuffling(order, seed);
-      held.remember()
+      held.remember(services)
     }
     _nothing_else_here_can_be_set => Ok(()),
   }
@@ -777,10 +840,10 @@ fn shuffling(value: &Value) -> Result<Order, Never> {
   Ok(Order::from(asked))
 }
 
-fn seed() -> Result<u64, Never> {
+fn seed(randomness: &mut impl Randomness) -> Result<u64, Never> {
   let mut bytes = [0; size_of::<u64>()];
 
-  Ok(match SystemRandomness.fill(&mut bytes) {
+  Ok(match randomness.fill(&mut bytes) {
     Ok(()) => u64::from_le_bytes(bytes),
     Err(fault) => {
       console_core_logging::warn!("could not read a music player seed: {fault}");
@@ -789,56 +852,72 @@ fn seed() -> Result<u64, Never> {
   })
 }
 
-fn handle_call(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), Never> {
-  let Ok(()) = doing(held, method, values);
-
-  held.remember()
-}
-
-fn doing(held: &mut PlayerState, method: &str, values: &[Value]) -> Result<(), Never> {
+fn doing(
+  held: &mut PlayerState,
+  method: &str,
+  values: &[Value],
+  services: &mut impl PlayerServices,
+) -> Result<(), Never> {
   match method {
-    "Next" => held.onward(),
-    "Previous" => held.back(),
-    "PlayPause" => held.play_pause(),
-    "Pause" => LocalPlayback::run(held.sounding.wanting(Wanted::Paused)),
-    "Stop" => LocalPlayback::run(held.sounding.wanting(Wanted::Stopped)),
+    "Next" => {
+      let Ok(moved) = held.list.onward();
+
+      held.moved(moved, services)
+    }
+    "Previous" => {
+      let Ok(moved) = held.list.back();
+
+      held.moved(moved, services)
+    }
+    "PlayPause" => held.play_pause(services),
+    "Pause" => held
+      .sounding
+      .wanting(Wanted::Paused)
+      .run(services.playback()),
+    "Stop" => held
+      .sounding
+      .wanting(Wanted::Stopped)
+      .run(services.playback()),
     "Play" => {
       let Ok(wanted) = held.sounding.desired();
 
       match wanted {
-        Wanted::Paused => LocalPlayback::run(held.sounding.wanting(Wanted::Playing)),
+        Wanted::Paused => held
+          .sounding
+          .wanting(Wanted::Playing)
+          .run(services.playback()),
         Wanted::Playing => Ok(()),
-        Wanted::Stopped => held.started(),
+        Wanted::Stopped => held.started(services),
       }
     }
     "OpenAlbum" => {
       let Ok(argument) = word(values, 0);
 
-      held.opened_album(&argument)
+      held.opened_sequence(&argument, Context::Album, services)
     }
     "OpenTracks" => {
       let Ok(argument) = word(values, 0);
 
-      held.opened_tracks(&argument)
+      held.opened_sequence(&argument, Context::OrderedTracks, services)
     }
     "OpenUri" => {
       let Ok(at) = word(values, 0);
       let Ok(at_2) = local(&at);
 
-      held.opened(&at_2)
+      held.opened(&at_2, services)
     }
     "SetPosition" => {
       let Ok(micros) = long(values, 1);
       let Ok(seconds) = answers::seconds(micros);
 
-      LocalPlayback::run(held.sounding.seek(seconds))
+      held.sounding.seek(seconds).run(services.playback())
     }
     "Seek" => {
       let Ok(micros) = long(values, 0);
       let Ok(by) = answers::seconds(micros);
       let Ok(at) = held.sounding.position();
 
-      LocalPlayback::run(held.sounding.seek(at + by.0))
+      held.sounding.seek(at + by.0).run(services.playback())
     }
     _nothing_else_is_offered => Ok(()),
   }
@@ -928,6 +1007,7 @@ fn queue_request(
   held: &PlayerState,
   method: &str,
   values: &[Value],
+  files: &mut (impl FileSystem + Reader),
 ) -> Result<Option<queue::Request>, Never> {
   Ok(match (method, values) {
     (queue::ENQUEUE, [uri, Value::Truth(next)]) => {
@@ -937,14 +1017,20 @@ fn queue_request(
         Truth::No => queue::Placement::Last,
       };
 
-      path
-        .filter(|location| {
-          LocalFiles::run(library::queueable(location)) == Ok(library::Playable::Yes)
-        })
-        .map(|location| queue::Request::Insert {
-          path: location,
-          placement,
-        })
+      match path {
+        Some(location) => {
+          let Ok(available) = library::queueable(&location).run(files);
+
+          match available {
+            library::Playable::Yes => Some(queue::Request::Insert {
+              path: location,
+              placement,
+            }),
+            library::Playable::No => None,
+          }
+        }
+        None => None,
+      }
     }
     (queue::JUMP | queue::REMOVE, [Value::Unsigned64(revision), Value::Unsigned32(position)]) => {
       (*revision == held.queue_revision).then(|| match method {
@@ -956,12 +1042,17 @@ fn queue_request(
   })
 }
 
-fn queue_edit(held: &mut PlayerState, message: &Message, method: &str) -> Result<Turn, Never> {
-  let Ok(request) = queue_request(held, method, &message.values);
+fn queue_edit(
+  held: &mut PlayerState,
+  message: &Message,
+  method: &str,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
+  let Ok(request) = queue_request(held, method, &message.values, services.files());
 
   Ok(match request {
     Some(edit) => {
-      let Ok(()) = held.edit_queue(edit);
+      let Ok(()) = held.edit_queue(edit, services);
       let Ok(answer) = message.answering();
 
       Turn {
@@ -983,7 +1074,19 @@ fn queue_edit(held: &mut PlayerState, message: &Message, method: &str) -> Result
   })
 }
 
-pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn, Never> {
+#[must_use]
+pub fn handle_message<'turn, Dependency: PlayerServices>(
+  held: &'turn mut PlayerState,
+  message: &'turn Message,
+) -> impl Effect<Turn, Never, Dependency> {
+  move |services: &mut Dependency| answer(held, message, services)
+}
+
+fn answer(
+  held: &mut PlayerState,
+  message: &Message,
+  services: &mut impl PlayerServices,
+) -> Result<Turn, Never> {
   let (on, member) = match (message.interface.as_deref(), message.member.as_deref()) {
     (Some(on), Some(member)) => (on, member),
     (None, Some(member)) => (LOOKING, member),
@@ -1001,7 +1104,7 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
   match (on, member) {
     (queue::INTERFACE, queue::GET) => queue_reply(held, message),
     (queue::INTERFACE, queue::ENQUEUE | queue::JUMP | queue::REMOVE) => {
-      queue_edit(held, message, member)
+      queue_edit(held, message, member, services)
     }
     (LOOKING, "Introspect") => {
       let Ok(answer) = message.answering();
@@ -1014,7 +1117,7 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
       })
     }
     (SESSION, "Checkpoint") => {
-      let Ok(()) = held.remember();
+      let Ok(()) = held.remember(services);
       let Ok(answer) = message.answering();
 
       Ok(Turn {
@@ -1080,7 +1183,7 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
 
       match message.values.get(2) {
         Some(value) => {
-          let Ok(()) = player_told(held, &name, value);
+          let Ok(()) = player_told(held, &name, value, services);
         }
         None => {}
       }
@@ -1101,7 +1204,8 @@ pub fn handle_message(held: &mut PlayerState, message: &Message) -> Result<Turn,
       })
     }
     (answers::PLAYER, method) => {
-      let Ok(()) = handle_call(held, method, &message.values);
+      let Ok(()) = doing(held, method, &message.values, services);
+      let Ok(()) = held.remember(services);
       let Ok(answer) = message.answering();
 
       Ok(Turn {
@@ -1156,34 +1260,36 @@ pub fn changing(held: &PlayerState) -> Result<Message, Never> {
   )
 }
 
-pub fn changed(mut saying: &Sender, held: &PlayerState) -> Result<(), Never> {
+#[must_use]
+pub fn changed<'bus>(held: &PlayerState) -> impl Effect<(), Never, &'bus Sender> {
   let Ok(signal) = changing(held);
 
-  match Sender::say(&signal).run(&mut saying) {
-    Ok(_serial) => {}
-    Err(fault) => {
-      let Ok(()) = said_nothing(fault);
-    }
-  }
-
-  Ok(())
+  publish(signal)
 }
 
-pub fn moved(mut saying: &Sender) -> Result<(), Never> {
+#[must_use]
+pub fn moved<'bus>() -> impl Effect<(), Never, &'bus Sender> {
   let Ok(signal) = Message::signal(&Signal {
     at: answers::OBJECT,
     on: answers::APPLICATION,
     name: answers::POSITION_CHANGED,
   });
 
-  match Sender::say(&signal).run(&mut saying) {
-    Ok(_serial) => {}
-    Err(fault) => {
-      let Ok(()) = said_nothing(fault);
-    }
-  }
+  publish(signal)
+}
 
-  Ok(())
+#[must_use]
+fn publish<'bus>(signal: Message) -> impl Effect<(), Never, &'bus Sender> {
+  move |saying: &mut &'bus Sender| {
+    match Sender::say(&signal).run(saying) {
+      Ok(_serial) => {}
+      Err(fault) => {
+        let Ok(()) = said_nothing(fault);
+      }
+    }
+
+    Ok(())
+  }
 }
 
 fn said_nothing(fault: ConnectionError) -> Result<(), Never> {
@@ -1195,7 +1301,13 @@ fn said_nothing(fault: ConnectionError) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::ffi::OsStr;
+  use crate::bookmark::BookmarkStorage;
+  use crate::sounding::LocalPlayback;
+  use console_bus::messages::Whom;
+  use console_core_atomic_writes::{LocalFiles, Stored};
+  use console_response_times::LocalTiming;
+  use std::ffi::{OsStr, OsString};
+  use std::io;
   use std::os::unix::ffi::OsStrExt;
 
   #[test]
@@ -1207,6 +1319,131 @@ mod tests {
       title_or_filename(song, "A title"),
       Ok("A title".to_string())
     );
+  }
+
+  #[test]
+  fn checkpoint_changes_the_queue_revision_only_when_its_effect_runs() {
+    let mut services = TestPlayer {
+      paths: (NoState, LocalFiles),
+      timing: LocalTiming,
+      playback: LocalPlayback,
+      randomness: FixedSeed,
+    };
+    let Ok(sounding) = Sounding::new(|_| Ok(())).run(&mut services.playback);
+    let Ok(mut player) = PlayerState::new(sounding, None).run(&mut services);
+    let Ok(checkpoint) = Message::call(&Whom {
+      to: answers::NAME,
+      at: answers::OBJECT,
+      on: SESSION,
+      calling: "Checkpoint",
+    });
+    let revision = FixedSeed::SEED.rotate_left(32);
+    assert_eq!(player.queue_revision, revision);
+
+    drop(handle_message::<TestPlayer>(&mut player, &checkpoint));
+    assert_eq!(player.queue_revision, revision);
+
+    let Ok(turn) = handle_message(&mut player, &checkpoint).run(&mut services);
+    let Ok(reply) = checkpoint.answering();
+    assert_eq!(turn.say, Some(reply));
+    assert_eq!(turn.changed, Modified::No);
+    assert_eq!(player.queue_revision, revision.wrapping_add(1));
+  }
+
+  struct NoState;
+
+  impl Locations for NoState {
+    fn variable(&mut self, _name: &str) -> Result<Option<OsString>, Never> {
+      Ok(None)
+    }
+
+    fn variable_text(&mut self, _name: &str) -> Result<Option<String>, Never> {
+      Ok(None)
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(1000)
+    }
+
+    fn user_directories(&mut self, _path: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  struct FixedSeed;
+
+  impl FixedSeed {
+    const SEED: u64 = 512;
+  }
+
+  impl Randomness for FixedSeed {
+    fn fill(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+      match <&mut [u8; size_of::<u64>()]>::try_from(bytes) {
+        Ok(seed) => {
+          *seed = Self::SEED.to_le_bytes();
+
+          Ok(())
+        }
+        Err(fault) => Err(io::Error::other(fault)),
+      }
+    }
+  }
+
+  struct TestPlayer {
+    paths: (NoState, LocalFiles),
+    timing: LocalTiming,
+    playback: LocalPlayback,
+    randomness: FixedSeed,
+  }
+
+  impl BookmarkStorage for TestPlayer {
+    type Places = NoState;
+    type Files = LocalFiles;
+
+    fn places(&mut self) -> &mut Self::Places {
+      &mut self.paths.0
+    }
+
+    fn files(&mut self) -> &mut Self::Files {
+      &mut self.paths.1
+    }
+  }
+
+  impl PlayerServices for TestPlayer {
+    type Timing = LocalTiming;
+    type Playback = LocalPlayback;
+    type Entropy = FixedSeed;
+
+    fn paths(&mut self) -> &mut (Self::Places, Self::Files) {
+      &mut self.paths
+    }
+
+    fn timing(&mut self) -> &mut Self::Timing {
+      &mut self.timing
+    }
+
+    fn playback(&mut self) -> &mut Self::Playback {
+      &mut self.playback
+    }
+
+    fn randomness(&mut self) -> &mut Self::Entropy {
+      &mut self.randomness
+    }
+
+    fn absolute(&mut self, path: &Path) -> io::Result<PathBuf> {
+      Ok(path.to_path_buf())
+    }
+
+    fn songs_under(&mut self, _folder: &Path) -> Result<Vec<PathBuf>, Never> {
+      Ok(Vec::new())
+    }
+
+    fn album_gain(
+      &mut self,
+      _tracks: &[PathBuf],
+    ) -> Result<Option<crate::loudness::AlbumGain>, Never> {
+      Ok(None)
+    }
   }
 }
 

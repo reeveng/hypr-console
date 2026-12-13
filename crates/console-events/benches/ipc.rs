@@ -5,12 +5,11 @@ mod fixture;
 mod hyprwire;
 mod timing;
 
+use console_core_time::Duration;
 use std::hint::black_box;
 use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant};
 
 use console_compositor::socket::{self, Socket};
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
@@ -125,9 +124,10 @@ fn timed<State>(
     let mut total = Duration::ZERO;
 
     for _iteration in 0..iterations {
-      let began = Instant::now();
+      let Ok(began) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
       let Ok(()) = checked(exercise(&mut state));
-      let elapsed = began.elapsed();
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
       let Ok(()) = samples.add(elapsed);
       total = total.saturating_add(elapsed);
     }
@@ -195,7 +195,12 @@ fn reference_point(criterion: &mut Criterion) -> Result<(), Never> {
       let Ok(binary) = checked(hyprwire::build(directory));
       let at = directory.join("reference.sock");
       let Ok(server) = checked(Process::start(
-        Command::new(&binary).arg("serve").arg(&at),
+        {
+          let Ok(prepared_command) = console_core_external_programs::command_for(&binary);
+          prepared_command
+        }
+        .arg("serve")
+        .arg(&at),
         &at,
       ));
       let Ok(before) = resource(&server);
@@ -218,7 +223,9 @@ fn reference_point(criterion: &mut Criterion) -> Result<(), Never> {
 }
 
 fn legacy(at: &Path) -> Result<BufReader<UnixStream>, Failure> {
-  let mut peer = UnixStream::connect(at)?;
+  let mut peer = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+  )?;
   peer.set_read_timeout(Some(TIMEOUT))?;
   peer.set_write_timeout(Some(TIMEOUT))?;
   peer.write_all(b"subscribe compositor\n")?;
@@ -359,7 +366,8 @@ impl Connection {
       feed,
     } = self;
     let Ok(()) = fixture.change_front(2);
-    let began = Instant::now();
+    let Ok(began) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     drop(upstream);
 
     match feed {
@@ -392,7 +400,13 @@ impl Connection {
       }
     }
 
-    Ok((began.elapsed(), fixture))
+    Ok((
+      {
+        let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
+        elapsed
+      },
+      fixture,
+    ))
   }
 }
 
@@ -595,7 +609,9 @@ fn resource(process: &Process) -> Result<Resource, Never> {
   let Ok(pid) = process.pid();
   let at = PathBuf::from(format!("/proc/{pid}"));
   let Ok(rss) = read_counter(&at.join("status"), "VmHWM");
-  let tasks = match std::fs::read_dir(at.join("task")) {
+  let tasks = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(at.join("task")),
+  ) {
     Ok(tasks) => tasks,
     Err(_proc_unavailable) => return Ok(Resource::default()),
   };

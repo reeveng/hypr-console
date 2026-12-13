@@ -871,7 +871,7 @@ impl<'a> CompositeGlyph<'a> {
         let Ok(explicit_value) = CompositeGlyphFlags::empty();
         explicit_value
       }),
-      done: false,
+      remaining: Presence::Present,
       cursor: value_29,
     }
   }
@@ -899,7 +899,7 @@ impl<'a> CompositeGlyph<'a> {
         let Ok(explicit_value) = CompositeGlyphFlags::empty();
         explicit_value
       }),
-      done: false,
+      remaining: Presence::Present,
       cursor: value_30,
     }
   }
@@ -925,7 +925,7 @@ impl<'a> CompositeGlyph<'a> {
         let Ok(explicit_value) = CompositeGlyphFlags::empty();
         explicit_value
       }),
-      done: false,
+      remaining: Presence::Present,
       cursor: value_31,
     };
     let Ok(count) = console_core_number_conversion::fitted::<_, u64>(iter.by_ref().count());
@@ -967,7 +967,7 @@ impl<'a> CompositeGlyph<'a> {
 #[derive(Clone)]
 struct ComponentIter<'a> {
   cur_flags: CompositeGlyphFlags,
-  done: bool,
+  remaining: Presence,
   cursor: Cursor<'a>,
 }
 
@@ -975,11 +975,9 @@ impl Iterator for ComponentIter<'_> {
   type Item = Component;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match ::core::primitive::bool::then_some(self.done, ()) {
-      ::core::option::Option::Some(()) => {
-        return None;
-      }
-      ::core::option::Option::None => {}
+    match self.remaining {
+      Presence::Present => {}
+      Presence::Absent => return None,
     }
 
     let flags: CompositeGlyphFlags = match self.cursor.read() {
@@ -1113,7 +1111,7 @@ impl Iterator for ComponentIter<'_> {
 
     let Ok(more_components) = flags.contains(CompositeGlyphFlags::MORE_COMPONENTS);
 
-    self.done = matches!(more_components, Presence::Absent);
+    self.remaining = more_components;
 
     Some(Component {
       flags,
@@ -1127,7 +1125,7 @@ impl Iterator for ComponentIter<'_> {
 #[derive(Clone)]
 struct ComponentGlyphIdFlagsIter<'a> {
   cur_flags: CompositeGlyphFlags,
-  done: bool,
+  remaining: Presence,
   cursor: Cursor<'a>,
 }
 
@@ -1135,11 +1133,9 @@ impl Iterator for ComponentGlyphIdFlagsIter<'_> {
   type Item = (GlyphId16, CompositeGlyphFlags);
 
   fn next(&mut self) -> Option<Self::Item> {
-    match ::core::primitive::bool::then_some(self.done, ()) {
-      ::core::option::Option::Some(()) => {
-        return None;
-      }
-      ::core::option::Option::None => {}
+    match self.remaining {
+      Presence::Present => {}
+      Presence::Absent => return None,
     }
 
     let flags: CompositeGlyphFlags = match self.cursor.read() {
@@ -1189,7 +1185,7 @@ impl Iterator for ComponentGlyphIdFlagsIter<'_> {
 
     let Ok(more_components) = flags.contains(CompositeGlyphFlags::MORE_COMPONENTS);
 
-    self.done = matches!(more_components, Presence::Absent);
+    self.remaining = more_components;
     Some((glyph, flags))
   }
 }
@@ -1245,9 +1241,10 @@ impl Anchor {
     )
   )]
   pub fn compute_flags(&self) -> CompositeGlyphFlags {
-    const I8_RANGE: Range<i16> = ::console_core_number_conversion::const_wrapped_integer!(signed ::core::primitive::i8 => ::core::primitive::i16, i8::MIN)
-      ..::console_core_number_conversion::const_wrapped_integer!(signed ::core::primitive::i8 => ::core::primitive::i16, i8::MAX)
-        + 1;
+    const I8_MIN: i16 =
+      console_core_number_conversion::const_wrapped_integer!(signed i8 => i16, i8::MIN);
+    const I8_MAX: i16 =
+      console_core_number_conversion::const_wrapped_integer!(signed i8 => i16, i8::MAX);
     const U8_MAX: u16 = ::console_core_number_conversion::const_wrapped_integer!(unsigned ::core::primitive::u8 => ::core::primitive::u16, u8::MAX);
 
     let mut flags = {
@@ -1259,24 +1256,15 @@ impl Anchor {
       Anchor::Offset { x, y } => {
         flags |= CompositeGlyphFlags::ARGS_ARE_XY_VALUES;
 
-        match ::core::primitive::bool::then_some(
-          !I8_RANGE.contains(x) || !I8_RANGE.contains(y),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            flags |= CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS;
-          }
-          ::core::option::Option::None => {}
+        match (*x, *y) {
+          (I8_MIN..=I8_MAX, I8_MIN..=I8_MAX) => {}
+          _ => flags |= CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS,
         }
       }
-      Anchor::Point { base, component } => {
-        match ::core::primitive::bool::then_some(base > &U8_MAX || component > &U8_MAX, ()) {
-          ::core::option::Option::Some(()) => {
-            flags |= CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS;
-          }
-          ::core::option::Option::None => {}
-        }
-      }
+      Anchor::Point { base, component } => match (*base, *component) {
+        (0..=U8_MAX, 0..=U8_MAX) => {}
+        _ => flags |= CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS,
+      },
     }
 
     flags

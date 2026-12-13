@@ -5562,14 +5562,16 @@ pub(crate) fn rav1d_cdf_thread_update(
   dst: &mut CdfContext,
   src: &CdfContext,
 ) -> core::result::Result<(), console_core_never::Never> {
+  use crate::include::dav1d::headers::Rav1dFrameType;
+
   dst.coef = src.coef.clone();
   dst.m = src.m.clone();
   let Ok(()) = reset_coefficient_counts(&mut dst.coef);
   let Ok(()) = reset_mode_counts(&mut dst.m);
 
-  match hdr.frame_type.is_key_or_intra().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match hdr.frame_type {
+    Rav1dFrameType::Key | Rav1dFrameType::Intra => Ok(()),
+    Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
       dst.mi = src.mi.clone();
       dst.mv = src.mv.clone();
       let Ok(()) = reset_inter_counts(&mut dst.mi);

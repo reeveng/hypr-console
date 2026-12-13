@@ -99,9 +99,9 @@ pub(crate) fn is_condition_passed(
   let unsupported =
     features.and_then(|list| list.split(' ').find(|feature| !FEATURES.contains(feature)));
 
-  match unsupported {
-    Some(_) => return Ok(IsConditionPassedAnswer::No),
-    None => {}
+  match Presence::from(unsupported.is_some()) {
+    Presence::Present => return Ok(IsConditionPassedAnswer::No),
+    Presence::Absent => {}
   }
 
   match is_valid_sys_lang(node, opt) {
@@ -114,7 +114,7 @@ fn is_valid_sys_lang(
   node: SvgNode,
   opt: &Options,
 ) -> Result<crate::IsValidSysLangAnswer, console_core_never::Never> {
-  use crate::IsValidSysLangAnswer;
+  use crate::{IsValidSysLangAnswer, Presence};
 
   let Ok(authored) = node.attribute::<&str>(AId::SystemLanguage);
   let list = match authored {
@@ -125,18 +125,18 @@ fn is_valid_sys_lang(
     opt.languages.iter().map(String::as_str).collect();
 
   for language in list.split(',').map(str::trim) {
-    match configured.get(language) {
-      Some(_) => return Ok(IsValidSysLangAnswer::Yes),
-      None => {}
+    match Presence::from(configured.contains(language)) {
+      Presence::Present => return Ok(IsValidSysLangAnswer::Yes),
+      Presence::Absent => {}
     }
 
     let prefix = language
       .split_once('-')
       .and_then(|(prefix, _)| configured.get(prefix));
 
-    match prefix {
-      Some(_) => return Ok(IsValidSysLangAnswer::Yes),
-      None => {}
+    match Presence::from(prefix.is_some()) {
+      Presence::Present => return Ok(IsValidSysLangAnswer::Yes),
+      Presence::Absent => {}
     }
   }
 

@@ -8,7 +8,7 @@
 
 use crate::dpb::{Dpb, FrameNumbers, Output, OutputMeta, PictureOutput, ReferenceLimits};
 use crate::error::{Error, Result, ensure, invalid, unsupported};
-use crate::params::{EntropyCoding, Pps, PredictionWeighting, Sps};
+use crate::params::{EntropyCoding, Pps, PredictionWeighting, Sps, SyntaxField};
 use crate::picture::{
   CroppedPlanes, Frame, FrameRef, MacroblockPrediction, MbKind, MbState, Planes, Publication,
   RefPic, TransformSize, retain_frame, share_frame,
@@ -20,12 +20,14 @@ use crate::slicedec::{PicState, RowFlush, SliceDecoder};
 use crate::transform::LevelScale;
 use crate::{ColorInfo, DecodeQuality, Picture};
 use console_core_application_programming_interface_compatibility::NativeSize;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_core_video_decoding_bitstream::{
   BitReader, annexb_nals, length_prefixed_nals, unescape_rbsp,
 };
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -69,12 +71,7 @@ impl<T> HeaderSnapshot<T> {
     )
   )]
   fn revision(&self, other: &Self) -> core::result::Result<HeaderRevision, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(Arc::ptr_eq(&self.0, &other.0), ()) {
-        ::core::option::Option::Some(()) => HeaderRevision::Same,
-        ::core::option::Option::None => HeaderRevision::Different,
-      },
-    )
+    Ok(HeaderRevision::from(Arc::ptr_eq(&self.0, &other.0)))
   }
 }
 
@@ -103,6 +100,15 @@ impl<T> core::ops::Deref for HeaderSnapshot<T> {
 enum HeaderRevision {
   Same,
   Different,
+}
+
+impl From<bool> for HeaderRevision {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
 }
 
 #[cfg_attr(
@@ -297,62 +303,58 @@ fn picture_boundary(
   sh: &SliceHeader,
   sps: &Sps,
 ) -> core::result::Result<PictureBoundary, Never> {
-  match ::core::primitive::bool::then_some(
-    sh.frame_num != prev.frame_num
-      || sh.pps_id != prev.pps_id
-      || sh.field_pic != prev.field_pic
-      || sh.bottom_field != prev.bottom_field
-      || (sh.nal_ref_idc == 0) != (prev.nal_ref_idc == 0)
-      || sh.refresh != prev.refresh
-      || (sh.refresh == PictureRefresh::Idr
-        && prev.refresh == PictureRefresh::Idr
-        && sh.idr_pic_id != prev.idr_pic_id),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(PictureBoundary::New);
-    }
-    ::core::option::Option::None => {}
+  let previous_identity = (
+    prev.frame_num,
+    prev.pps_id,
+    prev.field_pic,
+    prev.bottom_field,
+    prev.nal_ref_idc == 0,
+    prev.refresh,
+  );
+  let current_identity = (
+    sh.frame_num,
+    sh.pps_id,
+    sh.field_pic,
+    sh.bottom_field,
+    sh.nal_ref_idc == 0,
+    sh.refresh,
+  );
+
+  match Equality::from(previous_identity == current_identity) {
+    Equality::Unequal => return Ok(PictureBoundary::New),
+    Equality::Equal => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    sps.pic_order_cnt_type == 0
-      && (sh.pic_order_cnt_lsb != prev.pic_order_cnt_lsb
-        || sh.delta_pic_order_cnt_bottom != prev.delta_pic_order_cnt_bottom),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(PictureBoundary::New);
-    }
-    ::core::option::Option::None => {}
+  match (sh.refresh, Equality::from(sh.idr_pic_id == prev.idr_pic_id)) {
+    (PictureRefresh::Idr, Equality::Unequal) => return Ok(PictureBoundary::New),
+    (PictureRefresh::Idr, Equality::Equal) | (PictureRefresh::NonIdr, _) => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    sps.pic_order_cnt_type == 1 && sh.delta_pic_order_cnt != prev.delta_pic_order_cnt,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(PictureBoundary::New);
-    }
-    ::core::option::Option::None => {}
-  }
-
-  Ok(PictureBoundary::Continuing)
+  let order_count = match sps.pic_order_cnt_type {
+    0 => Equality::from(
+      (sh.pic_order_cnt_lsb, sh.delta_pic_order_cnt_bottom)
+        == (prev.pic_order_cnt_lsb, prev.delta_pic_order_cnt_bottom),
+    ),
+    1 => Equality::from(sh.delta_pic_order_cnt == prev.delta_pic_order_cnt),
+    _ => Equality::Equal,
+  };
+  Ok(match order_count {
+    Equality::Equal => PictureBoundary::Continuing,
+    Equality::Unequal => PictureBoundary::New,
+  })
 }
 
 fn ensure_supported_slice(header: &SliceHeader, pps: &Pps) -> Result<()> {
-  match ::core::primitive::bool::then_some(pps.num_slice_groups > 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(pps.num_slice_groups), &(1)) {
+    Some(::core::cmp::Ordering::Greater) => {
       return unsupported("slice groups (FMO)");
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(header.field_pic, ()) {
-    ::core::option::Option::Some(()) => {
-      return unsupported("field pictures");
-    }
-    ::core::option::Option::None => {}
+  match SyntaxField::from(header.field_pic) {
+    SyntaxField::Present => return unsupported("field pictures"),
+    SyntaxField::Absent => {}
   }
 
   match header.slice_type {
@@ -374,11 +376,11 @@ fn ensure_slice_references(kind: SliceType, references: &[Vec<RefPic>; 2]) -> Re
     SliceType::I | SliceType::Si => {}
   }
 
-  match ::core::primitive::bool::then_some(kind == SliceType::B, ()) {
-    ::core::option::Option::Some(()) => {
+  match kind {
+    SliceType::B => {
       ensure(!second.is_empty(), || "empty RefPicList1 in B slice")?;
     }
-    ::core::option::Option::None => {}
+    SliceType::P | SliceType::I | SliceType::Sp | SliceType::Si => {}
   }
 
   Ok(())
@@ -462,18 +464,11 @@ impl Decoder {
       let Ok(width) = console_core_number_conversion::fitted(threads);
       console_concurrency::FifoPool::for_threads("h264", width)
     };
+    let Ok(requested) = fixed_index(threads);
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let worker_count = match pool {
-      Some(_) => {
-        let Ok(workers) = fixed_index(threads);
-        workers
-      }
-      None => 1_u64,
-    };
+    let worker_count = pool.as_ref().map_or(1_u64, |_| requested);
     #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
     let worker_count = 1;
-
-    let Ok(requested) = fixed_index(threads);
     Ok(Decoder {
       spss: vec![None; 32],
       ppss: vec![None; 256],
@@ -630,14 +625,9 @@ impl Decoder {
       let Ok(ready) = last_row_status(&front.frame);
       let Ok(remaining) = fixed_index(self.out_queue.len());
 
-      match ::core::primitive::bool::then_some(
-        ready == Publication::Pending && remaining <= queue_limit,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          break;
-        }
-        ::core::option::Option::None => {}
+      match (ready, remaining.cmp(&queue_limit)) {
+        (Publication::Pending, Ordering::Less | Ordering::Equal) => break,
+        (Publication::Pending, Ordering::Greater) | (Publication::Published, _) => {}
       }
 
       match self.out_queue.pop_front() {
@@ -778,32 +768,26 @@ impl Decoder {
     sps: &HeaderSnapshot<Sps>,
     pts: i64,
   ) -> Result<()> {
-    let start = match &self.pending {
-      None => true,
+    match &self.pending {
+      None => {}
       Some(existing) => {
         let Ok(boundary) = picture_boundary(&existing.first, header, sps);
         let Ok(revision) = existing.sps.revision(sps);
-        boundary == PictureBoundary::New
-          || revision == HeaderRevision::Different
-          || header.first_mb_in_slice == 0
-      }
-    };
 
-    match ::core::primitive::bool::then_some(start, ()) {
-      ::core::option::Option::None => return Ok(()),
-      ::core::option::Option::Some(()) => {}
+        match (boundary, revision, header.first_mb_in_slice) {
+          (PictureBoundary::Continuing, HeaderRevision::Same, 1..) => return Ok(()),
+          (PictureBoundary::New, _, _)
+          | (PictureBoundary::Continuing, HeaderRevision::Different, _)
+          | (PictureBoundary::Continuing, HeaderRevision::Same, 0) => {}
+        }
+      }
     }
 
     let Ok(()) = self.submit_pending();
 
-    match ::core::primitive::bool::then_some(
-      header.first_mb_in_slice != 0 && self.active_sps.is_none(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return invalid("stream does not start with the first slice of a picture");
-      }
-      ::core::option::Option::None => {}
+    match (header.first_mb_in_slice, self.active_sps.as_ref()) {
+      (1.., None) => return invalid("stream does not start with the first slice of a picture"),
+      (0, _) | (1.., Some(_)) => {}
     }
 
     self.start_picture(header, sps, pts)
@@ -861,7 +845,7 @@ impl Decoder {
       ::console_core_number_conversion::fixed_index(match sps.max_dpb_frames() {
         ::core::result::Result::Ok(max_frames) => max_frames,
       });
-    let changed = match &self.active_sps {
+    let layout = match &self.active_sps {
       Some(previous) => {
         let Ok(last_width) = previous.width();
         let Ok(last_height) = previous.height();
@@ -869,31 +853,21 @@ impl Decoder {
           ::console_core_number_conversion::fixed_index(match previous.max_dpb_frames() {
             ::core::result::Result::Ok(last_frames) => last_frames,
           });
-        (
-          width,
-          height,
-          match ::console_core_number_conversion::index(max_frames) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          },
-        ) != (
-          last_width,
-          last_height,
-          match ::console_core_number_conversion::index(last_frames) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          },
-        )
+        let Ok(capacity) = index(max_frames);
+        let Ok(previous_capacity) = index(last_frames);
+        Equality::from((width, height, capacity) == (last_width, last_height, previous_capacity))
       }
-      None => false,
+      None => Equality::Equal,
     };
 
-    match ::core::primitive::bool::then_some(changed, ()) {
-      ::core::option::Option::Some(()) => {
+    match layout {
+      Equality::Unequal => {
         let mut outputs = Vec::new();
         let Ok(()) = self.dpb.flush(&mut outputs);
         let Ok(()) = self.emit(outputs);
         self.dpb.entries.clear();
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     self.active_sps = Some(sps.clone());
@@ -982,14 +956,12 @@ impl Decoder {
       None => return Ok(()),
     };
 
-    match ::core::primitive::bool::then_some(
-      header.frame_num == self.prev_ref_frame_num || header.frame_num == missing,
-      (),
+    match (
+      Equality::from(header.frame_num == self.prev_ref_frame_num),
+      Equality::from(header.frame_num == missing),
     ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+      (Equality::Equal, _) | (Equality::Unequal, Equality::Equal) => return Ok(()),
+      (Equality::Unequal, Equality::Unequal) => {}
     }
 
     let Ok(()) = self.shared.with_stats(|stats| {
@@ -1016,11 +988,11 @@ impl Decoder {
     };
 
     for _ in 0..modulus {
-      match ::core::primitive::bool::then_some(missing == header.frame_num, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(missing == header.frame_num) {
+        Equality::Equal => {
           break;
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
 
       let Ok(id) = self.next_picture_id();
@@ -1081,14 +1053,14 @@ impl Decoder {
       let Ok(()) = self.dispatch(queued, slices, draft);
       let Ok(()) = self.poc_state.update(&first, &poc);
 
-      match ::core::primitive::bool::then_some(first.nal_ref_idc != 0, ()) {
-        ::core::option::Option::Some(()) => {
+      match first.nal_ref_idc {
+        0 => {}
+        _ => {
           self.prev_ref_frame_num = match first.reference_reset() {
             ReferenceReset::Reset => 0,
             ReferenceReset::Retain => first.frame_num,
           };
         }
-        ::core::option::Option::None => {}
       }
 
       let Ok(base_meta) = output_meta(&sps, pts, refresh);
@@ -1306,7 +1278,7 @@ fn run_job(
       picture
     }
   };
-  picture.skip_deblock = quality == DecodeQuality::Draft;
+  picture.quality = quality;
   let execution = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
     decode_picture(picture, slices)
   }));

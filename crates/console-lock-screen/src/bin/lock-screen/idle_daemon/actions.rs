@@ -1,6 +1,6 @@
+use console_core_time::Duration;
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use console_compositor::{DispatchResult, DisplayPower};
 use console_concurrency::{Latest, LatestValue, WorkerStopped};
@@ -8,9 +8,11 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
+use console_core_parallel_execution::Workers;
 use console_lock_screen::idle::policy::Display;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_linux::Effect;
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 const ACTION_BUDGET: CaptureBudget = CaptureBudget {
@@ -25,34 +27,76 @@ pub struct Actions {
   suspend: Latest,
 }
 
+pub(super) trait Commands: Clone + Send + 'static {
+  fn display(&mut self, next: Display) -> io::Result<()>;
+
+  fn lock(&mut self) -> io::Result<()>;
+
+  fn suspend(&mut self) -> io::Result<()>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LocalCommands;
+
+impl Commands for LocalCommands {
+  fn display(&mut self, next: Display) -> io::Result<()> {
+    show(next)
+  }
+
+  fn lock(&mut self) -> io::Result<()> {
+    let Ok(mut command) = Program::Systemctl.command();
+    command.args([
+      "--user",
+      "--no-block",
+      "start",
+      console_lock_screen::LOCK_SERVICE,
+    ]);
+
+    run(command)
+  }
+
+  fn suspend(&mut self) -> io::Result<()> {
+    let Ok(mut command) = Program::Systemctl.command();
+    command.args([
+      "--check-inhibitors=yes",
+      "--no-ask-password",
+      "--no-block",
+      "suspend",
+    ]);
+
+    run(command)
+  }
+}
+
 impl Actions {
-  pub fn start() -> io::Result<Self> {
-    let display = console_concurrency::HostWorkers::run(LatestValue::start(
-      "idle-display".to_owned(),
-      |next| report("changing the idle display state", show(next)),
-    ))?;
-    let lock =
-      console_concurrency::HostWorkers::run(Latest::start("idle-lock".to_owned(), || {
-        let Ok(mut command) = Program::Systemctl.command();
-        command.args([
-          "--user",
-          "--no-block",
-          "start",
-          console_lock_screen::LOCK_SERVICE,
-        ]);
-        report("starting the session lock", run(command))
-      }))?;
-    let suspend =
-      console_concurrency::HostWorkers::run(Latest::start("idle-suspend".to_owned(), || {
-        let Ok(mut command) = Program::Systemctl.command();
-        command.args([
-          "--check-inhibitors=yes",
-          "--no-ask-password",
-          "--no-block",
-          "suspend",
-        ]);
-        report("requesting automatic suspend", run(command))
-      }))?;
+  #[must_use]
+  pub(super) fn start<Threads: Workers, Programs: Commands>()
+  -> impl Effect<Self, Threads::StartError, (Threads, Programs)> {
+    |(workers, programs): &mut (Threads, Programs)| Self::start_with(workers, programs)
+  }
+
+  fn start_with<Dependency: Workers>(
+    workers: &mut Dependency,
+    programs: &impl Commands,
+  ) -> Result<Self, Dependency::StartError> {
+    let mut display_commands = programs.clone();
+    let display = LatestValue::start("idle-display".to_owned(), move |next| {
+      report(
+        "changing the idle display state",
+        display_commands.display(next),
+      )
+    })
+    .run(workers)?;
+    let mut lock_commands = programs.clone();
+    let lock = Latest::start("idle-lock".to_owned(), move || {
+      report("starting the session lock", lock_commands.lock())
+    })
+    .run(workers)?;
+    let mut suspend_commands = programs.clone();
+    let suspend = Latest::start("idle-suspend".to_owned(), move || {
+      report("requesting automatic suspend", suspend_commands.suspend())
+    })
+    .run(workers)?;
 
     Ok(Self {
       display,
@@ -144,9 +188,9 @@ fn run(mut command: Command) -> io::Result<()> {
     console_operating_system_linux::Effect::run(capture_command(ACTION_BUDGET), &mut command)?;
   let status = output.status;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => {
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => {
       let detail = match std::str::from_utf8(&output.stderr) {
         Ok(text) => text.trim(),
         Err(_not_text) => "process diagnostics were not UTF-8",
@@ -223,5 +267,66 @@ impl SleepDelay {
         "sleep inhibitor returned an invalid acknowledgment",
       )),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::mpsc::{SyncSender, sync_channel};
+
+  use console_concurrency::HostWorkers;
+  use console_core_number_conversion::index;
+
+  use super::*;
+
+  const WORKERS: u16 = 3;
+
+  #[derive(Debug, PartialEq, Eq)]
+  enum Requested {
+    Display(Display),
+    Lock,
+    Suspend,
+  }
+
+  #[derive(Clone)]
+  struct Recording(SyncSender<Requested>);
+
+  impl Commands for Recording {
+    fn display(&mut self, next: Display) -> io::Result<()> {
+      self
+        .0
+        .try_send(Requested::Display(next))
+        .map_err(io::Error::other)
+    }
+
+    fn lock(&mut self) -> io::Result<()> {
+      self.0.try_send(Requested::Lock).map_err(io::Error::other)
+    }
+
+    fn suspend(&mut self) -> io::Result<()> {
+      self
+        .0
+        .try_send(Requested::Suspend)
+        .map_err(io::Error::other)
+    }
+  }
+
+  #[test]
+  fn queued_actions_reach_the_supplied_command_services() -> io::Result<()> {
+    let Ok(capacity) = index(WORKERS);
+    let (sent, received) = sync_channel(capacity);
+    let mut actions = Actions::start().run(&mut (HostWorkers, Recording(sent)))?;
+    actions.display(Display::Dimmed)?;
+    actions.lock()?;
+    actions.suspend()?;
+    let Ok(()) = actions.close();
+
+    let observed: Vec<Requested> = received.try_iter().collect();
+    assert_eq!(observed.len(), capacity);
+    assert!(observed.contains(&Requested::Display(Display::Dimmed)));
+    assert!(observed.contains(&Requested::Lock));
+    assert!(observed.contains(&Requested::Suspend));
+
+    Ok(())
   }
 }

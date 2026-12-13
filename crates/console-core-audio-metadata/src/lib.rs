@@ -1,6 +1,8 @@
 //! The tags, the pictures and the length kept inside an audio file, read from
 //! a reader the caller opened, and an ID3v2 tag written into a WAVE file's
-//! bytes.
+//! bytes. The `playback` feature provides the tag readers used by demuxers.
+//! Both entry points share the byte layouts of ID3v2, Vorbis comments and
+//! FLAC picture blocks.
 //!
 //! The crate began as lofty, by Serial under MIT or Apache-2.0, carried in
 //! `forks/`. The music player is what asks: what a song is called, who made
@@ -22,36 +24,74 @@
 //! Writing is bytes in and bytes out, so the caller decides how the file is
 //! replaced and can do it whole.
 
+#![forbid(unsafe_code)]
+
+#[cfg(any(feature = "file", feature = "playback"))]
+mod genres;
+#[cfg(any(feature = "file", feature = "playback"))]
+mod id3v2_fields;
+#[cfg(feature = "playback")]
+pub mod playback;
+#[cfg(any(feature = "file", feature = "playback"))]
+mod xiph;
+
+#[cfg(feature = "file")]
 mod aac;
+#[cfg(feature = "file")]
 mod ape;
+#[cfg(feature = "file")]
 mod bytes;
+#[cfg(feature = "file")]
 mod duration;
+#[cfg(feature = "file")]
 mod fault;
+#[cfg(feature = "file")]
 mod flac;
+#[cfg(feature = "file")]
 mod id3v1;
+#[cfg(feature = "file")]
 mod id3v2;
+#[cfg(feature = "file")]
 mod keys;
+#[cfg(feature = "file")]
 mod mp4;
+#[cfg(feature = "file")]
 mod mpeg;
+#[cfg(feature = "file")]
 mod ogg;
+#[cfg(feature = "file")]
 mod picture;
+#[cfg(feature = "file")]
 mod tag;
+#[cfg(feature = "file")]
 mod text;
+#[cfg(feature = "file")]
 mod vorbis_comments;
+#[cfg(feature = "file")]
 mod wave;
 
+#[cfg(feature = "file")]
 use std::io::{Read, Seek};
+#[cfg(feature = "file")]
 use std::path::Path;
-use std::time::Duration;
 
+#[cfg(feature = "file")]
 use console_core_never::Never;
+#[cfg(feature = "file")]
+use console_core_time::Duration;
 
+#[cfg(feature = "file")]
 pub use fault::{FileEncodingError, FileParseError, Malformed};
+#[cfg(feature = "file")]
 pub use keys::ItemKey;
+#[cfg(feature = "file")]
 pub use picture::{Picture, PictureMime, PictureType};
+#[cfg(feature = "file")]
 pub use tag::{Tag, TagItem, TagType};
+#[cfg(feature = "file")]
 pub use wave::tagged_wave;
 
+#[cfg(feature = "file")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileType {
   Aac,
@@ -63,6 +103,7 @@ pub enum FileType {
   Wav,
 }
 
+#[cfg(feature = "file")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaggedFile {
   pub file_type: FileType,
@@ -70,11 +111,13 @@ pub struct TaggedFile {
   pub tags: Vec<Tag>,
 }
 
+#[cfg(feature = "file")]
 pub(crate) struct Contents {
   pub(crate) duration: Duration,
   pub(crate) tags: Vec<Tag>,
 }
 
+#[cfg(feature = "file")]
 impl FileType {
   pub fn named(path: &Path) -> Result<Option<FileType>, Never> {
     let extension = match path.extension().map(std::ffi::OsStr::to_str) {
@@ -103,6 +146,7 @@ impl FileType {
   }
 }
 
+#[cfg(feature = "file")]
 impl TaggedFile {
   pub fn primary_tag(&self) -> Result<Option<&Tag>, Never> {
     let Ok(primary) = self.file_type.primary_tag_type();
@@ -111,6 +155,7 @@ impl TaggedFile {
   }
 }
 
+#[cfg(feature = "file")]
 pub fn read<R: Read + Seek>(reader: &mut R, named: &Path) -> Result<TaggedFile, FileParseError> {
   let Ok(format) = FileType::named(named);
 

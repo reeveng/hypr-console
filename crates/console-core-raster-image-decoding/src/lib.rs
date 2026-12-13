@@ -1,4 +1,4 @@
-//! The format-specific decoders behind a common byte-to-pixel interface.
+//! Format-specific codecs behind shared raster decode and encode entry points.
 //!
 //! The rendering policy distinguishes embedded images from standalone pictures.
 //! Embedded JPEGs use their stored orientation and GIFs use the first frame's
@@ -7,10 +7,21 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod encoding;
+#[cfg(feature = "std")]
+mod execution;
+
 use console_core_geometry::Size;
 use console_core_pixel_buffers::PackedPixels;
 
 pub use console_core_picture_sizes::format;
+#[cfg(feature = "std")]
+pub use console_core_webp_files::Receiver;
+#[cfg(feature = "std")]
+pub use encoding::Quality;
+pub use encoding::{EncodeError, Encoding, encoded};
+#[cfg(feature = "std")]
+pub use execution::{DecodeExecutor, Serial, decoded_webp_bands, decoded_with};
 
 pub type Format = console_core_picture_sizes::PictureFormat;
 
@@ -35,13 +46,15 @@ impl core::fmt::Display for DecodeError {
 
 impl core::error::Error for DecodeError {}
 
-pub enum DecodeMode<'a> {
+pub enum DecodeMode {
   Embedded,
-  Standalone {
-    covering: Size<u32>,
-    jpeg_spread: Option<console_core_joint_photographic_experts_group_files::Spread<'a>>,
-    webp_spread: Option<console_core_webp_files::Spread<'a>>,
-  },
+  Standalone { covering: Size<u32> },
+}
+
+#[derive(Default)]
+struct Spreads<'a> {
+  jpeg: Option<console_core_joint_photographic_experts_group_files::Spread<'a>>,
+  webp: Option<console_core_webp_files::Spread<'a>>,
 }
 
 pub fn measured(format: Format, bytes: &[u8]) -> Result<Size<u32>, DecodeError> {
@@ -61,18 +74,23 @@ pub fn measured(format: Format, bytes: &[u8]) -> Result<Size<u32>, DecodeError> 
 pub fn decoded(
   format: Format,
   bytes: &[u8],
-  rendering: DecodeMode<'_>,
+  rendering: DecodeMode,
+) -> Result<PackedPixels, DecodeError> {
+  decode(format, bytes, rendering, Spreads::default())
+}
+
+fn decode(
+  format: Format,
+  bytes: &[u8],
+  rendering: DecodeMode,
+  spreads: Spreads<'_>,
 ) -> Result<PackedPixels, DecodeError> {
   match format {
     Format::Jpeg => match rendering {
       DecodeMode::Embedded => {
         console_core_joint_photographic_experts_group_files::decoded_as_stored(bytes)
       }
-      DecodeMode::Standalone {
-        covering,
-        jpeg_spread,
-        ..
-      } => match jpeg_spread {
+      DecodeMode::Standalone { covering } => match spreads.jpeg {
         Some(spread) => console_core_joint_photographic_experts_group_files::decoded_spread(
           bytes, covering, spread,
         ),
@@ -98,15 +116,13 @@ pub fn decoded(
       }
     }
     .map_err(DecodeError::Gif),
-    Format::Webp => match rendering {
-      DecodeMode::Standalone {
-        webp_spread: Some(spread),
-        ..
-      } => console_core_webp_files::decoded_spread(bytes, spread),
-      DecodeMode::Embedded
-      | DecodeMode::Standalone {
-        webp_spread: None, ..
-      } => console_core_webp_files::decoded(bytes),
+    Format::Webp => match (rendering, spreads.webp) {
+      (DecodeMode::Standalone { .. }, Some(spread)) => {
+        console_core_webp_files::decoded_spread(bytes, spread)
+      }
+      (DecodeMode::Embedded, _) | (DecodeMode::Standalone { .. }, None) => {
+        console_core_webp_files::decoded(bytes)
+      }
     }
     .map_err(DecodeError::Webp),
   }

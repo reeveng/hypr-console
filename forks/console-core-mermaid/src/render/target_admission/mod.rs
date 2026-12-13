@@ -153,6 +153,23 @@ impl TargetAdmissionReason {
     }
 }
 
+#[cfg(feature = "svg")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Validation {
+    Valid,
+    Rejected,
+}
+
+#[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
+impl Validation {
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Valid, Self::Valid) => Self::Valid,
+            (Self::Rejected, _) | (_, Self::Rejected) => Self::Rejected,
+        }
+    }
+}
+
 /// Coarse document-stage evidence frozen before any target-specific export.
 ///
 /// This report deliberately does not use [`TargetAdmissionStatus`]. Document proof and target
@@ -165,7 +182,7 @@ pub struct DocumentPortabilityReport {
     theme_evidence: ThemeEvidenceSummary,
     resource_closure_complete: bool,
     prepared_math_evidence: merman_render::__private::PreparedMathEvidenceSummary,
-    rejected: bool,
+    validation: Validation,
     host_dependent: bool,
     reasons: Box<[TargetAdmissionReason]>,
 }
@@ -204,7 +221,7 @@ impl DocumentPortabilityReport {
     pub const fn is_evidence_valid(&self) -> bool {
         self.resource_closure_complete
             && self.prepared_math_evidence.terminal_proof_complete()
-            && !self.rejected
+            && matches!(self.validation, Validation::Valid)
     }
 
     pub fn reasons(&self) -> &[TargetAdmissionReason] {
@@ -298,13 +315,11 @@ impl std::fmt::Display for TargetAdmissionError {
 impl std::error::Error for TargetAdmissionError {}
 
 #[cfg(feature = "svg")]
-fn classify_target_admission(rejected: bool, host_dependent: bool) -> TargetAdmissionStatus {
-    if rejected {
-        TargetAdmissionStatus::Rejected
-    } else if host_dependent {
-        TargetAdmissionStatus::HostDependent
-    } else {
-        TargetAdmissionStatus::Portable
+fn classify_target_admission(validation: Validation, host_dependent: bool) -> TargetAdmissionStatus {
+    match (validation, host_dependent) {
+        (Validation::Rejected, _) => TargetAdmissionStatus::Rejected,
+        (Validation::Valid, true) => TargetAdmissionStatus::HostDependent,
+        (Validation::Valid, false) => TargetAdmissionStatus::Portable,
     }
 }
 
@@ -313,18 +328,18 @@ fn classify_common_document_evidence(
     theme_evidence: ThemeEvidenceSummary,
     host_measurements: bool,
     reasons: &mut Vec<TargetAdmissionReason>,
-) -> (bool, bool) {
-    let mut rejected = false;
+) -> (Validation, bool) {
+    let mut validation = Validation::Valid;
     let mut host_dependent = false;
     if !theme_evidence.is_satisfied() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::ThemeEvidenceIncomplete);
     }
     if host_measurements {
         host_dependent = true;
         reasons.push(TargetAdmissionReason::HostDependentTextLayout);
     }
-    (rejected, host_dependent)
+    (validation, host_dependent)
 }
 
 #[cfg(feature = "svg")]
@@ -367,14 +382,14 @@ fn portability_report_from_summary(
     terminal_status: merman_render::svg::StandaloneSvgTerminalStatus,
 ) -> DocumentPortabilityReport {
     let mut reasons = Vec::new();
-    let (mut rejected, host_dependent) =
+    let (mut validation, host_dependent) =
         classify_common_document_evidence(theme_evidence, host_measurements, &mut reasons);
     match terminal_status {
         merman_render::svg::StandaloneSvgTerminalStatus::Unverified => {
             reasons.push(TargetAdmissionReason::SvgTerminalUnverified);
         }
         merman_render::svg::StandaloneSvgTerminalStatus::ValidationFailed => {
-            rejected = true;
+            validation = Validation::Rejected;
             reasons.push(TargetAdmissionReason::SvgTerminalValidationFailed);
         }
         merman_render::svg::StandaloneSvgTerminalStatus::Compatible => {}
@@ -383,11 +398,11 @@ fn portability_report_from_summary(
         .map(merman_render::__private::prepared_math_evidence)
         .unwrap_or_else(merman_render::__private::PreparedMathEvidenceSummary::not_applicable);
     if !prepared_math_evidence.evidence_valid() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PreparedMathEvidenceInvalid);
     }
     if !prepared_math_evidence.terminal_proof_complete() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PreparedMathTerminalProofIncomplete);
     }
     DocumentPortabilityReport {
@@ -396,7 +411,7 @@ fn portability_report_from_summary(
         resource_closure_complete: terminal_status
             == merman_render::svg::StandaloneSvgTerminalStatus::Compatible,
         prepared_math_evidence,
-        rejected,
+        validation,
         host_dependent,
         reasons: reasons.into_boxed_slice(),
     }
@@ -406,9 +421,13 @@ fn portability_report_from_summary(
 fn inherit_document_portability(
     report: &DocumentPortabilityReport,
     reasons: &mut Vec<TargetAdmissionReason>,
-) -> (bool, bool) {
+) -> (Validation, bool) {
     reasons.extend(report.reasons().iter().copied());
-    (!report.is_evidence_valid(), report.is_host_dependent())
+    let validation = match report.is_evidence_valid() {
+        true => Validation::Valid,
+        false => Validation::Rejected,
+    };
+    (validation, report.is_host_dependent())
 }
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
@@ -471,9 +490,9 @@ fn svg_admission(
 ) -> TargetAdmissionReceipt {
     let mut host_dependent = document.is_host_dependent();
     let mut reasons = document.reasons.into_vec();
-    let mut rejected = document.rejected;
+    let mut validation = document.validation;
     if report.is_some_and(|report| report.fallback_css_residual()) {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::FallbackCssResidual);
     }
     let unverified = terminal_status == merman_render::svg::StandaloneSvgTerminalStatus::Unverified;
@@ -483,10 +502,11 @@ fn svg_admission(
         host_dependent = true;
         reasons.push(TargetAdmissionReason::SvgFontsNotSelfContained);
     }
-    let status = if !rejected && unverified {
-        TargetAdmissionStatus::Unverified
-    } else {
-        classify_target_admission(rejected, host_dependent)
+    let status = match (validation, unverified) {
+        (Validation::Valid, true) => TargetAdmissionStatus::Unverified,
+        (Validation::Valid, false) | (Validation::Rejected, _) => {
+            classify_target_admission(validation, host_dependent)
+        }
     };
     TargetAdmissionReceipt::new(
         RenderArtifactKind::Svg,
@@ -500,22 +520,22 @@ fn svg_admission(
 fn classify_native_export_fonts(
     fonts: merman_export::ExportFontPlan,
     reasons: &mut Vec<TargetAdmissionReason>,
-) -> (bool, bool) {
-    let mut rejected = false;
+) -> (Validation, bool) {
+    let mut validation = Validation::Valid;
     let mut host_dependent = false;
     if fonts.unresolved_font_request()
         || fonts.unresolved_glyph_fallback()
         || fonts.unclassified_face_count() != 0
         || fonts.notdef_glyph_count() != 0
     {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::FontResolutionIncomplete);
     }
     if fonts.is_host_dependent() {
         host_dependent = true;
         reasons.push(TargetAdmissionReason::SystemOrHostFontDependency);
     }
-    (rejected, host_dependent)
+    (validation, host_dependent)
 }
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf", test))]
@@ -543,13 +563,13 @@ fn native_root_capabilities_are_supported(
 fn classify_native_root_capabilities(
     evidence: &RenderEvidence,
     reasons: &mut Vec<TargetAdmissionReason>,
-) -> bool {
+) -> Validation {
     if native_root_capabilities_are_supported(evidence.root_applied_capabilities().iter().copied())
     {
-        return false;
+        return Validation::Valid;
     }
     reasons.push(TargetAdmissionReason::NativeRootCapabilityUnsupported);
-    true
+    Validation::Rejected
 }
 
 #[cfg(any(feature = "png", feature = "jpeg"))]
@@ -559,25 +579,25 @@ pub(super) fn native_raster_admission(
     document: &DocumentPortabilityReport,
 ) -> TargetAdmissionReceipt {
     let mut reasons = Vec::new();
-    let (mut rejected, mut host_dependent) = inherit_document_portability(document, &mut reasons);
-    rejected |= classify_native_root_capabilities(evidence, &mut reasons);
-    let (fonts_rejected, fonts_host_dependent) =
+    let (mut validation, mut host_dependent) = inherit_document_portability(document, &mut reasons);
+    validation = validation.and(classify_native_root_capabilities(evidence, &mut reasons));
+    let (fonts_validation, fonts_host_dependent) =
         classify_native_export_fonts(report.fonts(), &mut reasons);
-    rejected |= fonts_rejected;
+    validation = validation.and(fonts_validation);
     host_dependent |= fonts_host_dependent;
     if report.directional_filter_transform_residual() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::NativeDirectionalFilterTransformResidual);
     }
     if report.fallback_css_residual() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::FallbackCssResidual);
     }
     if report.native_filter_receipt() != evidence.native_filter_receipt() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::NativeFilterReceiptMismatch);
     }
-    let status = classify_target_admission(rejected, host_dependent);
+    let status = classify_target_admission(validation, host_dependent);
     let artifact_kind = match report.output() {
         merman_export::RasterOutputKind::Png => RenderArtifactKind::Png,
         merman_export::RasterOutputKind::Jpeg => RenderArtifactKind::Jpeg,
@@ -598,34 +618,34 @@ pub(super) fn native_pdf_admission(
     document: &DocumentPortabilityReport,
 ) -> TargetAdmissionReceipt {
     let mut reasons = Vec::new();
-    let (mut rejected, mut host_dependent) = inherit_document_portability(document, &mut reasons);
-    rejected |= classify_native_root_capabilities(evidence, &mut reasons);
-    let (fonts_rejected, fonts_host_dependent) =
+    let (mut validation, mut host_dependent) = inherit_document_portability(document, &mut reasons);
+    validation = validation.and(classify_native_root_capabilities(evidence, &mut reasons));
+    let (fonts_validation, fonts_host_dependent) =
         classify_native_export_fonts(report.fonts(), &mut reasons);
-    rejected |= fonts_rejected;
+    validation = validation.and(fonts_validation);
     host_dependent |= fonts_host_dependent;
     if report.directional_filter_transform_residual() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::NativeDirectionalFilterTransformResidual);
     }
     if report.implicit_viewport_clipping_residual() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PdfImplicitViewportClippingResidual);
     }
     if report.fallback_css_residual() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::FallbackCssResidual);
     }
     let expected_native_filter = evidence.native_filter_receipt();
     if report.native_filter_receipt() != expected_native_filter {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::NativeFilterReceiptMismatch);
     }
     if expected_native_filter.is_some() && !report.native_filter_fully_localized() {
-        rejected = true;
+        validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PdfNativeFilterNotLocalized);
     }
-    let status = classify_target_admission(rejected, host_dependent);
+    let status = classify_target_admission(validation, host_dependent);
     TargetAdmissionReceipt::new(
         RenderArtifactKind::Pdf,
         status,

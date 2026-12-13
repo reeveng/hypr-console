@@ -182,6 +182,20 @@ impl<'a> Selector<'a> {
   }
 }
 
+enum AncestorVisit {
+  New,
+  AlreadyVisited,
+}
+
+impl From<bool> for AncestorVisit {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::New,
+      false => Self::AlreadyVisited,
+    }
+  }
+}
+
 fn ancestors_of<'e, E: Element + 'e>(
   elements: impl Iterator<Item = &'e E>,
 ) -> Result<BTreeSet<E>, Never> {
@@ -189,9 +203,9 @@ fn ancestors_of<'e, E: Element + 'e>(
 
   for element in elements {
     'parents: for ancestor in element.ancestor_elements() {
-      match ::core::primitive::bool::then_some(ancestors.insert(ancestor), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => break 'parents,
+      match AncestorVisit::from(ancestors.insert(ancestor)) {
+        AncestorVisit::New => {}
+        AncestorVisit::AlreadyVisited => break 'parents,
       }
     }
   }

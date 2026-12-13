@@ -63,6 +63,15 @@ enum Drain {
   All,
 }
 
+impl From<bool> for Drain {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::All,
+      false => Self::Ready,
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -158,14 +167,19 @@ impl PreviousGrid {
 }
 
 fn valid_size(size: Size<u32>) -> Result<()> {
-  match (size.width <= MAX_FRAME_SIDE && size.height <= MAX_FRAME_SIDE).then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(<crate::error::Error as ::core::convert::From<
-      crate::error::Invalid,
-    >>::from(Invalid::TooLarge {
-      width: size.width,
-      height: size.height,
-    })),
+  match (
+    size.width.cmp(&MAX_FRAME_SIDE),
+    size.height.cmp(&MAX_FRAME_SIDE),
+  ) {
+    (core::cmp::Ordering::Greater, _) | (_, core::cmp::Ordering::Greater) => {
+      Err(<crate::error::Error as ::core::convert::From<
+        crate::error::Invalid,
+      >>::from(Invalid::TooLarge {
+        width: size.width,
+        height: size.height,
+      }))
+    }
+    _ => Ok(()),
   }
 }
 
@@ -202,6 +216,15 @@ struct TilePayload<'a> {
 enum TileLength {
   Prefix,
   Remaining,
+}
+
+impl From<bool> for TileLength {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Remaining,
+      false => Self::Prefix,
+    }
+  }
 }
 
 impl<'a> TilePayload<'a> {
@@ -265,10 +288,7 @@ fn split_tiles<'a>(
 
   for row in 0..rows {
     for (column, strip) in (0u64..).zip(&mut strips) {
-      let length = match (row == last_row && column == last_column).then_some(()) {
-        Some(()) => TileLength::Remaining,
-        None => TileLength::Prefix,
-      };
+      let length = TileLength::from(row == last_row && column == last_column);
       strip.tiles.push({
         let checked_value = payload.tile(length)?;
         checked_value
@@ -433,10 +453,7 @@ impl Decoder {
 
     for _ in 0..initial {
       let Ok(pending) = fixed_index(self.pending.len());
-      let mode = match (requested == Drain::All || pending > max_lag).then_some(()) {
-        Some(()) => Drain::All,
-        None => Drain::Ready,
-      };
+      let mode = Drain::from(requested == Drain::All || pending > max_lag);
 
       let front = {
         let optional_front = self.pending.pop_front();
@@ -563,22 +580,22 @@ impl Decoder {
     let area = dimensions.row.wrapping_mul(dimensions.col);
     let Ok(segment_count) = index(area.min(MAX_MI_COUNT));
 
-    match (size_changed && self.last_size.is_some()).then_some(()) {
-      Some(()) => self.stats.size_changes = self.stats.size_changes.wrapping_add(1),
-      None => {}
+    match (size_changed, self.last_size) {
+      (true, Some(_)) => self.stats.size_changes = self.stats.size_changes.wrapping_add(1),
+      _ => {}
     }
 
-    match (self.st.segment_map_reset == SegmentMapReset::Reset
-      || size_changed
-      || self.prev_seg_ids.len() != segment_count)
-      .then_some(())
-    {
-      Some(()) => {
+    match (
+      self.st.segment_map_reset,
+      size_changed,
+      self.prev_seg_ids.len().cmp(&segment_count),
+    ) {
+      (SegmentMapReset::Preserve, false, core::cmp::Ordering::Equal) => {}
+      _ => {
         let Ok(segments) = filled::<_, 4194304>(area, 0);
         self.prev_seg_ids = segments;
         self.st.segment_map_reset = SegmentMapReset::Preserve;
       }
-      None => {}
     }
 
     let previous = PreviousGrid::from(
@@ -618,30 +635,31 @@ impl Decoder {
       .ok_or(MissingReference::EmptySlot { slot })?;
     let reference = frame.info;
 
-    match (reference.bit_depth == header.color.bit_depth
+    (reference.bit_depth == header.color.bit_depth
       && reference.subsampling == header.color.subsampling)
       .then_some(())
-    {
-      Some(()) => {}
-      None => {
-        return Err(<crate::error::Error as ::core::convert::From<
-          crate::error::Invalid,
-        >>::from(Invalid::ReferenceFormat));
-      }
-    }
+      .ok_or_else(|| {
+        <crate::error::Error as ::core::convert::From<crate::error::Invalid>>::from(
+          Invalid::ReferenceFormat,
+        )
+      })?;
 
     let w = u64::from(header.size.width);
     let h = u64::from(header.size.height);
     let rw = u64::from(reference.size.width);
     let rh = u64::from(reference.size.height);
 
-    match (w.wrapping_mul(2) >= rw
-      && h.wrapping_mul(2) >= rh
-      && w <= rw.wrapping_mul(16)
-      && h <= rh.wrapping_mul(16))
-    .then_some(())
-    {
-      Some(()) => {
+    match (
+      w.wrapping_mul(2).cmp(&rw),
+      h.wrapping_mul(2).cmp(&rh),
+      w.cmp(&rw.wrapping_mul(16)),
+      h.cmp(&rh.wrapping_mul(16)),
+    ) {
+      (core::cmp::Ordering::Less, _, _, _)
+      | (_, core::cmp::Ordering::Less, _, _)
+      | (_, _, core::cmp::Ordering::Greater, _)
+      | (_, _, _, core::cmp::Ordering::Greater) => Ok(None),
+      _ => {
         let Ok(x_scale) = wrapped::<_, i32>(rw.wrapping_shl(14).wrapping_div(w.max(1)));
         let Ok(y_scale) = wrapped::<_, i32>(rh.wrapping_shl(14).wrapping_div(h.max(1)));
         Ok(Some(RefUse {
@@ -652,7 +670,6 @@ impl Decoder {
           y_step: y_scale.wrapping_mul(16).wrapping_shr(14),
         }))
       }
-      None => Ok(None),
     }
   }
 
@@ -670,9 +687,9 @@ impl Decoder {
     let decode = |column: &TileColumn<'_>| {
       let Ok(mut tile) = TileDecoder::new(shared, column.columns.clone());
 
-      match column.columns.is_empty().then_some(()) {
-        Some(()) => {}
-        None => {
+      match Emptiness::from(column.columns.is_empty()) {
+        Emptiness::Empty => {}
+        Emptiness::Nonempty => {
           for (data, rows) in column.tiles.iter().zip(row_bounds.clone()) {
             let Ok(()) = tile.decode_tile(data, rows);
           }
@@ -683,8 +700,8 @@ impl Decoder {
     };
 
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    match (self.threads > 1 && columns.len() > 1).then_some(()) {
-      Some(()) => {
+    match (self.threads, columns.len()) {
+      (2.., 2..) => {
         let Ok(width) = console_core_number_conversion::fitted::<_, u32>(self.threads);
         return Ok(
           match console_concurrency::map_with_threads(width, columns, decode) {
@@ -693,7 +710,7 @@ impl Decoder {
           },
         );
       }
-      None => {}
+      _ => {}
     }
 
     Ok(columns.iter().map(decode).collect())
@@ -890,9 +907,9 @@ impl Decoder {
 
   fn run_post(&mut self, job: PostJob) -> std::result::Result<(), Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    match (self.threads > 1).then_some(()) {
-      Some(()) => return self.run_threaded_post(job),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.threads), &(1)) {
+      Some(::core::cmp::Ordering::Greater) => return self.run_threaded_post(job),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     self.run_serial_post(job)
@@ -969,16 +986,12 @@ impl Decoder {
     let Ok(initial_jobs) = fixed_index(self.jobs.len());
 
     for _ in 0..initial_jobs {
-      let finished = self.jobs.front().is_some_and(|job| {
-        matches!(
-          job.try_recv(),
-          Err(std::sync::mpsc::TryRecvError::Disconnected)
-        )
-      });
+      let front = self.jobs.front().map(std::sync::mpsc::Receiver::try_recv);
       let Ok(active) = fixed_index(self.jobs.len());
 
-      match (finished || active >= max_jobs).then_some(()) {
-        Some(()) => {
+      match (front, active.cmp(&max_jobs)) {
+        (Some(Err(std::sync::mpsc::TryRecvError::Disconnected)), _)
+        | (_, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => {
           let job = {
             let optional_job = self.jobs.pop_front();
 
@@ -990,7 +1003,7 @@ impl Decoder {
 
           let Ok(()) = wait_for_post(job);
         }
-        None => break,
+        _ => break,
       }
     }
 
@@ -1224,17 +1237,14 @@ impl Drop for PublishGuard<'_> {
     for r in 0..sb_rows {
       let Ok(publication) = self.0.publication(r);
 
-      match ::core::primitive::bool::then_some(
-        publication == crate::frame::Publication::Waiting,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match publication {
+        crate::frame::Publication::Waiting => {
           let Ok(()) = self.0.publish(r, {
             let Ok(explicit_value) = self.0.new_band();
             explicit_value
           });
         }
-        ::core::option::Option::None => {}
+        crate::frame::Publication::Published => {}
       }
     }
   }
@@ -1609,4 +1619,18 @@ fn picture_of(
   }
 
   picture.finish()
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }

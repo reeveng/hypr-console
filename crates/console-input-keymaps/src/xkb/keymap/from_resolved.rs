@@ -16,6 +16,7 @@ use crate::xkb::keymap::GroupLatchAction;
 use crate::xkb::keymap::GroupLockAction;
 use crate::xkb::keymap::GroupSetAction;
 use crate::xkb::keymap::Indicator;
+use crate::xkb::keymap::IndicatorKind;
 use crate::xkb::keymap::Key;
 use crate::xkb::keymap::KeyBehavior;
 use crate::xkb::keymap::KeyGroup;
@@ -30,6 +31,7 @@ use crate::xkb::keymap::ModsLockAction;
 use crate::xkb::keymap::ModsSetAction;
 use crate::xkb::keymap::OverlayBehavior;
 use crate::xkb::keymap::RadioGroupBehavior;
+use crate::xkb::keymap::RadioSelection;
 use crate::xkb::keymap::VirtualModifier;
 use crate::xkb::keymap::actions::Affect;
 use crate::xkb::keymap::actions::ClearLocks;
@@ -57,11 +59,13 @@ use crate::xkb::resolved::SymbolsKeyGroup;
 use crate::xkb::resolved::SymbolsKeyWithKey;
 use crate::xkb::span::Despan;
 use crate::xkb::span::Spanned;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use hashbrown::DefaultHashBuilder;
 use hashbrown::HashMap;
 use hashbrown::HashSet;
+use hashbrown::hash_map::Entry;
 use indexmap::IndexMap;
 
 impl Keymap {
@@ -243,19 +247,20 @@ impl Building<'_> {
     }
 
     for declared in &resolved.keycodes.indicators {
-      match ::core::primitive::bool::then_some(
+      match Membership::from(
         resolved
           .compat
           .indicator_maps
           .contains_key(&declared.name.val),
-        (),
       ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+        Membership::Included => {}
+        Membership::Excluded => {
           let Ok(name) = self.string(declared.name.val);
 
           indicators.push(Indicator {
-            virt: declared.virt.is_some(),
+            kind: declared
+              .virt
+              .map_or(IndicatorKind::Physical, |_| IndicatorKind::Virtual),
             index: declared.idx.val,
             name,
             modifier_mask: Default::default(),
@@ -310,12 +315,10 @@ impl Building<'_> {
 
     let mod_components = match modifier_mask.0 {
       0 => ModComponentMask::NONE,
-      _ => {
-        match ::core::primitive::bool::then_some(asked_components == ModComponentMask::NONE, ()) {
-          ::core::option::Option::Some(()) => ModComponentMask::EFFECTIVE,
-          ::core::option::Option::None => asked_components,
-        }
-      }
+      _ => match Equality::from(asked_components == ModComponentMask::NONE) {
+        Equality::Equal => ModComponentMask::EFFECTIVE,
+        Equality::Unequal => asked_components,
+      },
     };
 
     let group_component = match map.which_group_state.despan() {
@@ -330,14 +333,14 @@ impl Building<'_> {
 
     Ok(match map.slot {
       Some(slot) => {
-        let (index, virt) = match slot {
-          IndicatorSlot::Physical(at) => (at, false),
-          IndicatorSlot::Virtual(at) => (at, true),
+        let (index, kind) = match slot {
+          IndicatorSlot::Physical(at) => (at, IndicatorKind::Physical),
+          IndicatorSlot::Virtual(at) => (at, IndicatorKind::Virtual),
         };
         let Ok(name) = self.string(named.name.val);
 
         Some(Indicator {
-          virt,
+          kind,
           index,
           name,
           modifier_mask,
@@ -391,14 +394,13 @@ impl Building<'_> {
 
     let named = match target {
       Some((keycode, key_sym)) => {
-        match ::core::primitive::bool::then_some(resolved.symbols.keys.contains_key(&keycode), ())
-        {
-          ::core::option::Option::Some(()) => resolved
+        match Membership::from(resolved.symbols.keys.contains_key(&keycode)) {
+          Membership::Included => resolved
             .keycodes
             .keycode_to_name
             .get(&keycode)
             .map(|name| (*name, key_sym)),
-          ::core::option::Option::None => None,
+          Membership::Excluded => None,
         }
       }
       None => None,
@@ -489,7 +491,7 @@ impl Building<'_> {
       }
       SymbolsKeyBehavior::RadioGroup(allow_none, group) => {
         Some(KeyBehavior::RadioGroup(RadioGroupBehavior {
-          allow_none: *allow_none,
+          selection: RadioSelection::from(*allow_none),
           radio_group: *group,
         }))
       }
@@ -660,8 +662,8 @@ impl Building<'_> {
     let mut max_keycode: u32 = 255;
 
     for key in resolved.keycodes.name_to_key.values() {
-      match ::core::primitive::bool::then_some(self.used_key_names.contains(&key.name.val), ()) {
-        ::core::option::Option::Some(()) => match &key.kind {
+      match Membership::from(self.used_key_names.contains(&key.name.val)) {
+        Membership::Included => match &key.kind {
           ResolvedKeyKind::Real(real) => {
             let Ok(name) = self.string(key.name.val);
             max_keycode = max_keycode.max(real.val.0);
@@ -673,7 +675,7 @@ impl Building<'_> {
           }
           ResolvedKeyKind::Alias(..) => {}
         },
-        ::core::option::Option::None => {}
+        Membership::Excluded => {}
       }
     }
 
@@ -693,13 +695,13 @@ fn pack_types(
   let mut kept = Vec::new();
 
   for (previous, ty) in ordered {
-    match ::core::primitive::bool::then_some(used.contains(&previous), ()) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(used.contains(&previous)) {
+      Membership::Included => {
         let Ok(position) = fitted::<_, u32>(kept.len());
         remapped.insert(previous, TypeId(position));
         kept.push(ty);
       }
-      ::core::option::Option::None => {}
+      Membership::Excluded => {}
     }
   }
 
@@ -734,9 +736,11 @@ fn redirect_from(
     Some(GroupsRedirect::Redirect(group)) => {
       let Ok(number) = group.raw();
 
-      match ::core::primitive::bool::then_some(number > count, ()) {
-        ::core::option::Option::Some(()) => GroupsRedirect::Redirect(GroupIdx::ONE),
-        ::core::option::Option::None => GroupsRedirect::Redirect(group),
+      match ::core::cmp::PartialOrd::partial_cmp(&(number), &(count)) {
+        Some(::core::cmp::Ordering::Greater) => GroupsRedirect::Redirect(GroupIdx::ONE),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          GroupsRedirect::Redirect(group)
+        }
       }
     }
     Some(GroupsRedirect::Clamp) => GroupsRedirect::Clamp,
@@ -1188,7 +1192,7 @@ fn virtual_modifier(
 
 fn built_in_type(kind: BuiltInKeytype, present: &Present) -> Result<KeyType, Never> {
   let Ok(table) = table_for(kind);
-  let mut seen = HashSet::new();
+  let mut seen = HashMap::new();
   let mut mappings = Vec::with_capacity(table.mappings.len());
 
   for mapping in table.mappings {
@@ -1199,13 +1203,16 @@ fn built_in_type(kind: BuiltInKeytype, present: &Present) -> Result<KeyType, Nev
       (Some(extra), Some(level)) => {
         let modifiers = mapping.real | extra;
 
-        match ::core::primitive::bool::then_some(seen.insert(modifiers), ()) {
-          ::core::option::Option::Some(()) => mappings.push(KeyTypeMapping {
-            modifiers,
-            preserved: mapping.preserved,
-            level,
-          }),
-          ::core::option::Option::None => {}
+        match seen.entry(modifiers) {
+          Entry::Vacant(first) => {
+            first.insert(());
+            mappings.push(KeyTypeMapping {
+              modifiers,
+              preserved: mapping.preserved,
+              level,
+            });
+          }
+          Entry::Occupied(_) => {}
         }
       }
       (None, None) | (None, Some(_)) | (Some(_), None) => {}
@@ -1285,6 +1292,20 @@ enum Acquired {
   Absent,
 }
 
+enum BuiltInUse {
+  Referenced,
+  Unused,
+}
+
+impl From<bool> for BuiltInUse {
+  fn from(referenced: bool) -> Self {
+    match referenced {
+      true => Self::Referenced,
+      false => Self::Unused,
+    }
+  }
+}
+
 struct Chosen {
   name: Option<Interned>,
   held: Acquired,
@@ -1317,12 +1338,12 @@ impl Query<'_> {
 
     let held = match found {
       Some(existing) => Acquired::Found(*existing),
-      None => match ::core::primitive::bool::then_some(referred || named, ()) {
-        ::core::option::Option::Some(()) => {
+      None => match BuiltInUse::from(referred || named) {
+        BuiltInUse::Referenced => {
           let Ok(made) = built_in_type(kind, &self.present);
           Acquired::Made(made)
         }
-        ::core::option::Option::None => Acquired::Absent,
+        BuiltInUse::Unused => Acquired::Absent,
       },
     };
 
@@ -1385,4 +1406,18 @@ fn built_in_key_types(
   }
 
   Ok(built_in)
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

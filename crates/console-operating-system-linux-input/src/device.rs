@@ -17,7 +17,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -30,6 +30,7 @@ use console_input_event_devices::codes::{
 };
 use console_input_event_devices::event::{InputEvent, events};
 use console_input_event_devices::keys::KeyCode;
+use console_input_event_devices::touches::TouchSlotValues;
 
 pub const INPUT: &str = "/dev/input";
 
@@ -53,6 +54,11 @@ pub struct Device {
 }
 
 impl Device {
+  #[doc = "Read capabilities from an event node opened by the session broker."]
+  pub fn from_session(path: &Path, descriptor: OwnedFd) -> io::Result<Self> {
+    Self::describe(path, File::from(descriptor))
+  }
+
   #[must_use]
   pub fn open<ServiceProvider: Service>(
     path: &Path,
@@ -61,17 +67,14 @@ impl Device {
   }
 
   pub(super) fn open_native(path: &Path) -> io::Result<Device> {
-    let name = match (path.parent(), path.file_name()) {
-      (Some(parent), Some(name)) => {
-        match (parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE))
-          .then_some(())
-        {
-          Some(()) => name,
-          None => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-        }
-      }
-      (None, _) | (_, None) => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-    };
+    let name = path
+      .parent()
+      .zip(path.file_name())
+      .filter(|(parent, name)| {
+        *parent == Path::new(INPUT) && name.as_encoded_bytes().starts_with(NODE)
+      })
+      .map(|(_, name)| name)
+      .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let directory = InputDirectory::grant()?;
     let file = directory.read_node(name, ReadMode::Blocking)?;
 
@@ -152,6 +155,13 @@ impl Device {
     }
 
     Ok(every)
+  }
+
+  #[must_use]
+  pub fn touch_slots<'dependency>(
+    axis: AbsoluteAxisCode,
+  ) -> impl Effect<TouchSlotValues, io::Error, &'dependency Self> {
+    move |device: &mut &'dependency Self| kernel::touch_slots(device.as_fd(), axis)
   }
 
   #[must_use]

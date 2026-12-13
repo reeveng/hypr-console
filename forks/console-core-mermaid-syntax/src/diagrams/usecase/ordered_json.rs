@@ -17,18 +17,16 @@ pub(super) struct ParsedJson {
 pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssue> {
     let decoded = serde_json::from_str::<Value>(source);
 
-    match decoded {
-        ::core::result::Result::Err(_) => {
-
+    let string_encoding = match &decoded {
+        Err(_) => {
             serde_json::from_str::<IgnoredAny>(source)
                 .map_err(|error| json_error(source, offset, error))?;
-        },
-        ::core::result::Result::Ok(_) => {},
-    }
-
-    let encoded = decoded.is_err()
-        && json_string::contains_unpaired(source)
-            .map_err(|error| json_error(source, offset, error))?;
+            let unpaired = json_string::contains_unpaired(source)
+                .map_err(|error| json_error(source, offset, error))?;
+            unpaired.then_some(UsecaseJsonStringEncoding::JsonUtf16)
+        }
+        Ok(_) => None,
+    };
     let mut collector = Collector {
         source,
         offset: 0,
@@ -36,7 +34,7 @@ pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssu
         property_order: BTreeMap::new(),
         non_finite_numbers: BTreeMap::new(),
         replacements: Vec::new(),
-        encoded,
+        string_encoding,
     };
     collector.collect_value("").map_err(|local| {
         ParseIssue::new(
@@ -77,7 +75,7 @@ pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssu
     normalize_json_numbers(&mut value);
     Ok(ParsedJson {
         value,
-        string_encoding: encoded.then_some(UsecaseJsonStringEncoding::JsonUtf16),
+        string_encoding,
         property_order: collector.property_order,
         non_finite_numbers: collector.non_finite_numbers,
     })
@@ -133,7 +131,7 @@ struct Collector<'a> {
     depth: usize,
     non_finite_numbers: BTreeMap<String, UsecaseJsonInfinity>,
     replacements: Vec<(std::ops::Range<usize>, String)>,
-    encoded: bool,
+    string_encoding: Option<UsecaseJsonStringEncoding>,
     property_order: BTreeMap<String, Vec<String>>,
 }
 
@@ -219,12 +217,11 @@ impl Collector<'_> {
         if self.source.as_bytes().get(self.offset) != Some(&b'}') {
             loop {
                 let property_start = self.offset;
-                let encoded = self.encoded;
+                let string_encoding = self.string_encoding;
                 let literal = self.read_string()?;
-                let property = if encoded {
-                    json_string::canonical(literal)
-                } else {
-                    serde_json::from_str(literal)
+                let property = match string_encoding {
+                    Some(UsecaseJsonStringEncoding::JsonUtf16) => json_string::canonical(literal),
+                    None => serde_json::from_str(literal),
                 }
                 .map_err(|_| property_start)?;
                 let property_pointer = format!(
@@ -285,10 +282,13 @@ impl Collector<'_> {
         self.offset = json_string::token_end(self.source, start);
         let literal = &self.source[start..self.offset];
 
-        if self.encoded {
-            let canonical = json_string::canonical(literal).map_err(|_| start)?;
-            let replacement = serde_json::to_string(&canonical).map_err(|_| start)?;
-            self.replacements.push((start..self.offset, replacement));
+        match self.string_encoding {
+            Some(UsecaseJsonStringEncoding::JsonUtf16) => {
+                let canonical = json_string::canonical(literal).map_err(|_| start)?;
+                let replacement = serde_json::to_string(&canonical).map_err(|_| start)?;
+                self.replacements.push((start..self.offset, replacement));
+            }
+            None => {}
         }
 
         Ok(literal)

@@ -191,9 +191,9 @@ fn write_note(
 ) -> Result<(), Never> {
   let Ok(kept) = kept(note).run(observations);
 
-  match ::core::primitive::bool::then_some(kept == said, ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match kept.as_slice().cmp(said) {
+    std::cmp::Ordering::Equal => return Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   let Ok(beside) = beside(note, observations);

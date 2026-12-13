@@ -274,7 +274,6 @@ fn play(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::fs;
 
   #[test]
   fn rapid_requests_keep_only_the_latest_target_during_playback() -> io::Result<()> {
@@ -306,6 +305,8 @@ mod tests {
     assert!(finished.is_some());
     drop(finished);
     drop(while_playing);
-    fs::remove_dir_all(runtime)
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(runtime),
+    )
   }
 }

@@ -1,0 +1,20 @@
+[package]
+name = "console-core-shells"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-never.workspace = true
+console-core-shells-bash.workspace = true
+console-core-shells-contract.workspace = true
+console-core-shells-fish.workspace = true
+console-core-shells-posix.workspace = true
+console-core-shells-zsh.workspace = true
+
+[package.metadata.console]
+portable = true
+
+[lints]
+workspace = true

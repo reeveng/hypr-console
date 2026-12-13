@@ -5,6 +5,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Containment, Point, Rectangle};
 use console_core_never::Never;
 
@@ -49,13 +50,13 @@ impl<Id: PartialEq> Frame<Id> {
   pub fn response(&self, under: Option<&Id>) -> Result<Feedback, Never> {
     Ok(match (&self.input, under) {
       (Input::Resting, Some(_)) => Feedback::Hovered,
-      (Input::Held(active), Some(hit)) => match (active == hit).then_some(()) {
-        Some(()) => Feedback::Held,
-        None => Feedback::Idle,
+      (Input::Held(active), Some(hit)) => match Equality::from(active == hit) {
+        Equality::Equal => Feedback::Held,
+        Equality::Unequal => Feedback::Idle,
       },
-      (Input::Released(active), Some(hit)) => match (active == hit).then_some(()) {
-        Some(()) => Feedback::Activated,
-        None => Feedback::Idle,
+      (Input::Released(active), Some(hit)) => match Equality::from(active == hit) {
+        Equality::Equal => Feedback::Activated,
+        Equality::Unequal => Feedback::Idle,
       },
       (_, None) => Feedback::Idle,
     })

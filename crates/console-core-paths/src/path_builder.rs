@@ -347,17 +347,14 @@ impl PathBuilder {
     &self,
     start: u64,
   ) -> Result<crate::IsZeroLengthSincePointAnswer, Never> {
-    use crate::IsZeroLengthSincePointAnswer::{No, Yes};
+    use crate::IsZeroLengthSincePointAnswer;
 
     let Ok(position) = index(start);
     Ok(match self.points.get(position..) {
       Some([first, remaining @ ..]) => {
-        match remaining.iter().all(|point| point == first).then_some(()) {
-          Some(()) => Yes,
-          None => No,
-        }
+        IsZeroLengthSincePointAnswer::from(remaining.iter().all(|point| point == first))
       }
-      Some([]) | None => Yes,
+      Some([]) | None => IsZeroLengthSincePointAnswer::Yes,
     })
   }
 

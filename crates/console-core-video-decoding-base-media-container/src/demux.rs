@@ -21,6 +21,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use console_core_base_media_boxes::{BoxHeader, BoxView};
 use console_core_byte_sources::resize_read_buffer;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -295,9 +296,9 @@ fn read_range<S: ByteSource + ?Sized>(source: &S, span: Span) -> Result<Vec<u8>,
     .ok_or(Error::Truncated("sample"))?;
   let length = source.len()?;
 
-  match ::core::primitive::bool::then_some(end > length, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::Truncated("sample data")),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(end), &(length)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::Truncated("sample data")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let mut bytes = Vec::new();
@@ -416,9 +417,9 @@ fn timecode_start<S: ByteSource>(track: &mut Track, source: &S) -> Result<(), Er
     Some(_) | None => return Ok(()),
   };
 
-  match ::core::primitive::bool::then_some(first.size >= 4, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(()),
+  match ::core::cmp::PartialOrd::partial_cmp(&(first.size), &(4)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less) | None => return Ok(()),
   }
 
   let mut frame = [0_u8; 4];
@@ -490,9 +491,9 @@ fn top_level_box<S: ByteSource>(
   } = placed;
   let room = file_length.saturating_sub(offset);
 
-  match ::core::primitive::bool::then_some(room < BoxHeader::BASE_HEADER_LEN, ()) {
-    ::core::option::Option::Some(()) => return Ok(None),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(room), &(BoxHeader::BASE_HEADER_LEN)) {
+    Some(::core::cmp::Ordering::Less) => return Ok(None),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let mut buffer = BoxHeader::BUFFER;
@@ -531,9 +532,11 @@ fn body_of<S: ByteSource>(
   found: &TopLevelBox,
   ceiling: u64,
 ) -> Result<Vec<u8>, Error> {
-  match ::core::primitive::bool::then_some(found.body.size > ceiling, ()) {
-    ::core::option::Option::Some(()) => Err(Error::TooLarge("header box")),
-    ::core::option::Option::None => read_range(source, found.body),
+  match ::core::cmp::PartialOrd::partial_cmp(&(found.body.size), &(ceiling)) {
+    Some(::core::cmp::Ordering::Greater) => Err(Error::TooLarge("header box")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      read_range(source, found.body)
+    }
   }
 }
 
@@ -593,9 +596,9 @@ fn brands(file: &mut Mp4File, ftyp: &[u8]) -> Result<(), Error> {
     .iter()
     .map(|code| FourCharacterCode(*code))
     .collect();
-  file.flavour = match ::core::primitive::bool::then_some(file.major_brand == *b"qt  ", ()) {
-    ::core::option::Option::Some(()) => Flavour::QuickTime,
-    ::core::option::Option::None => Flavour::Iso,
+  file.flavour = match Equality::from(file.major_brand == *b"qt  ") {
+    Equality::Equal => Flavour::QuickTime,
+    Equality::Unequal => Flavour::Iso,
   };
 
   Ok(())
@@ -729,12 +732,12 @@ fn parse_language(code: u16) -> Result<String, Never> {
     letter.saturating_add(0x60)
   });
 
-  Ok(
-    match ::core::primitive::bool::then_some(letters.iter().all(u8::is_ascii_lowercase), ()) {
-      ::core::option::Option::Some(()) => letters.into_iter().map(char::from).collect(),
-      ::core::option::Option::None => String::from("und"),
-    },
-  )
+  Ok(match letters {
+    language @ [b'a'..=b'z', b'a'..=b'z', b'a'..=b'z'] => {
+      language.into_iter().map(char::from).collect()
+    }
+    _invalid => String::from("und"),
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -1489,12 +1492,12 @@ impl<'r> Runs<'r> {
       left = left.saturating_sub(taken);
       self.used = self.used.saturating_add(narrow);
 
-      match ::core::primitive::bool::then_some(self.used >= *count, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.used), &(*count)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           self.run = self.run.saturating_add(1);
           self.used = 0;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
     }
 
@@ -1545,12 +1548,12 @@ impl<'r> ChunkRuns<'r> {
   fn at(&mut self, chunk: u32) -> Result<ChunkRun, Never> {
     match self.upcoming.split_first() {
       Some((next, after)) => {
-        match ::core::primitive::bool::then_some(next.first_chunk <= chunk, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(next.first_chunk), &(chunk)) {
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
             self.current = *next;
             self.upcoming = after;
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Greater) | None => {}
         }
       }
       None => {}
@@ -1599,9 +1602,9 @@ fn frame_bytes(layout: &PcmLayout, tables: &Tables, frames: u64) -> Result<u64, 
 fn pcm_samples(tables: &Tables, layout: PcmLayout) -> Result<Vec<Sample>, Error> {
   let Ok(chunk_count) = fitted::<_, u64>(tables.chunks.len());
 
-  match ::core::primitive::bool::then_some(chunk_count > MAX_SAMPLES, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::TooLarge("chunk count")),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(chunk_count), &(MAX_SAMPLES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("chunk count")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(mut durations) = Runs::new(&tables.stts);
@@ -1643,9 +1646,9 @@ fn pcm_samples(tables: &Tables, layout: PcmLayout) -> Result<Vec<Sample>, Error>
 }
 
 fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
-  match ::core::primitive::bool::then_some(u64::from(tables.sample_count) > MAX_SAMPLES, ()) {
-    ::core::option::Option::Some(()) => return Err(Error::TooLarge("sample count")),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(u64::from(tables.sample_count)), &(MAX_SAMPLES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("sample count")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(mut durations) = Runs::new(&tables.stts);
@@ -1790,9 +1793,9 @@ fn parse_moof(
   for each in children {
     let child = each?;
 
-    match ::core::primitive::bool::then_some(child.kind == *b"traf", ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match Equality::from(child.kind == *b"traf") {
+      Equality::Equal => {}
+      Equality::Unequal => continue,
     }
 
     let traf = track_fragment(child.payload)?;
@@ -1951,24 +1954,24 @@ fn track_run(
   let count = cursor.u32()?;
 
   match per_sample {
-    0 => match ::core::primitive::bool::then_some(
-      u64::from(count).saturating_mul(u64::from(defaults.size.max(1))) > file_length,
-      (),
+    0 => match ::core::cmp::PartialOrd::partial_cmp(
+      &(u64::from(count).saturating_mul(u64::from(defaults.size.max(1)))),
+      &(file_length),
     ) {
-      ::core::option::Option::Some(()) => return Err(Error::TooLarge("trun sample count")),
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("trun sample count")),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     },
     per_sample_2 => cursor.check_count(count, per_sample_2)?,
   }
 
   let Ok(held) = fitted::<_, u64>(track.samples.len());
 
-  match ::core::primitive::bool::then_some(
-    held.saturating_add(u64::from(count)) > MAX_SAMPLES,
-    (),
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &(held.saturating_add(u64::from(count))),
+    &(MAX_SAMPLES),
   ) {
-    ::core::option::Option::Some(()) => return Err(Error::TooLarge("sample count")),
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("sample count")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   match flags & 1 {

@@ -10,6 +10,7 @@ name = "console-application-software-store"
 path = "src/main.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-concurrency.workspace = true
 console-core-time.workspace = true
 console-notifications.workspace = true
@@ -20,6 +21,7 @@ console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-number-conversion.workspace = true
+console-core-operation-slots.workspace = true
 console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-applications.workspace = true

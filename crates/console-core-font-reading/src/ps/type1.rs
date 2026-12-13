@@ -14,6 +14,7 @@ use crate::{
   types::{BoundingBox, Fixed, GlyphId},
 };
 use alloc::{string::String, vec::Vec};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, indices, wrapped};
 use core::ops::Range;
@@ -162,13 +163,13 @@ impl Type1Font {
           let value = length.ok_or(ReadError::MalformedData("invalid Type 1 lenIV"))?;
           len_iv = value;
         }
-        Token::Name(b"Subrs") => match self.subrs.index.is_empty().then_some(()) {
-          Some(()) => {
+        Token::Name(b"Subrs") => match Emptiness::from(self.subrs.index.is_empty()) {
+          Emptiness::Empty => {
             let Ok(subroutines) = parser.read_subrs(len_iv);
             let parsed = subroutines.ok_or(ReadError::MalformedData("invalid Type 1 Subrs"))?;
             self.subrs = parsed;
           }
-          None => {}
+          Emptiness::Nonempty => {}
         },
         Token::Name(b"CharStrings") => match self.charstrings.index.as_slice() {
           [] => {
@@ -214,15 +215,13 @@ impl Type1Font {
 
         self.family_name = string
       }
-      Token::Name(b"Weight") => {
-        match ::core::primitive::bool::then_some(self.weight.is_none(), ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(string) = parser.read_string();
-            self.weight = string;
-          }
-          ::core::option::Option::None => {}
+      Token::Name(b"Weight") => match crate::Presence::from(self.weight.is_some()) {
+        crate::Presence::Absent => {
+          let Ok(string) = parser.read_string();
+          self.weight = string;
         }
-      }
+        crate::Presence::Present => {}
+      },
       Token::Name(b"ItalicAngle") => {
         let Ok(num_as_int) = parser.read_num_as_int();
 
@@ -537,14 +536,14 @@ impl Type1Font {
       None => return original_gid,
     };
 
-    match (original_gid == GlyphId::NOTDEF).then_some(()) {
-      Some(()) => {
+    match Equality::from(original_gid == GlyphId::NOTDEF) {
+      Equality::Equal => {
         let Ok(numeric_id) = wrapped::<_, u32>(stored_notdef);
         let Ok(remapped) = GlyphId::new(numeric_id);
 
         remapped
       }
-      None => {
+      Equality::Unequal => {
         let Ok(numeric_id) = original_gid.to_u32();
 
         match ::core::cmp::Ord::cmp(
@@ -711,6 +710,20 @@ impl<'a> Encoding<'a> {
   }
 }
 
+enum PrivateDataEncoding {
+  Hexadecimal,
+  Binary,
+}
+
+impl From<bool> for PrivateDataEncoding {
+  fn from(hexadecimal: bool) -> Self {
+    match hexadecimal {
+      true => Self::Hexadecimal,
+      false => Self::Binary,
+    }
+  }
+}
+
 struct RawDicts<'a> {
   base: &'a [u8],
   private: Vec<u8>,
@@ -727,13 +740,12 @@ impl<'a> RawDicts<'a> {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         };
-        (match {
-          let Ok(explicit_value) = verify_header(data_2);
-          explicit_value
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        });
+
+        match verify_header(data_2) {
+          Ok(HeaderValidity::Recognized) => {}
+          Ok(HeaderValidity::Invalid) => return Ok(None),
+        }
+
         let Ok(value_32) = console_core_number_conversion::index({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(base_size);
           migrated_value
@@ -760,13 +772,10 @@ impl<'a> RawDicts<'a> {
         })
       }
       Some((PfbSegment::Binary, _)) | None => {
-        (match {
-          let Ok(explicit_value) = verify_header(data);
-          explicit_value
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        });
+        match verify_header(data) {
+          Ok(HeaderValidity::Recognized) => {}
+          Ok(HeaderValidity::Invalid) => return Ok(None),
+        }
 
         let start = match {
           let Ok(explicit_value) = find_eexec_data(data);
@@ -781,11 +790,13 @@ impl<'a> RawDicts<'a> {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         };
-        let carries_hex = raw_private_dict
-          .first_chunk::<4>()
-          .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit));
-        let private_dict = match ::core::primitive::bool::then_some(carries_hex, ()) {
-          ::core::option::Option::Some(()) => {
+        let encoding = PrivateDataEncoding::from(
+          raw_private_dict
+            .first_chunk::<4>()
+            .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit)),
+        );
+        let private_dict = match encoding {
+          PrivateDataEncoding::Hexadecimal => {
             let Ok(hex) = decode_hex(raw_private_dict);
 
             ({
@@ -795,7 +806,7 @@ impl<'a> RawDicts<'a> {
             .skip(4)
             .collect::<Vec<_>>()
           }
-          ::core::option::Option::None => ({
+          PrivateDataEncoding::Binary => ({
             let Ok(explicit_value) = decrypt(raw_private_dict.iter().copied(), EEXEC_SEED);
             explicit_value
           })
@@ -811,9 +822,25 @@ impl<'a> RawDicts<'a> {
   }
 }
 
+enum HeaderValidity {
+  Recognized,
+  Invalid,
+}
+
+impl From<bool> for HeaderValidity {
+  fn from(recognized: bool) -> Self {
+    match recognized {
+      true => Self::Recognized,
+      false => Self::Invalid,
+    }
+  }
+}
+
 #[must_use]
-fn verify_header(data: &[u8]) -> core::result::Result<Option<()>, console_core_never::Never> {
-  Ok((data.starts_with(b"%!PS-AdobeFont") || data.starts_with(b"%!FontType")).then_some(()))
+fn verify_header(data: &[u8]) -> Result<HeaderValidity, Never> {
+  Ok(HeaderValidity::from(
+    data.starts_with(b"%!PS-AdobeFont") || data.starts_with(b"%!FontType"),
+  ))
 }
 
 const PFB_TEXT_SEGMENT_TAG: u16 = 0x8001;
@@ -897,11 +924,11 @@ fn find_eexec_data(data: &[u8]) -> core::result::Result<Option<u64>, console_cor
       Ok(None) => break,
     };
 
-    match ::core::primitive::bool::then_some(token != Token::Raw(b"eexec"), ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(token == Token::Raw(b"eexec")) {
+      Equality::Unequal => {
         continue;
       }
-      ::core::option::Option::None => {}
+      Equality::Equal => {}
     }
 
     return eexec_payload_start(data, parser.pos);
@@ -1081,18 +1108,22 @@ enum Token<'a> {
 struct Subrs {
   data: Vec<u8>,
   index: Vec<(u32, Range<u64>)>,
-  is_dense: bool,
+  layout: SubroutineLayout,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SubroutineLayout {
+  Dense,
+  #[default]
+  Sparse,
 }
 
 impl Subrs {
   #[must_use]
   fn get(&self, index: u32) -> core::result::Result<Option<&[u8]>, console_core_never::Never> {
-    let entry_idx = match ::core::primitive::bool::then_some(self.is_dense, ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(index);
-        migrated_value
-      }
-      ::core::option::Option::None => {
+    let entry_idx = match self.layout {
+      SubroutineLayout::Dense => u64::from(index),
+      SubroutineLayout::Sparse => {
         let ::core::result::Result::Ok(binary_search_by_key) =
           ::console_core_number_conversion::fixed_index(
             match match self.index.binary_search_by_key(&index, |e| e.0) {
@@ -1322,8 +1353,8 @@ impl<'a> Parser<'a> {
       let Ok(whitespace) = self.skip_whitespace();
 
       match whitespace {
-        Some(()) => {}
-        None => return Ok(None),
+        crate::Presence::Present => {}
+        crate::Presence::Absent => return Ok(None),
       }
 
       let start = self.pos;
@@ -1413,20 +1444,19 @@ impl<'a> Parser<'a> {
       None => return Ok(None),
     };
 
-    match ::core::primitive::bool::then_some(
-      (first.is_ascii_digit() || first == b'-') && !bytes.contains(&b'.'),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(number) = decode_int(bytes);
-
-        Ok(match number {
-          Some(number_2) => Some(Token::Int(number_2)),
-          None => Some(Token::Raw(bytes)),
-        })
-      }
-      ::core::option::Option::None => Ok(Some(Token::Raw(bytes))),
+    match first {
+      b'0'..=b'9' | b'-' => match crate::Presence::from(bytes.contains(&b'.')) {
+        crate::Presence::Present => return Ok(Some(Token::Raw(bytes))),
+        crate::Presence::Absent => {}
+      },
+      _other_lead => return Ok(Some(Token::Raw(bytes))),
     }
+
+    let Ok(number) = decode_int(bytes);
+    Ok(match number {
+      Some(integer) => Some(Token::Int(integer)),
+      None => Some(Token::Raw(bytes)),
+    })
   }
 
   fn read_integer_or_data(&mut self, integer: i64) -> Result<Option<Token<'a>>, Never> {
@@ -1464,17 +1494,10 @@ impl<'a> Parser<'a> {
     }
   }
 
-  fn require_token(
-    &mut self,
-    token: Token,
-  ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(own_next) = self.next();
-    let next = match own_next {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+  fn require_token(&mut self, token: Token) -> Result<crate::Presence, Never> {
+    let Ok(next) = self.next();
 
-    Ok((next == token).then_some(()))
+    Ok(crate::Presence::from(next == Some(token)))
   }
 
   fn next_byte(&mut self) -> core::result::Result<Option<u8>, console_core_never::Never> {
@@ -1522,7 +1545,7 @@ impl<'a> Parser<'a> {
     Ok(Some(content))
   }
 
-  fn skip_whitespace(&mut self) -> Result<Option<()>, Never> {
+  fn skip_whitespace(&mut self) -> Result<crate::Presence, Never> {
     let Ok(index) = console_core_number_conversion::index(self.pos);
     let remaining = match self.data.get(index..) {
       Some(bytes) => bytes,
@@ -1532,11 +1555,11 @@ impl<'a> Parser<'a> {
     for &byte in remaining {
       match byte_spacing(byte) {
         Ok(ByteSpacing::Whitespace) => self.pos = self.pos.wrapping_add(1),
-        Ok(ByteSpacing::NonWhitespace) => return Ok(Some(())),
+        Ok(ByteSpacing::NonWhitespace) => return Ok(crate::Presence::Present),
       }
     }
 
-    Ok(None)
+    Ok(crate::Presence::Absent)
   }
 
   fn skip_line(&mut self) -> Result<(), Never> {
@@ -1818,13 +1841,10 @@ impl Parser<'_> {
     let mut components = [Fixed::ZERO; 6];
 
     match self.accept(Token::Raw(b"[")) {
-      Ok(crate::Presence::Absent) => {
-        let Ok(require_token) = self.require_token(Token::Raw(b"{"));
-        (match require_token {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        });
-      }
+      Ok(crate::Presence::Absent) => match self.require_token(Token::Raw(b"{")) {
+        Ok(crate::Presence::Present) => {}
+        Ok(crate::Presence::Absent) => return Ok(None),
+      },
       Ok(crate::Presence::Present) => {}
     }
 
@@ -1921,19 +1941,10 @@ impl Parser<'_> {
     }
 
     let Ok(matrix) = FontMatrix::from_elements(components);
-    let value_15 = &matrix;
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        transform::matrix_condition(value_15),
-        Ok(transform::MatrixCondition::Degenerate)
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    match transform::matrix_condition(&matrix) {
+      Ok(transform::MatrixCondition::Degenerate) => return Ok(None),
+      Ok(transform::MatrixCondition::Usable) => {}
     }
 
     let value_16 = matrix;
@@ -1958,11 +1969,11 @@ impl Parser<'_> {
     };
     let _: u64 = match next {
       Token::Raw(b"[") => {
-        let Ok(require_token) = self.require_token(Token::Raw(b"]"));
-        (match require_token {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        });
+        match self.require_token(Token::Raw(b"]")) {
+          Ok(crate::Presence::Present) => {}
+          Ok(crate::Presence::Absent) => return Ok(None),
+        }
+
         return Ok(Some(subrs));
       }
       Token::Int(n) => match match n.try_into() {
@@ -1979,12 +1990,13 @@ impl Parser<'_> {
       | Token::Binary(_)
       | Token::Name(_) => return Ok(None),
     };
-    let Ok(require_token) = self.require_token(Token::Raw(b"array"));
-    (match require_token {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    });
-    let mut is_dense = true;
+
+    match self.require_token(Token::Raw(b"array")) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(None),
+    }
+
+    let mut layout = SubroutineLayout::Dense;
 
     let Ok(remaining_input) = self.unparsed_bytes();
 
@@ -2053,7 +2065,7 @@ impl Parser<'_> {
         &::core::convert::identity(value_62),
       ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          is_dense = false;
+          layout = SubroutineLayout::Sparse;
         }
         ::core::cmp::Ordering::Equal => {}
       }
@@ -2091,14 +2103,14 @@ impl Parser<'_> {
       subrs.index.push((subr_num, start..end));
     }
 
-    match ::core::primitive::bool::then_some(!is_dense, ()) {
-      ::core::option::Option::Some(()) => {
+    match layout {
+      SubroutineLayout::Sparse => {
         subrs.index.sort_unstable_by_key(|(n, ..)| *n);
       }
-      ::core::option::Option::None => {}
+      SubroutineLayout::Dense => {}
     }
 
-    subrs.is_dense = is_dense;
+    subrs.layout = layout;
     subrs.data.shrink_to_fit();
     subrs.index.shrink_to_fit();
 
@@ -2152,9 +2164,9 @@ impl Parser<'_> {
           let Ok(peek_byte) = self.peek_byte();
 
           match peek_byte.map(token_boundary) {
-            Some(Ok(TokenBoundary::Separator)) => match charstrings.index.first() {
-              Some(_) => break,
-              None => continue,
+            Some(Ok(TokenBoundary::Separator)) => match charstrings.index.as_slice() {
+              [_, ..] => break,
+              [] => continue,
             },
             Some(Ok(TokenBoundary::Content)) | None => continue,
           }
@@ -2168,13 +2180,13 @@ impl Parser<'_> {
         | Token::Binary(_) => continue,
       };
 
-      match ::core::primitive::bool::then_some(name == b".notdef", ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(name == b".notdef") {
+        Equality::Equal => {
           let Ok(index) =
             console_core_number_conversion::fitted::<_, u64>(charstrings.index.len());
           notdef_idx = Some(index);
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
 
       let data = {
@@ -2584,31 +2596,109 @@ fn decode_int_prefix(
   )))
 }
 
-#[must_use]
-fn decode_fixed(
+enum FixedExponent {
+  Missing,
+  Parsed(i32),
+  Invalid,
+  Underflow,
+  Overflow,
+}
+
+fn decode_fixed_exponent(
   bytes: &[u8],
-  mut power_ten: i32,
-) -> core::result::Result<Option<Fixed>, console_core_never::Never> {
-  const LIMIT: i32 = 0xCCCCCCC;
-  let Ok(value_73) = console_core_number_conversion::fitted::<_, u64>(0);
+  at: u64,
+) -> Result<FixedExponent, console_core_never::Never> {
+  let Ok(marker) = console_core_number_conversion::index(at);
 
-  let mut idx = value_73;
-  let Ok(value_81) = console_core_number_conversion::index(idx);
+  match bytes.get(marker) {
+    Some(b'e' | b'E') => {}
+    Some(_) | None => return Ok(FixedExponent::Missing),
+  }
 
-  let &first = match bytes.get(value_81) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let Ok(parsed) = decode_int_prefix(bytes, at.wrapping_add(1));
+  let (exponent, _end) = match parsed {
+    Some(value) => value,
+    None => return Ok(FixedExponent::Invalid),
   };
-  let sign = match ::core::primitive::bool::then_some(first == b'-' || first == b'+', ()) {
-    ::core::option::Option::Some(()) => {
-      idx = ::core::primitive::u64::wrapping_add(idx, 1);
 
-      match first {
-        b'-' => -1,
-        _ => 1,
-      }
+  Ok(match exponent {
+    ..=-1001 => FixedExponent::Underflow,
+    1001.. => FixedExponent::Overflow,
+    _bounded => {
+      let Ok(scale) = console_core_number_conversion::wrapped::<_, i32>(exponent);
+      FixedExponent::Parsed(scale)
     }
-    ::core::option::Option::None => 1,
+  })
+}
+
+const FIXED_COMPONENT_LIMIT: i32 = 0xCCCCCCC;
+
+struct FixedFraction {
+  decimal: i32,
+  divider: i32,
+  next: u64,
+  power_ten: i32,
+}
+
+#[derive(Clone, Copy)]
+enum WholePart {
+  Zero,
+  Nonzero,
+}
+
+fn decode_fixed_fraction(
+  bytes: &[u8],
+  mut idx: u64,
+  whole: WholePart,
+  mut power_ten: i32,
+) -> Result<FixedFraction, Never> {
+  let mut decimal = 0i32;
+  let mut divider = 1i32;
+  let Ok(decimal_marker) = console_core_number_conversion::index(idx);
+  let digits = match bytes.get(decimal_marker..) {
+    Some([b'.', rest @ ..]) => {
+      idx = idx.wrapping_add(1);
+      rest
+    }
+    Some(_) | None => &[],
+  };
+
+  for &byte in digits.iter().take_while(|byte| byte.is_ascii_digit()) {
+    idx = idx.wrapping_add(1);
+
+    match (
+      divider.cmp(&FIXED_COMPONENT_LIMIT),
+      decimal.cmp(&FIXED_COMPONENT_LIMIT),
+    ) {
+      (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+      (core::cmp::Ordering::Equal | core::cmp::Ordering::Greater, _)
+      | (_, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => continue,
+    }
+
+    let digit = i32::from(byte.wrapping_sub(b'0'));
+    decimal = decimal.wrapping_mul(10).wrapping_add(digit);
+
+    match (whole, power_ten) {
+      (WholePart::Zero, 1..) => power_ten = power_ten.wrapping_sub(1),
+      _fraction => divider = divider.wrapping_mul(10),
+    }
+  }
+
+  Ok(FixedFraction {
+    decimal,
+    divider,
+    next: idx,
+    power_ten,
+  })
+}
+
+#[must_use]
+fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, Never> {
+  let (sign, mut idx) = match bytes {
+    [b'-', ..] => (-1, 1_u64),
+    [b'+', ..] => (1, 1_u64),
+    [_, ..] => (1, 0_u64),
+    [] => return Ok(None),
   };
   let overflow = || {
     let Ok(value_28) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(0x7FFFFFFF, sign));
@@ -2650,71 +2740,39 @@ fn decode_fixed(
         );
         migrated_value
       };
-      let Ok(value_74) = console_core_number_conversion::index(end_idx);
-
-      let Ok(value_83) = console_core_number_conversion::fitted::<_, u64>(value_74);
-
-      idx = value_83;
+      idx = end_idx;
     }
     ::core::cmp::Ordering::Equal => {}
   }
 
-  let mut decimal = 0i32;
-  let mut divider = 1i32;
-  let Ok(decimal_marker) = console_core_number_conversion::index(idx);
-  let digits = match bytes.get(decimal_marker..) {
-    Some([b'.', rest @ ..]) => {
-      idx = idx.wrapping_add(1);
-      rest
-    }
-    Some(_) | None => &[],
+  let whole = match integral {
+    0 => WholePart::Zero,
+    _nonzero => WholePart::Nonzero,
   };
+  let Ok(FixedFraction {
+    mut decimal,
+    mut divider,
+    next,
+    mut power_ten,
+  }) = decode_fixed_fraction(bytes, idx, whole, initial_power_ten);
+  let Ok(exponent) = decode_fixed_exponent(bytes, next);
 
-  for &byte in digits.iter().take_while(|byte| byte.is_ascii_digit()) {
-    idx = idx.wrapping_add(1);
-
-    match (divider < LIMIT && decimal < LIMIT).then_some(()) {
-      Some(()) => {}
-      None => continue,
-    }
-
-    let digit = i32::from(byte.wrapping_sub(b'0'));
-    decimal = decimal.wrapping_mul(10).wrapping_add(digit);
-
-    match (integral == 0 && power_ten > 0).then_some(()) {
-      Some(()) => power_ten = power_ten.wrapping_sub(1),
-      None => divider = divider.wrapping_mul(10),
-    }
-  }
-
-  let Ok(exponent_marker) = console_core_number_conversion::index(idx);
-
-  match bytes.get(exponent_marker) {
-    Some(b'e' | b'E') => {
-      let Ok(parsed_exponent) = decode_int_prefix(bytes, idx.wrapping_add(1));
-      let (exponent, _end) = match parsed_exponent {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-      let bounded = match exponent {
-        ..=-1001 => return Ok(Some(Fixed::ZERO)),
-        1001.. => return Ok(overflow()),
-        _valid => exponent,
-      };
-      let Ok(scale) = console_core_number_conversion::wrapped::<_, i32>(bounded);
+  match exponent {
+    FixedExponent::Missing => {}
+    FixedExponent::Parsed(scale) => {
       power_ten = match power_ten.checked_add(scale) {
         Some(sum) => sum,
         None => return Ok(None),
       };
     }
-    Some(_) | None => {}
+    FixedExponent::Invalid => return Ok(None),
+    FixedExponent::Underflow => return Ok(Some(Fixed::ZERO)),
+    FixedExponent::Overflow => return Ok(overflow()),
   }
 
-  match ::core::primitive::bool::then_some(integral == 0 && decimal == 0, ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(Some(Fixed::ZERO));
-    }
-    ::core::option::Option::None => {}
+  match (integral, decimal) {
+    (0, 0) => return Ok(Some(Fixed::ZERO)),
+    _nonzero => {}
   }
 
   for _ in (::core::ops::Range {
@@ -2725,7 +2783,7 @@ fn decode_fixed(
   {
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(integral),
-      &::core::convert::identity(LIMIT),
+      &::core::convert::identity(FIXED_COMPONENT_LIMIT),
     ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         return Ok(overflow());
@@ -2737,7 +2795,7 @@ fn decode_fixed(
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(decimal),
-      &::core::convert::identity(LIMIT),
+      &::core::convert::identity(FIXED_COMPONENT_LIMIT),
     ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
         match divider {
@@ -2765,7 +2823,7 @@ fn decode_fixed(
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(divider),
-      &::core::convert::identity(LIMIT),
+      &::core::convert::identity(FIXED_COMPONENT_LIMIT),
     ) {
       ::core::cmp::Ordering::Less => {
         divider = ::core::primitive::i32::wrapping_mul(divider, 10);
@@ -2775,11 +2833,9 @@ fn decode_fixed(
       }
     }
 
-    match ::core::primitive::bool::then_some(integral == 0 && decimal == 0, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(Some(Fixed::ZERO));
-      }
-      ::core::option::Option::None => {}
+    match (integral, decimal) {
+      (0, 0) => return Ok(Some(Fixed::ZERO)),
+      _nonzero => {}
     }
 
     power_ten = (::core::num::Wrapping(power_ten) + ::core::num::Wrapping(1)).0;
@@ -3417,10 +3473,10 @@ mod tests {
       &[140, 142, 12, 16, 12, 17, 10, 11],
     ];
     assert_eq!(parsed_subrs.index.len(), expected_subrs.len());
-    assert!(parsed_subrs.is_dense);
+    assert_eq!(parsed_subrs.layout, SubroutineLayout::Dense);
 
-    for is_dense in [true, false] {
-      parsed_subrs.is_dense = is_dense;
+    for layout in [SubroutineLayout::Dense, SubroutineLayout::Sparse] {
+      parsed_subrs.layout = layout;
 
       for (idx, &expected) in expected_subrs.iter().enumerate() {
         let subr = crate::test_support::fixture_value(
@@ -4119,5 +4175,19 @@ mod tests {
     }
 
     Ok(())
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

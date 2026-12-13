@@ -11,9 +11,9 @@
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
 
-use console_core_audio_decoding_interfaces::id3v2::{
-  COMPRESSION_OR_EXTENDED_HEADER, UNSYNCHRONISED, UnsynchronisationDecoder, read_tag_fields,
-  synchsafe_word, tag_unsynchronisation,
+use crate::id3v2_fields::{
+  COMPRESSION_OR_EXTENDED_HEADER, TagFields, UNSYNCHRONISED, UnsynchronisationDecoder,
+  read_tag_fields, synchsafe_word, tag_unsynchronisation,
 };
 use console_core_audio_decoding_interfaces::io::BufReader;
 use console_core_never::Never;
@@ -21,7 +21,7 @@ use console_core_never::Never;
 use crate::bytes::Source;
 use crate::fault::{Malformed, ParseError};
 
-pub(crate) use console_core_audio_decoding_interfaces::id3v2::{Unsynchronisation, Version};
+pub(crate) use crate::id3v2_fields::{Unsynchronisation, Version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Header {
@@ -58,8 +58,12 @@ pub(crate) fn read_header<R: Read + Seek>(
   let tag_fields = read_tag_fields(&mut reader)?;
   let fields = tag_fields.ok_or(Malformed::Signature)?;
   let version = fields.version().map_err(|_invalid| Malformed::TagVersion)?;
-  let flags = fields.flags;
-  let size = fields.size;
+  let TagFields {
+    flags,
+    size,
+    revision: _revision,
+    ..
+  } = fields;
 
   let extended_size = match (
     version,
@@ -172,10 +176,8 @@ fn unsynchronised_bytes<R: Read + Seek>(
       Ordering::Less => {}
     }
 
-    let Ok(kept) = decoder.push({
-      let checked_value = source.byte()?;
-      checked_value
-    });
+    let from_source = source.byte()?;
+    let Ok(kept) = decoder.push(from_source);
 
     read.extend(kept);
   }

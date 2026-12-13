@@ -279,7 +279,7 @@ fn to_strings(arguments: &[&str]) -> Result<Vec<String>, Never> {
 #[cfg(test)]
 mod tests {
   use alloc::vec;
-  use core::time::Duration;
+  use console_core_time::Duration;
 
   use console_core_state_machine::Transition;
 

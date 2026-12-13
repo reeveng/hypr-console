@@ -16,11 +16,11 @@
 
 pub mod pool;
 
+use console_core_time::Duration;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TrySendError, sync_channel};
-use std::time::{Duration, Instant};
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -64,7 +64,9 @@ fn until_word(heard: &Receiver<Received>, word: &str) -> Result<Delivered, Never
 }
 
 fn deaf(at: &Path) -> Result<UnixStream, Failure> {
-  let stream = UnixStream::connect(at)?;
+  let stream = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+  )?;
   let asked = wire::encoded(&Message::Subscribe(EventGroup::Sound))?;
   let mut asking = stream.try_clone()?;
 
@@ -171,7 +173,12 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
           120 => {
             let Ok(probe) = change(PROBE);
             probed
-              .send(Instant::now())
+              .send({
+                let Ok(now) = console_waiting::clock::SystemMonotonicClock::run(
+                  console_core_time::monotonic_time(),
+                );
+                now
+              })
               .map_err(|_closed| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
             publish(&saying, probe)?;
           }
@@ -181,7 +188,12 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
 
       let Ok(last) = change(LAST);
       probed
-        .send(Instant::now())
+        .send({
+          let Ok(now) = console_waiting::clock::SystemMonotonicClock::run(
+            console_core_time::monotonic_time(),
+          );
+          now
+        })
         .map_err(|_closed| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
       publish(&saying, last)?;
 
@@ -191,7 +203,7 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
     for marker in [PROBE, LAST] {
       let Ok(delivered) = until_word(heard, marker);
       let began = samples.recv_timeout(BEFORE_LONG)?;
-      let elapsed = began.elapsed();
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
       assert_eq!(
         delivered,
         Delivered::TheLastWord,
@@ -219,7 +231,9 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
          way to notice and no way to recover from"
   );
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }

@@ -6,6 +6,7 @@
 //! in the other language.
 
 use console_core_color::{Oklch, palette::Wearing};
+use console_core_computer_concepts::Equality;
 use console_core_fonts::{EM, TextStyle};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -40,7 +41,7 @@ pub const PRESSED: i32 = EM * 5 / 3;
 pub const EDGE: i32 = EM / 6;
 
 pub const WINDOW_INSET: i32 = EDGE + MARGIN;
-pub const PANEL_HEIGHT: i32 = EM * 41 / 9;
+pub const PANEL_HEIGHT: i32 = console_panel_user_interface_layout::fitting::STRIP;
 
 pub const WINDOW_TOP: i32 = (PANEL_HEIGHT - HEIGHT) / 2;
 pub const CONTENT_TOP: i32 = WINDOW_TOP + HEIGHT + GAP;
@@ -164,9 +165,9 @@ impl<A: Copy + PartialEq> Button<A> {
 
   pub fn face(self, focus: Option<A>) -> Result<Control, Never> {
     Ok(match self {
-      Self::Ready(action) => match (focus == Some(action)).then_some(()) {
-        Some(()) => Control::Focused,
-        None => Control::Ready,
+      Self::Ready(action) => match Equality::from(focus == Some(action)) {
+        Equality::Equal => Control::Focused,
+        Equality::Unequal => Control::Ready,
       },
       Self::Primary(_) => Control::Primary,
       Self::Disabled => Control::Unavailable,
@@ -612,16 +613,18 @@ pub fn fits(room: i32, cell: Cell) -> Result<u32, Never> {
 
   let Ok(many) = fitted(room.saturating_add(GAP).saturating_div(each).max(1));
 
-  Ok(match ::core::primitive::bool::then_some(each > 0, ()) {
-    ::core::option::Option::Some(()) => many,
-    ::core::option::Option::None => 1,
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(each), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => many,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 1,
   })
 }
 
 pub fn visible_range(tabs: Tabs) -> Result<Range<u32>, Never> {
-  match ::core::primitive::bool::then_some(tabs.fits >= tabs.many, ()) {
-    ::core::option::Option::Some(()) => return Ok(0..tabs.many),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(tabs.fits), &(tabs.many)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+      return Ok(0..tabs.many);
+    }
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   let least = tabs.here.saturating_add(1).saturating_sub(tabs.fits);
@@ -801,9 +804,9 @@ pub fn along(tabs: u32, from: Stop, step: i32) -> Result<Stop, Never> {
 
   let going = at.saturating_add(step).clamp(0, out);
 
-  Ok(match ::core::primitive::bool::then_some(going == out, ()) {
-    ::core::option::Option::Some(()) => Stop::Outside,
-    ::core::option::Option::None => {
+  Ok(match Equality::from(going == out) {
+    Equality::Equal => Stop::Outside,
+    Equality::Unequal => {
       let Ok(going_2) = fitted(going);
 
       Stop::Tab(going_2)

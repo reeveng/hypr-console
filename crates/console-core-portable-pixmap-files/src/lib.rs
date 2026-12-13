@@ -73,9 +73,11 @@ pub fn from_portable_pixmap(bytes: &[u8]) -> Result<Option<StridedPixels>, Never
     .saturating_mul(u64::from(size.height));
   let Ok(got) = console_core_number_conversion::fixed_index(pixels.len());
 
-  match (got >= wanted).then_some(()) {
-    Some(()) => expand_rgb(size, pixels).map(Some),
-    None => Ok(None),
+  match ::core::cmp::PartialOrd::partial_cmp(&(got), &(wanted)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+      expand_rgb(size, pixels).map(Some)
+    }
+    Some(::core::cmp::Ordering::Less) | None => Ok(None),
   }
 }
 
@@ -123,15 +125,12 @@ pub fn read_portable_pixmap(
     && height <= limit.height
     && pixels.is_empty();
 
-  match size_is_valid.then_some(()) {
-    Some(()) => {}
-    None => {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid pixmap dimensions or header",
-      ));
-    }
-  }
+  (size_is_valid).then_some(()).ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidData,
+      "invalid pixmap dimensions or header",
+    )
+  })?;
 
   let pixel_count = u64::from(width).saturating_mul(u64::from(height));
   let bytes = pixel_count
@@ -139,10 +138,9 @@ pub fn read_portable_pixmap(
     .ok_or(io::ErrorKind::InvalidData)?;
   let bounded = bytes.min(MAX_STREAM_RASTER_BYTES);
 
-  match (bounded == bytes).then_some(()) {
-    Some(()) => {}
-    None => return Err(io::Error::from(io::ErrorKind::FileTooLarge)),
-  }
+  (bounded == bytes)
+    .then_some(())
+    .ok_or_else(|| io::Error::from(io::ErrorKind::FileTooLarge))?;
 
   let Ok(expected) = console_core_number_conversion::fitted::<_, u32>(bounded);
   let mut payload = reader.take(bounded);

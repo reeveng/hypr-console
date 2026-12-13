@@ -174,14 +174,14 @@ mod tests {
           .map(|(&left, &right)| i64::wrapping_mul(i64::from(left), i64::from(right)))
           .sum();
 
-        match ::core::primitive::bool::then_some(a == b, ()) {
-          ::core::option::Option::Some(()) => {
+        match console_core_computer_concepts::Equality::from(a == b) {
+          console_core_computer_concepts::Equality::Equal => {
             assert!(
               ::core::primitive::i64::wrapping_sub(d, 131072).abs() < 1000,
               "row {a} norm {d}"
             );
           }
-          ::core::option::Option::None => {
+          console_core_computer_concepts::Equality::Unequal => {
             assert!(d.abs() < 1000, "rows {a},{b}: {d}");
           }
         }

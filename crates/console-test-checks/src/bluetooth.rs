@@ -39,20 +39,15 @@ const TAB: &str = "settings-panel Bluetooth";
 fn looking(stage: &mut Device) -> Result<Ready, Never> {
   let Ok(said) = stage.user(SEARCHING);
 
-  Ok(
-    match ::core::primitive::bool::then_some(said.lines().any(|line| line.trim() == YES), ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    },
-  )
+  Ok(Ready::from(said.lines().any(|line| line.trim() == YES)))
 }
 
 fn there(stage: &mut Device) -> CheckResult {
   let Ok(said) = stage.user(POWERED);
 
-  match ::core::primitive::bool::then_some(said.lines().any(|line| line.trim() == YES), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Ready::from(said.lines().any(|line| line.trim() == YES)) {
+    Ready::Yes => {}
+    Ready::NotYet => {
       return cannot("the radio is off, so there is nothing here that can look");
     }
   }

@@ -171,15 +171,13 @@ fn strong(held: &mut Found, scan: &mut Scan, direction: Direction) -> Result<(),
         None => {}
       }
     }
-    None => match scan.level {
-      Some(_) => {}
-      None => {
-        scan.level = Some(match direction {
-          Direction::LeftToRight => Level::LEFT_TO_RIGHT,
-          Direction::RightToLeft => Level::RIGHT_TO_LEFT,
-        });
-      }
-    },
+    None => {
+      let level = match direction {
+        Direction::LeftToRight => Level::LEFT_TO_RIGHT,
+        Direction::RightToLeft => Level::RIGHT_TO_LEFT,
+      };
+      let _level = scan.level.get_or_insert(level);
+    }
   }
 
   Ok(())

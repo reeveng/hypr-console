@@ -54,7 +54,7 @@ pub struct Watching {
   pub stirred: Since,
 }
 
-pub type Since = std::time::Duration;
+pub type Since = console_core_time::Duration;
 
 impl Watching {
   pub fn of(reel: Reel, since: Since) -> Result<Self, Never> {

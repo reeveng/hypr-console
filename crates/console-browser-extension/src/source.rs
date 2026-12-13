@@ -24,17 +24,13 @@ const PAD_WASM_NAME: &str = "pad.wasm";
 const PAD_WASM: &[u8] = include_bytes!("../web/pad.wasm");
 
 pub fn with_host_selector(palette: &str) -> Result<Option<String>, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(palette.contains(":host, :root"), ()) {
-      ::core::option::Option::Some(()) => Some(palette.to_string()),
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(palette.contains(":root"), ()) {
-          ::core::option::Option::Some(()) => Some(palette.replace(":root", ":host, :root")),
-          ::core::option::Option::None => None,
-        }
-      }
+  Ok(match Membership::from(palette.contains(":host, :root")) {
+    Membership::Included => Some(palette.to_string()),
+    Membership::Excluded => match Membership::from(palette.contains(":root")) {
+      Membership::Included => Some(palette.replace(":root", ":host, :root")),
+      Membership::Excluded => None,
     },
-  )
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,5 +176,19 @@ mod tests {
   fn what_is_packed_is_what_the_hash_is_of() {
     assert_eq!(hash(PALETTE), hash(PALETTE));
     assert_ne!(hash(PALETTE), hash(":root { --pink: #000000; }"));
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

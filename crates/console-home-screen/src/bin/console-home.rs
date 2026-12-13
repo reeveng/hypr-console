@@ -103,22 +103,16 @@
 //! would need. Neither is this: the finger is on the home screen, and the home
 //! screen is the thing that reads it.
 //!
-//! Which means the same finger is on a square, and a swipe and a tap both end
-//! with it coming up. `console_home_screen::touched` is what separates them, so
-//! the flick that moves the panes is not also a press of whatever it started
-//! on, and `flicked` is which way it went. A toolkit measured that in pixels a
-//! second and this measures it in pixels: a thumb dragged the width of two
-//! squares meant the next pane whether it was quick about it or not, and the
-//! speed of it was a threshold nobody could have named on purpose.
+//! The pointer recognizer tracks how far a finger wanders from its starting
+//! square. A short press within that radius taps the square. For a release
+//! outside the radius, `flicked` uses displacement to find the direction.
 //!
 //! ## A bare square is not tapped into the picker
 //!
-//! Most of the home screen is empty most of the time, and a flick that stops
-//! short of `DRIFT` is a tap -- so the finger that meant to change panes and
-//! did not travel far enough put the whole list of applications on the screen
-//! instead, from a square no one was aiming at. The same square answers the
-//! d-pad, where it cannot happen: the highlight had to be walked there first,
-//! and A on it is a sentence someone finished.
+//! Most of the home screen is empty most of the time. A thumb can start a
+//! swipe on a bare square, and a tap on that square leaves the picker closed.
+//! The same square answers the d-pad, where the highlight had to be walked
+//! there before A was pressed.
 //!
 //! So who is asking decides it. `console_home_screen::on_a_bare_square` is
 //! that question and `Reached` is the answer: a button chooses, a finger
@@ -141,11 +135,8 @@
 //! machine can be asked whether someone is holding an application instead of
 //! being photographed to find out.
 
-use console_core_places::LocalPlaces;
-use console_operating_system_linux::{
-  run_shared,
-  unix_datagram::{self, LocalDatagrams},
-};
+use console_core_time::{Duration, MonotonicClock};
+use console_operating_system_linux::{Effect, descriptor_wait, latch, run_shared, unix_datagram};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io;
@@ -153,20 +144,20 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError, TrySendError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_applications::entry::Application;
-use console_applications::found::{self, LocalDiscovery};
+use console_applications::found::{self, DiscoveryServices};
 use console_compositor::events::CompositorEvent;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
-use console_core_color::palette::LocalPalette;
+use console_concurrency::Workers;
+use console_core_atomic_writes::{Stored, filesystem};
 use console_core_color::palette::{self, PaletteError, WearingError};
 use console_core_color::{Ansi, Ground, Oklch, Rgba, over};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
+use console_core_pointer::{Gesture, LogicalPixelRadius, PressRecognizer, PressThresholds};
 use console_core_shapes::{Edge, Font, Panel, Picture, Round, Shape, Text, Weight};
 use console_draw_painting::{Frame, Run, painter};
 use console_draw_surface::{
@@ -176,13 +167,18 @@ use console_draw_surface::{
 use console_events::again::Worth;
 use console_home_screen::shape::{self, Layout};
 use console_home_screen::{
-  Bare, Flick, HomeScreen, LongPress, Moved, On, Reached, Spot, Touch, Way, classify_touch,
-  flicked, long_press, moved, nudged, on_a_bare_square, paned,
+  Bare, Flick, HomeScreen, Moved, On, Reached, Spot, Way, flicked, moved, nudged,
+  on_a_bare_square, paned,
 };
-use console_onscreen::{Hand, Over, PadInput, WakeState, over_the_desktop};
+use console_onscreen::{Hand, Over, PadInput, WakeState, homeward, over_the_desktop};
 use console_panel_user_interface::pictures::Side;
 use console_program_contract::EventGroup;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{PollFd, PollFlags};
+
+#[path = "console-home/host.rs"]
+mod host;
+
+use host::{LocalHost, Services};
 
 const NAMESPACE: &str = "console-home";
 
@@ -200,6 +196,11 @@ const WHATEVER_THE_SCREEN_IS: Size<u32> = Size {
 const SOON: Duration = Duration::from_millis(250);
 
 const A_MOMENT: Duration = Duration::from_millis(10);
+
+const PRESS: PressThresholds = PressThresholds {
+  tap_radius: LogicalPixelRadius(24.0),
+  hold_after: Duration::from_millis(500),
+};
 
 const SAID_AT_ONCE: [u8; 64] = [0; 64];
 
@@ -279,14 +280,6 @@ struct Carrying {
   from: Spot,
 }
 
-struct TouchState {
-  from: (f64, f64),
-  at: (f64, f64),
-  since: Instant,
-  on: Option<Spot>,
-  held: LongPress,
-}
-
 type Named = BTreeMap<String, (Application, String)>;
 
 struct Screen {
@@ -299,7 +292,8 @@ struct Screen {
   seen: Option<(Spot, (f64, f64))>,
   settled: Option<Showing>,
   grid: shape::Shape,
-  finger: Option<TouchState>,
+  gestures: PressRecognizer,
+  finger_on: Option<Spot>,
   labels: BTreeMap<(String, u32, u32), MeasuredText>,
   content_revision: u64,
 }
@@ -336,6 +330,8 @@ struct Tile {
 
 impl Screen {
   fn new(grid: shape::Shape) -> Result<Screen, Never> {
+    let Ok(gestures) = PressRecognizer::new(PRESS);
+
     Ok(Screen {
       here: Spot::FIRST,
       home: HomeScreen::default(),
@@ -346,13 +342,14 @@ impl Screen {
       seen: None,
       settled: None,
       grid,
-      finger: None,
+      gestures,
+      finger_on: None,
       labels: BTreeMap::new(),
       content_revision: 0,
     })
   }
 
-  fn handle_input(&mut self, said: PadInput) -> Result<(), Never> {
+  fn handle_input(&mut self, said: PadInput, services: &mut impl Services) -> Result<(), Never> {
     let way = match said {
       PadInput::Up => Some(Way::Up),
       PadInput::Down => Some(Way::Down),
@@ -368,7 +365,7 @@ impl Screen {
 
     match way {
       Some(way_2) => {
-        let woke = self.wakes()?;
+        let woke = self.wakes(services)?;
 
         match (woke, self.pointer) {
           (Woke::Already, _) | (Woke::Just, Pointer::OnASquare) => {
@@ -387,24 +384,24 @@ impl Screen {
     }
 
     match said {
-      PadInput::Pressed => self.press(Activation::Focused),
-      PadInput::More => self.ways(),
+      PadInput::Pressed => self.press(Activation::Focused, services),
+      PadInput::More => self.ways(services),
       PadInput::Back => {
-        let put = self.put_back()?;
+        let put = self.put_back(services)?;
 
         match put {
           Put::Back => Ok(()),
-          Put::NothingCarried => self.sleeps(),
+          Put::NothingCarried => self.sleeps(services),
         }
       }
-      PadInput::Again => self.reshaped(),
-      PadInput::Payload => self.lift(),
-      PadInput::Off => self.take_off(),
+      PadInput::Again => self.reshaped(services),
+      PadInput::Payload => self.lift(services),
+      PadInput::Off => self.take_off(services),
       PadInput::Up | PadInput::Down | PadInput::Left | PadInput::Right => Ok(()),
     }
   }
 
-  fn wakes(&mut self) -> Result<Woke, Never> {
+  fn wakes(&mut self, services: &mut impl Services) -> Result<Woke, Never> {
     match self.woken {
       WakeState::Yes => return Ok(Woke::Already),
       WakeState::No => {}
@@ -412,7 +409,7 @@ impl Screen {
 
     self.woken = WakeState::Yes;
 
-    match console_onscreen::set_awake(WakeState::Yes) {
+    match homeward::publish_wake(WakeState::Yes).run(services.storage()) {
       Ok(()) => {}
       Err(fault) => eprintln!("console-home: no one was told it is awake: {fault}"),
     }
@@ -420,7 +417,7 @@ impl Screen {
     Ok(Woke::Just)
   }
 
-  fn sleeps(&mut self) -> Result<(), Never> {
+  fn sleeps(&mut self, services: &mut impl Services) -> Result<(), Never> {
     match self.woken {
       WakeState::Yes => {}
       WakeState::No => return Ok(()),
@@ -428,7 +425,7 @@ impl Screen {
 
     self.woken = WakeState::No;
 
-    match console_onscreen::set_awake(WakeState::No) {
+    match homeward::publish_wake(WakeState::No).run(services.storage()) {
       Ok(()) => {}
       Err(fault) => eprintln!("console-home: no one was told it is asleep: {fault}"),
     }
@@ -486,10 +483,10 @@ impl Screen {
     )
   }
 
-  fn told_hand(&self) -> Result<(), Never> {
+  fn told_hand(&self, services: &mut impl Services) -> Result<(), Never> {
     let hand = self.hand()?;
 
-    match console_onscreen::set_hand(hand) {
+    match homeward::publish_hand(hand).run(services.storage()) {
       Ok(()) => {}
       Err(fault) => {
         eprintln!("console-home: no one was told what is in its hand: {fault}");
@@ -533,7 +530,11 @@ impl Screen {
     })
   }
 
-  fn press(&mut self, activation: Activation<Spot>) -> Result<(), Never> {
+  fn press(
+    &mut self,
+    activation: Activation<Spot>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     let reached = match activation {
       Activation::Focused => Reached::ByButton,
       Activation::At(_) => Reached::ByTouch,
@@ -553,7 +554,7 @@ impl Screen {
     let hand = self.hand()?;
 
     match hand {
-      Hand::Carries => return self.put_down(),
+      Hand::Carries => return self.put_down(services),
       Hand::Empty => {}
     }
 
@@ -565,7 +566,7 @@ impl Screen {
         let Ok(bare) = on_a_bare_square(reached);
 
         return match bare {
-          Bare::Chooses => self.place(),
+          Bare::Chooses => self.place(services),
           Bare::Waits => Ok(()),
         };
       }
@@ -578,15 +579,13 @@ impl Screen {
 
     match application {
       Some(application_2) => {
-        self.hands_over()?;
+        self.hands_over(services)?;
 
-        let command = LocalDiscovery::run(found::command(&application_2))?;
+        let command = found::command(&application_2).run(services.discovery())?;
 
         match command {
           Some(arguments) => {
-            let Ok(()) = console_panel_user_interface::running::pressed(
-              console_panel_user_interface::running::left_running(&arguments),
-            );
+            let Ok(()) = services.launch(&arguments);
           }
           None => {}
         }
@@ -600,11 +599,11 @@ impl Screen {
     Ok(())
   }
 
-  fn lift(&mut self) -> Result<(), Never> {
+  fn lift(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let hand = self.hand()?;
 
     match hand {
-      Hand::Carries => return self.put_down(),
+      Hand::Carries => return self.put_down(services),
       Hand::Empty => {}
     }
 
@@ -614,23 +613,23 @@ impl Screen {
 
     let name_3 = match name {
       Some(name_2) => name_2,
-      None => return self.place(),
+      None => return self.place(services),
     };
 
-    self.wakes()?;
+    self.wakes(services)?;
 
     self.carrying = Some(Carrying { name: name_3, from });
 
-    self.told_hand()
+    self.told_hand(services)
   }
 
-  fn put_down(&mut self) -> Result<(), Never> {
+  fn put_down(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let (name, from) = match self.carrying.take() {
       Some(Carrying { name, from }) => (name, from),
       None => return Ok(()),
     };
 
-    self.told_hand()?;
+    self.told_hand(services)?;
 
     let here = self.here;
     let there = self.name_at(here)?;
@@ -645,10 +644,10 @@ impl Screen {
       None => {}
     }
 
-    self.keep()
+    self.keep(services)
   }
 
-  fn put_back(&mut self) -> Result<Put, Never> {
+  fn put_back(&mut self, services: &mut impl Services) -> Result<Put, Never> {
     let Ok(hand) = self.hand();
 
     match hand {
@@ -656,12 +655,12 @@ impl Screen {
       Hand::Empty => return Ok(Put::NothingCarried),
     }
 
-    self.told_hand()?;
+    self.told_hand(services)?;
 
     Ok(Put::Back)
   }
 
-  fn ways(&mut self) -> Result<(), Never> {
+  fn ways(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let hand = self.hand()?;
 
     match hand {
@@ -673,45 +672,37 @@ impl Screen {
 
     let name_3 = match name {
       Some(name_2) => name_2,
-      None => return self.place(),
+      None => return self.place(services),
     };
 
-    self.hands_over()?;
+    self.hands_over(services)?;
 
-    console_panel_user_interface::running::pressed(
-      console_panel_user_interface::running::left_running(&["home-square".to_string(), name_3]),
-    )
+    services.launch(&["home-square".to_string(), name_3])
   }
 
-  fn place(&mut self) -> Result<(), Never> {
-    self.hands_over()?;
+  fn place(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    self.hands_over(services)?;
 
     let said = self.here.serialize()?;
 
-    console_panel_user_interface::running::pressed(
-      console_panel_user_interface::running::left_running(&[
-        "launcher".to_string(),
-        "--place".to_string(),
-        said,
-      ]),
-    )
+    services.launch(&["launcher".to_string(), "--place".to_string(), said])
   }
 
-  fn take_off(&mut self) -> Result<(), Never> {
+  fn take_off(&mut self, services: &mut impl Services) -> Result<(), Never> {
     let here = self.here;
 
     self.content_revision = self.content_revision.wrapping_add(1);
     self.home.remove(here)?;
 
-    self.keep()
+    self.keep(services)
   }
 
-  fn hands_over(&mut self) -> Result<(), Never> {
-    self.sleeps()
+  fn hands_over(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    self.sleeps(services)
   }
 
-  fn reshaped(&mut self) -> Result<(), Never> {
-    let grid = asked_shape()?;
+  fn reshaped(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let grid = asked_shape(services)?;
 
     match Change::from(self.grid != grid) {
       Change::Unchanged => {}
@@ -721,7 +712,7 @@ impl Screen {
       }
     }
 
-    self.reread()?;
+    self.reread(services)?;
 
     let on = self.here.on_the_grid(grid)?;
 
@@ -733,20 +724,20 @@ impl Screen {
     Ok(())
   }
 
-  fn reread(&mut self) -> Result<(), Never> {
-    let Ok(home) = LocalPlaces::run(console_core_places::home());
+  fn reread(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let Ok(home) = console_core_places::home().run(&mut services.storage().0);
 
     let hers = match home {
       Some(hers) => hers,
       None => return Ok(()),
     };
 
-    let Ok(standing) = standing();
-    let Ok(held) = LocalFiles::run(console_home_screen::kept(&hers, standing));
+    let Ok(standing) = standing(services.compositor());
+    let Ok(held) = console_home_screen::kept(&hers, standing).run(&mut services.storage().1);
 
     let mut home_3 = match held {
       Stored::Text(said) => HomeScreen::read(&said)?,
-      Stored::Absent => self.first()?,
+      Stored::Absent => self.first(services.discovery())?,
       Stored::Failed(fault) => {
         eprintln!("console-home: the home screen: {fault}");
 
@@ -765,20 +756,20 @@ impl Screen {
     self.home = home_2;
     self.content_revision = self.content_revision.wrapping_add(1);
 
-    self.keep()
+    self.keep(services)
   }
 
-  fn first(&self) -> Result<HomeScreen, Never> {
+  fn first(&self, discovery: &mut impl DiscoveryServices) -> Result<HomeScreen, Never> {
     let names: Vec<String> = self.applications.keys().cloned().collect();
-    let counted = LocalDiscovery::run(found::load_counts())?;
+    let counted = found::load_counts().run(discovery)?;
 
     let order = console_applications::counts::order(&names, &counted)?;
 
     HomeScreen::first(&order, self.grid)
   }
 
-  fn keep(&self) -> Result<(), Never> {
-    let Ok(home) = LocalPlaces::run(console_core_places::home());
+  fn keep(&self, services: &mut impl Services) -> Result<(), Never> {
+    let Ok(home) = console_core_places::home().run(&mut services.storage().0);
 
     let hers = match home {
       Some(hers) => hers,
@@ -789,7 +780,7 @@ impl Screen {
       }
     };
 
-    let Ok(standing) = standing();
+    let Ok(standing) = standing(services.compositor());
     let Ok(at) = console_home_screen::file(&hers, standing);
 
     let Ok(occupancy) = self.home.occupancy();
@@ -797,7 +788,7 @@ impl Screen {
     match occupancy {
       console_home_screen::Holding::Occupied => {}
       console_home_screen::Holding::Empty => {
-        let Ok(existing) = LocalFiles::run(console_core_atomic_writes::read(&at));
+        let Ok(existing) = console_core_atomic_writes::read(&at).run(&mut services.storage().1);
 
         match existing {
           Stored::Absent => return Ok(()),
@@ -806,7 +797,7 @@ impl Screen {
       }
     }
 
-    match LocalFiles::run(console_home_screen::keep(&hers, standing, &self.home)) {
+    match console_home_screen::keep(&hers, standing, &self.home).run(&mut services.storage().1) {
       Ok(()) => {}
       Err(fault) => eprintln!("console-home: {fault}"),
     }
@@ -814,8 +805,13 @@ impl Screen {
     Ok(())
   }
 
-  fn settle(&mut self, surface: &mut Surface, drew: &mut Option<Presented>) -> Result<(), Never> {
-    let Ok((holds, over)) = see_desktop();
+  fn settle(
+    &mut self,
+    surface: &mut Surface,
+    drew: &mut Option<Presented>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok((holds, over)) = see_desktop(services.compositor());
 
     let showing = match holds {
       Holds::AWindow => Showing::No,
@@ -834,7 +830,7 @@ impl Screen {
       _ => {
         self.nothing_pointed()?;
 
-        self.sleeps()?;
+        self.sleeps(services)?;
       }
     }
 
@@ -849,7 +845,8 @@ impl Screen {
   ) -> Result<(), Never> {
     let Ok(()) = surface.perform(Surface::hide());
     *drew = None;
-    self.finger = None;
+    let Ok(()) = self.gestures.reset();
+    self.finger_on = None;
     self.nothing_pointed()?;
 
     match showing {
@@ -924,14 +921,18 @@ fn edged(plate: Panel, fill: Oklch, color: Oklch) -> Result<Panel, Never> {
   })
 }
 
-fn icon(at: &str, icon: &shape::Plate, wanted: &mut Vec<String>) -> Result<Option<Shape>, Never> {
+fn icon(
+  at: &str,
+  icon: &shape::Plate,
+  wanted: &mut Vec<String>,
+  services: &mut impl Services,
+) -> Result<Option<Shape>, Never> {
   match at.len() {
     0 => return Ok(None),
     1.. => {}
   }
 
-  let Ok(held) =
-    console_panel_user_interface::pictures::pixels_at(Path::new(at), Side(icon.size.width));
+  let Ok(held) = services.icon(Path::new(at), Side(icon.size.width));
 
   Ok(match held {
     Some(held_2) => {
@@ -947,8 +948,13 @@ fn icon(at: &str, icon: &shape::Plate, wanted: &mut Vec<String>) -> Result<Optio
   })
 }
 
-fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
-  let whole = console_draw_painting::measure_text(
+fn words(
+  said: &str,
+  wide: u32,
+  font: &Font,
+  services: &impl Services,
+) -> Result<MeasuredText, Never> {
+  let whole = services.measure(
     Run {
       said,
       weight: Weight::Plain,
@@ -974,7 +980,7 @@ fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
 
     cut.push(AND_SO_ON);
 
-    let Ok(size) = console_draw_painting::measure_text(
+    let Ok(size) = services.measure(
       Run {
         said: &cut,
         weight: Weight::Plain,
@@ -1001,7 +1007,13 @@ fn words(said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
   })
 }
 
-fn label(screen: &mut Screen, said: &str, wide: u32, font: &Font) -> Result<MeasuredText, Never> {
+fn label(
+  screen: &mut Screen,
+  said: &str,
+  wide: u32,
+  font: &Font,
+  services: &impl Services,
+) -> Result<MeasuredText, Never> {
   let asked = (said.to_string(), wide, font.height);
 
   match screen.labels.get(&asked) {
@@ -1009,14 +1021,19 @@ fn label(screen: &mut Screen, said: &str, wide: u32, font: &Font) -> Result<Meas
     None => {}
   }
 
-  let Ok(fitted) = words(said, wide, font);
+  let Ok(fitted) = words(said, wide, font, services);
 
   screen.labels.insert(asked, fitted.clone());
 
   Ok(fitted)
 }
 
-fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawing, Never> {
+fn drawing(
+  screen: &mut Screen,
+  wears: &Wears,
+  room: (i32, i32),
+  services: &mut impl Services,
+) -> Result<Drawing, Never> {
   let grid = screen.grid;
   let square = shape::square(room, grid)?;
   let Ok(side) = up(square.icon);
@@ -1062,10 +1079,18 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
           shapes.push(Shape::Panel(back));
           let at = screen.applications.get(&name).map(|(_, at)| at.as_str());
           let picture = match (at, side) {
-            (Some(at_2), 1..) => icon(at_2, &laid.icon, &mut wanted)?,
+            (Some(at_2), 1..) => icon(at_2, &laid.icon, &mut wanted, services)?,
             (None, _) | (_, 0) => None,
           };
-          let caption = app_label(screen, &name, &laid, label_inset, &font, wears.text)?;
+          let caption = app_label(
+            screen,
+            &name,
+            &laid,
+            label_inset,
+            &font,
+            wears.text,
+            services,
+          )?;
 
           shapes.extend(picture);
           shapes.extend(caption);
@@ -1090,7 +1115,7 @@ fn drawing(screen: &mut Screen, wears: &Wears, room: (i32, i32)) -> Result<Drawi
   let waiting = match wanted.len() {
     0 => Waiting::Ready,
     1.. => {
-      let Ok(()) = console_panel_user_interface::pictures::make_at(&wanted, Side(side));
+      let Ok(()) = services.request_icons(&wanted, Side(side));
 
       Waiting::ForAPicture
     }
@@ -1110,6 +1135,7 @@ fn app_label(
   inset: u32,
   font: &Font,
   ink: Oklch,
+  services: &impl Services,
 ) -> Result<Option<Shape>, Never> {
   match font.height {
     0 => return Ok(None),
@@ -1121,7 +1147,7 @@ fn app_label(
     Some((first, _)) => first,
     None => name,
   };
-  let words = label(screen, one_line, label_width, font)?;
+  let words = label(screen, one_line, label_width, font, services)?;
   let Ok(inside) = middle(Centred {
     room: laid.plate.size.width,
     thing: words.width,
@@ -1198,8 +1224,8 @@ fn dots(
   Ok(drawn)
 }
 
-fn dressing() -> Result<Wears, WearingError> {
-  let spent = LocalPalette::run(palette::spent())?;
+fn dressing(services: &mut impl Services) -> Result<Wears, WearingError> {
+  let spent = services.palette()?;
   let wears = wears(&spent)?;
 
   Ok(wears)
@@ -1265,8 +1291,8 @@ fn washed(
   Ok(washed)
 }
 
-fn bind_socket() -> Result<Option<UnixDatagram>, Never> {
-  let at = match console_onscreen::homeward() {
+fn bind_socket(services: &mut impl Services) -> Result<Option<UnixDatagram>, Never> {
+  let at = match homeward::socket().run(&mut services.storage().0) {
     Ok(at) => at,
     Err(fault) => {
       eprintln!("console-home: nothing can be said to me: {fault}");
@@ -1275,7 +1301,7 @@ fn bind_socket() -> Result<Option<UnixDatagram>, Never> {
     }
   };
 
-  Ok(match open_home_socket(&at) {
+  Ok(match open_home_socket(&at, services) {
     Ok(socket) => Some(socket),
     Err(fault) => {
       eprintln!("console-home: {}: {fault}", at.display());
@@ -1285,26 +1311,23 @@ fn bind_socket() -> Result<Option<UnixDatagram>, Never> {
   })
 }
 
-fn open_home_socket(at: &Path) -> Result<UnixDatagram, std::io::Error> {
+fn open_home_socket(at: &Path, services: &mut impl Services) -> io::Result<UnixDatagram> {
   match at.parent() {
-    Some(above) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      above,
-    ))?,
+    Some(above) => filesystem::create_folders(above).run(&mut services.storage().1)?,
     None => {}
   }
 
-  let cleared = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(at),
-  )
-  .or_else(
-    |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      Ordering::Equal => Ok(()),
-      Ordering::Less | Ordering::Greater => Err(fault),
-    },
-  );
+  let cleared = filesystem::remove_file(at)
+    .run(&mut services.storage().1)
+    .or_else(
+      |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        Ordering::Equal => Ok(()),
+        Ordering::Less | Ordering::Greater => Err(fault),
+      },
+    );
   cleared?;
 
-  let socket = LocalDatagrams::run(unix_datagram::bind(at))?;
+  let socket = unix_datagram::bind(at).run(services.sockets())?;
   run_shared(unix_datagram::nonblocking(), &socket)?;
 
   Ok(socket)
@@ -1352,15 +1375,17 @@ fn listened(socket: &UnixDatagram) -> Result<Option<PadInput>, Never> {
   }
 }
 
-struct CompositorChanges {
+struct Changes {
   reading: OwnedFd,
   _subscription: console_events::subscription::Subscriptions,
 }
 
-fn stirring() -> Result<Option<CompositorChanges>, Never> {
+fn stirring(services: &mut impl Services) -> Result<Option<Changes>, Never> {
   use console_events::subscription::Delivery;
-  let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
-  let (hear, tell) = match rustix::pipe::pipe_with(flags) {
+  let latch::Latch {
+    waiting: hear,
+    saying: tell,
+  } = match latch::pipe().run(services.wakeups()) {
     Ok(ends) => ends,
     Err(fault) => {
       eprintln!("console-home: nothing to hear the compositor on: {fault}");
@@ -1370,21 +1395,46 @@ fn stirring() -> Result<Option<CompositorChanges>, Never> {
   };
 
   let Ok(subscription) =
-    console_events::again::about_with(&EventGroup::Compositor, worth_asking_after, move || {
-      match rustix::io::write(&tell, &[1]) {
-        Ok(_) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Delivery::Sent,
-        Err(rustix::io::Errno::PIPE) => Delivery::Closed,
+    console_events::again::refresh_on(&EventGroup::Compositor, worth_asking_after, move || {
+      match run_shared(latch::offer(), &tell) {
+        Ok(latch::Notification::Active) => Delivery::Sent,
+        Ok(latch::Notification::Closed) => Delivery::Closed,
         Err(fault) => {
           eprintln!("console-home: waking for a compositor event: {fault}");
           Delivery::Closed
         }
       }
-    });
+    })
+    .run(services.events());
 
-  Ok(Some(CompositorChanges {
+  Ok(Some(Changes {
     reading: hear,
     _subscription: subscription,
   }))
+}
+
+fn application_changes(services: &mut impl Services) -> io::Result<Changes> {
+  use console_events::subscription::{self, Delivery, Endpoint};
+
+  let Ok(folders) = console_core_places::applications().run(services.discovery().places());
+  let groups: Vec<_> = folders.into_iter().map(EventGroup::Path).collect();
+  let latch::Latch { waiting, saying } = latch::pipe().run(services.wakeups())?;
+  let Ok(subscription) = subscription::connect_with(Endpoint::Default, &groups, move |_| {
+    match run_shared(latch::offer(), &saying) {
+      Ok(latch::Notification::Active) => Delivery::Sent,
+      Ok(latch::Notification::Closed) => Delivery::Closed,
+      Err(fault) => {
+        console_core_logging::warn!("console-home: waking for an application change: {fault}");
+        Delivery::Closed
+      }
+    }
+  })
+  .run(services.events());
+
+  Ok(Changes {
+    reading: waiting,
+    _subscription: subscription,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1396,9 +1446,9 @@ enum Stirring {
 fn stirred(hear: &OwnedFd) -> Result<Stirring, Never> {
   let mut said = A_MOUTHFUL;
 
-  Ok(match rustix::io::read(hear, &mut said) {
-    Ok(0) => Stirring::Gone,
-    Ok(_) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Stirring::Active,
+  Ok(match run_shared(latch::notification(&mut said), hear) {
+    Ok(latch::Notification::Closed) => Stirring::Gone,
+    Ok(latch::Notification::Active) => Stirring::Active,
     Err(fault) => {
       eprintln!("console-home: reading compositor wakeups: {fault}");
 
@@ -1418,11 +1468,18 @@ struct AppSearch {
   wake: OwnedFd,
   found: Receiver<found::Found>,
   worker: console_concurrency::Worker,
+  refresh: RefreshSearch,
+}
+
+#[derive(Clone, Copy)]
+enum RefreshSearch {
+  Current,
+  Needed,
 }
 
 impl AppSearch {
-  fn finished(self) -> Result<(), Never> {
-    match console_concurrency::Workers::join(&console_concurrency::HostWorkers, self.worker) {
+  fn finished(self, workers: &impl Workers) -> Result<(), Never> {
+    match workers.join(self.worker) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::warn!("console-home: the application search stopped: {fault:?}")
@@ -1434,30 +1491,39 @@ impl AppSearch {
 }
 
 #[must_use]
-fn searching<Dependency: console_concurrency::Workers<StartError = io::Error>>()
--> impl console_concurrency::Effect<AppSearch, io::Error, Dependency> {
-  |workers: &mut Dependency| {
-    use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
-
-    let Latch { waiting, saying } = LocalWakeups::run(latch::pipe())?;
+fn searching<Dependency: Services>(
+  scans: &'static [Discovery],
+) -> impl Effect<AppSearch, io::Error, Dependency> {
+  move |services: &mut Dependency| {
+    let latch::Latch { waiting, saying } = latch::pipe().run(services.wakeups())?;
     let (publish, found) = mpsc::sync_channel(SEARCHES.len());
-    let worker = workers.start("home screen application search".to_owned(), move || {
-      let Ok(()) = discover(publish, saying);
-    })?;
+    let Ok(mut discovery) = services.search_resources();
+    let worker =
+      services
+        .workers()
+        .start("home screen application search".to_owned(), move || {
+          let Ok(()) = discover(scans, publish, saying, &mut discovery);
+        })?;
 
     Ok(AppSearch {
       wake: waiting,
       found,
       worker,
+      refresh: RefreshSearch::Current,
     })
   }
 }
 
-fn discover(publish: mpsc::SyncSender<found::Found>, tell: std::fs::File) -> Result<(), Never> {
-  for look in SEARCHES {
+fn discover(
+  scans: &[Discovery],
+  publish: mpsc::SyncSender<found::Found>,
+  tell: std::fs::File,
+  discovery: &mut impl DiscoveryServices,
+) -> Result<(), Never> {
+  for look in scans {
     let Ok(discovered) = match look {
-      Discovery::Quick => LocalDiscovery::run(found::quickly()),
-      Discovery::Complete => LocalDiscovery::run(found::machine()),
+      Discovery::Quick => found::quickly().run(discovery),
+      Discovery::Complete => found::machine().run(discovery),
     };
 
     match publish.try_send(discovered) {
@@ -1470,10 +1536,9 @@ fn discover(publish: mpsc::SyncSender<found::Found>, tell: std::fs::File) -> Res
       }
     }
 
-    match rustix::io::write(&tell, &[1]) {
-      Ok(_) => {}
-      Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => continue,
-      Err(rustix::io::Errno::PIPE) => return Ok(()),
+    match run_shared(latch::offer(), &tell) {
+      Ok(latch::Notification::Active) => {}
+      Ok(latch::Notification::Closed) => return Ok(()),
       Err(fault) => {
         eprintln!("console-home: waking for an application search result: {fault}");
 
@@ -1492,27 +1557,30 @@ enum Search {
   Failed,
 }
 
-fn apply_search_outcome(searching: &mut Option<AppSearch>, outcome: Search) -> Result<(), Never> {
-  match outcome {
-    Search::Finished => match searching.take() {
+fn apply_search_outcome(
+  searching: &mut Option<AppSearch>,
+  outcome: Search,
+  workers: &impl Workers,
+) -> Result<RefreshSearch, Never> {
+  Ok(match outcome {
+    Search::Finished | Search::Failed => match searching.take() {
       Some(search_2) => {
-        let Ok(()) = search_2.finished();
+        let refresh = search_2.refresh;
+        let Ok(()) = search_2.finished(workers);
+        refresh
       }
-      None => {}
+      None => RefreshSearch::Current,
     },
-    Search::Failed => *searching = None,
-    Search::Going => {}
-  }
-
-  Ok(())
+    Search::Going => RefreshSearch::Current,
+  })
 }
 
 fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
   let mut said = [0u8; SEARCHES.len()];
 
-  Ok(match rustix::io::read(hear, &mut said) {
-    Ok(0) => Search::Finished,
-    Ok(_) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => Search::Going,
+  Ok(match run_shared(latch::notification(&mut said), hear) {
+    Ok(latch::Notification::Closed) => Search::Finished,
+    Ok(latch::Notification::Active) => Search::Going,
     Err(fault) => {
       eprintln!("console-home: reading application search wakeups: {fault}");
 
@@ -1521,7 +1589,11 @@ fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
   })
 }
 
-fn found_more(screen: &mut Screen, searching: &AppSearch) -> Result<Search, Never> {
+fn found_more(
+  screen: &mut Screen,
+  searching: &AppSearch,
+  services: &mut impl Services,
+) -> Result<Search, Never> {
   let Ok(search) = read_search(&searching.wake);
 
   for _ in SEARCHES {
@@ -1529,30 +1601,40 @@ fn found_more(screen: &mut Screen, searching: &AppSearch) -> Result<Search, Neve
       Ok(result) => result,
       Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
     };
+
+    match searching.refresh {
+      RefreshSearch::Current => {}
+      RefreshSearch::Needed => continue,
+    }
+
     let applications = applications_with_icons(found)?;
 
     screen.applications = applications;
     screen.content_revision = screen.content_revision.wrapping_add(1);
 
-    screen.reread()?;
+    screen.reread(services)?;
   }
 
   Ok(search)
 }
 
-fn ready(watching: &[BorrowedFd<'_>]) -> Result<Vec<u32>, Never> {
+fn ready(
+  watching: &[BorrowedFd<'_>],
+  polling: &mut impl descriptor_wait::Polling,
+) -> Result<Vec<u32>, Never> {
   let mut watch: Vec<PollFd<'_>> = watching
     .iter()
     .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
     .collect();
-  let now = Timespec {
-    tv_sec: 0,
-    tv_nsec: 0,
-  };
+  let woke = descriptor_wait::wait(&mut watch, Some(Duration::ZERO)).run(polling);
 
-  match poll(&mut watch, Some(&now)) {
-    Ok(_) => {}
-    Err(_nothing_to_watch) => return Ok(Vec::new()),
+  match woke {
+    Ok(descriptor_wait::Wake::Ready | descriptor_wait::Wake::TimedOut) => {}
+    Ok(descriptor_wait::Wake::Interrupted) => return Ok(Vec::new()),
+    Err(fault) => {
+      console_core_logging::debug!("console-home: polling input after the Wayland wait: {fault}");
+      return Ok(Vec::new());
+    }
   }
 
   Ok(
@@ -1580,27 +1662,14 @@ fn until(
   screen: &Screen,
   retry: Option<Instant>,
   now: Instant,
+  since_start: Duration,
 ) -> Result<Option<Duration>, Never> {
-  let mut soonest: Option<Duration> = None;
-
-  match screen.finger.as_ref() {
-    Some(finger) => match finger.held {
-      LongPress::NotYet => {
-        let held = now.saturating_duration_since(finger.since);
-        let left = console_home_screen::HELD.saturating_sub(held);
-
-        let Ok(sooner) = least(soonest, left.max(A_MOMENT));
-
-        soonest = sooner;
-      }
-      LongPress::LongEnough => {}
-    },
-    None => {}
-  }
+  let Ok(hold_in) = screen.gestures.hold_in(since_start);
+  let hold_wait = hold_in.map(|left| left.max(A_MOMENT));
 
   match retry {
-    Some(retry_2) => least(soonest, retry_2.saturating_duration_since(now)),
-    None => Ok(soonest),
+    Some(retry_2) => least(hold_wait, retry_2.saturating_duration_since(now)),
+    None => Ok(hold_wait),
   }
 }
 
@@ -1626,11 +1695,6 @@ fn hit(touching: &[Tile], at: (f64, f64)) -> Result<Option<Spot>, Never> {
 }
 
 fn wandered(screen: &mut Screen, touching: &[Tile], at: (f64, f64)) -> Result<(), Never> {
-  match screen.finger.as_mut() {
-    Some(finger) => finger.at = at,
-    None => {}
-  }
-
   let Ok(pointed) = hit(touching, at);
 
   match pointed {
@@ -1645,72 +1709,40 @@ fn wandered(screen: &mut Screen, touching: &[Tile], at: (f64, f64)) -> Result<()
   }
 }
 
-fn lifted(screen: &mut Screen) -> Result<(), Never> {
-  let finger = match screen.finger.take() {
-    Some(finger) => finger,
-    None => return Ok(()),
-  };
-
-  let Ok(flick) = flicked(finger.from, finger.at);
-
-  match flick {
-    Flick::Upward => {
-      screen.hands_over()?;
-
-      return console_panel_user_interface::running::pressed(
-        console_panel_user_interface::running::left_running(&["launcher".to_string()]),
-      );
+fn gestured(
+  screen: &mut Screen,
+  gesture: Option<Gesture>,
+  on: Option<Spot>,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  match (gesture, on) {
+    (Some(Gesture::Tap { .. }), Some(spot)) => screen.press(Activation::At(spot), services),
+    (Some(Gesture::Hold { .. }), Some(spot)) => {
+      screen.here = spot;
+      screen.lift(services)
     }
-    Flick::Across(along) => {
-      let panes = screen.panes()?;
+    (Some(Gesture::Released { from, at }), _) => {
+      let Ok(flick) = flicked(from, at);
 
-      let paned = paned(screen.here, along, panes)?;
+      match flick {
+        Flick::Upward => {
+          screen.hands_over(services)?;
 
-      screen.here = paned;
-
-      return Ok(());
-    }
-    Flick::Nowhere => {}
-  }
-
-  match finger.held {
-    LongPress::LongEnough => return Ok(()),
-    LongPress::NotYet => {}
-  }
-
-  let touched = classify_touch(finger.from, finger.at)?;
-
-  match (touched, finger.on) {
-    (Touch::Pressed, Some(spot)) => screen.press(Activation::At(spot)),
-    (Touch::Pressed, None) | (Touch::Travelled, _) => Ok(()),
-  }
-}
-
-fn check_long_press(screen: &mut Screen, now: Instant) -> Result<(), Never> {
-  let ripe = match screen.finger.as_mut() {
-    Some(finger) => {
-      let since = now.saturating_duration_since(finger.since);
-      let Ok(held) = long_press(since, finger.from, finger.at);
-
-      match (held, finger.held) {
-        (LongPress::LongEnough, LongPress::NotYet) => {
-          finger.held = LongPress::LongEnough;
-
-          finger.on
+          services.launch(&["launcher".to_string()])
         }
-        (LongPress::LongEnough, LongPress::LongEnough) | (LongPress::NotYet, _) => None,
+        Flick::Across(along) => {
+          let panes = screen.panes()?;
+          let paned = paned(screen.here, along, panes)?;
+
+          screen.here = paned;
+
+          Ok(())
+        }
+        Flick::Nowhere => Ok(()),
       }
     }
-    None => None,
-  };
-
-  match ripe {
-    Some(spot) => {
-      screen.here = spot;
-
-      screen.lift()
-    }
-    None => Ok(()),
+    (Some(Gesture::Tap { .. } | Gesture::Hold { .. }), None)
+    | (Some(Gesture::Cancelled) | None, _) => Ok(()),
   }
 }
 
@@ -1719,6 +1751,7 @@ enum Watching {
   Signal,
   Subscriber,
   Searching,
+  AppsChanged,
   Stirred,
 }
 
@@ -1743,8 +1776,10 @@ fn worth_asking_after(line: &str) -> Result<Worth, Never> {
   })
 }
 
-fn standing() -> Result<console_screen::Shape, Never> {
-  let observed = console_screen::LocalCompositor::run(console_home_screen::standing());
+fn standing(
+  compositor: &mut impl console_compositor::socket::Connection,
+) -> Result<console_screen::Shape, Never> {
+  let observed = console_home_screen::standing().run(compositor);
 
   Ok(match observed {
     Ok(standing) => standing,
@@ -1756,16 +1791,16 @@ fn standing() -> Result<console_screen::Shape, Never> {
   })
 }
 
-fn asked_shape() -> Result<shape::Shape, Never> {
-  let Ok(standing) = standing();
-  let hers = LocalPlaces::run(console_core_places::home())?;
+fn asked_shape(services: &mut impl Services) -> Result<shape::Shape, Never> {
+  let Ok(standing) = standing(services.compositor());
+  let hers = console_core_places::home().run(&mut services.storage().0)?;
 
   let home = match hers {
     Some(home) => home,
     None => return shape::Shape::usual(standing),
   };
 
-  match LocalFiles::run(console_home_screen::grid(&home, standing)) {
+  match console_home_screen::grid(&home, standing).run(&mut services.storage().1) {
     Ok(grid) => Ok(grid),
     Err(fault) => {
       eprintln!("console-home: {fault}");
@@ -1775,15 +1810,18 @@ fn asked_shape() -> Result<shape::Shape, Never> {
   }
 }
 
-fn see_desktop() -> Result<(Holds, Over), Never> {
-  let (workspace, layers) =
-    match console_compositor::LocalCompositor::run(console_compositor::ask_together(
-      console_compositor::ActiveWorkspace,
-      console_compositor::Layers,
-    )) {
-      Ok(observed) => observed,
-      Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Covered)),
-    };
+fn see_desktop(
+  compositor: &mut impl console_compositor::socket::Connection,
+) -> Result<(Holds, Over), Never> {
+  let (workspace, layers) = match console_compositor::ask_together(
+    console_compositor::ActiveWorkspace,
+    console_compositor::Layers,
+  )
+  .run(compositor)
+  {
+    Ok(observed) => observed,
+    Err(_the_compositor_said_nothing) => return Ok((Holds::AWindow, Over::Covered)),
+  };
 
   let holds = match workspace {
     Some(front) => match front.windows {
@@ -1816,39 +1854,55 @@ fn applications_with_icons(found: found::Found) -> Result<Named, Never> {
 }
 
 fn main() {
-  let Ok(stopping) = console_panel_user_interface::asked::signal_pipe();
+  let Ok(()) = serve().run(&mut LocalHost::default());
+}
 
-  let wears = match dressing() {
+#[must_use]
+fn serve<Dependency: Services>() -> impl Effect<(), Never, Dependency> {
+  |services: &mut Dependency| serve_with(services)
+}
+
+fn serve_with(services: &mut impl Services) -> Result<(), Never> {
+  let Ok(stopping) = services.stopping();
+
+  let wears = match dressing(services) {
     Ok(wears) => wears,
     Err(why) => {
       eprintln!("console-home: no palette: {why}");
 
-      return;
+      return Ok(());
     }
   };
 
-  let mut surface = match Surface::run(Surface::connect()) {
+  let mut surface = match Surface::connect().run(services.wayland()) {
     Ok(surface) => surface,
     Err(fault) => {
       eprintln!("console-home: no surface: {fault}");
 
-      return;
+      return Ok(());
     }
   };
 
-  let Ok(grid) = asked_shape();
+  let Ok(grid) = asked_shape(services);
   let Ok(mut screen) = Screen::new(grid);
-  let Ok(remembered) = LocalDiscovery::run(found::load_cached());
+  let Ok(remembered) = found::load_cached().run(services.discovery());
   let Ok(applications) = applications_with_icons(remembered);
 
   screen.applications = applications;
 
-  let Ok(stirring) = stirring();
+  let Ok(stirring) = stirring(services);
   let mut drew = None;
-  let Ok(()) = screen.reread();
-  let Ok(()) = screen.settle(&mut surface, &mut drew);
-  let Ok(listening) = bind_socket();
-  let searching = match console_concurrency::HostWorkers::run(searching()) {
+  let Ok(()) = screen.reread(services);
+  let Ok(()) = screen.settle(&mut surface, &mut drew, services);
+  let Ok(listening) = bind_socket(services);
+  let app_changes = match application_changes(services) {
+    Ok(changes) => Some(changes),
+    Err(fault) => {
+      console_core_logging::warn!("console-home: watching applications: {fault}");
+      None
+    }
+  };
+  let searching = match searching(&SEARCHES).run(services) {
     Ok(started) => Some(started),
     Err(fault) => {
       console_core_logging::warn!("console-home: starting the application search: {fault}");
@@ -1856,20 +1910,23 @@ fn main() {
     }
   };
 
-  match console_onscreen::set_awake(WakeState::No) {
+  match homeward::publish_wake(WakeState::No).run(services.storage()) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-home: no one was told it is asleep: {fault}"),
   }
 
-  match console_onscreen::set_hand(Hand::Empty) {
+  match homeward::publish_hand(Hand::Empty).run(services.storage()) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-home: no one was told its hand is empty: {fault}"),
   }
 
+  let Ok(started) = services.clock().now();
   let turning = Turning {
+    started,
     surface,
     screen,
     searching,
+    app_changes,
     stirring,
     drew,
     room: (0, 0),
@@ -1880,17 +1937,30 @@ fn main() {
     listening: &listening,
   };
 
-  match console_core_iteration::iterate(turning, |turning_2| turned(turning_2, around)) {
+  let ended = console_core_iteration::iterate((turning, services), |(turn, host)| {
+    let Ok(next) = turned(turn, around, host);
+
+    Ok(match next {
+      Step::Again(ready) => Step::Again((ready, host)),
+      Step::Halt(()) => Step::Halt(()),
+    })
+  });
+
+  match ended {
     Ok(()) => {}
     Err(fault) => eprintln!("console-home: surface loop ended: {fault}"),
   }
+
+  Ok(())
 }
 
 struct Turning {
+  started: Instant,
   surface: Surface,
   screen: Screen,
   searching: Option<AppSearch>,
-  stirring: Option<CompositorChanges>,
+  app_changes: Option<Changes>,
+  stirring: Option<Changes>,
   drew: Option<Presented>,
   room: (i32, i32),
 }
@@ -1956,6 +2026,7 @@ fn present(
   size: Size<u32>,
   room: (i32, i32),
   now: Instant,
+  services: &mut impl Services,
 ) -> Result<(), SurfaceError> {
   let Ok(scale) = surface.scale();
   let Ok(scene) = Scene::current(screen, size, scale);
@@ -1977,7 +2048,7 @@ fn present(
         Change::Unchanged => {}
       }
 
-      let Ok(drawing) = drawing(screen, wears, room);
+      let Ok(drawing) = drawing(screen, wears, room, services);
       let Ok(scene_2) = Scene::current(screen, size, scale);
       let Ok(layer) = surface.layer_support();
       let retry = match drawing.waiting {
@@ -2152,144 +2223,24 @@ impl Presented {
   }
 }
 
-fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Never> {
-  let Around {
-    wears,
-    stopping,
-    listening,
-  } = around;
-  let Turning {
-    mut surface,
-    mut screen,
-    mut searching,
-    mut stirring,
-    mut drew,
-    mut room,
-  } = turning;
+fn turned(
+  mut turning: Turning,
+  around: Around<'_>,
+  services: &mut impl Services,
+) -> Result<Step<Turning, ()>, Never> {
+  let Ok(now) = services.clock().now();
+  let Ok(()) = turning.pointer_input(now, services);
+  let Ok(()) = turning.redraw(around.wears, now, services);
+  let woke = match turning.wait_for_input(around, services) {
+    Ok(woke) => woke,
+    Err(fault) => {
+      eprintln!("console-home: {fault}");
 
-  let now = Instant::now();
-
-  let Ok(()) = check_long_press(&mut screen, now);
-  let Ok(events) = surface.pointer_events();
-  let touching: &[Tile] = match drew.as_ref() {
-    Some(frame) => &frame.drawing.touching,
-    None => &[],
+      return Ok(Step::Halt(()));
+    }
   };
 
-  for event in events {
-    match event {
-      PointerEvent::Moved { at } => {
-        let Ok(()) = wandered(&mut screen, touching, at);
-      }
-      PointerEvent::Down { at } => {
-        let Ok(on) = hit(touching, at);
-        let on_2 = on.map(|spot| Spot {
-          pane: screen.here.pane,
-          ..spot
-        });
-
-        screen.finger = Some(TouchState {
-          from: at,
-          at,
-          since: now,
-          on: on_2,
-          held: LongPress::NotYet,
-        });
-      }
-      PointerEvent::Up => {
-        let Ok(()) = lifted(&mut screen);
-      }
-      PointerEvent::Left => {
-        screen.finger = None;
-
-        let Ok(()) = screen.nothing_pointed();
-      }
-      PointerEvent::Scrolled { by: _ } | PointerEvent::Pinched { by: _ } => {}
-    }
-  }
-
-  let Ok(logical) = surface.logical();
-
-  match logical {
-    Some(logical_2) => {
-      let Ok(across) = out(logical_2.width);
-      let Ok(down) = out(logical_2.height);
-
-      match room.cmp(&(across, down)) {
-        Ordering::Equal => {}
-        Ordering::Less | Ordering::Greater => {
-          let Ok(()) = screen.reshaped();
-        }
-      }
-
-      room = (across, down);
-
-      match present(
-        &mut surface,
-        &mut drew,
-        &mut screen,
-        wears,
-        logical_2,
-        room,
-        now,
-      ) {
-        Ok(()) => {}
-        Err(fault) => console_core_logging::warn!("console-home: {fault}"),
-      }
-    }
-    None => drew = None,
-  }
-
-  let retry = drew.as_ref().and_then(|frame| frame.retry);
-  let Ok(until) = until(&screen, retry, Instant::now());
-
-  let woke = {
-    let mut watching: Vec<(Watching, BorrowedFd<'_>)> = Vec::new();
-
-    match stopping.as_ref() {
-      Some(fd) => watching.push((Watching::Signal, fd.as_fd())),
-      None => {}
-    }
-
-    match listening.as_ref() {
-      Some(socket) => watching.push((Watching::Subscriber, socket.as_fd())),
-      None => {}
-    }
-
-    match searching.as_ref() {
-      Some(search) => watching.push((Watching::Searching, search.wake.as_fd())),
-      None => {}
-    }
-
-    match stirring.as_ref() {
-      Some(fd) => watching.push((Watching::Stirred, fd.reading.as_fd())),
-      None => {}
-    }
-
-    let also: Vec<BorrowedFd<'_>> = watching.iter().map(|(_, fd)| *fd).collect();
-
-    match surface.perform(Surface::wait(&also, until)) {
-      Ok(()) => {}
-      Err(fault) => {
-        eprintln!("console-home: {fault}");
-
-        return Ok(Step::Halt(()));
-      }
-    }
-
-    let Ok(ready) = ready(&also);
-
-    ready
-      .iter()
-      .filter_map(|which| {
-        let Ok(at) = index(*which);
-
-        watching.get(at).map(|(what, _)| *what)
-      })
-      .collect::<Vec<Watching>>()
-  };
-
-  let Ok(closed) = surface.closed();
+  let Ok(closed) = turning.surface.closed();
 
   match closed {
     Closed::Yes => return Ok(Step::Halt(())),
@@ -2300,59 +2251,254 @@ fn turned(turning: Turning, around: Around<'_>) -> Result<Step<Turning, ()>, Nev
     match what {
       Watching::Signal => return Ok(Step::Halt(())),
       Watching::Subscriber => {
-        let said = match listening.as_ref() {
-          Some(socket) => {
-            let Ok(said) = listened(socket);
-
-            said
-          }
-          None => None,
-        };
-
-        match said {
-          Some(said_2) => {
-            let Ok(()) = screen.handle_input(said_2);
-          }
-          None => {}
-        }
+        let Ok(()) = turning.read_controller(around.listening, services);
       }
       Watching::Searching => {
-        let search = match searching.as_ref() {
-          Some(job) => {
-            let Ok(search) = found_more(&mut screen, job);
-
-            search
-          }
-          None => Search::Finished,
-        };
-
-        let Ok(()) = apply_search_outcome(&mut searching, search);
+        let Ok(()) = turning.read_search_results(services);
+      }
+      Watching::AppsChanged => {
+        let Ok(()) = turning.applications_changed(services);
       }
       Watching::Stirred => {
-        let Ok(state) = match stirring.as_ref() {
-          Some(hear) => stirred(&hear.reading),
-          None => Ok(Stirring::Gone),
-        };
-
-        match state {
-          Stirring::Active => {}
-          Stirring::Gone => stirring = None,
-        }
-
-        let Ok(()) = screen.settle(&mut surface, &mut drew);
-        let Ok(()) = screen.reread();
+        let Ok(()) = turning.refresh_workspace(services);
       }
     }
   }
 
-  Ok(Step::Again(Turning {
-    surface,
-    screen,
-    searching,
-    stirring,
-    drew,
-    room,
-  }))
+  Ok(Step::Again(turning))
+}
+
+impl Turning {
+  fn pointer_input(&mut self, now: Instant, services: &mut impl Services) -> Result<(), Never> {
+    let timestamp = now.saturating_duration_since(self.started);
+    let Ok(events) = self.surface.pointer_events();
+    let screen = &mut self.screen;
+    let touching: &[Tile] = match self.drew.as_ref() {
+      Some(frame) => &frame.drawing.touching,
+      None => &[],
+    };
+
+    for event in events {
+      let Ok(gesture) = screen.gestures.observe(event, timestamp);
+
+      match event {
+        PointerEvent::Moved { at } => {
+          let Ok(()) = wandered(screen, touching, at);
+        }
+        PointerEvent::Down { at } => {
+          let Ok(on) = hit(touching, at);
+          let on_2 = on.map(|spot| Spot {
+            pane: screen.here.pane,
+            ..spot
+          });
+
+          screen.finger_on = on_2;
+        }
+        PointerEvent::Up => {
+          let on = screen.finger_on.take();
+          let Ok(()) = gestured(screen, gesture, on, services);
+        }
+        PointerEvent::Left | PointerEvent::Cancelled => {
+          screen.finger_on = None;
+
+          let Ok(()) = screen.nothing_pointed();
+        }
+        PointerEvent::Pinched { .. } => screen.finger_on = None,
+        PointerEvent::Scrolled { .. } => {}
+      }
+    }
+
+    let Ok(held) = screen.gestures.poll(timestamp);
+    let on = screen.finger_on;
+
+    gestured(screen, held, on, services)
+  }
+
+  fn redraw(
+    &mut self,
+    wears: &Wears,
+    now: Instant,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok(logical) = self.surface.logical();
+
+    match logical {
+      Some(logical_2) => {
+        let Ok(across) = out(logical_2.width);
+        let Ok(down) = out(logical_2.height);
+
+        match self.room.cmp(&(across, down)) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => {
+            let Ok(()) = self.screen.reshaped(services);
+          }
+        }
+
+        self.room = (across, down);
+
+        match present(
+          &mut self.surface,
+          &mut self.drew,
+          &mut self.screen,
+          wears,
+          logical_2,
+          self.room,
+          now,
+          services,
+        ) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("console-home: {fault}"),
+        }
+      }
+      None => self.drew = None,
+    }
+
+    Ok(())
+  }
+
+  fn wait_for_input(
+    &mut self,
+    around: Around<'_>,
+    services: &mut impl Services,
+  ) -> Result<Vec<Watching>, SurfaceError> {
+    let retry = self.drew.as_ref().and_then(|frame| frame.retry);
+    let Ok(clock_reading) = services.clock().now();
+    let Ok(until) = until(
+      &self.screen,
+      retry,
+      clock_reading,
+      clock_reading.saturating_duration_since(self.started),
+    );
+    let mut watching: Vec<(Watching, BorrowedFd<'_>)> = Vec::new();
+
+    match around.stopping.as_ref() {
+      Some(fd) => watching.push((Watching::Signal, fd.as_fd())),
+      None => {}
+    }
+
+    match around.listening.as_ref() {
+      Some(socket) => watching.push((Watching::Subscriber, socket.as_fd())),
+      None => {}
+    }
+
+    match &self.app_changes {
+      Some(changes) => watching.push((Watching::AppsChanged, changes.reading.as_fd())),
+      None => {}
+    }
+
+    match self.searching.as_ref() {
+      Some(search) => watching.push((Watching::Searching, search.wake.as_fd())),
+      None => {}
+    }
+
+    match self.stirring.as_ref() {
+      Some(fd) => watching.push((Watching::Stirred, fd.reading.as_fd())),
+      None => {}
+    }
+
+    let also: Vec<BorrowedFd<'_>> = watching.iter().map(|(_, fd)| *fd).collect();
+
+    self.surface.perform(Surface::wait(&also, until))?;
+
+    let Ok(ready) = ready(&also, services.polling());
+
+    Ok(
+      ready
+        .iter()
+        .filter_map(|which| {
+          let Ok(at) = index(*which);
+
+          watching.get(at).map(|(what, _)| *what)
+        })
+        .collect(),
+    )
+  }
+
+  fn read_controller(
+    &mut self,
+    listening: &Option<UnixDatagram>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let said = match listening.as_ref() {
+      Some(socket) => {
+        let Ok(said) = listened(socket);
+
+        said
+      }
+      None => None,
+    };
+
+    match said {
+      Some(said_2) => self.screen.handle_input(said_2, services),
+      None => Ok(()),
+    }
+  }
+
+  fn read_search_results(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let search = match self.searching.as_ref() {
+      Some(job) => {
+        let Ok(search) = found_more(&mut self.screen, job, services);
+
+        search
+      }
+      None => Search::Finished,
+    };
+
+    let Ok(refresh) = apply_search_outcome(&mut self.searching, search, services.workers());
+
+    match refresh {
+      RefreshSearch::Needed => self.refresh_applications(services),
+      RefreshSearch::Current => Ok(()),
+    }
+  }
+
+  fn applications_changed(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let changes = match &self.app_changes {
+      Some(changes) => changes,
+      None => return Ok(()),
+    };
+    let Ok(heard) = stirred(&changes.reading);
+
+    match heard {
+      Stirring::Active => self.refresh_applications(services),
+      Stirring::Gone => {
+        self.app_changes = None;
+        Ok(())
+      }
+    }
+  }
+
+  fn refresh_applications(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    match &mut self.searching {
+      Some(search) => search.refresh = RefreshSearch::Needed,
+      None => match searching(&[Discovery::Complete]).run(services) {
+        Ok(started) => self.searching = Some(started),
+        Err(fault) => {
+          console_core_logging::warn!("console-home: refreshing applications: {fault}")
+        }
+      },
+    }
+
+    Ok(())
+  }
+
+  fn refresh_workspace(&mut self, services: &mut impl Services) -> Result<(), Never> {
+    let Ok(state) = match self.stirring.as_ref() {
+      Some(hear) => stirred(&hear.reading),
+      None => Ok(Stirring::Gone),
+    };
+
+    match state {
+      Stirring::Active => {}
+      Stirring::Gone => self.stirring = None,
+    }
+
+    let Ok(()) = self
+      .screen
+      .settle(&mut self.surface, &mut self.drew, services);
+
+    self.screen.reread(services)
+  }
 }
 
 #[cfg(test)]
@@ -2403,14 +2549,15 @@ mod tests {
   }
 
   #[test]
-  fn the_compositor_relay_stops_being_watched_when_its_writer_closes()
-  -> Result<(), rustix::io::Errno> {
-    let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
-    let (hear, tell) = rustix::pipe::pipe_with(flags)?;
+  fn the_compositor_relay_stops_being_watched_when_its_writer_closes() -> io::Result<()> {
+    let latch::Latch {
+      waiting: hear,
+      saying: tell,
+    } = latch::LocalWakeups::run(latch::pipe())?;
 
     assert_eq!(stirred(&hear), Ok(Stirring::Active));
 
-    rustix::io::write(&tell, &[1])?;
+    run_shared(latch::signal(), &tell)?;
     drop(tell);
 
     assert_eq!(stirred(&hear), Ok(Stirring::Active));
@@ -2421,13 +2568,15 @@ mod tests {
 
   #[test]
   fn a_search_that_has_told_everything_it_found_is_finished_and_not_ready_forever()
-  -> Result<(), rustix::io::Errno> {
-    let flags = rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK;
-    let (hear, tell) = rustix::pipe::pipe_with(flags)?;
+  -> io::Result<()> {
+    let latch::Latch {
+      waiting: hear,
+      saying: tell,
+    } = latch::LocalWakeups::run(latch::pipe())?;
 
     assert_eq!(read_search(&hear), Ok(Search::Going));
 
-    rustix::io::write(&tell, &[1])?;
+    run_shared(latch::signal(), &tell)?;
 
     assert_eq!(
       read_search(&hear),

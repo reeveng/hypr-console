@@ -2,9 +2,10 @@
 
 use crate::error::{Result, ensure, invalid};
 use crate::params::{EntropyCoding, FrameCoding, Pps, PredictionWeighting, Sps, SyntaxField};
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
-use console_core_video_decoding_bitstream::{BitReader, FlagBit};
+use console_core_video_decoding_bitstream::BitReader;
 
 pub mod nal_type {
   pub const SLICE: u8 = 1;
@@ -198,8 +199,8 @@ fn read_reference_list(reader: &mut BitReader) -> Result<Vec<RefPicListMod>> {
   let mut modifications = Vec::new();
 
   match flag {
-    FlagBit::Zero => return Ok(modifications),
-    FlagBit::One => {}
+    Bit::Zero => return Ok(modifications),
+    Bit::One => {}
   }
 
   for _ in 0..=MAX_REFERENCE_COMMANDS {
@@ -295,8 +296,8 @@ fn read_weight_entry(reader: &mut BitReader, syntax: WeightSyntax) -> Result<Wei
   let luma = reader.read_flag()?;
 
   match luma {
-    FlagBit::Zero => {}
-    FlagBit::One => {
+    Bit::Zero => {}
+    Bit::One => {
       let weight = reader.read_se()?;
       let offset = reader.read_se()?;
       ensure(
@@ -310,13 +311,13 @@ fn read_weight_entry(reader: &mut BitReader, syntax: WeightSyntax) -> Result<Wei
   }
 
   let chroma = match syntax.chroma {
-    SyntaxField::Absent => FlagBit::Zero,
+    SyntaxField::Absent => Bit::Zero,
     SyntaxField::Present => reader.read_flag()?,
   };
 
   match chroma {
-    FlagBit::Zero => {}
-    FlagBit::One => {
+    Bit::Zero => {}
+    Bit::One => {
       entry.chroma_flag = true;
 
       for (weight, offset) in entry.chroma_weight.iter_mut().zip(&mut entry.chroma_offset) {
@@ -397,18 +398,18 @@ fn read_slice_geometry(
   sps: &Sps,
   refresh: PictureRefresh,
 ) -> Result<SliceGeometry> {
-  let colour_plane_id = match ::core::primitive::bool::then_some(sps.separate_colour_plane, ()) {
-    ::core::option::Option::Some(()) => reader.read_bits(2)?,
-    ::core::option::Option::None => 0,
+  let colour_plane_id = match SyntaxField::from(sps.separate_colour_plane) {
+    SyntaxField::Present => reader.read_bits(2)?,
+    SyntaxField::Absent => 0,
   };
   let frame_num = reader.read_bits(sps.log2_max_frame_num)?;
   let field = match sps.frame_mbs_only {
     FrameCoding::FrameOnly => CodedField::Frame,
     FrameCoding::FrameOrField => match { reader.read_flag()? } {
-      FlagBit::Zero => CodedField::Frame,
-      FlagBit::One => match { reader.read_flag()? } {
-        FlagBit::Zero => CodedField::Top,
-        FlagBit::One => CodedField::Bottom,
+      Bit::Zero => CodedField::Frame,
+      Bit::One => match { reader.read_flag()? } {
+        Bit::Zero => CodedField::Top,
+        Bit::One => CodedField::Bottom,
       },
     },
   };
@@ -437,10 +438,10 @@ fn read_slice_poc(
   sps: &Sps,
   field: CodedField,
 ) -> Result<SlicePoc> {
-  let bottom = matches!(
-    pps.bottom_field_pic_order_in_frame_present,
-    SyntaxField::Present
-  ) && field == CodedField::Frame;
+  let bottom = match (pps.bottom_field_pic_order_in_frame_present, field) {
+    (SyntaxField::Present, CodedField::Frame) => SyntaxField::Present,
+    (_, _) => SyntaxField::Absent,
+  };
   let mut order = SlicePoc::default();
 
   match (sps.pic_order_cnt_type, sps.delta_pic_order_always_zero) {
@@ -448,19 +449,19 @@ fn read_slice_poc(
       let checked_value = reader.read_bits(sps.log2_max_poc_lsb)?;
       order.least_significant = checked_value;
 
-      match ::core::primitive::bool::then_some(bottom, ()) {
-        ::core::option::Option::Some(()) => {
+      match bottom {
+        SyntaxField::Present => {
           let checked_value_2 = reader.read_se()?;
           order.field_delta = checked_value_2;
         }
-        ::core::option::Option::None => {}
+        SyntaxField::Absent => {}
       }
     }
     (1, false) => {
       let top = reader.read_se()?;
-      let delta = match ::core::primitive::bool::then_some(bottom, ()) {
-        ::core::option::Option::Some(()) => reader.read_se()?,
-        ::core::option::Option::None => 0,
+      let delta = match bottom {
+        SyntaxField::Present => reader.read_se()?,
+        SyntaxField::Absent => 0,
       };
       order.frame_delta = [top, delta];
     }
@@ -487,8 +488,8 @@ fn read_reference_counts(
   let checked_value = reader.read_flag()?;
 
   match checked_value {
-    FlagBit::Zero => {}
-    FlagBit::One => {
+    Bit::Zero => {}
+    Bit::One => {
       let first = reader.read_ue()?;
       l0 = first.wrapping_add(1);
 
@@ -518,8 +519,8 @@ fn read_reference_counts(
 
 struct SliceMarking {
   prior: PriorPictures,
-  long_term: FlagBit,
-  adaptive: FlagBit,
+  long_term: Bit,
+  adaptive: Bit,
   commands: Vec<Mmco>,
 }
 
@@ -530,8 +531,8 @@ fn read_slice_marking(
 ) -> Result<SliceMarking> {
   let mut marking = SliceMarking {
     prior: PriorPictures::Retain,
-    long_term: FlagBit::Zero,
-    adaptive: FlagBit::Zero,
+    long_term: Bit::Zero,
+    adaptive: Bit::Zero,
     commands: Vec::new(),
   };
 
@@ -540,8 +541,8 @@ fn read_slice_marking(
     (_, PictureRefresh::Idr) => {
       let checked_value = reader.read_flag()?;
       marking.prior = match checked_value {
-        FlagBit::Zero => PriorPictures::Retain,
-        FlagBit::One => PriorPictures::Discard,
+        Bit::Zero => PriorPictures::Retain,
+        Bit::One => PriorPictures::Discard,
       };
       let checked_value_2 = reader.read_flag()?;
       marking.long_term = checked_value_2;
@@ -551,8 +552,8 @@ fn read_slice_marking(
       marking.adaptive = checked_value_3;
 
       match marking.adaptive {
-        FlagBit::Zero => {}
-        FlagBit::One => {
+        Bit::Zero => {}
+        Bit::One => {
           let commands = read_mmcos(reader)?;
           marking.commands = commands;
         }
@@ -604,7 +605,7 @@ struct SliceTail {
   cabac_init: u32,
   qp_delta: i32,
   qs_delta: i32,
-  switch: FlagBit,
+  switch: Bit,
   deblocking: SliceDeblocking,
   group_cycle: u32,
 }
@@ -636,23 +637,20 @@ fn read_slice_tail(
     }
     SliceType::Si => {
       let delta = reader.read_se()?;
-      (FlagBit::Zero, delta)
+      (Bit::Zero, delta)
     }
-    SliceType::I | SliceType::P | SliceType::B => (FlagBit::Zero, 0),
+    SliceType::I | SliceType::P | SliceType::B => (Bit::Zero, 0),
   };
   let deblocking = read_slice_deblocking(reader, pps.deblocking_filter_control_present)?;
-  let group_cycle = match ::core::primitive::bool::then_some(
-    pps.num_slice_groups > 1 && (3..=5).contains(&pps.slice_group_map_type),
-    (),
-  ) {
-    ::core::option::Option::None => 0,
-    ::core::option::Option::Some(()) => {
+  let group_cycle = match (pps.num_slice_groups, pps.slice_group_map_type) {
+    (2.., 3..=5) => {
       let blocks = sps
         .pic_width_in_mbs
         .wrapping_mul(sps.pic_height_in_map_units);
       let bits = 32u32.wrapping_sub(blocks.leading_zeros());
       reader.read_bits(bits)?
     }
+    (_, _) => 0,
   };
   Ok(SliceTail {
     cabac_init,
@@ -678,10 +676,12 @@ impl SliceHeader {
     )
   )]
   pub fn reference_reset(&self) -> ReferenceReset {
-    match self.mmcos.iter().find(|m| m.op == 5) {
-      Some(_) => ReferenceReset::Reset,
-      None => ReferenceReset::Retain,
-    }
+    self
+      .mmcos
+      .iter()
+      .find(|m| m.op == 5)
+      .as_ref()
+      .map_or(ReferenceReset::Retain, |_| ReferenceReset::Reset)
   }
 
   pub fn parse<'a>(
@@ -709,7 +709,7 @@ impl SliceHeader {
     };
     let spatial = match slice_type {
       SliceType::B => reader.read_flag()?,
-      SliceType::I | SliceType::Si | SliceType::P | SliceType::Sp => FlagBit::Zero,
+      SliceType::I | SliceType::Si | SliceType::P | SliceType::Sp => Bit::Zero,
     };
     let num_ref_idx_active = read_reference_counts(&mut reader, pps, slice_type, geometry.field)?;
     ensure(
@@ -741,17 +741,17 @@ impl SliceHeader {
         delta_pic_order_cnt_bottom: poc.field_delta,
         delta_pic_order_cnt: poc.frame_delta,
         redundant_pic_cnt,
-        direct_spatial_mv_pred: spatial == FlagBit::One,
+        direct_spatial_mv_pred: spatial == Bit::One,
         num_ref_idx_active,
         ref_pic_list_mod,
         pred_weight_table,
         prior_pictures: marking.prior,
-        long_term_reference: marking.long_term == FlagBit::One,
-        adaptive_ref_pic_marking: marking.adaptive == FlagBit::One,
+        long_term_reference: marking.long_term == Bit::One,
+        adaptive_ref_pic_marking: marking.adaptive == Bit::One,
         mmcos: marking.commands,
         cabac_init_idc: tail.cabac_init,
         slice_qp_delta: tail.qp_delta,
-        sp_for_switch: tail.switch == FlagBit::One,
+        sp_for_switch: tail.switch == Bit::One,
         slice_qs_delta: tail.qs_delta,
         disable_deblocking_filter_idc: tail.deblocking.control,
         slice_alpha_c0_offset_div2: tail.deblocking.alpha,
@@ -832,22 +832,19 @@ impl PocState {
         };
         let max_lsb = i32::wrapping_shl(1i32, sps.log2_max_poc_lsb);
         let Ok(lsb) = console_core_number_conversion::wrapped::<_, i32>(sh.pic_order_cnt_lsb);
-        let msb = match ::core::primitive::bool::then_some(
-          lsb < prev_lsb
-            && i32::wrapping_sub(prev_lsb, lsb)
-              >= ::core::primitive::i32::wrapping_div(max_lsb, 2),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => i32::wrapping_add(prev_msb, max_lsb),
-          ::core::option::Option::None => match ::core::primitive::bool::then_some(
-            lsb > prev_lsb
-              && i32::wrapping_sub(lsb, prev_lsb)
-                > ::core::primitive::i32::wrapping_div(max_lsb, 2),
-            (),
-          ) {
-            ::core::option::Option::Some(()) => i32::wrapping_sub(prev_msb, max_lsb),
-            ::core::option::Option::None => prev_msb,
+        let half = max_lsb.wrapping_div(2);
+        let msb = match lsb.cmp(&prev_lsb) {
+          core::cmp::Ordering::Less => match prev_lsb.wrapping_sub(lsb).cmp(&half) {
+            core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+              prev_msb.wrapping_add(max_lsb)
+            }
+            core::cmp::Ordering::Less => prev_msb,
           },
+          core::cmp::Ordering::Greater => match lsb.wrapping_sub(prev_lsb).cmp(&half) {
+            core::cmp::Ordering::Greater => prev_msb.wrapping_sub(max_lsb),
+            core::cmp::Ordering::Equal | core::cmp::Ordering::Less => prev_msb,
+          },
+          core::cmp::Ordering::Equal => prev_msb,
         };
         let top = i32::wrapping_add(msb, lsb);
         let bottom = i32::wrapping_add(top, sh.delta_pic_order_cnt_bottom);
@@ -870,15 +867,9 @@ impl PocState {
           }
         };
 
-        match ::core::primitive::bool::then_some(sh.nal_ref_idc == 0 && abs_frame_num > 0, ()) {
-          ::core::option::Option::Some(()) => {
-            {
-              let numeric_amount = 1;
-              let numeric_target = &mut (abs_frame_num);
-              *numeric_target = i32::wrapping_sub(*numeric_target, numeric_amount);
-            };
-          }
-          ::core::option::Option::None => {}
+        match (sh.nal_ref_idc, abs_frame_num) {
+          (0, 1..) => abs_frame_num = abs_frame_num.wrapping_sub(1),
+          (_, _) => {}
         }
 
         let Ok(mut expected) = expected_poc_cycle(abs_frame_num, &sps.offset_for_ref_frame);
@@ -942,15 +933,17 @@ impl PocState {
     Ok(match refresh {
       PictureRefresh::Idr => 0,
       PictureRefresh::NonIdr => {
-        match ::core::primitive::bool::then_some(self.prev_frame_num > frame_num, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(self.prev_frame_num), &(frame_num)) {
+          Some(::core::cmp::Ordering::Greater) => {
             let Ok(max_frame_num) = sps.max_frame_num();
             let Ok(sps_max_frame_num) =
               console_core_number_conversion::wrapped::<_, i32>(max_frame_num);
 
             i32::wrapping_add(self.prev_frame_num_offset, sps_max_frame_num)
           }
-          ::core::option::Option::None => self.prev_frame_num_offset,
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+            self.prev_frame_num_offset
+          }
         }
       }
     })
@@ -964,8 +957,9 @@ impl PocState {
     {
       let reset = sh.reference_reset();
 
-      match ::core::primitive::bool::then_some(sh.nal_ref_idc != 0, ()) {
-        ::core::option::Option::Some(()) => match reset {
+      match sh.nal_ref_idc {
+        0 => {}
+        _ => match reset {
           ReferenceReset::Reset => {
             self.prev_ref_msb = 0;
             self.prev_ref_lsb = i32::wrapping_sub(poc.top, {
@@ -980,7 +974,6 @@ impl PocState {
             self.prev_ref_lsb = pic_order_cnt_lsb;
           }
         },
-        ::core::option::Option::None => {}
       }
 
       match reset {

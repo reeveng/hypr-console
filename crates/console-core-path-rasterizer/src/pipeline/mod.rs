@@ -490,23 +490,14 @@ impl RasterPipelineBuilder {
     ts: Transform,
   ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(is_finite) = ts.is_finite();
+    let Ok(identity) = ts.is_identity();
 
-    match ::core::primitive::bool::then_some(
-      matches!(is_finite, console_core_paths::IsFiniteAnswer::Yes)
-        && !matches!(
-          {
-            let Ok(explicit_value) = ts.is_identity();
-            explicit_value
-          },
-          console_core_paths::IsIdentityAnswer::Yes
-        ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (is_finite, identity) {
+      (console_core_paths::IsFiniteAnswer::Yes, console_core_paths::IsIdentityAnswer::No) => {
         let Ok(()) = self.push(Stage::Transform);
         self.ctx.transform = ts;
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     Ok(())
@@ -557,8 +548,8 @@ impl RasterPipelineBuilder {
       StagePlan::Overflow => StageList::new(),
     };
 
-    match stages.is_empty().then_some(()) {
-      Some(()) => {
+    match crate::Emptiness::from(stages.is_empty()) {
+      crate::Emptiness::Empty => {
         return Ok(RasterPipeline {
           #[cfg(feature = "simd")]
           simd: console_core_single_instruction_multiple_data::Simd::SCALAR,
@@ -569,7 +560,7 @@ impl RasterPipelineBuilder {
           ctx: Context::default(),
         });
       }
-      None => {}
+      crate::Emptiness::NonEmpty => {}
     }
 
     let low = match self.precision {

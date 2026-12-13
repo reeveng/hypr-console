@@ -33,11 +33,12 @@
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use console_core_never::Never;
+use console_operating_system_linux::Effect;
 use console_program_contract::EventGroup;
 
 use crate::bus;
 use crate::sources::{APPLICATION, NOTIFICATIONS};
-use crate::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
+use crate::subscription::{self, CallbackService, Delivery, Endpoint, Received, Subscriptions};
 use crate::wifi::SCAN_COMPLETE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +77,16 @@ pub fn about(
   worth: Worthwhile,
   say: SyncSender<()>,
 ) -> Result<Subscriptions, Never> {
-  about_with(event_group, worth, move || match say.try_send(()) {
+  subscription::LocalSubscriptions::run(subscribe(event_group, worth, say))
+}
+
+#[must_use]
+pub fn subscribe<Dependency: CallbackService>(
+  event_group: &EventGroup,
+  worth: Worthwhile,
+  say: SyncSender<()>,
+) -> impl Effect<Subscriptions, Never, Dependency> {
+  refresh_on(event_group, worth, move || match say.try_send(()) {
     Ok(()) | Err(TrySendError::Full(())) => Delivery::Sent,
     Err(TrySendError::Disconnected(())) => Delivery::Closed,
   })
@@ -88,6 +98,16 @@ pub fn about_with(
   worth: Worthwhile,
   refresh: impl Fn() -> Delivery + Send + Sync + 'static,
 ) -> Result<Subscriptions, Never> {
+  subscription::LocalSubscriptions::run(refresh_on(event_group, worth, refresh))
+}
+
+#[must_use]
+#[doc = "Subscribe to refresh requests and deliver them to a nonblocking recipient."]
+pub fn refresh_on<Dependency: CallbackService>(
+  event_group: &EventGroup,
+  worth: Worthwhile,
+  refresh: impl Fn() -> Delivery + Send + Sync + 'static,
+) -> impl Effect<Subscriptions, Never, Dependency> {
   let receive = move |event| {
     let asking = match event {
       Received::Connected => Worth::Querying,
@@ -103,11 +123,11 @@ pub fn about_with(
     }
   };
 
-  subscription::LocalSubscriptions::run(subscription::connect_with(
+  subscription::connect_with(
     Endpoint::Default,
     std::slice::from_ref(event_group),
     receive,
-  ))
+  )
 }
 
 pub fn sound(line: &str) -> Result<Worth, Never> {

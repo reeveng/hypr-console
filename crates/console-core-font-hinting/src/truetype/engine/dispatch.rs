@@ -38,14 +38,14 @@ impl<'a> Engine<'a> {
         self.graphics.backward_compatibility = crate::BackwardCompatibility::Disabled;
       }
       Program::Glyph => {
-        match ::core::primitive::bool::then_some(self.graphics.instruct_control & 2 != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match self.graphics.instruct_control & 2 {
+          0 => {}
+          _ => {
             {
               let Ok(value) = self.graphics.reset_retained();
               value
             };
           }
-          ::core::option::Option::None => {}
         }
 
         let Ok(compatibility) = self.graphics.initial_backward_compatibility();
@@ -66,18 +66,15 @@ impl<'a> Engine<'a> {
       };
       self.dispatch(&ins)?;
 
-      match ::core::primitive::bool::then_some(dispatched == MAX_RUN_INSTRUCTIONS, ()) {
-        ::core::option::Option::Some(()) => {
-          return Err(HintError {
-            program: self.program.current,
-            glyph_id: None,
-            pc: ins.pc,
-            opcode: Some(ins.opcode),
-            kind: HintErrorKind::ExceededExecutionBudget,
-          });
-        }
-        ::core::option::Option::None => {}
-      }
+      (!(dispatched == MAX_RUN_INSTRUCTIONS))
+        .then_some(())
+        .ok_or_else(|| HintError {
+          program: self.program.current,
+          glyph_id: None,
+          pc: ins.pc,
+          opcode: Some(ins.opcode),
+          kind: HintErrorKind::ExceededExecutionBudget,
+        })?;
     }
 
     Ok(())

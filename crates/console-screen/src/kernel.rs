@@ -272,7 +272,9 @@ mod tests {
       )]
       let under = at.join(connector);
 
-      std::fs::create_dir_all(&under)?;
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(&under),
+      )?;
       console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
         &under.join(STATUS),
         format!("{status}\n").as_bytes(),

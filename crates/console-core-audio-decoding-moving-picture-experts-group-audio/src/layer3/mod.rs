@@ -15,6 +15,7 @@ use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::{BitReaderLtr, BufReader, ReadBitsLtr, ReadBytes};
 use console_core_number_conversion::{fitted, index};
+use core::cmp::Ordering;
 
 use crate::common::{
   Bands, ChannelMode, FrameHeader, Infallible, Protection, Switch, Version, bands,
@@ -72,19 +73,21 @@ impl BitReservoir {
     let Ok(capacity) = fitted::<_, u32>(self.buf.len());
     let main_data_end = main_data_begin.saturating_add(data_len);
 
-    match ::core::primitive::bool::then_some(main_data_end > capacity, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(main_data_end), &(capacity)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return decode_error("mpa: invalid main_data length, will exceed resevoir buffer");
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let unread = self.len.saturating_sub(self.consumed);
 
     let (kept, underflow) =
-      match ::core::primitive::bool::then_some(main_data_begin <= unread, ()) {
-        ::core::option::Option::Some(()) => (main_data_begin, 0),
-        ::core::option::Option::None => (unread, main_data_begin.saturating_sub(unread)),
+      match ::core::cmp::PartialOrd::partial_cmp(&(main_data_begin), &(unread)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => (main_data_begin, 0),
+        Some(::core::cmp::Ordering::Greater) | None => {
+          (unread, main_data_begin.saturating_sub(unread))
+        }
       };
 
     let Ok(()) = self.keep(kept, data);
@@ -126,6 +129,44 @@ struct Position {
   skipped: u32,
   shared: [[ScaleFactorGroup; 4]; 2],
   previous: [Option<[u8; 39]>; 2],
+}
+
+impl Position {
+  fn advance(
+    &mut self,
+    sources: &Sources<'_>,
+    header: &FrameHeader,
+    granule: &mut Granule,
+    samples: &mut [Spectrum; 2],
+    underflow_bits: u32,
+  ) -> Result<()> {
+    let Ok(channels) = index(header.channels);
+
+    match self.skipped.cmp(&underflow_bits) {
+      Ordering::Less => {
+        for (channel, spectrum) in granule.channels.iter().zip(samples.iter_mut()).take(channels) {
+          let Ok(()) = requantize::zero(spectrum);
+          self.skipped = self.skipped.saturating_add(u32::from(channel.part2_3_length));
+        }
+
+        self.begin = self.skipped.saturating_sub(underflow_bits);
+      }
+      Ordering::Equal | Ordering::Greater => {
+        let Ok(intensity) = intensity_coded(header);
+        let lanes = granule.channels.iter_mut().zip(samples.iter_mut())
+          .zip(self.shared).zip(self.previous).zip([Switch::Off, intensity]);
+
+        for ((((channel, spectrum), shared), previous), channel_intensity) in lanes.take(channels) {
+          let lane = Lane { channel, spectrum, shared, previous, intensity: channel_intensity };
+          read_channel(sources, header, &mut self.begin, lane)?;
+        }
+      }
+    }
+
+    self.previous = granule.channels.each_ref().map(|channel| Some(channel.scalefacs));
+
+    Ok(())
+  }
 }
 
 struct Sources<'a> {
@@ -198,9 +239,11 @@ fn read_channel(
   let part2_len = scale_factors?;
   let part2_3_length = u32::from(channel.part2_3_length);
 
-  match ::core::primitive::bool::then_some(part2_len > part2_3_length, ()) {
-    ::core::option::Option::Some(()) => return decode_error("mpa: part2_3_length is not valid"),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(part2_len), &(part2_3_length)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      return decode_error("mpa: part2_3_length is not valid");
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let part3_len = part2_3_length.saturating_sub(part2_len);
@@ -280,7 +323,6 @@ impl Layer3 {
       pow43,
     };
     let Ok(granules) = index(header.granules);
-    let Ok(channels) = index(header.channels);
     let mut position = Position {
       begin: 0,
       skipped: 0,
@@ -294,65 +336,7 @@ impl Layer3 {
       .zip(self.samples.iter_mut())
       .take(granules)
     {
-      match ::core::primitive::bool::then_some(position.skipped < underflow_bits, ()) {
-        ::core::option::Option::Some(()) => {
-          for (channel, spectrum) in granule
-            .channels
-            .iter()
-            .zip(samples.iter_mut())
-            .take(channels)
-          {
-            let Ok(()) = requantize::zero(spectrum);
-
-            position.skipped = position
-              .skipped
-              .saturating_add(u32::from(channel.part2_3_length));
-          }
-
-          match ::core::primitive::bool::then_some(position.skipped > underflow_bits, ()) {
-            ::core::option::Option::Some(()) => {
-              position.begin = position.skipped.saturating_sub(underflow_bits)
-            }
-            ::core::option::Option::None => {}
-          }
-        }
-        ::core::option::Option::None => {
-          let Ok(intensity) = intensity_coded(header);
-          let lanes = granule
-            .channels
-            .iter_mut()
-            .zip(samples.iter_mut())
-            .zip(position.shared)
-            .zip(position.previous);
-
-          for (at, (((channel, spectrum), shared), previous)) in
-            (0u32..).zip(lanes).take(channels)
-          {
-            let intensity_2 = match ::core::primitive::bool::then_some(at > 0, ()) {
-              ::core::option::Option::Some(()) => intensity,
-              ::core::option::Option::None => Switch::Off,
-            };
-
-            read_channel(
-              &sources,
-              header,
-              &mut position.begin,
-              Lane {
-                channel,
-                spectrum,
-                shared,
-                previous,
-                intensity: intensity_2,
-              },
-            )?;
-          }
-        }
-      }
-
-      position.previous = granule
-        .channels
-        .each_ref()
-        .map(|channel| Some(channel.scalefacs));
+      position.advance(&sources, header, granule, samples, underflow_bits)?;
     }
 
     Ok(position.begin.saturating_add(7).wrapping_shr(3))

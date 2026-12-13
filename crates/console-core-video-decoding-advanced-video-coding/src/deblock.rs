@@ -3,6 +3,8 @@
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
+#[cfg(test)]
+use core::cmp::Ordering;
 
 use crate::picture::{MacroblockPrediction, MbKind, MbState, MotionLayout, TransformSize};
 use crate::slicedec::{PicState, SliceInfo};
@@ -53,19 +55,22 @@ enum MotionSimilarity {
   Different,
 }
 
+impl From<bool> for MotionSimilarity {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::WithinThreshold,
+      false => Self::Different,
+    }
+  }
+}
+
 #[inline]
 fn motion_matches(p: Motion, q: Motion) -> Result<MotionSimilarity, Never> {
   let [px, py] = p.vector;
   let [qx, qy] = q.vector;
-  Ok(
-    match ::core::primitive::bool::then_some(
-      p.reference == q.reference && px.abs_diff(qx) < 4 && py.abs_diff(qy) < 4,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => MotionSimilarity::WithinThreshold,
-      ::core::option::Option::None => MotionSimilarity::Different,
-    },
-  )
+  Ok(MotionSimilarity::from(
+    p.reference == q.reference && px.abs_diff(qx) < 4 && py.abs_diff(qy) < 4,
+  ))
 }
 
 #[inline]
@@ -118,17 +123,16 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
     limits,
   } = params;
 
-  match ::core::primitive::bool::then_some(
-    strength == 0
-      || (p0 - q0).0.abs() >= limits.alpha
-      || (p1 - p0).0.abs() >= limits.beta
-      || (q1 - q0).0.abs() >= limits.beta,
-    (),
+  let edge_delta = (p0 - q0).0.abs();
+
+  match (
+    strength,
+    edge_delta.cmp(&limits.alpha),
+    (p1 - p0).0.abs().cmp(&limits.beta),
+    (q1 - q0).0.abs().cmp(&limits.beta),
   ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+    (1.., Ordering::Less, Ordering::Less, Ordering::Less) => {}
+    _ => return Ok(()),
   }
 
   let p_similar = (p2 - p0).0.abs() < limits.beta;
@@ -176,12 +180,11 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
       }
     }
     _ => {
-      let strong = matches!(plane, FilterPlane::Luma)
-        && (p0 - q0).0.abs()
-          < (Wrapping(::core::primitive::i32::wrapping_shr(limits.alpha, 2_u32)) + Wrapping(2)).0;
+      let strong_limit = limits.alpha.wrapping_shr(2).wrapping_add(2);
+      let edge_difference = edge_delta.cmp(&strong_limit);
 
-      match ::core::primitive::bool::then_some(strong && p_similar, ()) {
-        ::core::option::Option::Some(()) => {
+      match (plane, edge_difference, p_similar) {
+        (FilterPlane::Luma, Ordering::Less, true) => {
           let Ok(value0) = wrapped(::core::primitive::i32::wrapping_shr(
             (p2 + p1 * Wrapping(2) + p0 * Wrapping(2) + q0 * Wrapping(2) + q1 + Wrapping(4)).0,
             3_u32,
@@ -198,7 +201,7 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
           *out_p1 = value1;
           *out_p2 = value2;
         }
-        ::core::option::Option::None => {
+        _ => {
           let Ok(value) = wrapped(::core::primitive::i32::wrapping_shr(
             (p1 * Wrapping(2) + p0 + q1 + Wrapping(2)).0,
             2_u32,
@@ -207,8 +210,8 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
         }
       }
 
-      match ::core::primitive::bool::then_some(strong && q_similar, ()) {
-        ::core::option::Option::Some(()) => {
+      match (plane, edge_difference, q_similar) {
+        (FilterPlane::Luma, Ordering::Less, true) => {
           let Ok(value0) = wrapped(::core::primitive::i32::wrapping_shr(
             (q2 + q1 * Wrapping(2) + q0 * Wrapping(2) + p0 * Wrapping(2) + p1 + Wrapping(4)).0,
             3_u32,
@@ -225,7 +228,7 @@ fn filter8(samples: &mut [u8; 8], params: ScalarParams, plane: FilterPlane) -> R
           *out_q1 = value1;
           *out_q2 = value2;
         }
-        ::core::option::Option::None => {
+        _ => {
           let Ok(value) = wrapped(::core::primitive::i32::wrapping_shr(
             (q1 * Wrapping(2) + q0 + p1 + Wrapping(2)).0,
             2_u32,
@@ -449,9 +452,9 @@ fn filter_lanes<const N: usize>(
   let per_segment = lane_count.wrapping_shr(2);
   let Ok(segment_width) = index(per_segment);
   let [first, ..] = params.bs;
-  let kind = match ::core::primitive::bool::then_some(first >= 4, ()) {
-    ::core::option::Option::Some(()) => EdgeKind::Strong,
-    ::core::option::Option::None => EdgeKind::Normal,
+  let kind = match ::core::cmp::PartialOrd::partial_cmp(&(first), &(4)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => EdgeKind::Strong,
+    Some(::core::cmp::Ordering::Less) | None => EdgeKind::Normal,
   };
   let Ok(alpha) = wrapped(params.alpha);
   let Ok(beta) = wrapped(params.beta);
@@ -664,16 +667,16 @@ fn boundary_strength(
 ) -> Result<u8, Never> {
   let ((p_state, p_slice), (q_state, q_slice)) = (p, q);
   let (p_block, q_block) = blocks;
-  let p_residual = p_state.nz_mask & 1u16.wrapping_shl(u32::from(p_block)) != 0;
-  let q_residual = q_state.nz_mask & 1u16.wrapping_shl(u32::from(q_block)) != 0;
+  let p_residual = p_state.nz_mask & 1u16.wrapping_shl(u32::from(p_block));
+  let q_residual = q_state.nz_mask & 1u16.wrapping_shl(u32::from(q_block));
 
-  match ::core::primitive::bool::then_some(p_residual || q_residual, ()) {
-    ::core::option::Option::Some(()) => Ok(2),
-    ::core::option::Option::None => {
+  match (p_residual, q_residual) {
+    (0, 0) => {
       let Ok(first) = block_motion(p_state, p_slice, p_block);
       let Ok(second) = block_motion(q_state, q_slice, q_block);
       motion_bs(first, second)
     }
+    _ => Ok(2),
   }
 }
 
@@ -721,18 +724,13 @@ fn strengths(
     ) {
       (true, MacroblockPrediction::Intra | MacroblockPrediction::Inter) => [0; 4],
       (false, MacroblockPrediction::Intra) => [3; 4],
-      (false, MacroblockPrediction::Inter) => {
-        match ::core::primitive::bool::then_some(
-          layout == MotionLayout::Uniform && q_mb.nz_mask == 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => [0; 4],
-          ::core::option::Option::None => {
-            let Ok(strength) = edge_strength(direction, q, q, position);
-            strength
-          }
+      (false, MacroblockPrediction::Inter) => match (layout, q_mb.nz_mask) {
+        (MotionLayout::Uniform, 0) => [0; 4],
+        _ => {
+          let Ok(strength) = edge_strength(direction, q, q, position);
+          strength
         }
-      }
+      },
     }
   });
   Ok([edge, first, second, third])
@@ -1170,7 +1168,6 @@ mod tests {
 #[cfg(test)]
 mod speed {
   use super::*;
-  use std::time::Instant;
 
   const STRIDE: u64 = 1024;
   const HEIGHT: u64 = 256;
@@ -1323,20 +1320,22 @@ mod speed {
       ("horizontal", Orientation::Horizontal),
       ("vertical", Orientation::Vertical),
     ] {
-      let start = Instant::now();
+      let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
       let count = run_filter(&mut pixels, direction)?;
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
       println!(
         "{name}: {:.1} ns/edge",
-        start.elapsed().as_secs_f64() * 1e9 / f64::from(count)
+        elapsed.as_secs_f64() * 1e9 / f64::from(count)
       );
     }
 
-    let start = Instant::now();
+    let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
     let count = run_scalar(&mut pixels)?;
     let checksum = pixels.into_iter().map(u64::from).sum::<u64>();
+    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
     println!(
       "scalar reference (both): {:.1} ns/edge (checksum {checksum})",
-      start.elapsed().as_secs_f64() * 1e9 / f64::from(count)
+      elapsed.as_secs_f64() * 1e9 / f64::from(count)
     );
     Ok(())
   }

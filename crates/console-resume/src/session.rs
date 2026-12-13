@@ -85,18 +85,26 @@
 //! `true` and `false`. So the names are turned into the file's words on the way
 //! out and read back into names on the way in, and no caller sees a bare boolean.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use std::time::{Duration, Instant};
+use console_core_time::Duration;
+use std::time::Instant;
 
 use console_compositor::events::CompositorEvent;
+use console_compositor::setup::DisplayLock;
+use console_compositor::socket::Connection;
 use console_compositor::{
   Coordinates, DispatchResult, Filling, Floating, FullscreenMode, Operation, Pinned, Window,
   WindowAction, WindowChange,
 };
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_concurrency::Cores;
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{LocalFiles, Reader, Stored, Writer};
+use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -104,11 +112,12 @@ use console_core_state_machine::Machine;
 use console_core_time::MonotonicClock;
 use console_events::subscription::{LocalSubscriptions, Received, Subscriber};
 use console_program_contract::EventGroup;
-use console_response_times::{LocalTiming, Wait, Waiting};
+use console_program_lifetime::{Children, Detached, LocalChildren, let_go};
+use console_response_times::{LocalTiming, TimingSources, Wait, Waiting};
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use console_waiting::{Effect, Outcome, Ready, Schedule};
 
-use crate::ending::{Coordination, LocalCoordination, ShutdownStatus};
+use crate::ending::{Coordination, CoordinationServices, LocalCoordination, ShutdownStatus};
 use crate::starting::what_starts_it;
 use crate::{LocalName, Unresumed};
 
@@ -131,6 +140,10 @@ const LOSS_SETTLES_AFTER: Duration = Duration::from_secs(15);
 const CLOSING_SETTLES: Duration = Duration::from_secs(10);
 
 const EVENTS_PER_CHECK: u32 = 256;
+const WINDOW_COMMAND_WORKERS: NonZeroU32 = match NonZeroU32::new(4) {
+  Some(workers) => workers,
+  None => NonZeroU32::MIN,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Really {
@@ -142,6 +155,24 @@ pub enum Really {
 pub enum Restoring {
   MovingWhatIsOpen,
   StartingItAgain,
+}
+
+#[derive(Clone, Copy)]
+enum Opening {
+  Login,
+  Replace,
+  Move,
+}
+
+enum LaunchPlan {
+  Empty,
+  Legacy(Vec<String>),
+  Recorded,
+}
+
+enum DisplayProfiles {
+  Legacy,
+  Recorded(Vec<setup::Profile>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,24 +187,121 @@ pub enum Restore {
   NothingSaved(PathBuf),
 }
 
-pub trait WatchServices: MonotonicClock<Instant = Instant> {
-  type Subscription;
+pub trait DisplayServices {
+  type Compositor: DisplayLock;
+  type Files: FileSystem + Reader + Writer;
   type WaitingClock: Clock;
+  type Children: Children;
+
+  fn compositor(&mut self) -> &mut Self::Compositor;
+
+  fn files(&mut self) -> &mut Self::Files;
+
+  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never>;
+
+  fn children(&mut self) -> &mut Self::Children;
+
+  fn show_notice(&mut self, command: &mut Command) -> std::io::Result<Detached>;
+}
+
+pub trait RestoreServices: DisplayServices {
+  type Programs: Programs;
+  type Timing: TimingSources + console_response_times::writing::Journal;
+
+  fn programs(&mut self) -> &mut Self::Programs;
+
+  fn timing(&mut self) -> &mut Self::Timing;
+
+  fn process_id(&self) -> Result<u32, Never>;
+}
+
+pub trait SnapshotServices: DisplayServices {
+  type Coordination: CoordinationServices;
+
+  fn coordination(&mut self) -> &mut Self::Coordination;
+
+  fn desktop_commands(&mut self) -> Result<HashMap<String, String>, Never>;
+
+  fn window_commands(
+    &mut self,
+    windows: &[Window],
+    known: &HashMap<String, String>,
+  ) -> Result<Vec<Result<String, Unresumed>>, Unresumed>;
+}
+
+pub trait WatchServices: SnapshotServices + MonotonicClock<Instant = Instant> {
+  type Subscription;
 
   fn subscribe(&mut self) -> Result<Self::Subscription, Never>;
 
   fn next(&mut self, subscription: &mut Self::Subscription) -> Result<Option<Received>, Never>;
-
-  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never>;
-
-  fn checkpoint(&mut self, at: &Path, duplicates: Duplicates) -> Result<(), Unresumed>;
 }
 
-pub struct LocalWatch;
+pub struct LocalWatch {
+  compositor: console_compositor::LocalCompositor,
+  files: LocalFiles,
+  children: LocalChildren,
+  programs: LocalPrograms,
+  timing: LocalTiming,
+  coordination: LocalCoordination,
+}
+
+impl Default for LocalWatch {
+  fn default() -> Self {
+    Self {
+      compositor: console_compositor::LocalCompositor::default(),
+      files: LocalFiles,
+      children: LocalChildren,
+      programs: LocalPrograms,
+      timing: LocalTiming,
+      coordination: LocalCoordination::default(),
+    }
+  }
+}
+
+impl RestoreServices for LocalWatch {
+  type Programs = LocalPrograms;
+  type Timing = LocalTiming;
+
+  fn programs(&mut self) -> &mut Self::Programs {
+    &mut self.programs
+  }
+
+  fn timing(&mut self) -> &mut Self::Timing {
+    &mut self.timing
+  }
+
+  fn process_id(&self) -> Result<u32, Never> {
+    Ok(std::process::id())
+  }
+}
+
+impl SnapshotServices for LocalWatch {
+  type Coordination = LocalCoordination;
+
+  fn coordination(&mut self) -> &mut Self::Coordination {
+    &mut self.coordination
+  }
+
+  fn desktop_commands(&mut self) -> Result<HashMap<String, String>, Never> {
+    crate::starting::from_desktop_files()
+  }
+
+  fn window_commands(
+    &mut self,
+    windows: &[Window],
+    known: &HashMap<String, String>,
+  ) -> Result<Vec<Result<String, Unresumed>>, Unresumed> {
+    let Ok(cores) = Cores::limited(WINDOW_COMMAND_WORKERS);
+
+    console_concurrency::for_each(cores, windows, |window| what_starts_it(window, known))
+      .map_err(Unresumed::WindowCommands)
+  }
+}
 
 impl LocalWatch {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self)
+    effect.run(&mut Self::default())
   }
 }
 
@@ -185,9 +313,35 @@ impl MonotonicClock for LocalWatch {
   }
 }
 
+impl DisplayServices for LocalWatch {
+  type Compositor = console_compositor::LocalCompositor;
+  type Files = LocalFiles;
+  type WaitingClock = LiveClock;
+  type Children = LocalChildren;
+
+  fn compositor(&mut self) -> &mut Self::Compositor {
+    &mut self.compositor
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.files
+  }
+
+  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never> {
+    LiveClock::started()
+  }
+
+  fn children(&mut self) -> &mut Self::Children {
+    &mut self.children
+  }
+
+  fn show_notice(&mut self, command: &mut Command) -> std::io::Result<Detached> {
+    let_go().run(command)
+  }
+}
+
 impl WatchServices for LocalWatch {
   type Subscription = Subscriber;
-  type WaitingClock = LiveClock;
 
   fn subscribe(&mut self) -> Result<Self::Subscription, Never> {
     LocalSubscriptions::run(console_events::subscription::connect(&[
@@ -205,21 +359,22 @@ impl WatchServices for LocalWatch {
       }
     })
   }
+}
 
-  fn waiting_clock(&mut self) -> Result<Self::WaitingClock, Never> {
-    LiveClock::started()
-  }
+fn checkpoint(
+  at: &Path,
+  duplicates: Duplicates,
+  services: &mut impl SnapshotServices,
+) -> Result<(), Unresumed> {
+  let coordination = Coordination::lock().run(services.coordination())?;
+  let Ok(shutdown) = match &coordination {
+    Some(guard) => guard.status().run(services.coordination()),
+    None => Ok(ShutdownStatus::Available),
+  };
 
-  fn checkpoint(&mut self, at: &Path, duplicates: Duplicates) -> Result<(), Unresumed> {
-    let coordination = LocalCoordination::run(Coordination::lock())?;
-
-    match coordination
-      .as_ref()
-      .map(|guard| LocalCoordination::run(guard.status()))
-    {
-      Some(Ok(ShutdownStatus::Ending)) => Ok(()),
-      Some(Ok(ShutdownStatus::Available)) | None => Sessions::save_windows(at, duplicates),
-    }
+  match shutdown {
+    ShutdownStatus::Ending => Ok(()),
+    ShutdownStatus::Available => Sessions::save_windows(at, duplicates, services),
   }
 }
 
@@ -233,6 +388,15 @@ enum Worth {
 enum Differs {
   Yes,
   No,
+}
+
+impl From<bool> for Differs {
+  fn from(different: bool) -> Self {
+    match different {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,12 +430,9 @@ impl<'de> serde::Deserialize<'de> for SavedText {
     let text = <String as serde::Deserialize>::deserialize(deserializer)?;
     let Ok(length) = fitted::<_, u64>(text.len());
 
-    match ::core::primitive::bool::then_some(
-      length <= u64::from(console_core_atomic_writes::MAX_TEXT_BYTES),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self(text)),
-      ::core::option::Option::None => Err(serde::de::Error::custom(
+    match length.cmp(&u64::from(console_core_atomic_writes::MAX_TEXT_BYTES)) {
+      Ordering::Less | Ordering::Equal => Ok(Self(text)),
+      Ordering::Greater => Err(serde::de::Error::custom(
         "text exceeds the session file limit",
       )),
     }
@@ -280,13 +441,6 @@ impl<'de> serde::Deserialize<'de> for SavedText {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "this is what hyprctl says about one window, written to disk as it was read; `floating`, `pinned` and a monitor are three separate facts the compositor keeps separately, and a shape of our own here would be a second reading of someone else's format"
-  )
-)]
 struct Saved {
   address: SavedText,
   title: SavedText,
@@ -295,8 +449,8 @@ struct Saved {
   workspace: i64,
   workspace_named: SavedText,
   monitor: Option<i64>,
-  floating: bool,
-  pinned: bool,
+  floating: SavedFlag,
+  pinned: SavedFlag,
   fullscreen: i64,
   at: (i64, i64),
   size: (i64, i64),
@@ -304,13 +458,33 @@ struct Saved {
   #[serde(default)]
   command: Option<String>,
   #[serde(default)]
-  focused: bool,
+  focused: setup::Focus,
 }
 
-fn open_windows() -> Result<Vec<Window>, Unresumed> {
-  let open = console_compositor::LocalCompositor::run(console_compositor::ask(
-    console_compositor::Clients,
-  ))?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "bool", into = "bool")]
+enum SavedFlag {
+  Set,
+  Clear,
+}
+
+impl From<SavedFlag> for bool {
+  fn from(value: SavedFlag) -> Self {
+    matches!(value, SavedFlag::Set)
+  }
+}
+
+impl From<bool> for SavedFlag {
+  fn from(value: bool) -> Self {
+    match value {
+      true => Self::Set,
+      false => Self::Clear,
+    }
+  }
+}
+
+fn open_windows(compositor: &mut impl Connection) -> Result<Vec<Window>, Unresumed> {
+  let open = console_compositor::ask(console_compositor::Clients).run(compositor)?;
 
   Ok(open)
 }
@@ -324,8 +498,8 @@ fn to_saved(window: &Window) -> Result<Saved, Never> {
     workspace: window.workspace,
     workspace_named: SavedText(window.workspace_named.clone()),
     monitor: window.monitor,
-    floating: window.floating == Floating::Yes,
-    pinned: window.pinned == Pinned::Yes,
+    floating: SavedFlag::from(window.floating == Floating::Yes),
+    pinned: SavedFlag::from(window.pinned == Pinned::Yes),
     fullscreen: match window.filling {
       Filling::None => 0,
       Filling::Maximized => 1,
@@ -335,7 +509,7 @@ fn to_saved(window: &Window) -> Result<Saved, Never> {
     size: window.size,
     pid: window.pid,
     command: None,
-    focused: false,
+    focused: setup::Focus::Unfocused,
   })
 }
 
@@ -348,13 +522,13 @@ fn as_window(saved: &Saved) -> Result<Window, Never> {
     workspace: saved.workspace,
     workspace_named: saved.workspace_named.0.clone(),
     monitor: saved.monitor,
-    floating: match ::core::primitive::bool::then_some(saved.floating, ()) {
-      ::core::option::Option::Some(()) => Floating::Yes,
-      ::core::option::Option::None => Floating::No,
+    floating: match saved.floating {
+      SavedFlag::Set => Floating::Yes,
+      SavedFlag::Clear => Floating::No,
     },
-    pinned: match ::core::primitive::bool::then_some(saved.pinned, ()) {
-      ::core::option::Option::Some(()) => Pinned::Yes,
-      ::core::option::Option::None => Pinned::No,
+    pinned: match saved.pinned {
+      SavedFlag::Set => Pinned::Yes,
+      SavedFlag::Clear => Pinned::No,
     },
     filling: match saved.fullscreen {
       1 => Filling::Maximized,
@@ -368,27 +542,25 @@ fn as_window(saved: &Saved) -> Result<Window, Never> {
 }
 
 #[derive(Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`gained` is a window that arrived and `lost` is when one went; a moment where both happened is the ordinary one, and neither answers the other"
-  )
-)]
-struct Changes {
-  gained: bool,
-  lost: Option<Instant>,
+enum Changes {
+  #[default]
+  Unchanged,
+  WindowClosed(Instant),
+  SaveRequested,
 }
 
 impl Changes {
   fn gain(&mut self) -> Result<(), Never> {
-    self.gained = true;
+    *self = Self::SaveRequested;
 
     Ok(())
   }
 
   fn lose(&mut self, when: Instant) -> Result<(), Never> {
-    self.lost = Some(when);
+    match self {
+      Self::Unchanged | Self::WindowClosed(_) => *self = Self::WindowClosed(when),
+      Self::SaveRequested => {}
+    }
 
     Ok(())
   }
@@ -399,17 +571,21 @@ impl Changes {
     saved: Instant,
     interval: Duration,
   ) -> Result<Worth, Never> {
-    let settled = self
-      .lost
-      .is_some_and(|at| now.saturating_duration_since(at) >= LOSS_SETTLES_AFTER);
+    let remaining = match self {
+      Self::SaveRequested => Duration::ZERO,
+      Self::WindowClosed(at) => {
+        LOSS_SETTLES_AFTER.saturating_sub(now.saturating_duration_since(*at))
+      }
+      Self::Unchanged => interval,
+    };
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        self.gained || settled || now.saturating_duration_since(saved) >= interval,
-        (),
+      match (
+        now.saturating_duration_since(saved).cmp(&interval),
+        remaining,
       ) {
-        ::core::option::Option::Some(()) => Worth::Saving,
-        ::core::option::Option::None => Worth::Waiting,
+        (Ordering::Equal | Ordering::Greater, _) | (_, Duration::ZERO) => Worth::Saving,
+        (Ordering::Less, _) => Worth::Waiting,
       },
     )
   }
@@ -460,12 +636,9 @@ fn placement(saved: &Window) -> Result<Placing, Never> {
 }
 
 fn is_same_client(saved: &Window, real: &Window) -> Result<Differs, Never> {
-  let alike = saved.first_class == real.first_class && saved.first_title == real.first_title;
-
-  Ok(match ::core::primitive::bool::then_some(alike, ()) {
-    ::core::option::Option::Some(()) => Differs::No,
-    ::core::option::Option::None => Differs::Yes,
-  })
+  Ok(Differs::from(
+    saved.first_class != real.first_class || saved.first_title != real.first_title,
+  ))
 }
 
 fn differs<T: PartialEq>(
@@ -473,12 +646,7 @@ fn differs<T: PartialEq>(
   saved: &Window,
   of: fn(&Window) -> T,
 ) -> Result<Differs, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(of(real) == of(saved), ()) {
-      ::core::option::Option::Some(()) => Differs::No,
-      ::core::option::Option::None => Differs::Yes,
-    },
-  )
+  Ok(Differs::from(of(real) != of(saved)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,8 +655,12 @@ struct Dispatch<'a> {
   about: &'a str,
 }
 
-fn asked_of_the_compositor(asking: Dispatch<'_>, window: &str) -> Result<(), Never> {
-  let Ok(done) = console_compositor::LocalCompositor::run(asking.operation.apply());
+fn asked_of_the_compositor(
+  asking: Dispatch<'_>,
+  window: &str,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
+  let Ok(done) = asking.operation.apply().run(compositor);
 
   match done {
     DispatchResult::Success => {}
@@ -506,6 +678,7 @@ fn restore_field<T: PartialEq>(
   of: fn(&Window) -> T,
   really: Really,
   asking: Dispatch<'_>,
+  compositor: &mut impl Connection,
 ) -> Result<(), Never> {
   let Ok(differs) = differs(real, saved, of);
 
@@ -521,7 +694,7 @@ fn restore_field<T: PartialEq>(
     Really::Truly => {}
   }
 
-  asked_of_the_compositor(asking, &real.title)
+  asked_of_the_compositor(asking, &real.title, compositor)
 }
 
 fn put_back_as(saved: Filling) -> Result<Filling, Never> {
@@ -531,12 +704,17 @@ fn put_back_as(saved: Filling) -> Result<Filling, Never> {
   })
 }
 
-fn fill(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
+fn fill(
+  real: &Window,
+  saved: &Window,
+  really: Really,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
   let Ok(wanted) = put_back_as(saved.filling);
 
-  match ::core::primitive::bool::then_some(real.filling == wanted, ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match Differs::from(real.filling != wanted) {
+    Differs::No => return Ok(()),
+    Differs::Yes => {}
   }
 
   let mode = match real.filling {
@@ -560,6 +738,7 @@ fn fill(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
       about: "taking the focus first",
     },
     &real.title,
+    compositor,
   );
 
   asked_of_the_compositor(
@@ -571,10 +750,16 @@ fn fill(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
       about: "filling the screen",
     },
     &real.title,
+    compositor,
   )
 }
 
-fn adjust(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
+fn adjust(
+  real: &Window,
+  saved: &Window,
+  really: Really,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
   let Ok(workspace) = workspace_selector(saved);
   let Ok(()) = restore_field(
     real,
@@ -592,6 +777,7 @@ fn adjust(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
       },
       about: "onto the workspace it was on",
     },
+    compositor,
   );
 
   match saved.monitor {
@@ -608,6 +794,7 @@ fn adjust(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
           },
           about: "onto the screen it was on",
         },
+        compositor,
       );
     }
     ::core::option::Option::None => {}
@@ -625,6 +812,7 @@ fn adjust(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
       },
       about: "floating the way it was",
     },
+    compositor,
   );
 
   let Ok(()) = restore_field(
@@ -639,14 +827,20 @@ fn adjust(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
       },
       about: "pinned the way it was",
     },
+    compositor,
   );
 
-  let Ok(()) = fill(real, saved, really);
+  let Ok(()) = fill(real, saved, really, compositor);
 
-  adjust_pixels(real, saved, really)
+  adjust_pixels(real, saved, really, compositor)
 }
 
-fn adjust_pixels(real: &Window, saved: &Window, really: Really) -> Result<(), Never> {
+fn adjust_pixels(
+  real: &Window,
+  saved: &Window,
+  really: Really,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
   let Ok(placing) = placement(saved);
 
   match placing {
@@ -670,6 +864,7 @@ fn adjust_pixels(real: &Window, saved: &Window, really: Really) -> Result<(), Ne
       },
       about: "the size it was",
     },
+    compositor,
   );
 
   restore_field(
@@ -684,6 +879,7 @@ fn adjust_pixels(real: &Window, saved: &Window, really: Really) -> Result<(), Ne
       },
       about: "back where it was",
     },
+    compositor,
   )
 }
 
@@ -692,17 +888,13 @@ fn restore_windows(
   tags: &BTreeMap<String, String>,
   adjusting_for: Duration,
   really: Really,
+  services: &mut impl RestoreServices,
 ) -> Result<BTreeMap<String, String>, Never> {
-  match {
-    ::core::primitive::bool::then_some(
-      really == Really::Simulated || saved.is_empty() || adjusting_for.is_zero(),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match (really, saved, adjusting_for) {
+    (Really::Simulated, _, _) | (_, [], _) | (_, _, Duration::ZERO) => {
       return Ok(BTreeMap::new());
     }
-    ::core::option::Option::None => {}
+    (Really::Truly, [_, ..], _) => {}
   }
 
   let targets = Targets {
@@ -710,24 +902,20 @@ fn restore_windows(
     tags,
   };
   let Ok(initial) = Restoration::initial_transition(&targets, None);
-  let observing = initial.effects.contains(&restoration::Effect::Observe);
-  let mut observation = (Some(initial.state), observing);
   let Ok(patience) = Schedule::asking_every(adjusting_for, WINDOW_POLL);
+  let Ok(mut clock) = services.waiting_clock();
+  let mut observation = (Some(initial.state), Ready::NotYet, services);
 
-  let Ok(_settled) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
-    patience,
-    &mut observation,
-    |(state, observe)| {
-      match { ::core::primitive::bool::then_some(!*observe, ()) } {
-        ::core::option::Option::Some(()) => {
-          return Ok(Ready::Yes);
-        }
-        ::core::option::Option::None => {}
+  let Ok(_settled) =
+    console_waiting::until_handed(patience, &mut observation, |(state, readiness, host)| {
+      match readiness {
+        Ready::Yes => return Ok(Ready::Yes),
+        Ready::NotYet => {}
       }
 
-      let clients = match console_compositor::LocalCompositor::run(console_compositor::ask(
-        console_compositor::setup::SessionClients,
-      )) {
+      let clients = match console_compositor::ask(console_compositor::setup::SessionClients)
+        .run(host.compositor())
+      {
         Ok(clients) => clients,
         Err(fault) => {
           console_core_logging::debug!(
@@ -748,35 +936,49 @@ fn restore_windows(
 
       let Ok(next) = Restoration::transition(current, Observed(clients));
       *state = Some(next.state);
-      *observe = false;
+      *readiness = Ready::Yes;
 
       for effect in next.effects {
         match effect {
-          restoration::Effect::Observe => *observe = true,
+          restoration::Effect::Observe => *readiness = Ready::NotYet,
           restoration::Effect::Place {
             real,
             saved: saved_2,
           } => {
-            let Ok(()) = adjust(&real, saved_2, really);
+            let Ok(()) = adjust(&real, saved_2, really, host.compositor());
           }
         }
       }
 
-      Ok(match ::core::primitive::bool::then_some(*observe, ()) {
-        ::core::option::Option::Some(()) => Ready::NotYet,
-        ::core::option::Option::None => Ready::Yes,
-      })
-    },
-  ));
+      Ok(*readiness)
+    })
+    .run(&mut clock);
 
-  let (state, _) = observation;
+  let (state, _, _) = observation;
   Ok(state.map_or_else(BTreeMap::new, |state_2| state_2.placed))
 }
 
-fn saved_windows(at: &Path) -> Result<Vec<Saved>, Unresumed> {
+fn existing_windows(
+  saved: &[Window],
+  compositor: &mut impl Connection,
+) -> Result<BTreeMap<String, String>, Unresumed> {
+  let clients =
+    console_compositor::ask(console_compositor::setup::SessionClients).run(compositor)?;
+  let tags = BTreeMap::new();
+  let targets = Targets {
+    windows: saved,
+    tags: &tags,
+  };
+  let Ok(initial) = Restoration::initial_transition(&targets, None);
+  let Ok(matched) = Restoration::transition(initial.state, Observed(clients));
+
+  Ok(matched.state.placed)
+}
+
+fn saved_windows(at: &Path, files: &mut impl Reader) -> Result<Vec<Saved>, Unresumed> {
   let at_2 = at.join(CLIENTS_NAME);
 
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at_2));
+  let Ok(held) = console_core_atomic_writes::read(&at_2).run(files);
 
   let said = match held {
     Stored::Text(said) => said,
@@ -787,10 +989,10 @@ fn saved_windows(at: &Path) -> Result<Vec<Saved>, Unresumed> {
   serde_json::from_str(&said).map_err(|fault| Unresumed::Unparsed(at_2, fault))
 }
 
-fn what_to_start(at: &Path) -> Result<Vec<String>, Unresumed> {
+fn what_to_start(at: &Path, files: &mut impl Reader) -> Result<Vec<String>, Unresumed> {
   let at_2 = at.join(EXEC_NAME);
 
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&at_2));
+  let Ok(held) = console_core_atomic_writes::read(&at_2).run(files);
 
   let said = match held {
     Stored::Text(said) => said,
@@ -807,24 +1009,58 @@ fn what_to_start(at: &Path) -> Result<Vec<String>, Unresumed> {
   )
 }
 
+fn launch_plan(
+  at: &Path,
+  records: &[Saved],
+  files: &mut impl Reader,
+) -> Result<LaunchPlan, Unresumed> {
+  match records.iter().find_map(|record| record.command.as_ref()) {
+    Some(_command) => return Ok(LaunchPlan::Recorded),
+    None => {}
+  }
+
+  let starting = what_to_start(at, files)?;
+
+  Ok(match starting.as_slice() {
+    [] => LaunchPlan::Empty,
+    [_, ..] => LaunchPlan::Legacy(starting),
+  })
+}
+
+fn display_profiles(at: &Path, files: &mut impl Reader) -> Result<DisplayProfiles, Never> {
+  Ok(match setup::read(at, files) {
+    Ok(profiles) => match profiles.as_slice() {
+      [] => DisplayProfiles::Legacy,
+      [_, ..] => DisplayProfiles::Recorded(profiles),
+    },
+    Err(fault) => {
+      let Ok(()) = report_setup(Err(fault));
+
+      DisplayProfiles::Recorded(Vec::new())
+    }
+  })
+}
+
 fn start_programs(
   lines: &[String],
   really: Really,
   workspace_outputs: Option<&BTreeMap<&str, &str>>,
+  services: &mut impl RestoreServices,
 ) -> Result<(), Never> {
   for line in lines {
     let Ok(start) = crate::lua::split_exec_line_on(line, workspace_outputs);
-    let Ok(command) = crate::starting::launch_command(start.command);
+    let Ok(command) = crate::starting::launch_command(start.command, services.programs());
 
     println!("starting {command}");
 
     match really {
       Really::Simulated => {}
       Really::Truly => {
-        let Ok(_started) = crate::lua::exec(&crate::lua::Start {
+        let Ok(_started) = crate::lua::launching(&crate::lua::Start {
           rules: start.rules,
           command: &command,
-        });
+        })
+        .run(services.compositor());
       }
     }
   }
@@ -843,22 +1079,57 @@ fn report_setup(result: Result<(), Unresumed>) -> Result<(), Never> {
   Ok(())
 }
 
+fn restore_workspaces(
+  profile: Option<&setup::Profile>,
+  really: Really,
+  services: &mut impl DisplayServices,
+) -> Result<(), Never> {
+  match profile {
+    Some(chosen) => {
+      let restored = match setup::Live::read(services) {
+        Ok(current) => chosen.apply_workspaces(&current, really, services),
+        Err(fault) => Err(fault),
+      };
+
+      report_setup(restored)
+    }
+    None => Ok(()),
+  }
+}
+
 impl Sessions {
   pub fn save(&self, name: &str) -> Result<(), Unresumed> {
-    let at = under(&self.at, name)?;
-    let _coordination = LocalCoordination::run(Coordination::lock())?;
-    Self::save_setup(&at)?;
-    Self::save_windows(&at, self.duplicates)
+    LocalWatch::run(self.saving(name))
   }
 
-  pub(super) fn save_setup(at: &Path) -> Result<(), Unresumed> {
-    let _editing = setup::edit()?;
-    let live = setup::Live::read()?;
-    setup::save(at, &live)
+  #[must_use]
+  pub fn saving<'snapshot, Dependency: SnapshotServices>(
+    &'snapshot self,
+    name: &'snapshot str,
+  ) -> impl Effect<(), Unresumed, Dependency> + 'snapshot {
+    move |services: &mut Dependency| {
+      let at = under(&self.at, name)?;
+      let _coordination = Coordination::lock().run(services.coordination())?;
+      Self::save_setup(&at, services)?;
+      Self::save_windows(&at, self.duplicates, services)
+    }
   }
 
-  pub(super) fn save_windows(at: &Path, duplicates: Duplicates) -> Result<(), Unresumed> {
-    let open = open_windows()?;
+  pub(super) fn save_setup(
+    at: &Path,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    let _editing = setup::edit(services)?;
+    let live = setup::Live::read(services)?;
+    setup::save(at, &live, services)
+  }
+
+  pub(super) fn save_windows(
+    at: &Path,
+    duplicates: Duplicates,
+    services: &mut impl SnapshotServices,
+  ) -> Result<(), Unresumed> {
+    let open = open_windows(services.compositor())?;
 
     match open.first() {
       Some(_something_is_open) => {}
@@ -869,20 +1140,21 @@ impl Sessions {
       }
     }
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(at),
-    )
-    .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
+    console_core_atomic_writes::filesystem::create_folders(at)
+      .run(services.files())
+      .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
 
     let mut lines = String::new();
 
     let mut pids: BTreeSet<i64> = BTreeSet::new();
     let mut written: Vec<Saved> = Vec::new();
 
-    let Ok(known) = crate::starting::from_desktop_files();
-    let focused = match console_compositor::LocalCompositor::run(console_compositor::ask(
-      console_compositor::ActiveWindow,
-    )) {
+    let Ok(known) = services.desktop_commands();
+    let commands = services.window_commands(&open, &known)?;
+
+    let focused = match console_compositor::ask(console_compositor::ActiveWindow)
+      .run(services.compositor())
+    {
       Ok(window) => window.map(|window_2| window_2.address),
       Err(fault) => {
         console_core_logging::debug!("console-resume: active window unavailable: {fault}");
@@ -890,24 +1162,19 @@ impl Sessions {
       }
     };
 
-    for window in open.iter().rev() {
+    for (window, launch) in open.iter().zip(commands).rev() {
       let Ok(mut keeping) = to_saved(window);
-      keeping.focused = focused.as_deref() == Some(&window.address);
+      keeping.focused = setup::Focus::from(focused.as_deref() == Some(&window.address));
 
-      let again = match duplicates {
-        Duplicates::OnePerWindow => false,
-        Duplicates::OnePerProgram => pids.contains(&window.pid),
-      };
-
-      match ::core::primitive::bool::then_some(again, ()) {
-        ::core::option::Option::Some(()) => {
+      match (duplicates, pids.get(&window.pid)) {
+        (Duplicates::OnePerProgram, Some(_)) => {
           written.push(keeping);
           continue;
         }
-        ::core::option::Option::None => {}
+        (Duplicates::OnePerWindow, _) | (Duplicates::OnePerProgram, None) => {}
       }
 
-      let command = match what_starts_it(window, &known) {
+      let command = match launch {
         Ok(command) => command,
         Err(_nothing_says_what_started_it) => {
           written.push(keeping);
@@ -919,31 +1186,27 @@ impl Sessions {
 
       let Ok(rules) = Self::rules_for(window);
 
-      match { ::core::primitive::bool::then_some(!command.contains('\n'), ()) } {
-        ::core::option::Option::Some(()) => {
+      match command.split_once('\n') {
+        None => {
           lines.push_str(&format!("[{rules}] {command}\n"));
         }
-        ::core::option::Option::None => {}
+        Some((_first, _rest)) => {}
       }
 
       keeping.command = Some(command);
       written.push(keeping);
     }
 
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &at.join(EXEC_NAME),
-      lines.as_bytes(),
-    ))
-    .map_err(Unresumed::Unwritten)?;
+    console_core_atomic_writes::whole(&at.join(EXEC_NAME), lines.as_bytes())
+      .run(services.files())
+      .map_err(Unresumed::Unwritten)?;
 
     let json =
       serde_json::to_vec(&written).map_err(|fault| Unresumed::Unparsed(at.to_owned(), fault))?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &at.join(CLIENTS_NAME),
-      &json,
-    ))
-    .map_err(Unresumed::Unwritten)
+    console_core_atomic_writes::whole(&at.join(CLIENTS_NAME), &json)
+      .run(services.files())
+      .map_err(Unresumed::Unwritten)
   }
 
   fn rules_for(window: &Window) -> Result<String, Never> {
@@ -990,12 +1253,21 @@ impl Sessions {
   }
 
   pub fn clear(&self) -> Result<(), Unresumed> {
+    LocalWatch::run(self.clearing())
+  }
+
+  #[must_use]
+  pub fn clearing<Dependency: DisplayServices>(&self) -> impl Effect<(), Unresumed, Dependency> {
+    move |services: &mut Dependency| self.clear_with(services)
+  }
+
+  fn clear_with(&self, services: &mut impl DisplayServices) -> Result<(), Unresumed> {
     match self.really {
       Really::Simulated => return Ok(()),
       Really::Truly => {}
     }
 
-    let open = open_windows()?;
+    let open = open_windows(services.compositor())?;
 
     for window in open {
       let Ok(()) = asked_of_the_compositor(
@@ -1007,21 +1279,23 @@ impl Sessions {
           about: "closing it",
         },
         &window.title,
+        services.compositor(),
       );
     }
 
     let Ok(patience) = Schedule::asking_every(CLOSING_SETTLES, TICK);
 
-    let Ok(waited) =
-      console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-        Ok(match open_windows() {
-          Ok(open_2) => match open_2.first() {
-            Some(_still_open) => Ready::NotYet,
-            None => Ready::Yes,
-          },
-          Err(_the_compositor_said_nothing) => Ready::Yes,
-        })
-      }));
+    let Ok(mut clock) = services.waiting_clock();
+    let Ok(waited) = console_waiting::until_handed(patience, services, |host| {
+      Ok(match open_windows(host.compositor()) {
+        Ok(open_2) => match open_2.first() {
+          Some(_still_open) => Ready::NotYet,
+          None => Ready::Yes,
+        },
+        Err(_the_compositor_said_nothing) => Ready::Yes,
+      })
+    })
+    .run(&mut clock);
 
     match waited {
       Outcome::Happened => Ok(()),
@@ -1034,29 +1308,36 @@ impl Sessions {
     records: &[Saved],
     saved: &[Window],
     workspace_outputs: Option<&BTreeMap<&str, &str>>,
+    already_open: &BTreeMap<String, String>,
+    services: &mut impl RestoreServices,
   ) -> Result<BTreeMap<String, String>, Never> {
-    let run = std::process::id();
+    let Ok(run) = services.process_id();
     let mut tags = BTreeMap::new();
 
-    for (index, (record, target)) in records.iter().zip(saved).enumerate() {
+    let missing = records
+      .iter()
+      .zip(saved)
+      .filter(|(_, target)| !already_open.contains_key(&target.address));
+
+    for (index, (record, target)) in missing.enumerate() {
       let recorded_command = match record.command.as_deref() {
         Some(command) => command,
         None => continue,
       };
-      let Ok(command) = crate::starting::launch_command(recorded_command);
+      let Ok(command) = crate::starting::launch_command(recorded_command, services.programs());
       let tag = format!("console-resume-{run}-{index}");
       let Ok(restored_rules) = Self::rules_for(target);
       let prefix = format!("[{restored_rules}]");
       let Ok(start) = crate::lua::split_exec_line_on(&prefix, workspace_outputs);
       let Ok(rules) = start.rules.with_tag(&tag);
-      println!("starting {command}");
 
       match self.really {
         Really::Truly => {
-          let Ok(result) = crate::lua::exec(&crate::lua::Start {
+          let Ok(result) = crate::lua::launching(&crate::lua::Start {
             rules,
             command: &command,
-          });
+          })
+          .run(services.compositor());
 
           match result {
             DispatchResult::Failure(fault) => {
@@ -1068,7 +1349,7 @@ impl Sessions {
             DispatchResult::Success => {}
           }
         }
-        Really::Simulated => {}
+        Really::Simulated => println!("starting {}", target.first_class),
       }
 
       let _old_tag = tags.insert(target.address.clone(), tag);
@@ -1078,13 +1359,53 @@ impl Sessions {
   }
 
   pub fn load(&self, name: &str) -> Result<Restore, Unresumed> {
-    let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
+    LocalWatch::run(self.loading(name))
+  }
+
+  #[must_use]
+  pub fn loading<'restore, Dependency: RestoreServices>(
+    &'restore self,
+    name: &'restore str,
+  ) -> impl Effect<Restore, Unresumed, Dependency> + 'restore {
+    let opening = match self.restoring {
+      Restoring::StartingItAgain => Opening::Replace,
+      Restoring::MovingWhatIsOpen => Opening::Move,
+    };
+
+    move |services: &mut Dependency| self.load_with(name, opening, services)
+  }
+
+  pub fn load_at_login(&self, name: &str) -> Result<Restore, Unresumed> {
+    LocalWatch::run(self.loading_at_login(name))
+  }
+
+  #[must_use]
+  pub fn loading_at_login<'restore, Dependency: RestoreServices>(
+    &'restore self,
+    name: &'restore str,
+  ) -> impl Effect<Restore, Unresumed, Dependency> + 'restore {
+    let opening = match self.restoring {
+      Restoring::StartingItAgain => Opening::Login,
+      Restoring::MovingWhatIsOpen => Opening::Move,
+    };
+
+    move |services: &mut Dependency| self.load_with(name, opening, services)
+  }
+
+  fn load_with(
+    &self,
+    name: &str,
+    opening: Opening,
+    services: &mut impl RestoreServices,
+  ) -> Result<Restore, Unresumed> {
+    let Ok(mut waiting) = Waiting::here(Wait {
       who: "resume",
       what: "putting back",
-    }));
+    })
+    .run(services.timing());
     let at = under(&self.at, name)?;
 
-    let records = saved_windows(&at)?;
+    let records = saved_windows(&at, services.files())?;
     let mut saved: Vec<_> = records
       .iter()
       .map(|record| {
@@ -1092,123 +1413,113 @@ impl Sessions {
         window
       })
       .collect();
-    let modern = records.iter().any(|record| record.command.is_some());
-    let starting = match ::core::primitive::bool::then_some(modern, ()) {
-      ::core::option::Option::Some(()) => Vec::new(),
-      ::core::option::Option::None => what_to_start(&at)?,
+    let plan = launch_plan(&at, &records, services.files())?;
+    let Ok(layouts) = display_profiles(&at, services.files());
+    let profiles = match &layouts {
+      DisplayProfiles::Legacy => &[],
+      DisplayProfiles::Recorded(profiles) => profiles.as_slice(),
     };
-    let (profiles, legacy) = match setup::read(&at) {
-      Ok(profiles) => {
-        let legacy = profiles.is_empty();
+    let (editing, live) = match profiles {
+      [] => (None, None),
+      [_, ..] => {
+        let current = match setup::edit(services) {
+          Ok(lock) => setup::Live::read(services).map(|connected| (lock, connected)),
+          Err(fault) => Err(fault),
+        };
 
-        (profiles, legacy)
-      }
-      Err(fault) => {
-        let Ok(()) = report_setup(Err(fault));
-
-        (Vec::new(), false)
-      }
-    };
-    let editing = match { ::core::primitive::bool::then_some(profiles.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some({
-        let checked_value = setup::edit()?;
-        checked_value
-      }),
-    };
-    let live = match editing {
-      ::core::option::Option::None => None,
-      ::core::option::Option::Some(_) => match setup::Live::read() {
-        Ok(live) => Some(live),
-        Err(fault) => {
-          let Ok(()) = report_setup(Err(fault));
-
-          None
+        match current {
+          Ok((lock, connected)) => (Some(lock), Some(connected)),
+          Err(fault) => {
+            let Ok(()) = report_setup(Err(fault));
+            (None, None)
+          }
         }
-      },
+      }
     };
     let profile = live.as_ref().and_then(|current| {
-      let Ok(matching) = setup::matching(&profiles, current);
+      let Ok(matching) = setup::matching(profiles, current);
       matching.map(|chosen| (chosen, current))
     });
-    let workspace_outputs = bool::then_some(!legacy, ()).map(|()| {
-      profile.map_or_else(BTreeMap::new, |(chosen, current)| {
-        let Ok(outputs) = chosen.workspace_outputs(current);
-        outputs
-      })
-    });
-
-    match { ::core::primitive::bool::then_some(!legacy, ()) } {
-      ::core::option::Option::Some(()) => {
+    let workspace_outputs = match layouts {
+      DisplayProfiles::Legacy => None,
+      DisplayProfiles::Recorded(_) => {
         for window in &mut saved {
           window.monitor = None;
         }
-      }
-      ::core::option::Option::None => {}
-    }
 
-    match profile {
-      Some((profile_3, live_4)) => {
-        let Ok(()) = report_setup(profile_3.apply_displays(live_4, self.really));
+        Some(profile.map_or_else(BTreeMap::new, |(chosen, current)| {
+          let Ok(outputs) = chosen.workspace_outputs(current);
+          outputs
+        }))
       }
-      ::core::option::Option::None => {}
-    }
-
-    drop(editing);
-    let restore_workspaces = || match profile {
-      Some((profile_4, _)) => {
-        let workspaces =
-          setup::Live::read().and_then(|live_5| profile_4.apply_workspaces(&live_5, self.really));
-        let Ok(()) = report_setup(workspaces);
-      }
-      None => {}
     };
 
-    let Ok(()) = LocalTiming::run(waiting.mark("read"));
+    let recalled_profile = match profile {
+      Some((chosen, current)) => {
+        let Ok(()) = report_setup(chosen.apply_displays(current, self.really, services));
 
-    let tags = match self.restoring {
-      Restoring::StartingItAgain => {
-        match (!modern && starting.is_empty()).then_some(()) {
-          Some(()) => {
-            restore_workspaces();
-            return Ok(Restore::NothingSaved(at));
-          }
-          None => {}
-        }
+        Some(chosen)
+      }
+      None => None,
+    };
+    drop(editing);
 
-        self.clear()?;
-        let Ok(()) = LocalTiming::run(waiting.mark("cleared"));
-        let launched = match modern.then_some(()) {
-          Some(()) => {
-            let Ok(tags) = self.launch_tagged(&records, &saved, workspace_outputs.as_ref());
-            tags
-          }
-          None => {
-            let Ok(()) = start_programs(&starting, self.really, workspace_outputs.as_ref());
+    let Ok(()) = waiting.mark("read").run(services.timing());
+
+    let tags = match (opening, plan) {
+      (Opening::Move, _) => BTreeMap::new(),
+      (Opening::Login | Opening::Replace, LaunchPlan::Empty) => {
+        let Ok(()) = restore_workspaces(recalled_profile, self.really, services);
+        return Ok(Restore::NothingSaved(at));
+      }
+      (mode @ (Opening::Login | Opening::Replace), launch) => {
+        let already_open = match (mode, self.really) {
+          (Opening::Replace, _) => {
+            self.clear_with(services)?;
             BTreeMap::new()
           }
+          (Opening::Login, Really::Truly) => existing_windows(&saved, services.compositor())?,
+          (Opening::Login, Really::Simulated) | (Opening::Move, _) => BTreeMap::new(),
         };
-        let Ok(()) = LocalTiming::run(waiting.mark("started"));
-        let Ok(()) = LocalTiming::run(waiting.finish());
+        let Ok(()) = waiting.mark("ready").run(services.timing());
+        let launched = match launch {
+          LaunchPlan::Recorded => {
+            let Ok(tags) = self.launch_tagged(
+              &records,
+              &saved,
+              workspace_outputs.as_ref(),
+              &already_open,
+              services,
+            );
+            tags
+          }
+          LaunchPlan::Legacy(starting) => {
+            let Ok(()) =
+              start_programs(&starting, self.really, workspace_outputs.as_ref(), services);
+            BTreeMap::new()
+          }
+          LaunchPlan::Empty => BTreeMap::new(),
+        };
+        let Ok(()) = waiting.mark("started").run(services.timing());
+        let Ok(()) = waiting.finish().run(services.timing());
         launched
       }
-      Restoring::MovingWhatIsOpen => BTreeMap::new(),
     };
 
-    let Ok(bound) = restore_windows(&saved, &tags, self.adjusting_for, self.really);
+    let Ok(bound) = restore_windows(&saved, &tags, self.adjusting_for, self.really, services);
 
-    match { ::core::primitive::bool::then_some(self.really == Really::Truly, ()) } {
-      ::core::option::Option::Some(()) => {
-        let Ok(()) = tiling::restore(&saved, &bound);
+    match self.really {
+      Really::Truly => {
+        let Ok(()) = tiling::restore(&saved, &bound, services.compositor());
       }
-      ::core::option::Option::None => {}
+      Really::Simulated => {}
     }
 
-    restore_workspaces();
+    let Ok(()) = restore_workspaces(recalled_profile, self.really, services);
 
     let focused = records
       .iter()
-      .find(|record| record.focused)
+      .find(|record| record.focused == setup::Focus::Focused)
       .and_then(|record| bound.get(&record.address.0));
 
     match (self.really, focused) {
@@ -1222,6 +1533,7 @@ impl Sessions {
             about: "restoring focus",
           },
           "console-resume",
+          services.compositor(),
         );
       }
       (Really::Simulated, _) | (Really::Truly, None) => {}
@@ -1231,14 +1543,24 @@ impl Sessions {
   }
 
   pub fn recall(&self, name: &str) -> Result<(), Unresumed> {
-    let at = under(&self.at, name)?;
-    let _editing = setup::edit()?;
-    let profiles = setup::read(&at)?;
-    let live = setup::Live::read()?;
-    let Ok(matched) = setup::matching(&profiles, &live);
-    let profile = matched.ok_or(Unresumed::NoSetup(at))?;
+    LocalWatch::run(self.recalling(name))
+  }
 
-    profile.recall(&live, self.really)
+  #[must_use]
+  pub fn recalling<'restore, Dependency: DisplayServices>(
+    &'restore self,
+    name: &'restore str,
+  ) -> impl Effect<(), Unresumed, Dependency> + 'restore {
+    move |services: &mut Dependency| {
+      let at = under(&self.at, name)?;
+      let _editing = setup::edit(services)?;
+      let profiles = setup::read(&at, services.files())?;
+      let live = setup::Live::read(services)?;
+      let Ok(matched) = setup::matching(&profiles, &live);
+      let profile = matched.ok_or(Unresumed::NoSetup(at))?;
+
+      profile.recall(&live, self.really, services)
+    }
   }
 
   fn watch_setups(
@@ -1292,7 +1614,7 @@ impl Sessions {
               }
 
               let Ok(now) = services_3.now();
-              let Ok(()) = report_setup(setup.step(now, &at, self.really, recall));
+              let Ok(()) = report_setup(setup.step(now, &at, self.really, recall, *services_3));
 
               let Ok(after_setup) = services_3.now();
               let Ok(worth) = changes.worth_saving(after_setup, saved_when, interval);
@@ -1307,7 +1629,7 @@ impl Sessions {
         );
 
         let (_, observed_setup, services_4, subscriber_4) = observation;
-        Ok(match services_4.checkpoint(&at, self.duplicates) {
+        Ok(match checkpoint(&at, self.duplicates, services_4) {
           Ok(()) => {
             let Ok(now) = services_4.now();
             Step::Again((now, observed_setup, services_4, subscriber_4))
@@ -1346,9 +1668,16 @@ impl Sessions {
   }
 
   pub fn list(&self) -> Result<Vec<String>, Never> {
-    let read = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(&self.at),
-    ) {
+    LocalFiles::run(self.listing())
+  }
+
+  #[must_use]
+  pub fn listing<Files: FileSystem>(&self) -> impl Effect<Vec<String>, Never, Files> {
+    move |files: &mut Files| self.list_with(files)
+  }
+
+  fn list_with(&self, files: &mut impl FileSystem) -> Result<Vec<String>, Never> {
+    let read = match console_core_atomic_writes::filesystem::read_directory(&self.at).run(files) {
       Ok(read) => read,
       Err(_there_are_none) => return Ok(Vec::new()),
     };
@@ -1356,11 +1685,10 @@ impl Sessions {
     Ok(
       read
         .flatten()
-        .filter(|entry| {
-          console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::metadata(entry.path()),
-          )
-          .is_ok_and(|metadata| metadata.is_dir())
+        .filter(move |entry| {
+          console_core_atomic_writes::filesystem::metadata(entry.path())
+            .run(files)
+            .is_ok_and(|metadata| metadata.is_dir())
         })
         .filter_map(|entry| match entry.file_name().into_string() {
           Ok(name) => Some(name),
@@ -1371,12 +1699,20 @@ impl Sessions {
   }
 
   pub fn delete(&self, name: &str) -> Result<(), Unresumed> {
-    let at = under(&self.at, name)?;
+    LocalFiles::run(self.deleting(name))
+  }
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
-    )
-    .map_err(|fault| Unresumed::Removing(at, fault))
+  #[must_use]
+  pub fn deleting<'session, Files: FileSystem>(
+    &'session self,
+    name: &'session str,
+  ) -> impl Effect<(), Unresumed, Files> + 'session {
+    move |files: &mut Files| {
+      let at = under(&self.at, name)?;
+      console_core_atomic_writes::filesystem::remove_folder_tree(&at)
+        .run(files)
+        .map_err(|fault| Unresumed::Removing(at, fault))
+    }
   }
 }
 

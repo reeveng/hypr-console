@@ -13,6 +13,7 @@ default = ["std"]
 std = ["console-core-picture-scaling/std"]
 
 [dependencies]
+console-core-time.workspace = true
 console-core-bytes.workspace = true
 console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
 console-core-pixel-buffers.workspace = true

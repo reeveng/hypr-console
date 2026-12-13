@@ -145,12 +145,9 @@ fn wiener_filter7_8bpc_avx2_inner(
   let destination = request.picture;
   let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  match ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
+  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
     .then_some(())
-  {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(RowLayoutError::Bounds),
-  }
+    .ok_or_else(|| RowLayoutError::Bounds)?;
 
   let mut tmp: RestorationPixels<_> = [0u8; _];
 
@@ -384,12 +381,9 @@ fn wiener_filter7_8bpc_avx512_inner(
   let destination = request.picture;
   let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  match ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
+  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
     .then_some(())
-  {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(RowLayoutError::Bounds),
-  }
+    .ok_or_else(|| RowLayoutError::Bounds)?;
 
   let mut tmp: RestorationPixels<_> = [0u8; _];
   padding::<BitDepth8>(&mut tmp, request).map_err(|_padding| RowLayoutError::Bounds)?;
@@ -671,16 +665,13 @@ fn wiener_filter7_16bpc_avx512_inner(
   let destination = request.picture;
   let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  match ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
+  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
     .then_some(())
-  {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(RowLayoutError::Bounds),
-  }
+    .ok_or_else(|| RowLayoutError::Bounds)?;
 
-  let bitdepth = match ::core::primitive::bool::then_some(bitdepth_max == 1023, ()) {
-    ::core::option::Option::Some(()) => 10,
-    ::core::option::Option::None => 12,
+  let bitdepth = match bitdepth_max {
+    1023 => 10,
+    _ => 12,
   };
 
   let mut tmp: RestorationPixels<_> = [0u16; _];
@@ -906,16 +897,13 @@ fn wiener_filter7_16bpc_avx2_inner(
   let destination = request.picture;
   let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  match ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
+  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
     .then_some(())
-  {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(RowLayoutError::Bounds),
-  }
+    .ok_or_else(|| RowLayoutError::Bounds)?;
 
-  let bitdepth = match ::core::primitive::bool::then_some(bitdepth_max == 1023, ()) {
-    ::core::option::Option::Some(()) => 10,
-    ::core::option::Option::None => 12,
+  let bitdepth = match bitdepth_max {
+    1023 => 10,
+    _ => 12,
   };
 
   let mut tmp: RestorationPixels<_> = [0u16; _];
@@ -1155,15 +1143,12 @@ impl PaddedBox {
     let width = size.width.try_into().map_err(|_wide| Rav1dError::EINVAL)?;
     let height = size.height.try_into().map_err(|_tall| Rav1dError::EINVAL)?;
 
-    match ::core::primitive::bool::then_some(
-      width >= 5 && width <= REST_UNIT_STRIDE && (5..=70).contains(&height),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self {
+    match (width, height) {
+      (5..=REST_UNIT_STRIDE, 5..=70) => Ok(Self {
         width,
         rows: height.wrapping_sub(4),
       }),
-      ::core::option::Option::None => Err(Rav1dError::EINVAL),
+      (_, _) => Err(Rav1dError::EINVAL),
     }
   }
 
@@ -1832,6 +1817,22 @@ impl<'a, Pixel> SgrProjection<'a, Pixel> {
 }
 
 #[cfg(target_arch = "x86_64")]
+enum Projection {
+  Mixed,
+  Single,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl From<bool> for Projection {
+  fn from(mixed: bool) -> Self {
+    match mixed {
+      true => Self::Mixed,
+      false => Self::Single,
+    }
+  }
+}
+
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn project_scalar_row<const MIXED: bool, Pixel: Copy + Into<i32>, Residual: Copy + Into<i32>>(
   pixels: &mut [Pixel],
@@ -1845,10 +1846,10 @@ fn project_scalar_row<const MIXED: bool, Pixel: Copy + Into<i32>, Residual: Copy
 
   for ((pixel, &primary), &secondary) in pixels.iter_mut().zip(first).zip(second) {
     let weighted = first_weight.wrapping_mul(<Residual as Into<i32>>::into(primary));
-    let combined = match ::core::primitive::bool::then_some(MIXED, ()) {
-      ::core::option::Option::Some(()) => weighted
+    let combined = match Projection::from(MIXED) {
+      Projection::Mixed => weighted
         .wrapping_add(second_weight.wrapping_mul(<Residual as Into<i32>>::into(secondary))),
-      ::core::option::Option::None => weighted,
+      Projection::Single => weighted,
     };
     let delta = combined.wrapping_add(1024).wrapping_shr(11);
     let current = <Pixel as Into<i32>>::into(*pixel);
@@ -1908,12 +1909,12 @@ fn project_vector8<const MIXED: bool>(
     {
       let first_values = _mm256_cvtepi16_epi32(loadu_128!(first_block));
       let weighted = _mm256_mullo_epi32(first_values, primary);
-      let combined = match ::core::primitive::bool::then_some(MIXED, ()) {
-        ::core::option::Option::Some(()) => {
+      let combined = match Projection::from(MIXED) {
+        Projection::Mixed => {
           let second_values = _mm256_cvtepi16_epi32(loadu_128!(second_block));
           _mm256_add_epi32(weighted, _mm256_mullo_epi32(second_values, secondary))
         }
-        ::core::option::Option::None => weighted,
+        Projection::Single => weighted,
       };
       let delta = _mm256_srai_epi32::<11>(_mm256_add_epi32(combined, rounding));
       let current = _mm256_cvtepu8_epi32(loadu_64!(&*pixel_block));
@@ -1964,11 +1965,9 @@ struct SgrStage<'a, Pixel, Residual> {
 fn check_sgr_extent(extent: Size<u64>) -> Rav1dResult {
   let maximum = u64::from(RESTORATION_INTERIOR);
 
-  match ((1..=maximum).contains(&extent.width) && (1..=64).contains(&extent.height)).then_some(())
-  {
-    Some(()) => Ok(()),
-    None => Err(Rav1dError::EINVAL),
-  }
+  ((1..=maximum).contains(&extent.width) && (1..=64).contains(&extent.height))
+    .then_some(())
+    .ok_or(Rav1dError::EINVAL)
 }
 
 #[derive(Clone, Copy)]
@@ -2792,13 +2791,9 @@ fn apply_sgr16<const MIXED: bool>(
     width,
     height,
     |bytes, offset, stride| {
-      match ::core::primitive::bool::then_some(
-        offset.wrapping_rem(2) == 0 && stride.wrapping_rem(2) == 0,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => return Err(Rav1dError::EINVAL),
-      }
+      (offset.wrapping_rem(2) == 0 && stride.wrapping_rem(2) == 0)
+        .then_some(())
+        .ok_or_else(|| Rav1dError::EINVAL)?;
 
       let pixels: &mut [u16] =
         zerocopy::FromBytes::mut_from_bytes(bytes).map_err(|_layout| Rav1dError::EINVAL)?;
@@ -2837,12 +2832,12 @@ fn project_vector16<const MIXED: bool>(
     {
       let first_values = loadu_256!(first_block);
       let weighted = _mm256_mullo_epi32(first_values, primary);
-      let combined = match ::core::primitive::bool::then_some(MIXED, ()) {
-        ::core::option::Option::Some(()) => {
+      let combined = match Projection::from(MIXED) {
+        Projection::Mixed => {
           let second_values = loadu_256!(second_block);
           _mm256_add_epi32(weighted, _mm256_mullo_epi32(second_values, secondary))
         }
-        ::core::option::Option::None => weighted,
+        Projection::Single => weighted,
       };
       let delta = _mm256_srai_epi32::<11>(_mm256_add_epi32(combined, rounding));
       let current = _mm256_cvtepu16_epi32(loadu_128!(&*pixel_block));
@@ -3058,27 +3053,29 @@ mod tests {
 
     const UNTOUCHED_SCRATCH: i32 = 31769;
 
-    for (five_taps, expected) in [
-      (false, [1, 2, 9, 12, 15, 6, 7]),
-      (true, [1, 2, 15, 20, 25, 6, 7]),
+    enum Taps {
+      Three,
+      Five,
+    }
+
+    for (taps, expected) in [
+      (Taps::Three, [1, 2, 9, 12, 15, 6, 7]),
+      (Taps::Five, [1, 2, 15, 20, 25, 6, 7]),
     ] {
       let mut storage: [RestorationRow<_>; 3] = [[UNTOUCHED_SCRATCH; _]; 3];
       let [_, row, _] = &mut storage;
       let prefix = row.first_chunk_mut::<7>().ok_or(Rav1dError::EINVAL)?;
       *prefix = [1, 2, 3, 4, 5, 6, 7];
 
-      match ::core::primitive::bool::then_some(five_taps, ()) {
-        ::core::option::Option::Some(()) => {
-          area.horizontal::<_, 5>(storage.as_flattened_mut(), |row_2, out| {
-            let Ok(()) = scalar_boxsum_row::<_, 5>(row_2, out, i32::wrapping_add);
-          })
-        }
-        ::core::option::Option::None => {
-          area.horizontal::<_, 3>(storage.as_flattened_mut(), |row_3, out| {
-            let Ok(()) = scalar_boxsum_row::<_, 3>(row_3, out, i32::wrapping_add);
-          })
-        }
-      }?;
+      let filtering = match taps {
+        Taps::Five => area.horizontal::<_, 5>(storage.as_flattened_mut(), |row_2, out| {
+          let Ok(()) = scalar_boxsum_row::<_, 5>(row_2, out, i32::wrapping_add);
+        }),
+        Taps::Three => area.horizontal::<_, 3>(storage.as_flattened_mut(), |row_3, out| {
+          let Ok(()) = scalar_boxsum_row::<_, 3>(row_3, out, i32::wrapping_add);
+        }),
+      };
+      filtering?;
 
       let [first, filtered, last] = storage;
       assert!(

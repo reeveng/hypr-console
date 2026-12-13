@@ -12,12 +12,12 @@ use super::ot_layout_gsubgpos::WouldApplyContext;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shape_normalize::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::ot_shaper_syllabic::*;
 use super::unicode::Codepoint;
 use super::unicode::{CharExt, hb_gc};
-use super::{GlyphInfo, Script, hb_font_t, hb_mask_t, hb_tag_t, script};
+use super::{GlyphInfo, Script, Tag, hb_font_t, hb_mask_t, script};
 
 pub const INDIC_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   collect_features: Some(collect_features),
@@ -170,122 +170,122 @@ pub mod ot_position_t {
   pub const POS_END: u8 = 14;
 }
 
-const INDIC_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
+const INDIC_FEATURES: &[(Tag, hb_ot_map_feature_flags_t)] = &[
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"nukt");
+      let Ok(value) = Tag::new(b"nukt");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"akhn");
-      value
-    }),
-    F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    {
-      let Ok(value) = hb_tag_t::new(b"rphf");
-      value
-    },
-    F_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    ({
-      let Ok(value) = hb_tag_t::new(b"rkrf");
+      let Ok(value) = Tag::new(b"akhn");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"pref");
-      value
-    },
-    F_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    {
-      let Ok(value) = hb_tag_t::new(b"blwf");
-      value
-    },
-    F_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    {
-      let Ok(value) = hb_tag_t::new(b"abvf");
-      value
-    },
-    F_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    {
-      let Ok(value) = hb_tag_t::new(b"half");
-      value
-    },
-    F_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    {
-      let Ok(value) = hb_tag_t::new(b"pstf");
+      let Ok(value) = Tag::new(b"rphf");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"vatu");
-      value
-    }),
-    F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
-  ),
-  (
-    ({
-      let Ok(value) = hb_tag_t::new(b"cjct");
+      let Ok(value) = Tag::new(b"rkrf");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     {
-      let Ok(value) = hb_tag_t::new(b"init");
+      let Ok(value) = Tag::new(b"pref");
+      value
+    },
+    F_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    {
+      let Ok(value) = Tag::new(b"blwf");
+      value
+    },
+    F_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    {
+      let Ok(value) = Tag::new(b"abvf");
+      value
+    },
+    F_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    {
+      let Ok(value) = Tag::new(b"half");
+      value
+    },
+    F_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    {
+      let Ok(value) = Tag::new(b"pstf");
       value
     },
     F_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"pres");
+      let Ok(value) = Tag::new(b"vatu");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"abvs");
+      let Ok(value) = Tag::new(b"cjct");
+      value
+    }),
+    F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    {
+      let Ok(value) = Tag::new(b"init");
+      value
+    },
+    F_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    ({
+      let Ok(value) = Tag::new(b"pres");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"blws");
+      let Ok(value) = Tag::new(b"abvs");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"psts");
+      let Ok(value) = Tag::new(b"blws");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
   ),
   (
     ({
-      let Ok(value) = hb_tag_t::new(b"haln");
+      let Ok(value) = Tag::new(b"psts");
+      value
+    }),
+    F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
+  ),
+  (
+    ({
+      let Ok(value) = Tag::new(b"haln");
       value
     }),
     F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE,
@@ -482,7 +482,7 @@ struct IndicWouldSubstituteFeature {
 }
 
 impl IndicWouldSubstituteFeature {
-  pub fn new(map: &hb_ot_map_t, feature_tag: hb_tag_t, zero_context: bool) -> Self {
+  pub fn new(map: &hb_ot_map_t, feature_tag: Tag, zero_context: bool) -> Self {
     IndicWouldSubstituteFeature {
       lookups: match map.get_feature_stage(TableIndex::GSUB, feature_tag) {
         Some(stage) => map.stage_lookup_range(TableIndex::GSUB, stage),
@@ -535,7 +535,7 @@ struct IndicShapePlan {
 }
 
 impl IndicShapePlan {
-  fn new(plan: &hb_ot_shape_plan_t) -> Self {
+  fn new(plan: &ShapePlan) -> Self {
     let script = plan.script;
     let config = match INDIC_CONFIGS.iter().skip(1).find(|c| c.script == script) {
       Some(c) => *c,
@@ -571,7 +571,7 @@ impl IndicShapePlan {
       rphf: IndicWouldSubstituteFeature::new(
         &plan.ot_map,
         ({
-          let Ok(value) = hb_tag_t::new(b"rphf");
+          let Ok(value) = Tag::new(b"rphf");
           value
         }),
         zero_context,
@@ -579,7 +579,7 @@ impl IndicShapePlan {
       pref: IndicWouldSubstituteFeature::new(
         &plan.ot_map,
         ({
-          let Ok(value) = hb_tag_t::new(b"pref");
+          let Ok(value) = Tag::new(b"pref");
           value
         }),
         zero_context,
@@ -587,7 +587,7 @@ impl IndicShapePlan {
       blwf: IndicWouldSubstituteFeature::new(
         &plan.ot_map,
         ({
-          let Ok(value) = hb_tag_t::new(b"blwf");
+          let Ok(value) = Tag::new(b"blwf");
           value
         }),
         zero_context,
@@ -595,7 +595,7 @@ impl IndicShapePlan {
       pstf: IndicWouldSubstituteFeature::new(
         &plan.ot_map,
         ({
-          let Ok(value) = hb_tag_t::new(b"pstf");
+          let Ok(value) = Tag::new(b"pstf");
           value
         }),
         zero_context,
@@ -603,7 +603,7 @@ impl IndicShapePlan {
       vatu: IndicWouldSubstituteFeature::new(
         &plan.ot_map,
         ({
-          let Ok(value) = hb_tag_t::new(b"vatu");
+          let Ok(value) = Tag::new(b"vatu");
           value
         }),
         zero_context,
@@ -618,7 +618,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"locl");
+      let Ok(value) = Tag::new(b"locl");
       value
     },
     F_PER_SYLLABLE,
@@ -627,7 +627,7 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
   planner.ot_map.enable_feature(
     {
-      let Ok(value) = hb_tag_t::new(b"ccmp");
+      let Ok(value) = Tag::new(b"ccmp");
       value
     },
     F_PER_SYLLABLE,
@@ -650,13 +650,13 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) {
 
 fn override_features(planner: &mut hb_ot_shape_planner_t) {
   planner.ot_map.disable_feature({
-    let Ok(value) = hb_tag_t::new(b"liga");
+    let Ok(value) = Tag::new(b"liga");
     value
   });
   planner.ot_map.add_gsub_pause(Some(syllabic_clear_var));
 }
 
-fn preprocess_text(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn preprocess_text(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   super::ot_shaper_vowel_constraints::preprocess_text_vowel_constraints(buffer);
 }
 
@@ -690,7 +690,7 @@ fn compose(_: &hb_ot_shape_normalize_context_t, a: Codepoint, b: Codepoint) -> O
   crate::hb::unicode::compose(a, b)
 }
 
-fn setup_masks(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
+fn setup_masks(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   buffer.allocate_var(GlyphInfo::INDIC_CATEGORY_VAR);
   buffer.allocate_var(GlyphInfo::INDIC_POSITION_VAR);
 
@@ -699,11 +699,7 @@ fn setup_masks(_: &hb_ot_shape_plan_t, _: &mut FontFuncsDispatch, buffer: &mut h
   }
 }
 
-fn setup_syllables(
-  _: &hb_ot_shape_plan_t,
-  _: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) -> bool {
+fn setup_syllables(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
   buffer.allocate_var(GlyphInfo::SYLLABLE_VAR);
 
   super::ot_shaper_indic_machine::find_syllables_indic(buffer);
@@ -720,7 +716,7 @@ fn setup_syllables(
 }
 
 fn initial_reordering(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -757,7 +753,7 @@ fn initial_reordering(
 }
 
 fn update_consonant_positions(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
@@ -790,7 +786,7 @@ fn update_consonant_positions(
 }
 
 fn consonant_position_from_face(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
   face: &hb_font_t,
   consonant: GlyphId,
@@ -845,7 +841,7 @@ fn consonant_position_from_face(
 }
 
 fn initial_reordering_syllable(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
   font_funcs: &mut FontFuncsDispatch,
   start: usize,
@@ -877,7 +873,7 @@ fn initial_reordering_syllable(
 }
 
 fn initial_reordering_consonant_syllable(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
   font_funcs: &mut FontFuncsDispatch,
   start: usize,
@@ -1071,7 +1067,7 @@ fn initial_reordering_consonant_syllable(
   {
     let mut last_pos = ot_position_t::POS_START;
     for i in start..end {
-      let ok = rb_flag_unsafe(
+      let inherits_position = rb_flag_unsafe(
         ({
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u32>(buffer.info[i].indic_category());
@@ -1084,7 +1080,7 @@ fn initial_reordering_consonant_syllable(
         | category_flag(ot_category_t::OT_CM)
         | category_flag(ot_category_t::OT_H))
         != 0;
-      match ok {
+      match inherits_position {
         true => {
           buffer.info[i].set_indic_position(last_pos);
 
@@ -1401,7 +1397,7 @@ fn initial_reordering_consonant_syllable(
 }
 
 fn initial_reordering_standalone_cluster(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
   face: &mut FontFuncsDispatch,
   start: usize,
@@ -1412,7 +1408,7 @@ fn initial_reordering_standalone_cluster(
 }
 
 fn final_reordering(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {
@@ -1434,7 +1430,7 @@ fn final_reordering(
 }
 
 fn final_reordering_impl(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &mut FontFuncsDispatch,
   start: usize,
   end: usize,

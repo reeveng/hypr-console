@@ -33,6 +33,7 @@
 //! this from its own screen has no way of finishing the job.
 
 use console_core_arguments::{CommandLine, NoSubcommand, Operands};
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::{Program, shell};
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
@@ -921,9 +922,9 @@ fn login(
 ) -> Result<Option<(u32, std::path::PathBuf)>, Never> {
   let mut fields = line.trim_end().split(':');
 
-  match bool::then_some(fields.next() == Some(expected), ()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match Equality::from(fields.next() == Some(expected)) {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(None),
   }
 
   let user_id = fields.nth(1).map(str::parse::<u32>);

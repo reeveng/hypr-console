@@ -1,11 +1,11 @@
 //! Timers, replies and shutdown driven through the production execution loop.
 
+use console_core_time::Duration;
 use std::cell::Cell;
 use std::error::Error;
 use std::io;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use console_core_bytes::Bytes;
 use console_core_never::Never;
@@ -624,10 +624,10 @@ fn run_on_worker(
   work: impl FnOnce() -> Result<Transition<State, Effect<Work>>, Never> + Send + 'static,
 ) -> io::Result<Transition<State, Effect<Work>>> {
   let (reply, finished) = mpsc::sync_channel(1);
-  let worker = thread::Builder::new().spawn(move || {
+  let worker = threads::LocalThreads::run(threads::spawn(thread::Builder::new(), move || {
     let Ok(transition) = work();
     let _receiver_may_have_left = reply.try_send(transition);
-  })?;
+  }))?;
   let Ok(()) = threads::let_go(worker);
 
   finished

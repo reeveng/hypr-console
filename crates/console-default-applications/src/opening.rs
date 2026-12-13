@@ -1,10 +1,11 @@
 //! Open a file or URL and read or change the desktop's file associations.
 
+use console_core_time::Duration;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_bus::connection::{Bus, Connector};
 pub use console_bus::connection::{Effect, LocalBus};

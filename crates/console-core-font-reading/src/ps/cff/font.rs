@@ -455,12 +455,9 @@ impl<'a> CffFontRef<'a> {
     let scaled_matrix = match self.top_dict.matrix {
       Some(top_matrix) => match subfont.matrix {
         Some(sub_matrix) => {
-          let scaling = match ::core::primitive::bool::then_some(
-            top_matrix.scale > 1 && sub_matrix.scale > 1,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => top_matrix.scale.min(sub_matrix.scale),
-            ::core::option::Option::None => 1,
+          let scaling = match (top_matrix.scale, sub_matrix.scale) {
+            (top @ 2.., sub @ 2..) => top.min(sub),
+            _ => 1,
           };
 
           let matrix = transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);

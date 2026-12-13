@@ -1,6 +1,7 @@
 //! Fixed-point math for TrueType instructions. Integer narrowing keeps low bits.
 //! Vector normalization performs at most 32 refinement steps and uses the last approximation.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use core::num::Wrapping;
@@ -113,7 +114,7 @@ pub fn mul_div(input: ProductRatio) -> Result<i32, Never> {
 }
 
 pub fn mul_div_no_round(input: ProductRatio) -> Result<i32, Never> {
-  let negative = (input.value < 0) ^ (input.multiplier < 0) ^ (input.divisor < 0);
+  let sign = input.value ^ input.multiplier ^ input.divisor;
   let product = u64::from(input.value.unsigned_abs())
     .wrapping_mul(u64::from(input.multiplier.unsigned_abs()));
   let magnitude = match product.checked_div(u64::from(input.divisor.unsigned_abs())) {
@@ -122,9 +123,9 @@ pub fn mul_div_no_round(input: ProductRatio) -> Result<i32, Never> {
   };
   let Ok(wide) = fitted::<_, i64>(magnitude);
   let Ok(result) = low_i32(wide);
-  Ok(match ::core::primitive::bool::then_some(negative, ()) {
-    ::core::option::Option::Some(()) => result.wrapping_neg(),
-    ::core::option::Option::None => result,
+  Ok(match sign {
+    ..0 => result.wrapping_neg(),
+    0.. => result,
   })
 }
 
@@ -143,77 +144,81 @@ pub fn normalize14(point: Point<i32>) -> Result<Point<i32>, Never> {
   const ZERO: Wrapping<u32> = Wrapping(0);
   let mut result = Point::default();
 
-  match ::core::primitive::bool::then_some(point.x < 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(point.x), &(0)) {
+    Some(::core::cmp::Ordering::Less) => {
       ux = ZERO - ux;
       sx = -sx;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(point.y < 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(point.y), &(0)) {
+    Some(::core::cmp::Ordering::Less) => {
       uy = ZERO - uy;
       sy = -sy;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match ::core::primitive::bool::then_some(ux == ZERO, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(ux == ZERO) {
+    Equality::Equal => {
       result.x = point.x.wrapping_div(4);
 
-      match ::core::primitive::bool::then_some(uy.0 > 0, ()) {
-        ::core::option::Option::Some(()) => result.y = (sy * Wrapping(0x10000) / Wrapping(4)).0,
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(uy.0), &(0)) {
+        Some(::core::cmp::Ordering::Greater) => {
+          result.y = (sy * Wrapping(0x10000) / Wrapping(4)).0
+        }
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
       return Ok(result);
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  match ::core::primitive::bool::then_some(uy == ZERO, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(uy == ZERO) {
+    Equality::Equal => {
       result.y = point.y.wrapping_div(4);
 
-      match ::core::primitive::bool::then_some(ux.0 > 0, ()) {
-        ::core::option::Option::Some(()) => result.x = (sx * Wrapping(0x10000) / Wrapping(4)).0,
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(ux.0), &(0)) {
+        Some(::core::cmp::Ordering::Greater) => {
+          result.x = (sx * Wrapping(0x10000) / Wrapping(4)).0
+        }
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
       return Ok(result);
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
-  let mut length = match ::core::primitive::bool::then_some(ux > uy, ()) {
-    ::core::option::Option::Some(()) => ux + (uy >> 1),
-    ::core::option::Option::None => uy + (ux >> 1),
+  let mut length = match ::core::cmp::PartialOrd::partial_cmp(&(ux), &(uy)) {
+    Some(::core::cmp::Ordering::Greater) => ux + (uy >> 1),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => uy + (ux >> 1),
   };
   let Ok(leading) = fitted::<_, i32>(length.0.leading_zeros());
   let mut shift = Wrapping(leading);
   let Ok(initial_shift) = index(leading);
   shift -= Wrapping(15)
-    + match ::core::primitive::bool::then_some(
-      length >= (Wrapping(0xAAAAAAAAu32) >> initial_shift),
-      (),
+    + match ::core::cmp::PartialOrd::partial_cmp(
+      &(length),
+      &(Wrapping(0xAAAAAAAAu32) >> initial_shift),
     ) {
-      ::core::option::Option::Some(()) => Wrapping(1),
-      ::core::option::Option::None => Wrapping(0),
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Wrapping(1),
+      Some(::core::cmp::Ordering::Less) | None => Wrapping(0),
     };
 
-  match ::core::primitive::bool::then_some(shift.0 > 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(shift.0), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let Ok(amount) = index(shift.0);
       ux <<= amount;
       uy <<= amount;
-      length = match ::core::primitive::bool::then_some(ux > uy, ()) {
-        ::core::option::Option::Some(()) => ux + (uy >> 1),
-        ::core::option::Option::None => uy + (ux >> 1),
+      length = match ::core::cmp::PartialOrd::partial_cmp(&(ux), &(uy)) {
+        Some(::core::cmp::Ordering::Greater) => ux + (uy >> 1),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => uy + (ux >> 1),
       };
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
       let Ok(amount) = index(shift.0.unsigned_abs());
       ux >>= amount;
       uy >>= amount;
@@ -239,9 +244,9 @@ pub fn normalize14(point: Point<i32>) -> Result<Point<i32>, Never> {
     delta = delta * ((Wrapping(0x10000) + correction) >> 8) / Wrapping(0x10000);
     correction += delta;
 
-    match ::core::primitive::bool::then_some(delta <= Wrapping(0), ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(delta), &(Wrapping(0))) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Greater) | None => {}
     }
   }
 

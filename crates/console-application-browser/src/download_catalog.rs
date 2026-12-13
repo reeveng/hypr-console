@@ -2,6 +2,7 @@
 //! sidecars are the durable records. A scan constructs a fresh snapshot.
 //! Gregorian eras start on March 1, placing leap day at the end of the year.
 
+use console_core_time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs::File;
@@ -10,7 +11,6 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
-use std::time::Duration;
 
 use console_browser_downloads::{DownloadServices, LocalDownloads};
 use console_core_atomic_writes::filesystem::{self, FileSystem};
@@ -577,7 +577,6 @@ mod tests {
   use super::*;
   use crate::downloads::Staging;
   use console_core_atomic_writes::LocalFiles;
-  use std::fs;
 
   const FIRST: &str = "12345678-abcd-4321-bcde-000000000001";
   const SECOND: &str = "12345678-abcd-4321-bcde-000000000002";
@@ -614,7 +613,7 @@ mod tests {
     let legacy = root.join(LEGACY);
 
     for directory in [&first, &second, &legacy] {
-      fs::create_dir(directory)?;
+      LocalFiles::run(filesystem::create_directory(directory))?;
     }
 
     fixture(first.join("Report.PDF"), b"first")?;
@@ -627,7 +626,10 @@ mod tests {
     fixture(second.join(".download.json"), b"corrupt metadata")?;
     let outside = root.join("external-file");
     fixture(&outside, b"external")?;
-    std::os::unix::fs::symlink(&outside, first.join("linked-file"))?;
+    LocalFiles::run(filesystem::symbolic_link(
+      &outside,
+      first.join("linked-file"),
+    ))?;
 
     Ok(first)
   }
@@ -663,7 +665,10 @@ mod tests {
     assert_eq!(search_count(&catalog, "linked-file"), Ok(0));
     assert_eq!(search_count(&catalog, SECOND), Ok(1));
 
-    fs::rename(first.join("Report.PDF"), first.join("Renamed.pdf"))?;
+    LocalFiles::run(filesystem::rename(
+      first.join("Report.PDF"),
+      first.join("Renamed.pdf"),
+    ))?;
     let stale = LocalFiles::run(catalog.file(&found.id));
     assert!(matches!(stale, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
     let rebuilt = LocalDownloads::run(Catalog::scan(root))?;
@@ -694,7 +699,7 @@ mod tests {
     )?;
     let root = temporary.as_ref();
     let first = root.join(FIRST);
-    fs::create_dir(&first)?;
+    LocalFiles::run(filesystem::create_directory(&first))?;
     fixture(first.join("report.pdf"), b"first")?;
     fixture(first.join(".download.json"), br#"{"saved_at":1}"#)?;
 
@@ -721,7 +726,7 @@ mod tests {
     view.paint(&mut pixels, frame, &colors, &font)?;
 
     let second = root.join(SECOND);
-    fs::create_dir(&second)?;
+    LocalFiles::run(filesystem::create_directory(&second))?;
     fixture(second.join("report.pdf"), b"second")?;
     fixture(second.join(".download.json"), br#"{"saved_at":2}"#)?;
     let catalog_scan = LocalDownloads::run(Catalog::scan(root))?;

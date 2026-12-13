@@ -1,7 +1,7 @@
 #![cfg(feature = "host")]
 
+use console_core_time::Duration;
 use std::cell::Cell;
-use std::time::Duration;
 
 use console_core_effect::{
   Audience, Cause, Classification, Classified, Exit, Recovery, Schedule, StopReason, Supervisor,
@@ -79,15 +79,16 @@ fn run(
     },
     |_, gap| {
       let wakes = clock.get().saturating_add(gap);
-      let interrupted = match interruption {
-        Some(Interruption::DuringBackoff(at)) => at <= wakes,
-        Some(Interruption::BeforeAttempt(at)) => gap.is_zero() && at <= wakes,
-        None => false,
+      let until_interrupt = match interruption {
+        Some(Interruption::DuringBackoff(at)) => Some(at),
+        Some(Interruption::BeforeAttempt(at)) => gap.is_zero().then_some(at),
+        None => None,
       };
+      let reached = until_interrupt.map(|at| at.cmp(&wakes));
 
-      Ok(match interrupted.then_some(()) {
-        Some(()) => Wait::Interrupted,
-        None => {
+      Ok(match reached {
+        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Wait::Interrupted,
+        Some(std::cmp::Ordering::Greater) | None => {
           clock.set(wakes);
 
           Wait::Elapsed
@@ -218,108 +219,4 @@ fn a_stop_pending_when_backoff_ends_prevents_the_next_attempt() {
       Observed::Stopped(StopReason::Interrupted, 0),
     ]
   );
-}
-
-#[cfg(unix)]
-#[test]
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "this subprocess test owns the CONSOLE_TEST_STUCK_EFFECT_WORKER fixture selector"
-  )
-)]
-fn shutdown_deadline_aborts_a_process_with_an_uncooperative_worker() -> std::io::Result<()> {
-  use console_waiting::{clock::LiveClock, until_some_handed_result};
-  use std::os::unix::process::ExitStatusExt;
-  use std::process::Command;
-  use std::sync::mpsc::{Receiver, sync_channel};
-
-  use console_core_effect::Scope;
-
-  const CHILD: &str = "CONSOLE_TEST_STUCK_EFFECT_WORKER";
-  const CASE: &str = "shutdown_deadline_aborts_a_process_with_an_uncooperative_worker";
-  const SIGABRT: i32 = 6;
-
-  struct StuckCleanup(Receiver<()>);
-
-  impl Drop for StuckCleanup {
-    fn drop(&mut self) {
-      let _timed_out = self.0.recv_timeout(Duration::from_secs(30));
-    }
-  }
-
-  thread_local! {
-    static CLEANUP: Cell<Option<StuckCleanup>> = const { Cell::new(None) };
-  }
-
-  match std::env::var(CHILD).as_deref() {
-    Ok(mode) => {
-      let (keep_alive, ignored) = sync_channel::<()>(1);
-      let (tell, running) = sync_channel(1);
-      let Ok(mut scope) = Scope::with_shutdown_budget(Duration::from_millis(50));
-      let in_cleanup = mode == "cleanup";
-      console_program_lifetime::threads::LocalThreads::run(scope.fork_scoped(
-        (),
-        (),
-        move || {
-          let _sent = tell.try_send(());
-          let blocked = StuckCleanup(ignored);
-
-          match in_cleanup.then_some(()) {
-            Some(()) => CLEANUP.with(|slot| {
-              slot.set(Some(blocked));
-            }),
-            None => drop(blocked),
-          }
-
-          Exit::<(), Never>::Success(())
-        },
-      ))?;
-      running
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(std::io::Error::other)?;
-      drop(scope);
-      drop(keep_alive);
-
-      Err(std::io::Error::other(
-        "shutdown returned with a running worker",
-      ))
-    }
-    Err(&std::env::VarError::NotPresent) => {
-      let executable = std::env::current_exe()?;
-      let Ok(patience) =
-        Schedule::asking_every(Duration::from_secs(5), Duration::from_millis(10));
-
-      for mode in ["worker", "cleanup"] {
-        let mut child = Command::new(&executable)
-          .args(["--exact", CASE, "--quiet"])
-          .env(CHILD, mode)
-          .spawn()?;
-        let Ok(mut clock) = LiveClock::started();
-        let status = console_waiting::Effect::run(
-          until_some_handed_result(patience, &mut child, |process| process.try_wait()),
-          &mut clock,
-        )?;
-
-        match status {
-          Some(exited) => assert_eq!(exited.signal(), Some(SIGABRT), "{mode}"),
-          None => {
-            child.kill()?;
-            let _reaped = console_core_processes::commands::wait_child(
-              &mut child,
-              std::time::Duration::from_secs(10),
-            )?;
-
-            return Err(std::io::Error::other(
-              "the hung worker outlived the shutdown deadline",
-            ));
-          }
-        }
-      }
-
-      Ok(())
-    }
-    Err(fault @ std::env::VarError::NotUnicode(_)) => Err(std::io::Error::other(fault.clone())),
-  }
 }

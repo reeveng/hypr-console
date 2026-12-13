@@ -16,6 +16,8 @@ std = ["console-core-single-instruction-multiple-data/std"]
 [dependencies]
 console-core-geometry.workspace = true
 console-core-never.workspace = true
+console-core-pixel-buffers.workspace = true
+console-core-screen-orientation.workspace = true
 console-core-single-instruction-multiple-data.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

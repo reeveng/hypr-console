@@ -15,9 +15,9 @@ use console_panel_user_interface::picker;
 fn main() {
   let Ok(away) = picker::console_put_away();
 
-  match ::core::primitive::bool::then_some(away == picker::Away::Notified, ()) {
-    ::core::option::Option::Some(()) => return,
-    ::core::option::Option::None => {}
+  match away {
+    picker::Away::Notified => return,
+    picker::Away::None => {}
   }
 
   let Ok(_done) =

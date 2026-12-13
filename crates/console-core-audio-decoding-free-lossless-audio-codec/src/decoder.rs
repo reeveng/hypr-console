@@ -22,7 +22,8 @@ use console_core_audio_decoding_interfaces::errors::{Result, decode_error, unsup
 use console_core_audio_decoding_interfaces::formats::Packet;
 use console_core_audio_decoding_interfaces::support_codec;
 use console_core_audio_decoding_interfaces::units::TimeBase;
-use console_core_byte_streams::{BitReaderLtr, BufReader, FlagBit, ReadBitsLtr};
+use console_core_byte_streams::{BitReaderLtr, BufReader, ReadBitsLtr};
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -251,7 +252,10 @@ impl Decoder for FlacDecoder {
       (Some(validator), Some(VerificationCheck::Md5(expected))) => {
         let Ok(decoded) = validator.md5();
 
-        VerificationOutcome::from(decoded == expected)
+        match decoded.cmp(&expected) {
+          core::cmp::Ordering::Equal => VerificationOutcome::Passed,
+          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => VerificationOutcome::Failed,
+        }
       }
       (
         Some(_),
@@ -309,8 +313,8 @@ fn read_subframe<B: ReadBitsLtr>(bs: &mut B, frame_bps: u32, buf: &mut [i32]) ->
   let padding = bs.read_flag()?;
 
   match padding {
-    FlagBit::One => return decode_error("flac: subframe padding is not 0"),
-    FlagBit::Zero => (),
+    Bit::One => return decode_error("flac: subframe padding is not 0"),
+    Bit::Zero => (),
   }
 
   let encoded = bs.read_bits_leq32(6)?;
@@ -319,12 +323,12 @@ fn read_subframe<B: ReadBitsLtr>(bs: &mut B, frame_bps: u32, buf: &mut [i32]) ->
   let wasted = bs.read_flag()?;
 
   let dropped_bps = match wasted {
-    FlagBit::One => {
+    Bit::One => {
       let zeros = bs.read_unary_zeros()?;
 
       zeros.saturating_add(1)
     }
-    FlagBit::Zero => 0,
+    Bit::Zero => 0,
   };
 
   let bps = match frame_bps.checked_sub(dropped_bps) {
@@ -500,9 +504,11 @@ fn decode_residual<B: ReadBitsLtr>(
 
   let expected = n_partitions.checked_mul(n_partition_samples);
 
-  match expected.filter(|total| *total == length) {
-    Some(_) => (),
-    None => return decode_error("flac: block size is not same as encoded residual"),
+  match expected.map(|total| total.cmp(&length)) {
+    Some(Ordering::Equal) => (),
+    Some(Ordering::Less | Ordering::Greater) | None => {
+      return decode_error("flac: block size is not same as encoded residual");
+    }
   }
 
   let Ok(partition) = index(n_partition_samples);

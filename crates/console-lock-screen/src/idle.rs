@@ -1,12 +1,14 @@
 //! Inactivity preferences shared by Settings and the idle service.
 
 use console_battery::PowerSource;
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
-use console_defaults::LocalDefaults;
+use console_defaults::{Setting, Store};
 
 use crate::LockScreen;
 
 pub mod policy;
+pub mod service;
 
 pub const SERVICE: &str = "console-idle.service";
 const SUSPEND_SETTING: &str = "lock-screen-on-suspend";
@@ -110,12 +112,19 @@ impl Profile {
   pub const ALL: [Self; 3] = [Self::General, Self::OnBattery, Self::PluggedIn];
 }
 
-pub fn on_suspend() -> Result<LockScreen, Never> {
-  let Ok(value) = LocalDefaults::run(console_defaults::setting(SUSPEND_SETTING));
-  crate::read_switch(SUSPEND_SETTING, value.as_deref())
+#[must_use]
+pub fn on_suspend<Dependency: Store>() -> impl Effect<LockScreen, Never, Dependency> {
+  |settings: &mut Dependency| {
+    let Ok(value) = console_defaults::setting(SUSPEND_SETTING).run(settings);
+
+    crate::read_switch(SUSPEND_SETTING, value.as_deref())
+  }
 }
 
-pub fn choose_on_suspend(chosen: LockScreen) -> Result<(), Never> {
+#[must_use]
+pub fn choose_on_suspend<Dependency: Store>(
+  chosen: LockScreen,
+) -> impl Effect<(), Never, Dependency> {
   crate::set_switch(SUSPEND_SETTING, chosen)
 }
 
@@ -147,9 +156,9 @@ impl Action {
     })
   }
 
-  fn stored(self, profile: Profile) -> Result<Option<Delay>, Never> {
+  fn stored(self, profile: Profile, settings: &mut impl Store) -> Result<Option<Delay>, Never> {
     let Ok(key) = self.key(profile);
-    let Ok(value) = LocalDefaults::run(console_defaults::setting(key));
+    let Ok(value) = console_defaults::setting(key).run(settings);
 
     match value.as_deref() {
       Some(text) => Delay::stored(text),
@@ -157,36 +166,72 @@ impl Action {
     }
   }
 
-  pub fn delay(self, profile: Profile) -> Result<Delay, Never> {
-    let Ok(preferred) = self.stored(profile);
-    let configured = preferred.or_else(|| {
-      let Ok(general) = self.stored(Profile::General);
-      general
-    });
-    Ok(match configured {
-      Some(delay) => delay,
-      None => match self {
-        Self::Dim => Delay(Some(120)),
-        Self::Blank | Self::Lock => Delay::default(),
-        Self::Suspend => Delay(Some(600)),
-      },
-    })
+  #[must_use]
+  pub fn delay<Dependency: Store>(
+    self,
+    profile: Profile,
+  ) -> impl Effect<Delay, Never, Dependency> {
+    move |settings: &mut Dependency| {
+      let Ok(preferred) = self.stored(profile, settings);
+
+      match preferred {
+        Some(delay) => return Ok(delay),
+        None => {}
+      }
+
+      let Ok(general) = self.stored(Profile::General, settings);
+
+      Ok(match general {
+        Some(delay) => delay,
+        None => match self {
+          Self::Dim => Delay(Some(120)),
+          Self::Blank | Self::Lock => Delay::default(),
+          Self::Suspend => Delay(Some(600)),
+        },
+      })
+    }
   }
 
-  pub fn choose(self, profile: Profile, delay: Delay) -> Result<(), Never> {
-    let Ok(key) = self.key(profile);
-    let Ok(seconds) = delay.seconds();
-    let value = seconds.map_or_else(|| "never".to_owned(), |timeout| timeout.to_string());
-    LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-      key,
-      value: &value,
-    }))
+  #[must_use]
+  pub fn choose<Dependency: Store>(
+    self,
+    profile: Profile,
+    delay: Delay,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |settings: &mut Dependency| {
+      let Ok(key) = self.key(profile);
+      let Ok(seconds) = delay.seconds();
+      let value = seconds.map_or_else(|| "never".to_owned(), |timeout| timeout.to_string());
+
+      console_defaults::set(Setting { key, value: &value }).run(settings)
+    }
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::path::{Path, PathBuf};
+
+  #[derive(Default)]
+  struct Settings(String);
+
+  impl Store for Settings {
+    fn path(&mut self) -> Result<Option<PathBuf>, Never> {
+      Ok(Some(PathBuf::from("/defaults")))
+    }
+
+    fn read(&mut self, _at: &Path) -> Result<String, console_defaults::Unread> {
+      Ok(self.0.clone())
+    }
+
+    fn set(&mut self, _at: &Path, setting: Setting<'_>) -> Result<(), Never> {
+      let Ok(updated) = console_defaults::with_setting(&self.0, setting);
+      self.0 = updated;
+
+      Ok(())
+    }
+  }
 
   #[test]
   fn accepts_custom_seconds_minutes_and_hours() -> Result<(), InvalidDelay> {
@@ -220,5 +265,30 @@ mod tests {
         Some(delay)
       );
     }
+  }
+
+  #[test]
+  fn an_explicit_never_overrides_the_general_delay_in_the_supplied_store() {
+    let mut settings = Settings::default();
+    let general = Delay::default();
+    let Ok(()) = Action::Blank
+      .choose(Profile::General, general)
+      .run(&mut settings);
+    assert_eq!(
+      Action::Blank.delay(Profile::OnBattery).run(&mut settings),
+      Ok(general)
+    );
+
+    let Ok(()) = Action::Blank
+      .choose(Profile::OnBattery, Delay::NEVER)
+      .run(&mut settings);
+    assert_eq!(
+      Action::Blank.delay(Profile::OnBattery).run(&mut settings),
+      Ok(Delay::NEVER)
+    );
+    assert_eq!(
+      Action::Blank.delay(Profile::PluggedIn).run(&mut settings),
+      Ok(general)
+    );
   }
 }

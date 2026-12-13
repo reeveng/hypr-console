@@ -23,6 +23,7 @@ pub mod nested;
 pub mod session;
 pub mod staging;
 
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -154,8 +155,8 @@ pub(crate) fn child_name(name: &str) -> Result<Option<RelativePath<'_>>, Never> 
   let path = Path::new(name);
 
   Ok(
-    match (path.file_name() == Some(path.as_os_str())).then_some(()) {
-      Some(()) => match RelativePath::new(path) {
+    match Equality::from(path.file_name() == Some(path.as_os_str())) {
+      Equality::Equal => match RelativePath::new(path) {
         Ok(child) => Some(child),
         Err(fault) => {
           console_core_logging::debug!("console-desktop: invalid child name: {fault}");
@@ -163,7 +164,7 @@ pub(crate) fn child_name(name: &str) -> Result<Option<RelativePath<'_>>, Never> 
           None
         }
       },
-      None => None,
+      Equality::Unequal => None,
     },
   )
 }
@@ -187,19 +188,18 @@ pub(crate) fn process_presence(pid: rustix::process::Pid) -> Result<Process, Nev
 }
 
 pub(crate) fn open_regular(at: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
-  use rustix::fs::{Mode, OFlags};
+  use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
+  use console_operating_system_linux::files::LocalFileDescriptors;
 
-  let descriptor = rustix::fs::open(
-    at,
-    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-    Mode::empty(),
+  let file = LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))?;
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    &file,
   )?;
-  let file = std::fs::File::from(descriptor);
-  let metadata = file.metadata()?;
 
-  match metadata.is_file().then_some(()) {
-    Some(()) => Ok((file, metadata)),
-    None => Err(std::io::Error::new(
+  match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => Ok((file, metadata)),
+    RegularFile::Other => Err(std::io::Error::new(
       std::io::ErrorKind::InvalidInput,
       format!("{} is not a regular file", at.display()),
     )),
@@ -242,6 +242,20 @@ mod tests {
       let Ok(refused) = child_name(name);
 
       assert!(refused.is_none(), "accepted {name:?}");
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
     }
   }
 }

@@ -114,6 +114,15 @@ pub enum Stop {
   No,
 }
 
+impl From<bool> for Stop {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Requested,
+      false => Self::No,
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit095_no_unsafe_in_a_handler",
   expect(
@@ -153,19 +162,21 @@ pub fn clear_stop_receiver() -> Result<(), Never> {
 }
 
 pub fn stop_pipe() -> io::Result<OwnedFd> {
-  match PIPE.get() {
-    Some(_) => {}
+  let (reading, _) = match PIPE.get() {
+    Some(ends) => ends,
     None => {
       let ends = rustix::pipe::pipe_with(
         rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
       )?;
       let _already_created = PIPE.set(ends);
-    }
-  }
 
-  let (reading, _) = PIPE
-    .get()
-    .ok_or_else(|| io::Error::other("the signal pipe was unavailable"))?;
+      let stored = PIPE
+        .get()
+        .ok_or_else(|| io::Error::other("the signal pipe was unavailable"))?;
+
+      stored
+    }
+  };
   let listening = reading.try_clone()?;
 
   #[cfg_attr(
@@ -188,12 +199,7 @@ pub fn stop_pipe() -> io::Result<OwnedFd> {
 }
 
 pub fn stop_state() -> Result<Stop, Never> {
-  Ok(
-    match bool::then_some(STOP_REQUESTED.load(Ordering::SeqCst), ()) {
-      Some(()) => Stop::Requested,
-      None => Stop::No,
-    },
-  )
+  Ok(Stop::from(STOP_REQUESTED.load(Ordering::SeqCst)))
 }
 
 pub fn reset_stop() -> Result<(), Never> {
@@ -227,9 +233,9 @@ extern "C" fn on_stop(number: c_int) {
     _flag => {}
   }
 
-  match bool::then_some(STOP_REQUESTED.swap(true, Ordering::SeqCst), ()) {
-    Some(()) => {}
-    None => return,
+  match Stop::from(STOP_REQUESTED.swap(true, Ordering::SeqCst)) {
+    Stop::Requested => {}
+    Stop::No => return,
   }
 
   let again = match Signal::from_named_raw(number) {
@@ -373,16 +379,13 @@ mod tests {
 
   #[test]
   fn stopping_twice_restores_the_default_disposition() -> Result<(), io::Error> {
+    use console_core_internal_programs::{LocalInternalPrograms, current_command};
     use std::os::unix::process::ExitStatusExt;
 
-    let me = std::env::current_exe()?;
+    let mut command = LocalInternalPrograms::run(current_command())?;
     let child = console_program_lifetime::Effect::run(
       console_program_lifetime::capture_output(),
-      std::process::Command::new(me).args([
-        "--exact",
-        "tests::request_stop_in_child",
-        "--ignored",
-      ]),
+      command.args(["--exact", "tests::request_stop_in_child", "--ignored"]),
     )?;
 
     assert_eq!(
@@ -425,10 +428,7 @@ mod tests {
       stop_state() == Ok(Stop::Requested)
     });
 
-    Ok(match bool::then_some(requested, ()) {
-      Some(()) => Stop::Requested,
-      None => Stop::No,
-    })
+    Ok(Stop::from(requested))
   }
 
   #[test]

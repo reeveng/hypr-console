@@ -4,18 +4,18 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use console_core_atomic_writes::{LocalFiles, filesystem, open_lock_file, run_shared};
 use console_core_external_programs::{
   Effect, Installed, LocalPrograms, Program, Programs, installed,
 };
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_places::{Base, LocalPlaces, Locations};
-use rustix::fs::{FlockOperation, flock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -67,7 +67,7 @@ impl NixService for LocalNix {
   }
 
   fn inspect_profile(&mut self, at: &Path) -> io::Result<()> {
-    fs::symlink_metadata(at).map(drop)
+    LocalFiles::run(filesystem::link_metadata(at)).map(drop)
   }
 
   fn lock_profile(&mut self, profile: &Profile) -> io::Result<File> {
@@ -127,13 +127,13 @@ impl Installable {
           .args(["build", "--dry-run", "--no-link", "--", &self.reference]),
       )?;
 
-      match response.status.success().then_some(()) {
-        Some(()) => {
+      match response.status.code() {
+        Some(0) => {
           let diagnostic = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
           let Ok(estimate) = estimate_from(diagnostic);
           Ok(estimate)
         }
-        None => checked(response).map(|_| Estimate::Unavailable),
+        Some(_) | None => checked(response).map(|_| Estimate::Unavailable),
       }
     }
   }
@@ -148,12 +148,13 @@ pub enum Estimate {
 }
 
 fn estimate_from(diagnostic: &str) -> Result<Estimate, Never> {
-  match diagnostic
+  let required = diagnostic
     .lines()
     .any(|line| line.ends_with("will be built:"))
-    .then_some(())
-  {
-    Some(()) => return Ok(Estimate::RequiresBuild),
+    .then_some(Estimate::RequiresBuild);
+
+  match required {
+    Some(estimate) => return Ok(estimate),
     None => {}
   }
 
@@ -211,28 +212,42 @@ pub fn installed_size<Service: NixService>(
 }
 
 fn sum_sizes(sizes: &str) -> io::Result<u64> {
-  let sizes_by_path = sizes.lines().map(|line| {
+  let mut sizes_by_path = sizes.lines().map(|line| {
     let (_, bytes) = line
       .rsplit_once('\t')
       .ok_or_else(|| io::Error::other("Missing Nix store path size"))?;
     bytes.trim().parse::<u64>().map_err(io::Error::other)
   });
-  let mut rows = sizes_by_path.peekable();
+  let first = match sizes_by_path.next() {
+    Some(bytes) => bytes?,
+    None => return Err(io::Error::other("Nix returned no store path sizes")),
+  };
 
-  match rows.peek() {
-    Some(_) => rows.try_fold(0_u64, |total, size| {
-      let bytes = size?;
-      total
-        .checked_add(bytes)
-        .ok_or_else(|| io::Error::other("Nix path sizes exceed the supported range"))
-    }),
-    None => Err(io::Error::other("Nix returned no store path sizes")),
-  }
+  sizes_by_path.try_fold(first, |total, size| {
+    let bytes = size?;
+    total
+      .checked_add(bytes)
+      .ok_or_else(|| io::Error::other("Nix path sizes exceed the supported range"))
+  })
 }
 
 #[derive(Clone)]
 pub struct Profile {
   path: PathBuf,
+}
+
+enum Installation {
+  Present,
+  Absent,
+}
+
+impl From<bool> for Installation {
+  fn from(installed: bool) -> Self {
+    match installed {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
 }
 
 impl Profile {
@@ -255,9 +270,9 @@ impl Profile {
     move |nix: &mut Service| {
       match nix.inspect_profile(&self.path) {
         Ok(_metadata) => {}
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => return Ok(Vec::new()),
-          None => return Err(fault),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => return Ok(Vec::new()),
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
         },
       }
 
@@ -268,13 +283,6 @@ impl Profile {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    expect(
-      explicit040_no_torn_write,
-      reason = "this opens the shared flock inode without truncation and writes no file contents"
-    )
-  )]
   fn lock_locally(&self) -> io::Result<File> {
     let directory = self
       .path
@@ -287,18 +295,15 @@ impl Profile {
     let mut lock_name = file.to_os_string();
     lock_name.push(".lock");
     let lock_path = self.path.with_file_name(lock_name);
-    fs::create_dir_all(directory)?;
-    let lock = OpenOptions::new()
-      .write(true)
-      .create(true)
-      .truncate(false)
-      .open(lock_path)?;
-    flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|fault| match fault {
-      rustix::io::Errno::AGAIN => {
+    LocalFiles::run(filesystem::create_folders(directory))?;
+    let lock = LocalFiles::run(open_lock_file(&lock_path))?;
+    run_shared(filesystem::try_lock(), &lock).map_err(|fault| match fault {
+      TryLockError::WouldBlock => {
         io::Error::other("Another store window is changing your packages.")
       }
-      other => io::Error::from(other),
+      TryLockError::Error(other) => other,
     })?;
+
     Ok(lock)
   }
 
@@ -312,8 +317,8 @@ impl Profile {
       let installed = self.installed(package, nix)?;
 
       match installed {
-        Some(()) => return Ok(()),
-        None => {}
+        Installation::Present => return Ok(()),
+        Installation::Absent => {}
       }
 
       let Ok(mut command) = self.command("install");
@@ -324,14 +329,14 @@ impl Profile {
       match checked(response) {
         Ok(_) => Ok(()),
         Err(fault) => match self.installed(package, nix) {
-          Ok(Some(())) => {
+          Ok(Installation::Present) => {
             console_core_logging::warn!(
               "Nix reported an error after installing {}: {fault}",
               package.attribute
             );
             Ok(())
           }
-          Ok(None) | Err(_) => Err(fault),
+          Ok(Installation::Absent) | Err(_) => Err(fault),
         },
       }
     }
@@ -341,14 +346,11 @@ impl Profile {
     &self,
     package: &Installable,
     nix: &mut impl NixService,
-  ) -> io::Result<Option<()>> {
+  ) -> io::Result<Installation> {
     let rows = self.list().run(nix)?;
-    Ok(
-      rows
-        .iter()
-        .any(|row| row.attribute == package.attribute)
-        .then_some(()),
-    )
+    Ok(Installation::from(
+      rows.iter().any(|row| row.attribute == package.attribute),
+    ))
   }
 
   #[must_use]
@@ -454,11 +456,11 @@ fn command() -> core::result::Result<Command, Never> {
 }
 
 fn checked(response: Output) -> io::Result<Vec<u8>> {
-  match bool::then_some(response.status.success(), ()) {
-    Some(()) => {
+  match response.status.code() {
+    Some(0) => {
       return Ok(response.stdout);
     }
-    None => {}
+    Some(_) | None => {}
   }
 
   let stderr = std::str::from_utf8(&response.stderr).map_err(|fault| {
@@ -515,16 +517,28 @@ enum SearchAccess {
   SystemStoreUnavailable,
 }
 
+impl From<bool> for SearchAccess {
+  fn from(store_unavailable: bool) -> Self {
+    match store_unavailable {
+      true => Self::SystemStoreUnavailable,
+      false => Self::Available,
+    }
+  }
+}
+
 fn search_access(response: &Output) -> Result<SearchAccess, Never> {
   let diagnostic = match std::str::from_utf8(&response.stderr) {
     Ok(text) => text,
     Err(_unreadable) => return Ok(SearchAccess::Available),
   };
   let Ok(access) = system_store_access(diagnostic);
-  let unavailable = !response.status.success() && access == SearchAccess::SystemStoreUnavailable;
-  Ok(match unavailable.then_some(()) {
-    Some(()) => SearchAccess::SystemStoreUnavailable,
-    None => SearchAccess::Available,
+  Ok(match (access, response.status.code()) {
+    (SearchAccess::SystemStoreUnavailable, None | Some(..=-1 | 1..)) => {
+      SearchAccess::SystemStoreUnavailable
+    }
+    (SearchAccess::SystemStoreUnavailable, Some(0)) | (SearchAccess::Available, _) => {
+      SearchAccess::Available
+    }
   })
 }
 
@@ -543,10 +557,7 @@ fn system_store_access(diagnostic: &str) -> Result<SearchAccess, Never> {
         || line.contains("Connection refused"));
     local || daemon
   });
-  Ok(match unavailable.then_some(()) {
-    Some(()) => SearchAccess::SystemStoreUnavailable,
-    None => SearchAccess::Available,
-  })
+  Ok(SearchAccess::from(unavailable))
 }
 
 fn search_command(
@@ -574,17 +585,13 @@ fn search_command(
 }
 
 fn search_response(response: Output) -> io::Result<Vec<SearchMatch>> {
-  match {
-    bool::then_some(
-      !response.status.success()
-        && std::str::from_utf8(&response.stderr)
-          .is_ok_and(|stderr| stderr.contains("no results for the given search term")),
-      (),
-    )
-  } {
-    Some(()) => {
-      return Ok(Vec::new());
-    }
+  let empty = (!response.status.success()
+    && std::str::from_utf8(&response.stderr)
+      .is_ok_and(|stderr| stderr.contains("no results for the given search term")))
+  .then(Vec::new);
+
+  match empty {
+    Some(results) => return Ok(results),
     None => {}
   }
 
@@ -597,11 +604,11 @@ fn literal(term: &str) -> core::result::Result<String, Never> {
   let mut pattern = String::new();
 
   for letter in term.chars() {
-    match bool::then_some(".^$|()[]{}*+?\\".contains(letter), ()) {
-      Some(()) => {
+    match Membership::from(".^$|()[]{}*+?\\".contains(letter)) {
+      Membership::Included => {
         pattern.push('\\');
       }
-      None => {}
+      Membership::Excluded => {}
     }
 
     pattern.push(letter);
@@ -862,5 +869,19 @@ mod tests {
     assert_eq!(older_row.name, "0");
     assert_eq!(older_row.attribute, "obs-studio");
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

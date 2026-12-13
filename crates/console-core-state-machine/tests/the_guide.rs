@@ -7,9 +7,7 @@
 
 #![cfg(feature = "alloc")]
 
-#[cfg(all(feature = "std", unix))]
-use std::path::PathBuf;
-
+use console_core_bytes::Bytes;
 use console_core_state_machine::{
   Decoder, EffectDependencies, Encoder, Machine, Never, ParseError, Queue, Serializable,
   SerializableMachine, Service, Version, restore, run, snapshot,
@@ -313,15 +311,13 @@ fn a_layout_nobody_answers_is_said_rather_than_read() {
   );
 }
 
-#[cfg(all(feature = "std", unix))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Book {
-  file: Option<PathBuf>,
+  file: Option<Bytes>,
   title: String,
   page: u32,
 }
 
-#[cfg(all(feature = "std", unix))]
 impl Serializable for Book {
   fn encode(&self, encoder: &mut Encoder) -> Result<(), Never> {
     let Ok(()) = self.file.encode(encoder);
@@ -331,7 +327,7 @@ impl Serializable for Book {
   }
 
   fn decode(decoder: &mut Decoder<'_>) -> Result<Self, ParseError> {
-    let file = Option::<PathBuf>::decode(decoder)?;
+    let file = Option::<Bytes>::decode(decoder)?;
     let title = String::decode(decoder)?;
     let page = u32::decode(decoder)?;
 
@@ -339,10 +335,8 @@ impl Serializable for Book {
   }
 }
 
-#[cfg(all(feature = "std", unix))]
 struct Shelf;
 
-#[cfg(all(feature = "std", unix))]
 impl Machine for Shelf {
   type Input = ();
   type State = Vec<Book>;
@@ -366,17 +360,16 @@ impl Machine for Shelf {
   }
 }
 
-#[cfg(all(feature = "std", unix))]
 impl SerializableMachine for Shelf {
   const VERSION: Version = Version(1);
 }
 
-#[cfg(all(feature = "std", unix))]
 #[test]
 fn a_state_of_lists_paths_and_names_comes_back_whole() -> Result<(), Failure> {
+  let Ok(filename) = Bytes::copy_from_slice(b"/home/someone/Books/Middlemarch-\xff.epub");
   let shelf = vec![
     Book {
-      file: Some(PathBuf::from("/home/someone/Books/Middlemarch.epub")),
+      file: Some(filename),
       title: "Middlemarch".to_string(),
       page: 412,
     },

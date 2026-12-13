@@ -61,21 +61,18 @@ pub fn small_memset<T: Copy, const UP_TO: usize, const WITH_DEFAULT: bool>(
     Ok(())
   }
 
-  match (buf.len(), UP_TO) {
-    (1, 1..) => write_array::<T, 1>(buf, val),
-    (2, 2..) => write_array::<T, 2>(buf, val),
-    (4, 4..) => write_array::<T, 4>(buf, val),
-    (8, 8..) => write_array::<T, 8>(buf, val),
-    (16, 16..) => write_array::<T, 16>(buf, val),
-    (32, 32..) => write_array::<T, 32>(buf, val),
-    _ => {
-      match WITH_DEFAULT.then_some(()) {
-        Some(()) => buf.fill(val),
-        None => {}
-      }
-
+  match (buf.len(), UP_TO, WITH_DEFAULT) {
+    (1, 1.., _) => write_array::<T, 1>(buf, val),
+    (2, 2.., _) => write_array::<T, 2>(buf, val),
+    (4, 4.., _) => write_array::<T, 4>(buf, val),
+    (8, 8.., _) => write_array::<T, 8>(buf, val),
+    (16, 16.., _) => write_array::<T, 16>(buf, val),
+    (32, 32.., _) => write_array::<T, 32>(buf, val),
+    (_, _, true) => {
+      buf.fill(val);
       Ok(())
     }
+    (_, _, false) => Ok(()),
   }
 }
 

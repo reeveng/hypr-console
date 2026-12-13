@@ -7,6 +7,7 @@
 //! return, including on a callback error. A callback that activates the
 //! address space must deactivate it before returning.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_kernel_handles::{FrameMapping, MappingAccess};
 
@@ -70,18 +71,16 @@ pub(crate) fn user_access(entry: u64, access: FrameAccess) -> Result<Access, Nev
     FrameAccess::Write => PRESENT | USER | WRITABLE,
   };
 
-  Ok(
-    match ::core::primitive::bool::then_some(entry & required == required, ()) {
-      ::core::option::Option::Some(()) => Access::Allowed,
-      ::core::option::Option::None => Access::Denied,
-    },
-  )
+  Ok(match Equality::from(entry & required == required) {
+    Equality::Equal => Access::Allowed,
+    Equality::Unequal => Access::Denied,
+  })
 }
 
 fn physical_frame(frame: u64) -> Result<u64, InvalidFrame> {
-  match ::core::primitive::bool::then_some(frame != 0 && frame & PHYSICAL_ADDRESS == frame, ()) {
-    ::core::option::Option::Some(()) => Ok(frame),
-    ::core::option::Option::None => Err(InvalidFrame),
+  match (frame, (frame & PHYSICAL_ADDRESS).cmp(&frame)) {
+    (1.., core::cmp::Ordering::Equal) => Ok(frame),
+    (0, _) | (_, core::cmp::Ordering::Less | core::cmp::Ordering::Greater) => Err(InvalidFrame),
   }
 }
 

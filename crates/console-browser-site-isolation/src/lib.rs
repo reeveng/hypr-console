@@ -98,7 +98,7 @@
 
 extern crate alloc;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -509,10 +509,10 @@ impl Browser {
       None => return Err(SiteIsolationError::SiteNotFound),
     };
 
-    match isolated.lent.get(permission) {
-      Some(_) => return Err(SiteIsolationError::AlreadyLent),
-      None => {}
-    }
+    let vacant = match isolated.lent.entry(permission.clone()) {
+      Entry::Occupied(_) => return Err(SiteIsolationError::AlreadyLent),
+      Entry::Vacant(slot) => slot,
+    };
 
     let whole = kernel.handle_rights(self.process, held)?;
     let kept = kernel.duplicate(self.process, held, whole)?;
@@ -529,7 +529,7 @@ impl Browser {
 
     match passed {
       Ok(()) => {
-        let _first = isolated.lent.insert(permission.clone(), kept);
+        let _recorded = vacant.insert(kept);
 
         Ok(())
       }

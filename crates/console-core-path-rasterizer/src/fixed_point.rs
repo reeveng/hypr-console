@@ -52,10 +52,14 @@ pub mod fdot6 {
   pub fn can_convert_to_fdot16(n: FDot6) -> Result<crate::CanConvertToFdot16Answer, Never> {
     const MAX_ROUND_TRIP: u32 = 2_097_151;
 
-    Ok(match (n.unsigned_abs() <= MAX_ROUND_TRIP).then_some(()) {
-      Some(()) => crate::CanConvertToFdot16Answer::Yes,
-      None => crate::CanConvertToFdot16Answer::No,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(n.unsigned_abs()), &(MAX_ROUND_TRIP)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
+          crate::CanConvertToFdot16Answer::Yes
+        }
+        Some(::core::cmp::Ordering::Greater) | None => crate::CanConvertToFdot16Answer::No,
+      },
+    )
   }
 
   pub fn small_scale(value: u8, dot6: FDot6) -> Result<u8, Never> {

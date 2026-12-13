@@ -27,6 +27,20 @@ enum BackupFilter {
   Restoration,
 }
 
+enum BackupWidth {
+  Source,
+  Scaled,
+}
+
+impl From<bool> for BackupWidth {
+  fn from(scaled: bool) -> Self {
+    match scaled {
+      true => Self::Scaled,
+      false => Self::Source,
+    }
+  }
+}
+
 type BackupBuffer<'a> = WithOffset<WithStride<&'a DisjointMut<AlignedVec64<u8>>>>;
 
 struct BackupStripe<'a> {
@@ -151,10 +165,9 @@ fn copy_backup_rows<BD: BitDepth>(copy: BackupCopy<'_>) -> Rav1dResult {
     let src_end = src_position.checked_add(samples).ok_or(EINVAL)?;
     let dst_end = dst_position.checked_add(samples).ok_or(EINVAL)?;
 
-    match (src_end <= source_capacity && dst_end <= buffer_capacity).then_some(()) {
-      Some(()) => {}
-      None => return Err(EINVAL),
-    }
+    (src_end <= source_capacity && dst_end <= buffer_capacity)
+      .then_some(())
+      .ok_or_else(|| EINVAL)?;
 
     let Ok(src_index) = index(src_position);
     let Ok(dst_range) = console_core_number_conversion::indices(dst_position..dst_end);
@@ -183,10 +196,9 @@ fn backup_line_copy<BD: BitDepth>(
   let source_end = line.source.checked_add(line.samples).ok_or(EINVAL)?;
   let destination_end = line.destination.checked_add(line.samples).ok_or(EINVAL)?;
 
-  match (source_end <= capacity && destination_end <= capacity).then_some(()) {
-    Some(()) => {}
-    None => return Err(EINVAL),
-  }
+  (source_end <= capacity && destination_end <= capacity)
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
   let Ok(source) = console_core_number_conversion::indices(line.source..source_end);
   let Ok(destination) =
@@ -224,14 +236,17 @@ fn backup_lpf<BD: BitDepth>(
     _ => BackupTransfer::Copy,
   };
   let source_width = u64::try_from(source_size.width).map_err(|_invalid_width| EINVAL)?;
-  let destination_width = match frame.size.super_res.enabled.then_some(()) {
-    Some(()) => u64::try_from(
-      scaled_width
-        .wrapping_add(subsampling.x)
-        .wrapping_shr(horizontal),
-    )
-    .map_err(|_invalid_width| EINVAL)?,
-    None => source_width,
+  let destination_width = match BackupWidth::from(frame.size.super_res.enabled) {
+    BackupWidth::Scaled => {
+      let width = u64::try_from(
+        scaled_width
+          .wrapping_add(subsampling.x)
+          .wrapping_shr(horizontal),
+      )
+      .map_err(|_invalid_width| EINVAL)?;
+      width
+    }
+    BackupWidth::Source => source_width,
   };
   let enhancement_shift = match filter {
     BackupFilter::Cdef => u32::from(sequence.sb128),
@@ -256,8 +271,8 @@ fn backup_lpf<BD: BitDepth>(
   let mut dst_base = dst_offset;
   let buffer = destination.data.buf;
 
-  match (c.tc.len() == 1).then_some(()) {
-    Some(()) => {
+  match c.tc.len() {
+    1 => {
       match rows.start {
         0 => {}
         _ => {
@@ -281,7 +296,7 @@ fn backup_lpf<BD: BitDepth>(
       )?;
       dst_base = first;
     }
-    None => {}
+    _ => {}
   }
 
   let Ok(horizontal_index) = index(horizontal);
@@ -453,8 +468,8 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
   let frame = f.frame_hdr.as_ref().ok_or(EINVAL)?;
   let picture = f.sr_cur.p.data.as_ref().ok_or(EINVAL)?;
   let [original_width, scaled_width] = frame.size.width;
-  let resizes = original_width != scaled_width;
-  let threaded = c.tc.len() > 1;
+  let width_order = original_width.cmp(&scaled_width);
+  let worker_order = c.tc.len().cmp(&1);
   let main_layout = f.cur.p.layout;
   let chroma_layout = f.sr_cur.p.p.layout;
   let block_shift = 6_u32.wrapping_add(u32::from(sequence.sb128));
@@ -462,7 +477,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
   let first_backup_row = 4_i64.wrapping_mul(i64::from(sby));
   let restoration_row = first_backup_row
     .wrapping_shl(u32::from(sequence.sb128))
-    .wrapping_mul(i64::from(threaded));
+    .wrapping_mul(i64::from(worker_order == cmp::Ordering::Greater));
   let [_, source_u, _] = sources;
   let Ok(chroma_pitch) = source_u.fixed_pixel_stride::<BD>();
   let Ok(planes) = loop_filter_planes(sources, picture, f);
@@ -471,11 +486,9 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
     let luma = plane.restore.contains(LrRestorePlanes::Y);
     let restores = f.lf.restore_planes.contains(plane.restore);
 
-    match ((luma || main_layout != Rav1dPixelLayout::I400) && (sequence.cdef != 0 || restores))
-      .then_some(())
-    {
-      None => continue,
-      Some(()) => {}
+    match (luma, main_layout, sequence.cdef, restores) {
+      (false, Rav1dPixelLayout::I400, _, _) | (_, _, 0, false) => continue,
+      (_, _, _, _) => {}
     }
 
     let horizontal = u32::from(!luma && chroma_layout != Rav1dPixelLayout::I444);
@@ -512,8 +525,8 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
       ..plane.source
     };
 
-    match (restores || !resizes).then_some(()) {
-      Some(()) => {
+    match (restores, width_order) {
+      (true, _) | (_, cmp::Ordering::Equal) => {
         let Ok(resized_stride) = plane.resized.fixed_stride();
         let base = backup_row_position(
           plane.restoration_line,
@@ -543,11 +556,11 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
           },
         )?;
       }
-      None => {}
+      (false, cmp::Ordering::Less | cmp::Ordering::Greater) => {}
     }
 
-    match (threaded && resizes).then_some(()) {
-      Some(()) => {
+    match (worker_order, width_order) {
+      (cmp::Ordering::Greater, cmp::Ordering::Less | cmp::Ordering::Greater) => {
         const LUMA: u8 = LrRestorePlanes::Y.bits();
         let cdef_pitch = match plane.restore.bits() {
           LUMA => pitch,
@@ -581,7 +594,7 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
           },
         )?;
       }
-      None => {}
+      (cmp::Ordering::Less | cmp::Ordering::Equal, _) | (_, cmp::Ordering::Equal) => {}
     }
   }
 
@@ -732,13 +745,9 @@ fn filter_plane<BD: BitDepth, const LEVELS: usize>(
   let level_values = f.lf.level.as_slice();
 
   for coordinate in coordinates {
-    match {
-      ::core::primitive::bool::then_some(coordinate == 0 && neighbor == Neighbor::Absent, ())
-    } {
-      ::core::option::Option::Some(()) => {
-        continue;
-      }
-      ::core::option::Option::None => {}
+    match (coordinate, neighbor) {
+      (0, Neighbor::Absent) => continue,
+      (_, _) => {}
     }
 
     let Ok(mask_index) = index(coordinate);
@@ -1050,16 +1059,9 @@ impl DeblockRow<'_> {
     let Ok(horizontal) = pass.direction();
     self.dispatch_luma::<BD>(f, py, pass)?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        frame_hdr.loopfilter.level_u == 0 && frame_hdr.loopfilter.level_v == 0,
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match (frame_hdr.loopfilter.level_u, frame_hdr.loopfilter.level_v) {
+      (0, 0) => return Ok(()),
+      (_, _) => {}
     }
 
     let chroma_base = byte_stride

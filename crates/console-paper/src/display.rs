@@ -1,9 +1,9 @@
 //! A lowest-layer, input-transparent surface for each active Wayland output.
 
+use console_core_time::Duration;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::BorrowedFd;
-use std::time::Duration;
 
 use console_core_geometry::{CropMinimum, Rectangle, Size};
 use console_core_never::Never;
@@ -17,11 +17,12 @@ use console_wayland::client::protocol::{
 use console_wayland::client::{
   Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
 };
+use console_wayland::memory::SharedMemory;
 use console_wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use console_wayland::protocols_wlr::layer_shell::v1::client::{
   zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
-use console_wayland::waiting;
+use console_wayland::{Connections, Effect, waiting};
 
 use crate::picture::Drawing;
 use crate::play::Display;
@@ -95,9 +96,18 @@ impl From<bool> for ReleasedSlot {
 }
 
 impl Wall {
-  pub fn open() -> io::Result<Self> {
-    let connection =
-      console_wayland::LocalWayland::run(console_wayland::connect()).map_err(io::Error::other)?;
+  #[must_use]
+  pub fn open<Wayland: Connections>() -> impl Effect<Self, io::Error, Wayland> {
+    |wayland: &mut Wayland| {
+      let connection = console_wayland::connect()
+        .run(wayland)
+        .map_err(io::Error::other)?;
+
+      Self::connected(connection)
+    }
+  }
+
+  fn connected(connection: Connection) -> io::Result<Self> {
     let (globals, queue) =
       console_wayland::registry::queue(&connection).map_err(io::Error::other)?;
     let hand = queue.handle();
@@ -143,11 +153,11 @@ impl Wall {
     Ok(availability)
   }
 
-  pub fn present(&mut self, drawing: &Drawing) -> io::Result<()> {
+  pub fn present(&mut self, drawing: &Drawing, memory: &mut impl SharedMemory) -> io::Result<()> {
     let hand = self.queue.handle();
 
     for output in self.outputs.active.values_mut() {
-      output.paint(&self.outputs.shm, &hand, drawing)?;
+      output.paint(&self.outputs.shm, &hand, drawing, memory)?;
     }
 
     Ok(())
@@ -299,6 +309,7 @@ impl Output {
     shm: &wl_shm::WlShm,
     hand: &QueueHandle<Outputs>,
     drawing: &Drawing,
+    memory: &mut impl SharedMemory,
   ) -> io::Result<()> {
     let logical = match self.logical {
       Some(matched_logical) => matched_logical,
@@ -312,8 +323,8 @@ impl Output {
       Display::Ready | Display::Waiting => return Ok(()),
     }
 
-    let buffer = self.buffer(shm, hand, drawing.size)?;
-    buffer.memory.write(&drawing.bytes)?;
+    let buffer = self.buffer(shm, hand, drawing.size, memory)?;
+    buffer.memory.write_pixels(&drawing.bytes).run(memory)?;
     buffer.use_by = Use::Compositor;
     let Ok(memory_buffer) = buffer.memory.buffer();
     let proxy = memory_buffer.clone();
@@ -367,6 +378,7 @@ impl Output {
     shm: &wl_shm::WlShm,
     hand: &QueueHandle<Outputs>,
     size: Size<u32>,
+    memory: &mut impl SharedMemory,
   ) -> io::Result<&mut Buffer> {
     self
       .buffers
@@ -378,9 +390,9 @@ impl Output {
     {
       Some(index) => self.buffers.get_mut(index),
       None => {
-        let memory = ShmBuffer::new(shm, hand, size, wl_shm::Format::Xrgb8888)?;
+        let frame = ShmBuffer::allocate(shm, hand, size, wl_shm::Format::Xrgb8888).run(memory)?;
         self.buffers.push(Buffer {
-          memory,
+          memory: frame,
           size,
           use_by: Use::Client,
         });

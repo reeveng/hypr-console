@@ -1,0 +1,16 @@
+[package]
+name = "console-application-books-library"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The book catalog and the paths used to keep books and notes."
+
+[dependencies]
+console-core-atomic-writes.workspace = true
+console-core-file-names.workspace = true
+console-core-never.workspace = true
+console-core-places.workspace = true
+
+[lints]
+workspace = true

@@ -7,9 +7,24 @@ use super::{
   SinglePosFormat2,
 };
 use crate::{FontRead, GlyphId, ReadError, Tag, collections::IntSet};
+use console_core_computer_concepts::Equality;
+use console_core_integer_sets::Overlap;
 
 #[cfg(feature = "std")]
 use crate::tables::layout::{Intersect, LayoutLookupList, LookupClosure, LookupClosureCtx};
+
+fn required_offsets(
+  offsets: &[font_types::Offset16],
+) -> Result<crate::Presence, console_core_never::Never> {
+  for offset in offsets {
+    match offset.nullness() {
+      Ok(font_types::Nullness::Null) => return Ok(crate::Presence::Absent),
+      Ok(font_types::Nullness::NonNull) => {}
+    }
+  }
+
+  Ok(crate::Presence::Present)
+}
 
 impl Gpos<'_> {
   pub fn collect_features(
@@ -19,27 +34,22 @@ impl Gpos<'_> {
     features: &IntSet<Tag>,
   ) -> Result<IntSet<u16>, ReadError> {
     let Ok(script_list_offset) = self.script_list_offset();
-    let Ok(value_1) = script_list_offset.nullness();
-    let value_1_2 = matches!(value_1, font_types::Nullness::Null);
-
-    match ::core::primitive::bool::then_some(
-      {
-        value_1_2 || {
-          let Ok(feature_list_offset) = self.feature_list_offset();
-          let Ok(value_26) = feature_list_offset.nullness();
-          let value_26_2 = matches!(value_26, font_types::Nullness::Null);
-
-          value_26_2
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let Ok(value_3) = IntSet::empty();
-
-        return Ok(value_3);
+    let Ok(script_list_nullness) = script_list_offset.nullness();
+    let feature_tables = match script_list_nullness {
+      font_types::Nullness::Null => font_types::Nullness::Null,
+      font_types::Nullness::NonNull => {
+        let Ok(feature_list_offset) = self.feature_list_offset();
+        let Ok(feature_list_nullness) = feature_list_offset.nullness();
+        feature_list_nullness
       }
-      ::core::option::Option::None => {}
+    };
+
+    match feature_tables {
+      font_types::Nullness::Null => {
+        let Ok(empty) = IntSet::empty();
+        return Ok(empty);
+      }
+      font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -52,16 +62,15 @@ impl Gpos<'_> {
 
   pub fn collect_lookups(&self, feature_indices: &IntSet<u16>) -> Result<IntSet<u16>, ReadError> {
     let Ok(feature_list_offset) = self.feature_list_offset();
-    let Ok(value_5) = feature_list_offset.nullness();
-    let value_5_2 = matches!(value_5, font_types::Nullness::Null);
+    let Ok(feature_list_nullness) = feature_list_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_5_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match feature_list_nullness {
+      font_types::Nullness::Null => {
         let Ok(value_6) = IntSet::empty();
 
         return Ok(value_6);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -86,14 +95,13 @@ impl Gpos<'_> {
     lookup_indices: &mut IntSet<u16>,
   ) -> Result<(), ReadError> {
     let Ok(lookup_list_offset) = self.lookup_list_offset();
-    let Ok(value_7) = lookup_list_offset.nullness();
-    let value_7_2 = matches!(value_7, font_types::Nullness::Null);
+    let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_7_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match lookup_list_nullness {
+      font_types::Nullness::Null => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -111,14 +119,11 @@ impl PositionLookupList<'_> {
     let Ok(()) = lookup_indices.remove_range(lookup_count..=u16::MAX);
     let Ok(value_8) = lookup_indices.is_empty();
 
-    match ::core::primitive::bool::then_some(
-      value_8 == console_core_integer_sets::Emptiness::Empty,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_8 {
+      console_core_integer_sets::Emptiness::Empty => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Emptiness::NonEmpty => {}
     }
 
     let lookup_list = LayoutLookupList::Gpos(self);
@@ -156,28 +161,22 @@ impl LookupClosure for PositionLookup<'_> {
     c: &mut LookupClosureCtx,
     lookup_index: u16,
   ) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(
-      matches!(
-        c.visit_lookup(lookup_index),
-        Ok(crate::tables::layout::VisitDecision::Skip)
-      ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match c.visit_lookup(lookup_index) {
+      Ok(crate::tables::layout::VisitDecision::Skip) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Ok(crate::tables::layout::VisitDecision::Visit) => {}
     }
 
     let Ok(glyphs) = c.glyphs();
     let intersects = self.intersects(glyphs)?;
 
-    match ::core::primitive::bool::then_some(!intersects, ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(intersects) {
+      Overlap::Disjoint => {
         let Ok(()) = c.set_lookup_inactive(lookup_index);
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let subtables = self.subtables()?;
@@ -275,14 +274,13 @@ where
 {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(extension_offset) = self.extension_offset();
-    let Ok(value_9) = extension_offset.nullness();
-    let value_9_2 = matches!(value_9, font_types::Nullness::Null);
+    let Ok(extension_nullness) = extension_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_9_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match extension_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let extension = self.extension()?;
@@ -303,14 +301,13 @@ impl Intersect for SinglePos<'_> {
 impl Intersect for SinglePosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_10) = coverage_offset.nullness();
-    let value_10_2 = matches!(value_10, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_10_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -322,14 +319,13 @@ impl Intersect for SinglePosFormat1<'_> {
 impl Intersect for SinglePosFormat2<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_11) = coverage_offset.nullness();
-    let value_11_2 = matches!(value_11, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_11_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -350,14 +346,13 @@ impl Intersect for PairPos<'_> {
 impl Intersect for PairPosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_12) = coverage_offset.nullness();
-    let value_12_2 = matches!(value_12, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_12_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -398,11 +393,11 @@ impl Intersect for PairPosFormat1<'_> {
 
           let intersects = pair_set.intersects(glyph_set)?;
 
-          match ::core::primitive::bool::then_some(intersects, ()) {
-            ::core::option::Option::Some(()) => {
+          match Overlap::from(intersects) {
+            Overlap::Intersecting => {
               return Ok(true);
             }
-            ::core::option::Option::None => {}
+            Overlap::Disjoint => {}
           }
         }
       }
@@ -412,14 +407,11 @@ impl Intersect for PairPosFormat1<'_> {
         for (g, pair_set) in coverage.iter().zip(value_35) {
           let Ok(value_14) = glyph_set.contains(GlyphId::from(g));
 
-          match ::core::primitive::bool::then_some(
-            value_14 == console_core_integer_sets::Presence::Absent,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          match value_14 {
+            console_core_integer_sets::Presence::Absent => {
               continue;
             }
-            ::core::option::Option::None => {}
+            console_core_integer_sets::Presence::Present => {}
           }
 
           let maybe_pair_set = pair_set?;
@@ -432,11 +424,11 @@ impl Intersect for PairPosFormat1<'_> {
 
           let intersects = pair_set_3.intersects(glyph_set)?;
 
-          match ::core::primitive::bool::then_some(intersects, ()) {
-            ::core::option::Option::Some(()) => {
+          match Overlap::from(intersects) {
+            Overlap::Intersecting => {
               return Ok(true);
             }
-            ::core::option::Option::None => {}
+            Overlap::Disjoint => {}
           }
         }
       }
@@ -456,14 +448,11 @@ impl Intersect for PairSet<'_> {
       let Ok(second_glyph) = pair_record.second_glyph();
       let Ok(value_15) = glyph_set.contains(GlyphId::from(second_glyph));
 
-      match ::core::primitive::bool::then_some(
-        value_15 == console_core_integer_sets::Presence::Present,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(value_15 == console_core_integer_sets::Presence::Present) {
+        Equality::Equal => {
           return Ok(true);
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 
@@ -474,33 +463,12 @@ impl Intersect for PairSet<'_> {
 impl Intersect for PairPosFormat2<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_16) = coverage_offset.nullness();
-    let value_16_2 = matches!(value_16, font_types::Nullness::Null);
+    let Ok(class_def1_offset) = self.class_def1_offset();
+    let Ok(class_def2_offset) = self.class_def2_offset();
 
-    match ::core::primitive::bool::then_some(
-      {
-        value_16_2
-          || {
-            let Ok(class_def1_offset) = self.class_def1_offset();
-            let Ok(value_28) = class_def1_offset.nullness();
-            let value_28_2 = matches!(value_28, font_types::Nullness::Null);
-
-            value_28_2
-          }
-          || {
-            let Ok(class_def2_offset) = self.class_def2_offset();
-            let Ok(value_29) = class_def2_offset.nullness();
-            let value_29_2 = matches!(value_29, font_types::Nullness::Null);
-
-            value_29_2
-          }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(false);
-      }
-      ::core::option::Option::None => {}
+    match required_offsets(&[coverage_offset, class_def1_offset, class_def2_offset]) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(false),
     }
 
     let coverage = self.coverage()?;
@@ -518,14 +486,13 @@ impl Intersect for PairPosFormat2<'_> {
 impl Intersect for CursivePosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(coverage_offset) = self.coverage_offset();
-    let Ok(value_19) = coverage_offset.nullness();
-    let value_19_2 = matches!(value_19, font_types::Nullness::Null);
+    let Ok(coverage_nullness) = coverage_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_19_2, ()) {
-      ::core::option::Option::Some(()) => {
+    match coverage_nullness {
+      font_types::Nullness::Null => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -537,25 +504,11 @@ impl Intersect for CursivePosFormat1<'_> {
 impl Intersect for MarkBasePosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(mark_coverage_offset) = self.mark_coverage_offset();
-    let Ok(value_20) = mark_coverage_offset.nullness();
-    let value_20_2 = matches!(value_20, font_types::Nullness::Null);
+    let Ok(base_coverage_offset) = self.base_coverage_offset();
 
-    match ::core::primitive::bool::then_some(
-      {
-        value_20_2 || {
-          let Ok(base_coverage_offset) = self.base_coverage_offset();
-          let Ok(value_30) = base_coverage_offset.nullness();
-          let value_30_2 = matches!(value_30, font_types::Nullness::Null);
-
-          value_30_2
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(false);
-      }
-      ::core::option::Option::None => {}
+    match required_offsets(&[mark_coverage_offset, base_coverage_offset]) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(false),
     }
 
     let mark_coverage = self.mark_coverage()?;
@@ -573,25 +526,11 @@ impl Intersect for MarkBasePosFormat1<'_> {
 impl Intersect for MarkLigPosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(mark_coverage_offset) = self.mark_coverage_offset();
-    let Ok(value_22) = mark_coverage_offset.nullness();
-    let value_22_2 = matches!(value_22, font_types::Nullness::Null);
+    let Ok(ligature_coverage_offset) = self.ligature_coverage_offset();
 
-    match ::core::primitive::bool::then_some(
-      {
-        value_22_2 || {
-          let Ok(ligature_coverage_offset) = self.ligature_coverage_offset();
-          let Ok(value_31) = ligature_coverage_offset.nullness();
-          let value_31_2 = matches!(value_31, font_types::Nullness::Null);
-
-          value_31_2
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(false);
-      }
-      ::core::option::Option::None => {}
+    match required_offsets(&[mark_coverage_offset, ligature_coverage_offset]) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(false),
     }
 
     let mark_coverage = self.mark_coverage()?;
@@ -609,25 +548,11 @@ impl Intersect for MarkLigPosFormat1<'_> {
 impl Intersect for MarkMarkPosFormat1<'_> {
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError> {
     let Ok(mark1_coverage_offset) = self.mark1_coverage_offset();
-    let Ok(value_24) = mark1_coverage_offset.nullness();
-    let value_24_2 = matches!(value_24, font_types::Nullness::Null);
+    let Ok(mark2_coverage_offset) = self.mark2_coverage_offset();
 
-    match ::core::primitive::bool::then_some(
-      {
-        value_24_2 || {
-          let Ok(mark2_coverage_offset) = self.mark2_coverage_offset();
-          let Ok(value_32) = mark2_coverage_offset.nullness();
-          let value_32_2 = matches!(value_32, font_types::Nullness::Null);
-
-          value_32_2
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(false);
-      }
-      ::core::option::Option::None => {}
+    match required_offsets(&[mark1_coverage_offset, mark2_coverage_offset]) {
+      Ok(crate::Presence::Present) => {}
+      Ok(crate::Presence::Absent) => return Ok(false),
     }
 
     let mark1_coverage = self.mark1_coverage()?;

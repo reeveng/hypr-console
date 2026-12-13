@@ -16,6 +16,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
 use crate::fault::Malformed;
+use crate::xiph::Fields;
 
 pub(crate) fn length(bytes: &[u8]) -> Result<u64, Never> {
   fitted::<_, u64>(bytes.len())
@@ -97,6 +98,36 @@ impl<'a> Cursor<'a> {
     let Ok(_skipped) = self.bytes.take_rest();
 
     Ok(())
+  }
+}
+
+impl<'a> Fields for Cursor<'a> {
+  type Bytes = &'a [u8];
+  type Error = Malformed;
+
+  fn little_endian(&mut self) -> Result<u32, Malformed> {
+    self.u32_le()
+  }
+
+  fn big_endian(&mut self) -> Result<u32, Malformed> {
+    self.u32_be()
+  }
+
+  fn skip(&mut self, count: u64) -> Result<(), Malformed> {
+    Cursor::skip(self, count)
+  }
+
+  fn bytes(&mut self, count: u64) -> Result<&'a [u8], Malformed> {
+    self.take(count)
+  }
+
+  fn description(&mut self, count: u64) -> Result<&'a [u8], Malformed> {
+    let Ok(left) = self.left();
+
+    match (count, count.cmp(&left)) {
+      (1.., Ordering::Less) => self.take(count),
+      (0, _) | (_, Ordering::Equal | Ordering::Greater) => Ok(&[]),
+    }
   }
 }
 

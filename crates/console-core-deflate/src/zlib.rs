@@ -3,6 +3,7 @@
 //! Decoding rejects bytes between the raw stream and its checksum, and trailing bytes.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_checksums::adler32;
 
@@ -50,16 +51,15 @@ pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
   let expected = u32::from_be_bytes(*trailer);
   let (output, consumed) = crate::inflate::stream(payload, limit)?;
 
-  match ::core::primitive::bool::then_some(consumed.saturating_add(4) == framed_length, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(DeflateError::Corrupt),
-  }
+  (consumed.saturating_add(4) == framed_length)
+    .then_some(())
+    .ok_or_else(|| DeflateError::Corrupt)?;
 
   let Ok(actual) = adler32::of(&output);
 
-  match ::core::primitive::bool::then_some(actual == expected, ()) {
-    ::core::option::Option::Some(()) => Ok(output),
-    ::core::option::Option::None => Err(DeflateError::ChecksumMismatch),
+  match Equality::from(actual == expected) {
+    Equality::Equal => Ok(output),
+    Equality::Unequal => Err(DeflateError::ChecksumMismatch),
   }
 }
 

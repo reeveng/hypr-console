@@ -18,6 +18,12 @@ name = "books-catalog"
 path = "src/bin/books-catalog.rs"
 
 [dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-processor-budget-local.workspace = true
+console-application-books-annotations = { path = "../console-application-books-annotations" }
+console-application-books-library = { path = "../console-application-books-library" }
+console-application-books-reading = { path = "../console-application-books-reading" }
+console-core-time.workspace = true
 console-operating-system-linux.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-file-names.workspace = true
@@ -43,7 +49,6 @@ console-core-portable-document-rasterizer.workspace = true
 console-core-portable-document-text.workspace = true
 console-core-state-machine.workspace = true
 console-core-zip-files.workspace = true
-console-core-text-boundaries.workspace = true
 console-input-keyboard = { path = "../console-input-keyboard", default-features = false }
 console-input-text.workspace = true
 console-panel-user-interface.workspace = true

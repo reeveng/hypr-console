@@ -50,11 +50,11 @@ use console_screen::{LocalCompositor, here};
 use console_waiting::Effect;
 use console_waiting::clock::{Clock, LiveClock};
 
-const DOWN_FOR: std::time::Duration = std::time::Duration::from_millis(120);
+const DOWN_FOR: console_core_time::Duration = console_core_time::Duration::from_millis(120);
 
-const NOTICED: std::time::Duration = std::time::Duration::from_millis(1200);
+const NOTICED: console_core_time::Duration = console_core_time::Duration::from_millis(1200);
 
-const BETWEEN: std::time::Duration = std::time::Duration::from_millis(30);
+const BETWEEN: console_core_time::Duration = console_core_time::Duration::from_millis(30);
 
 const SWIPE: Flag = Flag {
   spelling: "--swipe",
@@ -73,7 +73,7 @@ const PLACE: [&str; 2] = ["ACROSS", "DOWN"];
 
 const STEPS: i64 = 12;
 
-const STEP: std::time::Duration = std::time::Duration::from_millis(16);
+const STEP: console_core_time::Duration = console_core_time::Duration::from_millis(16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sweeping {

@@ -1,5 +1,6 @@
 //! Deblocking decisions and the four-sample luma and chroma kernels.
 
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 use console_core_geometry::Point;
@@ -82,11 +83,12 @@ impl Deblocking {
       Axis::AcrossRows => (E_TU_H, E_PU_H, self.width4),
     };
 
-    match (q_block.flags & F_CODED == 0 || q_block.edges & (transform | prediction) == 0)
-      .then_some(())
-    {
-      Some(()) => return Ok(None),
-      None => {}
+    match (
+      q_block.flags & F_CODED,
+      q_block.edges & (transform | prediction),
+    ) {
+      (0, _) | (_, 0) => return Ok(None),
+      (1.., 1..) => {}
     }
 
     let at = Point {
@@ -196,12 +198,9 @@ impl Sweep {
 }
 
 pub(super) fn deblock(picture: &mut PicState, band: u64) -> Result<(), Never> {
-  match (picture.deblocking == PictureTool::Disabled
-    || picture.draft == crate::DecodeQuality::Draft)
-    .then_some(())
-  {
-    Some(()) => return Ok(()),
-    None => {}
+  match (picture.deblocking, picture.draft) {
+    (PictureTool::Disabled, _) | (_, crate::DecodeQuality::Draft) => return Ok(()),
+    (_, _) => {}
   }
 
   let semiband = 1u64.wrapping_shl(picture.log2_ctb);
@@ -390,26 +389,31 @@ fn edge_offsets(picture: &PicState, blocks: Pair) -> Result<Option<FilterOffsets
     None => return Ok(None),
   };
 
-  match (settings.deblocking == PictureTool::Disabled).then_some(()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match settings.deblocking {
+    PictureTool::Disabled => return Ok(None),
+    PictureTool::Enabled => {}
   }
 
-  match (blocks.p != blocks.q).then_some(()) {
-    Some(()) => {
+  let same_ctb = Equality::from(blocks.p == blocks.q);
+
+  match same_ctb {
+    Equality::Unequal => {
       let Ok(a) = read(&picture.ctb_addr, blocks.p);
       let Ok(b) = read(&picture.ctb_addr, blocks.q);
 
-      match (a != b && settings.lf_across == PictureTool::Disabled).then_some(()) {
-        Some(()) => return Ok(None),
-        None => {}
+      match (Equality::from(a == b), settings.lf_across) {
+        (Equality::Unequal, PictureTool::Disabled) => return Ok(None),
+        (_, _) => {}
       }
     }
-    None => {}
+    Equality::Equal => {}
   }
 
-  match (blocks.p != blocks.q && !picture.pps.loop_filter_across_tiles).then_some(()) {
-    Some(()) => {
+  match (
+    same_ctb,
+    PictureTool::from(picture.pps.loop_filter_across_tiles),
+  ) {
+    (Equality::Unequal, PictureTool::Disabled) => {
       let Ok(boundary) = tile_boundary(picture, blocks);
 
       match boundary {
@@ -417,7 +421,7 @@ fn edge_offsets(picture: &PicState, blocks: Pair) -> Result<Option<FilterOffsets
         TileBoundary::Within => {}
       }
     }
-    None => {}
+    (_, _) => {}
   }
 
   Ok(Some(FilterOffsets {
@@ -437,9 +441,9 @@ fn tile_boundary(picture: &PicState, blocks: Pair) -> Result<TileBoundary, Never
   let Ok(p_tile) = picture.layout.tile_of_rs(p_address);
   let Ok(q_tile) = picture.layout.tile_of_rs(q_address);
 
-  Ok(match (p_tile == q_tile).then_some(()) {
-    Some(()) => TileBoundary::Within,
-    None => TileBoundary::Across,
+  Ok(match Equality::from(p_tile == q_tile) {
+    Equality::Equal => TileBoundary::Within,
+    Equality::Unequal => TileBoundary::Across,
   })
 }
 
@@ -449,14 +453,14 @@ fn boundary_strength(
   [p, q]: [Blk; 2],
   transform: u8,
 ) -> Result<u8, Never> {
-  match ((p.flags | q.flags) & F_INTRA != 0).then_some(()) {
-    Some(()) => return Ok(2),
-    None => {}
+  match (p.flags | q.flags) & F_INTRA {
+    0 => {}
+    _ => return Ok(2),
   }
 
-  match (q.edges & transform != 0 && (p.flags | q.flags) & F_CBF != 0).then_some(()) {
-    Some(()) => return Ok(1),
-    None => {}
+  match (q.edges & transform, (p.flags | q.flags) & F_CBF) {
+    (1.., 1..) => return Ok(1),
+    (0, _) | (_, 0) => {}
   }
 
   let Ok(before) = read(&picture.mvf, pair.p);
@@ -530,9 +534,9 @@ fn motion_strength(picture: &PicState, pair: Pair, [p, q]: [MvField; 2]) -> Resu
   };
   let p_count = count(p);
 
-  match (p_count != count(q)).then_some(()) {
-    Some(()) => return Ok(1),
-    None => {}
+  match Equality::from(p_count == count(q)) {
+    Equality::Unequal => return Ok(1),
+    Equality::Equal => {}
   }
 
   let Ok([p0, p1]) = reference_samples(picture, pair.p, p);
@@ -735,9 +739,9 @@ fn filter_luma(values: &mut [u16], filter: LumaKernel) -> Result<(), Never> {
   let dq = top.after.wrapping_add(bottom.after);
   let beta = filter.limits.beta;
 
-  match (dp.wrapping_add(dq) >= beta).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(dp.wrapping_add(dq)), &(beta)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => return Ok(()),
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   let maximum = 1i32.wrapping_shl(filter.depth).wrapping_sub(1).max(0);
@@ -805,9 +809,9 @@ fn filter_weak(
     .wrapping_add(8)
     .wrapping_shr(4);
 
-  match (d.abs() >= tc.wrapping_mul(10)).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(d.abs()), &(tc.wrapping_mul(10))) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => return Ok(()),
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   let delta = d.clamp(tc.wrapping_neg(), tc);

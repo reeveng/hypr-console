@@ -46,7 +46,7 @@ pub(crate) fn parse<'a>(stream: &'a [u8], settings: &DecodeSettings) -> Result<I
     }
   };
 
-  boxes.color_specification = Some(ColorSpecificationBox { color_space: cs });
+  boxes.color_specification = ColorSpecificationBox::Present(cs);
 
   let (color_space, has_alpha) =
     resolve_alpha_and_color_space(&boxes, &parsed_codestream.header, settings)?;
@@ -69,14 +69,11 @@ pub(crate) fn parse_raw<'a>(
 
   let marker = reader.read_marker()?;
 
-  match ::core::primitive::bool::then_some(marker != markers::SOC, ()) {
-    ::core::option::Option::Some(()) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::MarkerError,
-      >>::from(MarkerError::Expected("SOC")));
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(marker != markers::SOC)).then_some(()).ok_or_else(|| {
+    <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
+      MarkerError::Expected("SOC"),
+    )
+  })?;
 
   let header = codestream::read_header(&mut reader, settings)?;
   let Ok(tail) = reader.tail();

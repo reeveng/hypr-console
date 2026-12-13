@@ -96,8 +96,10 @@ impl SubpixelBin {
     let Ok(integer) = console_core_number_conversion::narrow_f32(f64::from(trunc));
     let fraction = position - integer;
 
-    Ok(match position.is_sign_negative().then_some(()) {
-      Some(()) => match (
+    const SIGN_BIT: u32 = 0x8000_0000;
+
+    Ok(match position.to_bits() & SIGN_BIT {
+      SIGN_BIT => match (
         fraction > -0.125,
         fraction > -0.375,
         fraction > -0.625,
@@ -109,7 +111,7 @@ impl SubpixelBin {
         (false, false, false, true) => (trunc.saturating_sub(1), Self::One),
         (false, false, false, false) => (trunc.saturating_sub(1), Self::Zero),
       },
-      None => match (
+      _ => match (
         fraction < 0.125,
         fraction < 0.375,
         fraction < 0.625,

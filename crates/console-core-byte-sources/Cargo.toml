@@ -7,11 +7,12 @@ license.workspace = true
 
 [features]
 default = ["std"]
-std = []
+std = ["dep:console-operating-system-files"]
 
 [dependencies]
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-operating-system-files = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true

@@ -1,18 +1,20 @@
 //! A renderer reads stdout while draining stderr from the same child.
 //! The idle limit bounds pipe backpressure without capping active renders.
 
+use console_core_time::Duration;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
-use console_core_time::{MonotonicClock, monotonic_time};
-use console_operating_system_linux::program_lifetime::{
-  BoundToParent, LocalPipes, PipeReady, PipeService, SystemMonotonicClock, TimedPipe,
-  TimedReadPipe,
+use console_core_processes::pipe::{
+  LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe,
 };
+use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system_process_supervision_local::BoundToParent;
+use console_waiting::clock::SystemMonotonicClock;
 
 const WAIT: Duration = Duration::from_secs(30);
 const DIAGNOSTIC_BYTES: u32 = 16_384;
@@ -261,7 +263,7 @@ mod tests {
   use std::process::Stdio;
 
   use console_core_external_programs::Program;
-  use console_operating_system_linux::program_lifetime::alongside;
+  use console_operating_system_process_supervision_local::alongside;
 
   use super::*;
 
@@ -287,7 +289,7 @@ mod tests {
       u32::try_from(output.diagnostics.len()),
       Ok(DIAGNOSTIC_BYTES)
     );
-    let status = console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())?;
+    let status = console_waiting::clock::LiveClock::run(child.wait())?;
     assert!(status.success());
 
     Ok(())

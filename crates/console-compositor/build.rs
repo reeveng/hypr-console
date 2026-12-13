@@ -3,12 +3,28 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
+
+use console_core_atomic_writes::LocalFiles;
+use console_core_external_programs::{Program, command_for};
 
 const SOURCE: &str = "cursor/plugin.cpp";
+
+enum PluginTarget {
+  LocalLinux,
+  Unavailable,
+}
+
+impl From<bool> for PluginTarget {
+  fn from(buildable: bool) -> Self {
+    match buildable {
+      true => Self::LocalLinux,
+      false => Self::Unavailable,
+    }
+  }
+}
 
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
@@ -41,68 +57,61 @@ fn main() -> io::Result<()> {
       let host = env::var("HOST").map_err(io::Error::other)?;
       let compiler = match env::var_os("CXX") {
         Some(configured) => configured,
-        None => OsString::from("c++"),
+        None => {
+          let Ok(default) = Program::Cxx.name();
+
+          OsString::from(default)
+        }
       };
 
-      match (host == target && target.starts_with("x86_64-") && target.contains("-linux-"))
-        .then_some(())
-      {
-        Some(()) => build_with_local_sdk(compiler, &output),
-        None => omit_plugin(&output),
+      match PluginTarget::from(
+        host == target && target.starts_with("x86_64-") && target.contains("-linux-"),
+      ) {
+        PluginTarget::LocalLinux => build_with_local_sdk(compiler, &output),
+        PluginTarget::Unavailable => omit_plugin(&output),
       }
     }
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit036_no_program_by_name",
-  expect(
-    explicit036_no_program_by_name,
-    reason = "Cargo uses the optional host SDK's pkg-config"
-  )
-)]
 fn sdk(arguments: &[&str]) -> io::Result<Output> {
+  let Ok(mut command) = Program::PkgConfig.command();
+
   console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    &mut Command::new("pkg-config").args(arguments),
+    command.args(arguments),
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "the complete output is an empty file in Cargo's private build directory"
-  )
-)]
 fn omit_plugin(output: &Path) -> io::Result<()> {
-  fs::File::create(output).map(drop)
+  LocalFiles::run(console_core_atomic_writes::publish(output, &[])).map_err(io::Error::other)
 }
 
 fn build_with_local_sdk(compiler: OsString, output: &Path) -> io::Result<()> {
   println!("cargo:rerun-if-changed=/usr/include/hyprland/src/version.h");
   let found = match sdk(&["--cflags", "hyprland"]) {
     Ok(found) => found,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return omit_plugin(output),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return omit_plugin(output),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
     },
   };
-  let flags = match found.status.success().then_some(()) {
-    Some(()) => {
+  let flags = match found.status.code() {
+    Some(0) => {
       let flags = String::from_utf8(found.stdout).map_err(io::Error::other)?;
       flags
     }
-    None => return omit_plugin(output),
+    Some(_) | None => return omit_plugin(output),
   };
   let version = sdk(&["--atleast-version=0.57", "hyprland"])?;
-  let standard = match version.status.success().then_some(()) {
-    Some(()) => "-std=c++26",
-    None => "-std=c++23",
+  let standard = match version.status.code() {
+    Some(0) => "-std=c++26",
+    Some(_) | None => "-std=c++23",
   };
+  let Ok(mut command) = command_for(compiler);
   let status = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(compiler)
+    command
       .args([
         standard,
         "-O2",
@@ -117,9 +126,9 @@ fn build_with_local_sdk(compiler: OsString, output: &Path) -> io::Result<()> {
       .arg(output),
   )?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other(format!(
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other(format!(
       "building console-cursor exited with {status}"
     ))),
   }

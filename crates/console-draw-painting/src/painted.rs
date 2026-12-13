@@ -11,6 +11,7 @@
 //! it, which is how this stays a crate that has never heard of a compositor:
 //! `console-draw-surface` passes its own `Scale` and nothing here names it.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_shapes::Shape;
@@ -24,9 +25,9 @@ pub struct Rendered {
 
 impl Rendered {
   pub fn wanted(&mut self, shapes: Vec<Shape>) -> Result<Option<&[Shape]>, Never> {
-    match ::core::primitive::bool::then_some(self.last.as_ref() == Some(&shapes), ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match Equality::from(self.last.as_ref() == Some(&shapes)) {
+      Equality::Equal => return Ok(None),
+      Equality::Unequal => {}
     }
 
     Ok(Some(self.last.insert(shapes).as_slice()))
@@ -54,7 +55,7 @@ pub fn painter<'a, Scale>(
   Ok(move |pixels: &mut [u8], device: Size<u32>, _scale: Scale| {
     match onto(pixels, Frame { device, points }, shapes) {
       Ok(()) => {}
-      Err(fault) => eprintln!("{who}: {fault}"),
+      Err(fault) => console_core_logging::warn!("{who}: {fault}"),
     }
 
     Ok(())

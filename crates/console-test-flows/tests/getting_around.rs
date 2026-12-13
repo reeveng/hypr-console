@@ -22,6 +22,7 @@
 //! here is the daemon's half -- that the door it asks through is the one that
 //! keeps.
 
+use console_core_computer_concepts::Equality;
 use std::error::Error;
 
 use console_button_guide::guide::{
@@ -65,9 +66,9 @@ fn as_read(guide: &[Section], mode: Mode) -> Result<Vec<Line>, Never> {
   let Ok(first) = opens_on(Input::Pad, mode);
   let Ok(mut lines) = under(guide, first);
 
-  match ::core::primitive::bool::then_some(first == DOABLE, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(first == DOABLE) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       let Ok(doable) = under(guide, DOABLE);
 
       lines.extend(doable);
@@ -93,6 +94,15 @@ enum Yes {
   Not,
 }
 
+impl From<bool> for Yes {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::It,
+      false => Self::Not,
+    }
+  }
+}
+
 fn names(lines: &[Line], (button, does): (&str, &str)) -> Result<Yes, Never> {
   let Ok(said) = button_label(button);
   let found = lines
@@ -100,10 +110,7 @@ fn names(lines: &[Line], (button, does): (&str, &str)) -> Result<Yes, Never> {
     .filter(|line| line.does == does)
     .any(|line| line.button.split(" / ").any(|named| named == said));
 
-  match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Ok(Yes::It),
-    ::core::option::Option::None => Ok(Yes::Not),
-  }
+  Ok(Yes::from(found))
 }
 
 fn bare(table: &Table, mode: Mode) -> Result<Vec<(&MappedTask, String)>, Never> {
@@ -138,13 +145,9 @@ fn anything(here: &Here) -> Result<Yes, Never> {
 
   let Ok(written) = here.written();
 
-  match ::core::primitive::bool::then_some(
-    commands.is_empty() && dispatches.is_empty() && written.is_empty() && told.is_empty(),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => Ok(Yes::Not),
-    ::core::option::Option::None => Ok(Yes::It),
-  }
+  Ok(Yes::from(
+    !commands.is_empty() || !dispatches.is_empty() || !written.is_empty() || !told.is_empty(),
+  ))
 }
 
 #[test]

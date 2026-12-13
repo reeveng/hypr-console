@@ -1,5 +1,6 @@
 //! The workspace subscription and its socket lifetime.
 
+use console_core_time::Duration;
 use console_operating_system_linux::unix_stream::LocalSocket;
 use std::fs::File;
 use std::io;
@@ -7,7 +8,6 @@ use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use console_core_bounded_reads::ReadError;
 use console_core_effect::async_effect::{AsyncClock, yield_now};

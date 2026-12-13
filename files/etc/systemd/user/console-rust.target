@@ -1,0 +1,8 @@
+[Unit]
+Description=Console desktop on the Rust compositor
+ConditionEnvironment=CONSOLE_COMPOSITOR_CONTROL
+Wants=console-events.service console-bar.service console-input-controller.service
+Wants=console-panels.service console-paper.service console-notify.service console-polkit.service
+PropagatesStopTo=console-events.service console-bar.service console-input-controller.service
+PropagatesStopTo=console-panels.service console-paper.service console-notify.service console-polkit.service
+PropagatesStopTo=console-idle.service

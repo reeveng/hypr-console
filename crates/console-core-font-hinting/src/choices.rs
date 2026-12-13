@@ -6,6 +6,15 @@ pub enum InstructionPresence {
   Absent,
 }
 
+impl From<bool> for InstructionPresence {
+  fn from(has_instructions: bool) -> Self {
+    match has_instructions {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Execution {
   Enabled,

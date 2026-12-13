@@ -161,7 +161,17 @@ pub fn measured(bytes: &[u8]) -> Result<Size<u32>, JpegError> {
 
 #[cfg(feature = "std")]
 pub fn encoded(picture: &Picture, quality: Quality) -> Result<Vec<u8>, JpegError> {
-  writing::encoded(picture, quality)
+  encoded_rgba(picture.size, &picture.bytes, quality)
+}
+
+#[doc = "Write a JPEG from borrowed, tightly packed RGBA8 rows. JPEG retains the RGB channels."]
+#[cfg(feature = "std")]
+pub fn encoded_rgba(
+  size: Size<u32>,
+  rgba: &[u8],
+  quality: Quality,
+) -> Result<Vec<u8>, JpegError> {
+  writing::encoded(size, rgba, quality)
 }
 
 pub fn decoded(bytes: &[u8], covering: Size<u32>) -> Result<Picture, JpegError> {

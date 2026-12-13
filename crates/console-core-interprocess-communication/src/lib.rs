@@ -6,6 +6,20 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "std")]
+extern crate std;
+
+#[cfg(feature = "std")]
+pub mod shared_memory;
+
+pub mod datagram {
+  #[derive(Clone, Copy)]
+  pub enum Delivery {
+    Blocking,
+    Nonblocking,
+  }
+}
+
 use core::fmt;
 use core::str::FromStr;
 
@@ -33,10 +47,9 @@ impl<'line> Frame<'line> {
     let mut words = line.splitn(5, ' ');
     let named = words.next().ok_or(InvalidFrame::Protocol)?;
 
-    match (named == protocol.0).then_some(()) {
-      Some(()) => {}
-      None => return Err(InvalidFrame::Protocol),
-    }
+    (named == protocol.0)
+      .then_some(())
+      .ok_or_else(|| InvalidFrame::Protocol)?;
 
     let version = number(words.next())?;
     let code = number(words.next())?;

@@ -84,7 +84,7 @@ mod unicode_emoji_table;
 mod ucd_table;
 mod unicode;
 
-use read_fonts::types::Tag as hb_tag_t;
+use read_fonts::types::Tag;
 
 use self::buffer::GlyphInfo;
 use self::face::hb_font_t;

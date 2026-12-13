@@ -14,10 +14,9 @@ NotifyAccess=main
 TimeoutStartSec=10
 ExecStart=/usr/local/bin/lock-screen
 ExecStopPost=-/usr/local/bin/console-report-crash %n
-# A lock screen that falls leaves the session locked with nothing drawn on it.
-# The compositor lets a new one take the lock back -- `allow_session_lock_restore`
-# in hyprland.lua -- so a failure is started again rather than left as a screen
-# nobody can get past without another machine.
+# The compositor keeps the session locked if the lock screen fails. Hyprland
+# lets the service restart reclaim the lock through allow_session_lock_restore.
+# The Rust compositor starts a replacement on its private recovery connection.
 Restart=on-failure
 RestartPreventExitStatus=78
 RestartSec=1

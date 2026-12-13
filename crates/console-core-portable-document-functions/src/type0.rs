@@ -370,12 +370,12 @@ fn build_table(
     match row {
       0 => {}
       1.. => {
-        let Ok(explicit_value) = key.increment();
+        let Ok(outcome) = key.increment();
 
-        match explicit_value {
-          Some(value) => value,
-          None => return Ok(None),
-        };
+        match outcome {
+          Increment::Advanced => {}
+          Increment::OutOfBounds => return Ok(None),
+        }
       }
     }
 
@@ -389,6 +389,11 @@ fn build_table(
 struct Key {
   sizes: Vec<u32>,
   parts: Vec<u32>,
+}
+
+enum Increment {
+  Advanced,
+  OutOfBounds,
 }
 
 impl Key {
@@ -411,11 +416,11 @@ impl Key {
     })
   }
 
-  fn increment(&mut self) -> core::result::Result<Option<()>, console_core_never::Never> {
+  fn increment(&mut self) -> core::result::Result<Increment, console_core_never::Never> {
     for (size, val) in self.sizes.iter().zip(self.parts.iter_mut()) {
       let last = match size.checked_sub(1) {
         Some(value) => value,
-        None => return Ok(None),
+        None => return Ok(Increment::OutOfBounds),
       };
 
       match (*val).cmp(&last) {
@@ -425,14 +430,14 @@ impl Key {
         Ordering::Less => {
           *val = match val.checked_add(1) {
             Some(value) => value,
-            None => return Ok(None),
+            None => return Ok(Increment::OutOfBounds),
           };
-          return Ok(Some(()));
+          return Ok(Increment::Advanced);
         }
       }
     }
 
-    Ok(None)
+    Ok(Increment::OutOfBounds)
   }
 }
 

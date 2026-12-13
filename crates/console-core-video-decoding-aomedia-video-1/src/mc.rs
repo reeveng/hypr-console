@@ -296,20 +296,12 @@ impl UnscaledBlock {
     let phase_x = u8::try_from(sampling.phase.x).map_err(|_| EINVAL)?;
     let phase_y = u8::try_from(sampling.phase.y).map_err(|_| EINVAL)?;
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(
-          (width, height, phase_x, phase_y),
-          (1..=128, 1..=128, 0..=15, 0..=15)
-        ),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
-        return Err(EINVAL);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(!matches!(
+      (width, height, phase_x, phase_y),
+      (1..=128, 1..=128, 0..=15, 0..=15)
+    )))
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
     let size = Size { width, height };
     let (horizontal, vertical, filter_bits) = match filter {
@@ -656,13 +648,13 @@ fn blend_predictors<BD: BitDepth>(
   #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
   {
     #[cfg(target_arch = "wasm32")]
-    use crate::src::safe_simd::mc_wasm as simd;
+    use crate::src::safe_simd::mc_wasm;
     #[cfg(target_arch = "wasm32")]
     let accelerated = match blend {
       PredictorBlend::Average => {
-        simd::avg_dispatch::<BD>(dst, first, second, extent.width, extent.height, depth)
+        mc_wasm::avg_dispatch::<BD>(dst, first, second, extent.width, extent.height, depth)
       }
-      PredictorBlend::Weighted(weight) => simd::w_avg_dispatch::<BD>(
+      PredictorBlend::Weighted(weight) => mc_wasm::w_avg_dispatch::<BD>(
         dst,
         first,
         second,
@@ -672,7 +664,7 @@ fn blend_predictors<BD: BitDepth>(
         depth,
       ),
       PredictorBlend::Mask(mask) => {
-        simd::mask_dispatch::<BD>(dst, first, second, extent.width, extent.height, mask, depth)
+        mc_wasm::mask_dispatch::<BD>(dst, first, second, extent.width, extent.height, mask, depth)
       }
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -710,11 +702,12 @@ fn put_eight_tap(
   use crate::include::common::bitdepth::BitDepth8;
   use crate::include::dav1d::picture::with_pixel_guard_mut;
   use crate::src::safe_simd::mc::reference::footprint_guard;
+  use console_core_computer_concepts::Equality;
   use console_core_number_conversion::{fixed_index, fixed_offset, index};
 
-  match dst.data.ref_eq(src.data).then_some(()) {
-    Some(()) => return put_unscaled::<BitDepth8>(block, dst, src, BitDepth8::new(())),
-    None => {}
+  match Equality::from(dst.data.ref_eq(src.data)) {
+    Equality::Equal => return put_unscaled::<BitDepth8>(block, dst, src, BitDepth8::new(())),
+    Equality::Unequal => {}
   }
 
   block.picture_layout::<BitDepth8>(dst, Point { x: 0..1, y: 0..1 })?;
@@ -2576,42 +2569,42 @@ impl Rav1dMCDSPContext {
         install_avx2, install_avx512,
       };
 
-      match flags.contains(CpuFlags::AVX2).then_some(()) {
-        Some(()) => {
+      match Membership::from(flags.contains(CpuFlags::AVX2)) {
+        Membership::Included => {
           let Ok(()) = install_avx2(&mut table);
         }
-        None => {}
+        Membership::Excluded => {}
       }
 
-      match flags.contains(CpuFlags::AVX512ICL).then_some(()) {
-        Some(()) => {
+      match Membership::from(flags.contains(CpuFlags::AVX512ICL)) {
+        Membership::Included => {
           let Ok(()) = install_avx512(&mut table);
         }
-        None => {}
+        Membership::Excluded => {}
       }
     }
 
     #[cfg(target_arch = "aarch64")]
     {
-      match flags.contains(CpuFlags::NEON).then_some(()) {
-        Some(()) => {
+      match Membership::from(flags.contains(CpuFlags::NEON)) {
+        Membership::Included => {
           console_core_aomedia_video_1_digital_signal_processing_aarch64::install_neon(&mut table)
         }
-        None => {}
+        Membership::Excluded => {}
       }
       #[cfg(rav1d_arm_dotprod)]
-      match flags.contains(CpuFlags::DOTPROD).then_some(()) {
-        Some(()) => {
+      match Membership::from(flags.contains(CpuFlags::DOTPROD)) {
+        Membership::Included => {
           console_core_aomedia_video_1_digital_signal_processing_aarch64::install_dot_product(
             &mut table,
           )
         }
-        None => {}
+        Membership::Excluded => {}
       }
       #[cfg(rav1d_arm_i8mm)]
-      match flags.contains(CpuFlags::I8MM).then_some(()) {
-        Some(()) => console_core_aomedia_video_1_digital_signal_processing_aarch64::install_integer_matrix_multiply(&mut table),
-        None => {}
+      match Membership::from(flags.contains(CpuFlags::I8MM)) {
+        Membership::Included => console_core_aomedia_video_1_digital_signal_processing_aarch64::install_integer_matrix_multiply(&mut table),
+        Membership::Excluded => {}
       }
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -3302,3 +3295,17 @@ mod unscaled_sampling_tests {
 #[cfg(test)]
 #[path = "mc_eight_tap_tests.rs"]
 mod eight_tap_tests;
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}

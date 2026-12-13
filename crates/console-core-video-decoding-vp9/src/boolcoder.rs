@@ -44,9 +44,9 @@ impl<'a> BoolDecoder<'a> {
       let Ok(bit) = self.read_bool(probability);
       let Ok(next) = read(tree, u64::from(node).wrapping_add(u64::from(bit)));
 
-      match ::core::primitive::bool::then_some(next.is_positive(), ()) {
-        ::core::option::Option::Some(()) => node = next.unsigned_abs(),
-        ::core::option::Option::None => return Ok(next.unsigned_abs()),
+      match next {
+        1.. => node = next.unsigned_abs(),
+        ..=0 => return Ok(next.unsigned_abs()),
       }
     }
 
@@ -108,13 +108,13 @@ mod tests {
         .wrapping_shr(8)
         .wrapping_add(1);
 
-      let bit = match ::core::primitive::bool::then_some(self.value < split, ()) {
-        ::core::option::Option::Some(()) => {
+      let bit = match ::core::cmp::PartialOrd::partial_cmp(&(self.value), &(split)) {
+        Some(::core::cmp::Ordering::Less) => {
           self.range = split;
 
           0
         }
-        ::core::option::Option::None => {
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
           self.range = self.range.wrapping_sub(split);
           self.value = self.value.wrapping_sub(split);
 

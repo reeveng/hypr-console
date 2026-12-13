@@ -214,21 +214,11 @@ impl<'a> Type3<'a> {
     paint: &Paint<'a>,
     device: &mut impl Device<'a>,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(
-      glyph.nesting_depth > crate::context::MAX_PAINT_NESTING
-        || !matches!(
-          {
-            let Ok(explicit_value) = crate::context::take_nested_paint(glyph.nesting_depth);
-            explicit_value
-          },
-          crate::PaintBudget::Granted
-        ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+    let Ok(budget) = crate::context::take_glyph_or_pattern_paint(glyph.nesting_depth);
+
+    match budget {
+      crate::PaintBudget::Spent => return Ok(None),
+      crate::PaintBudget::Granted => {}
     }
 
     let mut state = glyph.state.clone();
@@ -256,10 +246,10 @@ impl<'a> Type3<'a> {
     };
     let Ok(iter) = TypedIter::new(decoded.as_ref());
 
-    let is_shape_glyph = {
+    let glyph_paint = {
       let mut program_2 = iter.clone();
       let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(decoded.len());
-      let mut shape = true;
+      let mut kind = GlyphPaint::Shape;
 
       for _ in 0..bytes {
         let Ok(next) = program_2.next();
@@ -272,16 +262,16 @@ impl<'a> Type3<'a> {
           matches!(operation, TypedInstruction::ShapeGlyph(_)),
           matches!(operation, TypedInstruction::ColorGlyph(_)),
         ) {
-          (true, true | false) => break,
+          (true, _) => break,
           (false, true) => {
-            shape = false;
+            kind = GlyphPaint::Color;
             break;
           }
           (false, false) => {}
         }
       }
 
-      shape
+      kind
     };
 
     let Ok(mut context) = Context::new_with(
@@ -317,18 +307,23 @@ impl<'a> Type3<'a> {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(is_shape_glyph, ()) {
-      ::core::option::Option::Some(()) => {
+    match glyph_paint {
+      GlyphPaint::Shape => {
         let Ok(mut device_2) = Type3ShapeGlyphDevice::new(device, paint.clone());
         let Ok(()) = interpret(iter, &resources, &mut context, &mut device_2);
       }
-      ::core::option::Option::None => {
+      GlyphPaint::Color => {
         let Ok(()) = interpret(iter, &resources, &mut context, device);
       }
     }
 
     Ok(Some(()))
   }
+}
+
+enum GlyphPaint {
+  Shape,
+  Color,
 }
 
 impl CacheKey for Type3<'_> {

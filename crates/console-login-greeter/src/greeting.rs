@@ -13,6 +13,7 @@
 //! nothing above it is the pad going onto the bar, and a finger put down on the
 //! ring takes away a row the bar had down.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
@@ -90,16 +91,22 @@ enum FingerprintHit {
   Outside,
 }
 
+impl From<bool> for FingerprintHit {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
 fn fingerprint_hit(at: Point<i32>) -> Result<FingerprintHit, Never> {
   let inside = at.x.abs_diff(FINGERPRINT_BUTTON.x)
     <= ::core::primitive::u32::wrapping_div(FINGERPRINT_SIZE.width, 2)
     && at.y.abs_diff(FINGERPRINT_BUTTON.y)
       <= ::core::primitive::u32::wrapping_div(FINGERPRINT_SIZE.height, 2);
 
-  Ok(match inside.then_some(()) {
-    Some(()) => FingerprintHit::Inside,
-    None => FingerprintHit::Outside,
-  })
+  Ok(FingerprintHit::from(inside))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +215,7 @@ fn on_touch(
         (Fingerprint::Hidden, _) | (_, FingerprintHit::Outside) => dismissed,
       }
     }
-    Touch::Moved(_) | Touch::Up => state,
+    Touch::Moved(_) | Touch::Up | Touch::Cancelled => state,
   };
   let Ok(clicked) = touching.greeting.pattern.touch(touch);
   let Ok(greeting) = on_click(touching.greeting, clicked, effects);
@@ -287,9 +294,9 @@ fn on_pad(
     (None, FingerprintFocus::Initial | FingerprintFocus::Elsewhere, ButtonPress::Up, _, _) => {
       let Ok(pattern) = state.greeting.pattern.moved(Direction::Up);
 
-      match ::core::primitive::bool::then_some(pattern.at == state.greeting.pattern.at, ()) {
-        ::core::option::Option::Some(()) => barred(state, LockScreenBarEvent::Entered, effects),
-        ::core::option::Option::None => Ok(GreeterState {
+      match Equality::from(pattern.at == state.greeting.pattern.at) {
+        Equality::Equal => barred(state, LockScreenBarEvent::Entered, effects),
+        Equality::Unequal => Ok(GreeterState {
           greeting: Greeting {
             pattern,
             ..state.greeting

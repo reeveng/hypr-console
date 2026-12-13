@@ -11,12 +11,13 @@ name = "console_core_audio_decoding_base_media_container"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-base-media-boxes.workspace = true
 encoding_rs = "0.8.17"
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
-console-core-audio-decoding-tags = { path = "../console-core-audio-decoding-tags" }
+console-core-audio-metadata = { workspace = true, features = ["playback"] }
 console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers = { path = "../console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers" }
 console-core-byte-streams.workspace = true
 

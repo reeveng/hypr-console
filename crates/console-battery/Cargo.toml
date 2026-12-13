@@ -15,6 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 console-core-initialization-files.workspace = true
 console-core-never.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-words.workspace = true
 
 [dev-dependencies]

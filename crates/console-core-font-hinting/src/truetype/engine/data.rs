@@ -4,9 +4,10 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#reading-and-writing-data>
 
-use super::{
-  super::{math, zone::ZonePointer},
-  Engine, OpResult,
+use super::{Engine, OpResult};
+use crate::truetype::{
+  math,
+  zone::{PointAccess, ZonePointer},
 };
 
 impl Engine<'_> {
@@ -14,34 +15,18 @@ impl Engine<'_> {
     let p = self.value_stack.pop_index()?;
     let gs = &mut self.graphics;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp2, p)]) == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp2, p)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         self.value_stack.push(0)?;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
-    let value = match ::core::primitive::bool::then_some((opcode & 1) != 0, ()) {
-      ::core::option::Option::Some(()) => {
-        let Ok(value) = gs.dual_project(
-          {
-            let answer = {
-              let Ok(value) = gs.zp2();
-              value
-            }
-            .original(p)?;
-            answer
-          },
-          Default::default(),
-        );
-        value
-      }
-      ::core::option::Option::None => {
+    let value = match opcode & 1 {
+      0 => {
         let Ok(value) = gs.project(
           {
             let answer = {
@@ -49,6 +34,20 @@ impl Engine<'_> {
               value
             }
             .point(p)?;
+            answer
+          },
+          Default::default(),
+        );
+        value
+      }
+      _ => {
+        let Ok(value) = gs.dual_project(
+          {
+            let answer = {
+              let Ok(value) = gs.zp2();
+              value
+            }
+            .original(p)?;
             answer
           },
           Default::default(),
@@ -105,16 +104,14 @@ impl Engine<'_> {
     let p2 = self.value_stack.pop_index()?;
     let gs = &self.graphics;
 
-    match ::core::primitive::bool::then_some(
-      !matches!(gs.is_pedantic, crate::Pedantry::Strict)
-        && !(gs.point_bounds([(gs.zp0, p2), (gs.zp1, p1)]) == Ok(crate::PointBounds::Within)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(access) = gs.point_access([(gs.zp0, p2), (gs.zp1, p1)]);
+
+    match access {
+      PointAccess::SkipOutOfBounds => {
         self.value_stack.push(0)?;
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      PointAccess::Check => {}
     }
 
     let Ok(zp0) = gs.zp0();

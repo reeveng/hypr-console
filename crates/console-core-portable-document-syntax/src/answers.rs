@@ -12,6 +12,15 @@ pub enum CcittSizeOkAnswer {
   No,
 }
 
+impl From<bool> for CcittSizeOkAnswer {
+  fn from(fits: bool) -> Self {
+    match fits {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsWhiteSpaceCharacterAnswer {
   Yes,
@@ -48,16 +57,43 @@ pub enum IsDigitOrMinusAnswer {
   No,
 }
 
+impl From<bool> for IsDigitOrMinusAnswer {
+  fn from(digit_or_minus: bool) -> Self {
+    match digit_or_minus {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Emptiness {
   Empty,
   NonEmpty,
 }
 
+impl From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::NonEmpty,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainsKeyAnswer {
   Yes,
   No,
+}
+
+impl From<bool> for ContainsKeyAnswer {
+  fn from(contains_key: bool) -> Self {
+    match contains_key {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

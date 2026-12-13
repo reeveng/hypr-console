@@ -210,9 +210,12 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
     }
   );
   let current = slot.begin(begin(reserved)).unwrap();
-  let mut pending = true;
-  let mut completed = false;
-  let mut cancelled = false;
+  enum ExpectedSettlement {
+    Pending,
+    Completed,
+    Cancelled,
+  }
+  let mut expected = ExpectedSettlement::Pending;
 
   for _ in 0..5 {
     let action = kani::any::<u8>() % 5;
@@ -237,37 +240,42 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
       }
     };
 
-    if pending && (action == 0 || action == 2) {
-      assert_eq!(
-        result,
-        Settlement::Complete {
-          value: (),
-          refund: reserved
-        }
-      );
-      cancelled = action == 0;
-      completed = action == 2;
-      pending = false;
-    } else {
-      assert_eq!(result, Settlement::Ignored);
+    match (expected, action) {
+      (ExpectedSettlement::Pending, 0 | 2) => {
+        assert_eq!(
+          result,
+          Settlement::Complete {
+            value: (),
+            refund: reserved,
+          }
+        );
+        expected = if action == 0 {
+          ExpectedSettlement::Cancelled
+        } else {
+          ExpectedSettlement::Completed
+        };
+      }
+      (unchanged, _) => {
+        assert_eq!(result, Settlement::Ignored);
+        expected = unchanged;
+      }
     }
   }
 
   let Ok(final_cancellation) = slot.cancel(current);
   assert_eq!(
     final_cancellation,
-    if pending {
-      Settlement::Complete {
+    match expected {
+      ExpectedSettlement::Pending => Settlement::Complete {
         value: (),
         refund: reserved,
-      }
-    } else {
-      Settlement::Ignored
+      },
+      ExpectedSettlement::Completed | ExpectedSettlement::Cancelled => Settlement::Ignored,
     }
   );
-  kani::cover!(cancelled);
-  kani::cover!(completed);
-  kani::cover!(pending);
+  kani::cover!(matches!(expected, ExpectedSettlement::Cancelled));
+  kani::cover!(matches!(expected, ExpectedSettlement::Completed));
+  kani::cover!(matches!(expected, ExpectedSettlement::Pending));
 }
 
 #[kani::proof]

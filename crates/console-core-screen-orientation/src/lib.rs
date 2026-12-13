@@ -57,6 +57,49 @@ pub const EVERY: [Transform; 4] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reflection {
+  None,
+  AcrossVerticalAxis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureTransform {
+  pub rotation: Transform,
+  pub reflection: Reflection,
+}
+
+impl PictureTransform {
+  pub const NORMAL: Self = Self {
+    rotation: Transform::Normal,
+    reflection: Reflection::None,
+  };
+
+  #[doc = "The size of the upright picture for the given storage dimensions."]
+  pub fn picture_size<T>(self, storage: Size<T>) -> Result<Size<T>, Never> {
+    self.rotation.picture_size(storage)
+  }
+
+  #[doc = "Map an upright pixel to storage. The reflection is applied before the rotation when laying out the stored buffer."]
+  pub fn pixel_on_storage(
+    self,
+    storage: Size<u32>,
+    pixel: Point<u32>,
+  ) -> Result<Point<u32>, Never> {
+    let Ok(upright) = self.picture_size(storage);
+    let position = match self.reflection {
+      Reflection::None => pixel,
+      Reflection::AcrossVerticalAxis => Point {
+        x: upright.width.saturating_sub(1).saturating_sub(pixel.x),
+        y: pixel.y,
+      },
+    };
+    let Ok(inverse) = self.rotation.inverse();
+
+    inverse.pixel_on_picture(upright, position)
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {
   Flipped(i64),
   Unknown(i64),

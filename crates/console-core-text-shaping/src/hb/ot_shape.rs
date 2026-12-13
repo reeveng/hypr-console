@@ -1,14 +1,15 @@
 use super::aat::map::*;
 use super::buffer::*;
+use super::face::Tracking;
 use super::font_funcs::{AdvanceWidthBatch, FontFuncsDispatch};
 use super::ot_layout::*;
 use super::ot_layout_gpos_table::GPOS;
 use super::ot_map::*;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::unicode::CharExt;
 use super::*;
-use super::{hb_font_t, hb_tag_t};
+use super::{Tag, hb_font_t};
 use crate::BufferFlags;
 use crate::hb::aat;
 use crate::hb::algs::{rb_flag, rb_flag_unsafe};
@@ -80,104 +81,104 @@ impl<'a> hb_ot_shape_planner_t<'a> {
   }
 
   pub fn collect_features(&mut self, user_features: &[Feature]) {
-    static COMMON_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
+    static COMMON_FEATURES: &[(Tag, hb_ot_map_feature_flags_t)] = &[
       (
         {
-          let Ok(value) = hb_tag_t::new(b"abvm");
+          let Ok(value) = Tag::new(b"abvm");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"blwm");
+          let Ok(value) = Tag::new(b"blwm");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"ccmp");
+          let Ok(value) = Tag::new(b"ccmp");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"locl");
+          let Ok(value) = Tag::new(b"locl");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"mark");
+          let Ok(value) = Tag::new(b"mark");
           value
         },
         F_GLOBAL_MANUAL_JOINERS,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"mkmk");
+          let Ok(value) = Tag::new(b"mkmk");
           value
         },
         F_GLOBAL_MANUAL_JOINERS,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"rlig");
+          let Ok(value) = Tag::new(b"rlig");
           value
         },
         F_GLOBAL,
       ),
     ];
 
-    static HORIZONTAL_FEATURES: &[(hb_tag_t, hb_ot_map_feature_flags_t)] = &[
+    static HORIZONTAL_FEATURES: &[(Tag, hb_ot_map_feature_flags_t)] = &[
       (
         {
-          let Ok(value) = hb_tag_t::new(b"calt");
+          let Ok(value) = Tag::new(b"calt");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"clig");
+          let Ok(value) = Tag::new(b"clig");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"curs");
+          let Ok(value) = Tag::new(b"curs");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"dist");
+          let Ok(value) = Tag::new(b"dist");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"kern");
+          let Ok(value) = Tag::new(b"kern");
           value
         },
         F_GLOBAL_HAS_FALLBACK,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"liga");
+          let Ok(value) = Tag::new(b"liga");
           value
         },
         F_GLOBAL,
       ),
       (
         {
-          let Ok(value) = hb_tag_t::new(b"rclt");
+          let Ok(value) = Tag::new(b"rclt");
           value
         },
         F_GLOBAL,
@@ -189,7 +190,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"rvrn");
+        let Ok(value) = Tag::new(b"rvrn");
         value
       },
       empty,
@@ -201,7 +202,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       Direction::LeftToRight => {
         self.ot_map.enable_feature(
           {
-            let Ok(value) = hb_tag_t::new(b"ltra");
+            let Ok(value) = Tag::new(b"ltra");
             value
           },
           empty,
@@ -209,7 +210,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         );
         self.ot_map.enable_feature(
           {
-            let Ok(value) = hb_tag_t::new(b"ltrm");
+            let Ok(value) = Tag::new(b"ltrm");
             value
           },
           empty,
@@ -219,7 +220,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       Direction::RightToLeft => {
         self.ot_map.enable_feature(
           {
-            let Ok(value) = hb_tag_t::new(b"rtla");
+            let Ok(value) = Tag::new(b"rtla");
             value
           },
           empty,
@@ -227,7 +228,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         );
         self.ot_map.add_feature(
           {
-            let Ok(value) = hb_tag_t::new(b"rtlm");
+            let Ok(value) = Tag::new(b"rtlm");
             value
           },
           empty,
@@ -239,7 +240,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.add_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"frac");
+        let Ok(value) = Tag::new(b"frac");
         value
       },
       empty,
@@ -247,7 +248,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     );
     self.ot_map.add_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"numr");
+        let Ok(value) = Tag::new(b"numr");
         value
       },
       empty,
@@ -255,7 +256,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     );
     self.ot_map.add_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"dnom");
+        let Ok(value) = Tag::new(b"dnom");
         value
       },
       empty,
@@ -264,7 +265,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"rand");
+        let Ok(value) = Tag::new(b"rand");
         value
       },
       F_RANDOM,
@@ -273,7 +274,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"trak");
+        let Ok(value) = Tag::new(b"trak");
         value
       },
       F_HAS_FALLBACK,
@@ -282,7 +283,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"Harf");
+        let Ok(value) = Tag::new(b"Harf");
         value
       },
       empty,
@@ -290,7 +291,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     );
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"HARF");
+        let Ok(value) = Tag::new(b"HARF");
         value
       },
       empty,
@@ -307,7 +308,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"Buzz");
+        let Ok(value) = Tag::new(b"Buzz");
         value
       },
       empty,
@@ -315,7 +316,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     );
     self.ot_map.enable_feature(
       {
-        let Ok(value) = hb_tag_t::new(b"BUZZ");
+        let Ok(value) = Tag::new(b"BUZZ");
         value
       },
       empty,
@@ -335,7 +336,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       false => {
         self.ot_map.enable_feature(
           {
-            let Ok(value) = hb_tag_t::new(b"vert");
+            let Ok(value) = Tag::new(b"vert");
             value
           },
           F_GLOBAL_SEARCH,
@@ -367,7 +368,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     }
   }
 
-  pub fn compile(mut self, features: &[Feature]) -> hb_ot_shape_plan_t {
+  pub fn compile(mut self, features: &[Feature]) -> ShapePlan {
     let ot_map = self.ot_map.compile();
     let mut aat_map = AatMap::default();
     match self.apply_morx {
@@ -378,25 +379,25 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     }
 
     let frac_mask = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"frac");
+      let Ok(value) = Tag::new(b"frac");
       value
     });
     let numr_mask = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"numr");
+      let Ok(value) = Tag::new(b"numr");
       value
     });
     let dnom_mask = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"dnom");
+      let Ok(value) = Tag::new(b"dnom");
       value
     });
     let has_frac = frac_mask != 0 || (numr_mask != 0 && dnom_mask != 0);
 
     let rtlm_mask = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"rtlm");
+      let Ok(value) = Tag::new(b"rtlm");
       value
     });
     let has_vert = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"vert");
+      let Ok(value) = Tag::new(b"vert");
       value
     }) != 0;
 
@@ -404,13 +405,13 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     let kern_tag = match horizontal {
       true => {
         ({
-          let Ok(value) = hb_tag_t::new(b"kern");
+          let Ok(value) = Tag::new(b"kern");
           value
         })
       }
       false => {
         ({
-          let Ok(value) = hb_tag_t::new(b"vkrn");
+          let Ok(value) = Tag::new(b"vkrn");
           value
         })
       }
@@ -469,7 +470,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       && (!apply_kern || !hb_ot_layout_has_machine_kerning(self.face));
 
     let has_gpos_mark = ot_map.get_1_mask({
-      let Ok(value) = hb_tag_t::new(b"mark");
+      let Ok(value) = Tag::new(b"mark");
       value
     }) != 0;
 
@@ -486,9 +487,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       false => {}
     }
 
-    let apply_trak = self.face.apply_trak;
-
-    let mut plan = hb_ot_shape_plan_t {
+    let mut plan = ShapePlan {
       direction: self.direction,
       script: self.script,
       language: self.language,
@@ -514,7 +513,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       apply_fallback_kern,
       apply_kerx,
       apply_morx,
-      apply_trak,
+      tracking: self.face.tracking,
       user_features: features.into(),
     };
 
@@ -530,7 +529,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 }
 
 pub(crate) struct OtShapeContext<'a, 'u> {
-  pub plan: &'a hb_ot_shape_plan_t,
+  pub plan: &'a ShapePlan,
   pub face: &'a hb_font_t<'a>,
   pub buffer: &'a mut hb_buffer_t,
   pub features: &'a [Feature],
@@ -792,8 +791,8 @@ impl OtShapeContext<'_, '_> {
       },
     }
 
-    match plan.apply_trak {
-      true => {
+    match plan.tracking {
+      Tracking::Apply => {
         aat::layout::track(
           plan,
           face,
@@ -802,7 +801,7 @@ impl OtShapeContext<'_, '_> {
           buffer,
         );
       }
-      false => {}
+      Tracking::NoTrackingTable | Tracking::NoStyleAttributes => {}
     }
   }
 

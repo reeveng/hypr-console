@@ -1,5 +1,7 @@
 use crate::hb::{
-  GlyphInfo, hb_font_t,
+  GlyphInfo,
+  buffer::VariableAllocation,
+  hb_font_t,
   ot_layout::TableIndex,
   ot_layout_gsubgpos::{
     Apply, OT::hb_ot_apply_context_t, SubtableExternalCache, SubtableExternalCacheMode,
@@ -926,11 +928,9 @@ impl SubtableInfo {
 }
 
 fn cache_enter(ctx: &mut hb_ot_apply_context_t) -> bool {
-  match !ctx.buffer.try_allocate_var(GlyphInfo::SYLLABLE_VAR) {
-    true => {
-      return false;
-    }
-    false => {}
+  match ctx.buffer.try_allocate_var(GlyphInfo::SYLLABLE_VAR) {
+    VariableAllocation::Occupied => return false,
+    VariableAllocation::Allocated => {}
   }
   for info in &mut ctx.buffer.info {
     info.set_syllable(255);

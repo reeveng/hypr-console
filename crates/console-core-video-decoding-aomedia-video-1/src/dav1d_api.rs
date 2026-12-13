@@ -348,15 +348,17 @@ pub unsafe extern "C" fn dav1d_apply_grain(
     let mut destination = Rav1dPicture::default();
     let result = rav1d_apply_grain(context, &mut destination, &source);
 
-    match ptr::eq(output_slot.as_ptr(), input_slot.as_ptr()).then_some(()) {
-      Some(()) => {
+    use console_core_computer_concepts::Equality;
+
+    match Equality::from(ptr::eq(output_slot.as_ptr(), input_slot.as_ptr())) {
+      Equality::Equal => {
         result?;
 
         // SAFETY: Both pointers address the same initialized record, which is being replaced.
         let previous = unsafe { input_slot.as_ptr().read() };
         drop(Rav1dPicture::try_from(previous));
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     // SAFETY: The caller provides writable output, and any former in-place input was reclaimed.

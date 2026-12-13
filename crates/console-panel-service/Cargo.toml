@@ -18,6 +18,9 @@ name = "notifications-panel"
 path = "src/bin/notifications-panel.rs"
 
 [dependencies]
+console-core-atomic-writes.workspace = true
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
 console-actor.workspace = true
 console-concurrency.workspace = true
 console-core-iteration.workspace = true
@@ -36,6 +39,7 @@ console-core-arguments.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-places.workspace = true
 console-device.workspace = true
 console-events.workspace = true
 console-notifications.workspace = true
@@ -53,7 +57,7 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
 console-program-lifetime.workspace = true
 console-core-external-programs.workspace = true
 console-core-temporary-directories.workspace = true

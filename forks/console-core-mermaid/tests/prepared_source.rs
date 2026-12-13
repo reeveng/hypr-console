@@ -176,7 +176,7 @@ fn snapshot_input_readmission_uses_current_renderer_and_explicit_override() {
 fn deadline_and_output_budget_failure_do_not_poison_reuse() {
     let renderer = Renderer::new();
     let prepared = prepare(&renderer, "flowchart LR\nA --> B");
-    let expired = OperationControl::new().with_deadline(std::time::Duration::ZERO);
+    let expired = OperationControl::new().with_deadline(console_core_time::Duration::ZERO);
     assert!(matches!(
         renderer.render_prepared(&prepared, RenderTarget::Svg(SvgRequest::default()), expired),
         Err(merman::RenderError::Cancelled(_))

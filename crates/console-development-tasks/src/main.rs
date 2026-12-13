@@ -6,11 +6,12 @@
 //! control group of its own, the way `just alone` ran it, so what a run starts
 //! at whatever depth is stopped with it rather than found weeks later.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use cargo_metadata::DependencyKind;
 use console_core_arguments::CommandLine;
@@ -26,10 +27,10 @@ use console_development_tasks::ready::{
   Before, Checkout, Ready, ReadyEffect, ReadyEvent, Run, Step, Tree,
 };
 use console_development_tasks::task::{self, Suite, Task};
-use console_operating_system_linux::program_lifetime::alongside;
 use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
 use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::systemd::{Scopes, nothing_left_in, scopes};
+use console_operating_system_process_supervision_local::alongside;
 use console_program_contract::{Event, Exit};
 
 mod guest;
@@ -51,6 +52,7 @@ const MAP_PICTURE: &str = "docs/architecture/map.svg";
 const PASSED: &str = "console-ready";
 
 const KERNEL: &str = "console-kernel";
+const UEFI_KERNEL: &str = "console-operating-system-unified-extensible-firmware-interface";
 
 const FIRMWARE: &str = "x86_64-unknown-uefi";
 
@@ -149,11 +151,30 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
 
       Ok(())
     }
-    Task::Map => {
-      let root = workspace_root()?;
+    Task::Map => match rest {
+      [] => {
+        let root = workspace_root()?;
 
-      map(&root)
-    }
+        map(&root)
+      }
+      [scope] => match scope.as_str() {
+        "operating-system" => cargo(&[
+          "run",
+          "--quiet",
+          "--locked",
+          "--bin",
+          "console-architecture",
+          "--",
+          "--operating-system",
+        ]),
+        _ => Err(TaskError::Test(String::from(
+          "usage: just map [operating-system]",
+        ))),
+      },
+      [_, _, ..] => Err(TaskError::Test(String::from(
+        "usage: just map [operating-system]",
+      ))),
+    },
     Task::Rules => match rest.len() {
       0 => {
         let Ok(flags) = Scope::Workspace.flags();
@@ -213,18 +234,18 @@ fn started(words: &[String], environment: &[(&str, &str)]) -> Result<(), TaskErr
   let (program, rest) = words
     .split_first()
     .ok_or_else(|| TaskError::Failed(said.clone()))?;
-  let mut command = Command::new(program);
+  let Ok(mut command) = console_core_external_programs::command_for(program);
 
   command.args(rest).envs(environment.iter().copied());
 
   let began = console_operating_system_linux::Effect::run(alongside(), &mut command);
   let mut running = began.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
-  let waited = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait());
+  let waited = console_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
 
-  match ::core::primitive::bool::then_some(status.success(), ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(TaskError::Failed(said)),
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(TaskError::Failed(said)),
   }
 }
 
@@ -282,12 +303,10 @@ fn asked(program: Program, arguments: &[&str]) -> Result<Reply, TaskError> {
     console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut asking)
       .map_err(|why| TaskError::Unstarted(arguments.join(" "), why))?;
 
-  Ok(
-    match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => Reply::Yes,
-      ::core::option::Option::None => Reply::No,
-    },
-  )
+  Ok(match status.code() {
+    Some(0) => Reply::Yes,
+    Some(_) | None => Reply::No,
+  })
 }
 
 fn test_run(arguments: &[String]) -> Result<Run, TaskError> {
@@ -296,12 +315,12 @@ fn test_run(arguments: &[String]) -> Result<Run, TaskError> {
     [suite, name] => {
       let Ok(panel) = Suite::Panels.word();
 
-      return match (suite == panel).then_some(()) {
-        Some(()) => match name.is_empty().then_some(()) {
-          Some(()) => Ok(Run::Tests(vec![Suite::Panels])),
-          None => Ok(Run::PanelTest(name.clone())),
+      return match Equality::from(suite == panel) {
+        Equality::Equal => match Emptiness::from(name.is_empty()) {
+          Emptiness::Empty => Ok(Run::Tests(vec![Suite::Panels])),
+          Emptiness::Nonempty => Ok(Run::PanelTest(name.clone())),
         },
-        None => invalid_test_selection(),
+        Equality::Unequal => invalid_test_selection(),
       };
     }
     [name] => match name.as_str() {
@@ -543,7 +562,7 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
 
   let firmware = flags
     .iter()
-    .find(|flag| flag.as_str() == "--workspace" || flag.as_str() == KERNEL);
+    .find(|flag| matches!(flag.as_str(), "--workspace" | KERNEL | UEFI_KERNEL));
 
   match firmware {
     Some(_asked) => {
@@ -558,9 +577,18 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
             .cloned(),
         )
         .chain(
-          ["--", "--locked", "-p", KERNEL, "--target", FIRMWARE]
-            .into_iter()
-            .map(str::to_string),
+          [
+            "--",
+            "--locked",
+            "-p",
+            KERNEL,
+            "-p",
+            UEFI_KERNEL,
+            "--target",
+            FIRMWARE,
+          ]
+          .into_iter()
+          .map(str::to_string),
         )
         .collect();
       let handed: Vec<&str> = words_2.iter().map(String::as_str).collect();
@@ -641,9 +669,9 @@ fn checked_from_nothing() -> Result<(), TaskError> {
     Ok(entries) => entries
       .flatten()
       .filter_map(|entry| match entry.file_type() {
-        Ok(kind) => match ::core::primitive::bool::then_some(kind.is_dir(), ()) {
-          ::core::option::Option::Some(()) => Some(entry.path()),
-          ::core::option::Option::None => None,
+        Ok(kind) => match DirectoryKind::from(kind.is_dir()) {
+          DirectoryKind::Directory => Some(entry.path()),
+          DirectoryKind::Other => None,
         },
         Err(_unreadable) => None,
       })
@@ -705,9 +733,8 @@ fn affected_by_what_every_crate_is_built_from(
   changed: &[String],
   packages: &[Package],
 ) -> Result<Affected, TaskError> {
-  let lock = match ::core::primitive::bool::then_some(changed.iter().any(|path| path == LOCK), ())
-  {
-    ::core::option::Option::Some(()) => {
+  let lock = match Membership::from(changed.iter().any(|path| path == LOCK)) {
+    Membership::Included => {
       let before = from_history(&format!("{since}:{LOCK}"))?;
       let after = on_disk(LOCK)?;
       let Ok(affected) = reached::affected_by_lock(Change {
@@ -717,33 +744,32 @@ fn affected_by_what_every_crate_is_built_from(
 
       affected
     }
-    ::core::option::Option::None => {
+    Membership::Excluded => {
       let Ok(none) = Affected::none();
 
       none
     }
   };
-  let manifest =
-    match ::core::primitive::bool::then_some(changed.iter().any(|path| path == MANIFEST), ()) {
-      ::core::option::Option::Some(()) => {
-        let before = from_history(&format!("{since}:{MANIFEST}"))?;
-        let after = on_disk(MANIFEST)?;
-        let Ok(affected) = reached::affected_by_manifest(
-          Change {
-            before: &before,
-            after: &after,
-          },
-          packages,
-        );
+  let manifest = match Membership::from(changed.iter().any(|path| path == MANIFEST)) {
+    Membership::Included => {
+      let before = from_history(&format!("{since}:{MANIFEST}"))?;
+      let after = on_disk(MANIFEST)?;
+      let Ok(affected) = reached::affected_by_manifest(
+        Change {
+          before: &before,
+          after: &after,
+        },
+        packages,
+      );
 
-        affected
-      }
-      ::core::option::Option::None => {
-        let Ok(none) = Affected::none();
+      affected
+    }
+    Membership::Excluded => {
+      let Ok(none) = Affected::none();
 
-        none
-      }
-    };
+      none
+    }
+  };
   let Ok(both) = lock.and(manifest);
 
   Ok(both)
@@ -832,21 +858,20 @@ fn package(
     None => return Ok(None),
   };
   let directory = match folder.strip_prefix(root) {
-    Ok(relative) => match ::core::primitive::bool::then_some(
+    Ok(relative) => match PackageDirectory::from(
       !relative.as_os_str().is_empty()
         && relative
           .components()
           .all(|component| matches!(component, Component::Normal(_))),
-      (),
     ) {
-      ::core::option::Option::Some(()) => relative.to_str(),
-      ::core::option::Option::None => None,
+      PackageDirectory::Nested => relative.to_str(),
+      PackageDirectory::Other => None,
     },
     Err(_outside_checkout) => None,
   };
-  let member = match ::core::primitive::bool::then_some(members.contains(&read.id), ()) {
-    ::core::option::Option::Some(()) => Member::Yes,
-    ::core::option::Option::None => Member::No,
+  let member = match Membership::from(members.contains(&read.id)) {
+    Membership::Included => Member::Yes,
+    Membership::Excluded => Member::No,
   };
 
   Ok(directory.map(|under_root| {
@@ -874,4 +899,60 @@ fn package(
         .collect(),
     }
   }))
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+enum PackageDirectory {
+  Nested,
+  Other,
+}
+
+impl From<bool> for PackageDirectory {
+  fn from(nested: bool) -> Self {
+    match nested {
+      true => Self::Nested,
+      false => Self::Other,
+    }
+  }
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

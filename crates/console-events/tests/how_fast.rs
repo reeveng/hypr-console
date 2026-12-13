@@ -2,12 +2,12 @@
 
 pub mod pool;
 
+use console_core_time::Duration;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::thread::Builder;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -16,6 +16,7 @@ use console_events::subscription::{Received, connect_at};
 use console_events::wire::{self, Message};
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads;
+use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule};
 use pool::{BEFORE_LONG, Failure, serve_at, socket};
 
@@ -86,7 +87,9 @@ fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
   )
 )]
 fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
-  let stream = UnixStream::connect(at)?;
+  let stream = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+  )?;
 
   stream.set_read_timeout(Some(A_WHILE))?;
 
@@ -162,21 +165,16 @@ fn how_many_words_a_second() -> Result<(), Failure> {
     let mine = at.clone();
     let theirs = Arc::clone(&counted);
 
-    #[cfg_attr(
-      dylint_lib = "explicit103_no_thread_per_item",
-      expect(
-        explicit103_no_thread_per_item,
-        reason = "the listener benchmark needs each concurrent socket reader to run independently, including the intentionally stalled listener"
-      )
-    )]
-    let Ok(()) = threads::let_go(std::thread::spawn(move || match listening {
-      Subscriber::Subscribed => {
-        let Ok(()) = subscribed(&mine, &theirs);
-      }
-      Subscriber::BytesOnly => {
-        let _a_listener_that_stopped_is_counted_short = bytes_only(&mine, &theirs);
-      }
-    }));
+    let listener =
+      threads::LocalThreads::run(threads::spawn(Builder::new(), move || match listening {
+        Subscriber::Subscribed => {
+          let Ok(()) = subscribed(&mine, &theirs);
+        }
+        Subscriber::BytesOnly => {
+          let _a_listener_that_stopped_is_counted_short = bytes_only(&mine, &theirs);
+        }
+      }))?;
+    let Ok(()) = threads::let_go(listener);
   }
 
   let saying = handed
@@ -184,7 +182,7 @@ fn how_many_words_a_second() -> Result<(), Failure> {
     .map_err(|_| "the source was never opened")?;
   let Ok(_everyone_in) = until_counted(&counted.again, (who, BEFORE_LONG));
   let wanted = who.saturating_mul(words);
-  let began = Instant::now();
+  let Ok(began) = SystemMonotonicClock::run(console_core_time::monotonic_time());
 
   for word in 0..words {
     let said = format!("Event 'change' on sink #{word} at 0x7f3a2b4c5d6e volume 0.42");
@@ -197,9 +195,11 @@ fn how_many_words_a_second() -> Result<(), Failure> {
       .map_err(|_| "the pool stopped listening")?;
   }
 
-  let sent = began.elapsed();
+  let Ok(sent_at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+  let sent = sent_at.saturating_duration_since(began);
   let Ok(_all_out) = until_counted(&counted.taken, (wanted, A_WHILE));
-  let took = began.elapsed().as_secs_f64();
+  let Ok(done_at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+  let took = done_at.saturating_duration_since(began).as_secs_f64();
   let taken = counted.taken.load(Ordering::SeqCst);
   let Ok(words_said) = words.float();
   let Ok(lines_out) = taken.float();
@@ -212,7 +212,9 @@ fn how_many_words_a_second() -> Result<(), Failure> {
     lines_out / took
   );
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }

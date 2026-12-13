@@ -871,14 +871,14 @@ fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
     (_, _) => (0, frame),
   };
 
-  let later_minutes = match ::core::primitive::bool::then_some(within > dropped, ()) {
-    ::core::option::Option::Some(()) => {
+  let later_minutes = match ::core::cmp::PartialOrd::partial_cmp(&(within), &(dropped)) {
+    Some(::core::cmp::Ordering::Greater) => {
       match within.saturating_sub(dropped).checked_div(per_minute) {
         Some(minutes) => dropped.saturating_mul(minutes),
         None => 0,
       }
     }
-    ::core::option::Option::None => 0,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0,
   };
 
   Ok(

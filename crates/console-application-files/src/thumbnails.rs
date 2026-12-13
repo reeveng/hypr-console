@@ -128,7 +128,9 @@ fn draw_with(
   let drawn = match frame {
     Some(picture) => Some(picture),
     None => {
-      let read = decoded(cores, thing, within).run(pictures).map_err(ThumbnailError::Unread)?;
+      let read = decoded(cores, thing, within)
+        .run(pictures)
+        .map_err(ThumbnailError::Unread)?;
 
       read.map(|pixels| {
         let Ok(size) = pixels.size();
@@ -249,12 +251,18 @@ fn find_with(
     None => return Ok(None),
   };
 
-  let made = match filesystem::metadata(&picture).run(files).and_then(|held| held.modified()) {
+  let made = match filesystem::metadata(&picture)
+    .run(files)
+    .and_then(|held| held.modified())
+  {
     Ok(made) => made,
     Err(_unstamped) => return Ok(None),
   };
 
-  let changed = match filesystem::metadata(path).run(files).and_then(|held| held.modified()) {
+  let changed = match filesystem::metadata(path)
+    .run(files)
+    .and_then(|held| held.modified())
+  {
     Ok(changed) => changed,
     Err(_unstamped) => return Ok(None),
   };
@@ -273,10 +281,10 @@ mod tests {
   use crate::paths::RelativePath;
   use console_core_atomic_writes::LocalFiles;
   use console_core_geometry::Point;
+  use console_core_time::Duration;
   use console_film_decoding::LocalFilmFiles;
   use console_pictures::LocalPictureSources;
   use std::error::Error;
-  use std::time::Duration;
 
   fn fixture(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -298,8 +306,8 @@ mod tests {
     let stamped = drawn(cores, &at, &MimeType::PNG, Some(stamp))
       .run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let png = stamped.ok_or("no thumbnail")?;
-    let unstamped = drawn(cores, &at, &MimeType::PNG, None)
-      .run(&mut (LocalFilmFiles, LocalPictureSources))?;
+    let unstamped =
+      drawn(cores, &at, &MimeType::PNG, None).run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let plain = unstamped.ok_or("no thumbnail")?;
     let picture = console_core_portable_network_graphics_files::decoded(&png)?;
     let original = console_core_portable_network_graphics_files::decoded(&plain)?;
@@ -534,27 +542,36 @@ mod tests {
     let url = location.ok_or("source URL")?;
     let thumbnail = thumbnail_path(&cache_store, &url)?;
 
-    assert_eq!(LocalFiles::run(find_thumbnail(&cache_store, &source)), Ok(None));
+    assert_eq!(
+      LocalFiles::run(find_thumbnail(&cache_store, &source)),
+      Ok(None)
+    );
 
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(&thumbnail, b"thumbnail"))?;
+    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &thumbnail,
+      b"thumbnail",
+    ))?;
     let file = LocalFiles::run(filesystem::open_read_only(&thumbnail))?;
     let original = LocalFiles::run(filesystem::open_read_only(&source))?;
     let epoch = SystemTime::UNIX_EPOCH;
     let later = epoch
       .checked_add(Duration::from_secs(60))
       .ok_or("later time")?;
-    original.set_modified(epoch)?;
-    file.set_modified(later)?;
+    filesystem::set_file_modified(epoch).run(&mut &original)?;
+    filesystem::set_file_modified(later).run(&mut &file)?;
 
     assert_eq!(
       LocalFiles::run(find_thumbnail(&cache_store, &source)),
       Ok(Some(thumbnail))
     );
 
-    original.set_modified(later)?;
-    file.set_modified(epoch)?;
+    filesystem::set_file_modified(later).run(&mut &original)?;
+    filesystem::set_file_modified(epoch).run(&mut &file)?;
 
-    assert_eq!(LocalFiles::run(find_thumbnail(&cache_store, &source)), Ok(None));
+    assert_eq!(
+      LocalFiles::run(find_thumbnail(&cache_store, &source)),
+      Ok(None)
+    );
 
     LocalFiles::run(filesystem::remove_folder_tree(root))?;
 

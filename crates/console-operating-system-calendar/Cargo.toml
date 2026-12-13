@@ -1,0 +1,17 @@
+[package]
+name = "console-operating-system-calendar"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local dates and localized calendar grids supplied by a platform."
+
+[package.metadata.console]
+portable = true
+
+[dependencies]
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-time.workspace = true
+
+[lints]
+workspace = true

@@ -20,7 +20,7 @@
 #[cfg(target_arch = "x86_64")]
 use crate::src::{
   error::{Rav1dError, Rav1dResult},
-  itx::{CoefficientBounds, Itx1dFn},
+  itx::{CoefficientBounds, Itx1dFn, RectangularScale, TransformDispatch},
 };
 
 #[cfg(target_arch = "x86_64")]
@@ -47,30 +47,18 @@ const STRIDE_64: NonZeroU32 = NonZeroU32::MIN.saturating_add(63);
 
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-enum RectangularScale {
-  Apply,
-  Skip,
-}
-
-#[cfg(target_arch = "x86_64")]
-#[derive(Clone, Copy)]
 enum AdstRowOrder {
   Normal,
   Reversed,
 }
 
 #[cfg(target_arch = "x86_64")]
-impl RectangularScale {
-  const fn for_transform(
-    size: crate::src::levels::TxfmSize,
-  ) -> Result<Self, console_core_never::Never> {
-    use crate::src::levels::TxfmSize::*;
-
-    Ok(match size {
-      R4x8 | R8x4 | R8x16 | R16x8 | R16x32 | R32x16 | R32x64 | R64x32 => Self::Apply,
-      S4x4 | S8x8 | S16x16 | S32x32 | S64x64 | R4x16 | R16x4 | R8x32 | R32x8 | R16x64
-      | R64x16 => Self::Skip,
-    })
+impl From<bool> for AdstRowOrder {
+  fn from(reversed: bool) -> Self {
+    match reversed {
+      true => Self::Reversed,
+      false => Self::Normal,
+    }
   }
 }
 

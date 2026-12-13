@@ -203,8 +203,8 @@ impl<'a> Gvar<'a> {
           migrated_value
         };
 
-        match ::core::primitive::bool::then_some(phantom_range.contains(&ix), ()) {
-          ::core::option::Option::Some(()) => {
+        match Membership::from(phantom_range.contains(&ix)) {
+          Membership::Included => {
             let Ok(value_5) = console_core_number_conversion::index(
               ::core::primitive::u64::wrapping_sub(ix, phantom_range.start),
             );
@@ -214,7 +214,7 @@ impl<'a> Gvar<'a> {
               .ok_or(ReadError::OutOfBounds)?;
             *delta += tuple_delta.apply_scalar(scalar);
           }
-          ::core::option::Option::None => {}
+          Membership::Excluded => {}
         }
       }
     }
@@ -235,17 +235,14 @@ impl<'a> GlyphVariationData<'a> {
     let Ok(count) = header.tuple_variation_count();
     let data_2 = header.serialized_data()?;
 
-    let Ok(tuple_variation_count) = header.tuple_variation_count();
-    let (shared_point_numbers, serialized_data) = match ::core::primitive::bool::then_some(
-      tuple_variation_count.shared_point_numbers(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        let (packed, data_3) = PackedPointNumbers::split_off_front(data_2);
-        (Some(packed), data_3)
-      }
-      ::core::option::Option::None => (None, data_2),
-    };
+    let (shared_point_numbers, serialized_data) =
+      match Presence::from(count.shared_point_numbers()) {
+        Presence::Present => {
+          let (packed, remaining) = PackedPointNumbers::split_off_front(data_2);
+          (Some(packed), remaining)
+        }
+        Presence::Absent => (None, data_2),
+      };
 
     let Ok(tuples) = shared_tuples.tuples();
 
@@ -824,5 +821,19 @@ mod tests {
     }
 
     ::core::result::Result::Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

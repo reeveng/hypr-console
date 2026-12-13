@@ -5,7 +5,7 @@ use console_core_never::Never;
 use console_core_picture_scaling::{ChannelOrder, resize_opaque};
 use console_core_shapes::{Picture, PictureGeometry, Pixels};
 
-use crate::{Frame, raster::Canvas};
+use crate::{FastPath, Frame, raster::Canvas};
 
 pub(super) enum OpaquePaint {
   Painted,
@@ -31,9 +31,9 @@ pub(super) fn paint(
     && frame.points.height != 0
     && source.width.checked_mul(4) == Some(source.stride);
 
-  match fits.then_some(()) {
-    Some(()) => {}
-    None => return Ok(OpaquePaint::Fallback),
+  match FastPath::from(fits) {
+    FastPath::Available => {}
+    FastPath::Fallback => return Ok(OpaquePaint::Fallback),
   }
 
   #[cfg(target_endian = "little")]

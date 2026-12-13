@@ -12,7 +12,7 @@ use read_fonts::{
 use crate::{
   instance::{Location, NormalizedCoord},
   setting::VariationSetting,
-  string::StringId,
+  string::NameId,
 };
 
 /// Axis of variation in a variable font.
@@ -41,7 +41,7 @@ impl Axis {
   }
 
   /// Returns the localized string identifier for the name of the axis.
-  pub fn name_id(&self) -> StringId {
+  pub fn name_id(&self) -> NameId {
     let Ok(axis_name_id) = self.record.axis_name_id();
 
     axis_name_id
@@ -329,12 +329,12 @@ pub struct NamedInstance<'a> {
 
 impl<'a> NamedInstance<'a> {
   /// Returns the string identifier for the subfamily name of the instance.
-  pub fn subfamily_name_id(&self) -> StringId {
+  pub fn subfamily_name_id(&self) -> NameId {
     self.record.subfamily_name_id
   }
 
   /// Returns the string identifier for the PostScript name of the instance.
-  pub fn postscript_name_id(&self) -> Option<StringId> {
+  pub fn postscript_name_id(&self) -> Option<NameId> {
     self.record.post_script_name_id
   }
 
@@ -482,7 +482,7 @@ mod tests {
     assert_eq!(
       axis.name_id(),
       ({
-        let Ok(value) = StringId::new(257);
+        let Ok(value) = NameId::new(257);
         value
       })
     );
@@ -504,7 +504,7 @@ mod tests {
     assert_eq!(
       thin.subfamily_name_id(),
       ({
-        let Ok(value) = StringId::new(258);
+        let Ok(value) = NameId::new(258);
         value
       })
     );
@@ -527,7 +527,7 @@ mod tests {
     assert_eq!(
       regular.subfamily_name_id(),
       ({
-        let Ok(value) = StringId::new(261);
+        let Ok(value) = NameId::new(261);
         value
       })
     );
@@ -550,7 +550,7 @@ mod tests {
     assert_eq!(
       bold.subfamily_name_id(),
       ({
-        let Ok(value) = StringId::new(264);
+        let Ok(value) = NameId::new(264);
         value
       })
     );

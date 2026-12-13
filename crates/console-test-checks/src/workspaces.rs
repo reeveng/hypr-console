@@ -23,6 +23,7 @@
 //! and a color read under it is the cursor's.
 
 use console_compositor::Window;
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -165,12 +166,12 @@ fn another_here(stage: &mut Desktop) -> CheckResult {
   let now = stage.front()?;
   let opened = windows.iter().any(|window_3| window_3.workspace == now.id);
 
-  match ::core::primitive::bool::then_some(opened, ()) {
-    ::core::option::Option::Some(()) => Err(Why::Failed(format!(
+  match console_test_stages::device::Ready::from(opened) {
+    console_test_stages::device::Ready::Yes => Err(Why::Failed(format!(
       "the + left workspace {} in front, which is one a window was already on",
       now.id
     ))),
-    ::core::option::Option::None => Ok(()),
+    console_test_stages::device::Ready::NotYet => Ok(()),
   }
 }
 
@@ -217,20 +218,20 @@ fn lit(stage: &mut Desktop, wearing: &str) -> Result<(u32, u32), Why> {
       y: f64::from(ROW),
     })?;
 
-    match ::core::primitive::bool::then_some(read == wearing, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(read == wearing) {
+      Equality::Equal => {
         from = match wide {
           0 => across,
           _ => from,
         };
         wide = wide.saturating_add(1);
       }
-      ::core::option::Option::None => wide = 0,
+      Equality::Unequal => wide = 0,
     }
 
-    match ::core::primitive::bool::then_some(wide > widest.1, ()) {
-      ::core::option::Option::Some(()) => widest = (from, wide),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(wide), &(widest.1)) {
+      Some(::core::cmp::Ordering::Greater) => widest = (from, wide),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
   }
 
@@ -267,9 +268,11 @@ fn tapped_here(stage: &mut Desktop) -> CheckResult {
 
   let (from, wide) = lit(stage, &wearing)?;
   let half = wide.saturating_div(2);
-  let at = match ::core::primitive::bool::then_some(beside < front.id, ()) {
-    ::core::option::Option::Some(()) => from.saturating_sub(half),
-    ::core::option::Option::None => from.saturating_add(wide).saturating_add(half),
+  let at = match ::core::cmp::PartialOrd::partial_cmp(&(beside), &(front.id)) {
+    Some(::core::cmp::Ordering::Less) => from.saturating_sub(half),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+      from.saturating_add(wide).saturating_add(half)
+    }
   };
 
   let quiet = stage.color(Point {

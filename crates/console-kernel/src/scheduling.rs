@@ -14,9 +14,11 @@ pub struct InvalidRunSlot;
 
 impl RunSlot {
   pub fn within(index: u32) -> Result<Self, InvalidRunSlot> {
-    match ::core::primitive::bool::then_some(index < RUN_SLOTS, ()) {
-      ::core::option::Option::Some(()) => Ok(Self(index)),
-      ::core::option::Option::None => Err(InvalidRunSlot),
+    match ::core::cmp::PartialOrd::partial_cmp(&(index), &(RUN_SLOTS)) {
+      Some(::core::cmp::Ordering::Less) => Ok(Self(index)),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        Err(InvalidRunSlot)
+      }
     }
   }
 

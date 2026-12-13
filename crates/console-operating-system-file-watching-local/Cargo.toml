@@ -1,0 +1,13 @@
+[package]
+name = "console-operating-system-file-watching-local"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Select the host file watching provider for supported Cargo targets."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-file-watching-linux.workspace = true
+
+[lints]
+workspace = true

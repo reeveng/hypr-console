@@ -6,7 +6,7 @@ use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot::lookup::LookupInfo;
 use super::ot_layout_gsubgpos::OT;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::unicode::hb_unicode_funcs_t;
 use super::{GlyphInfo, hb_font_t};
 use crate::hb::ot_layout_gsubgpos::OT::check_glyph_property;
@@ -140,7 +140,7 @@ pub fn hb_ot_layout_substitute_start(face: &hb_font_t, buffer: &mut hb_buffer_t)
 
 /// Applies the lookups in the given GSUB or GPOS table.
 pub fn apply_layout_table<T: LayoutTable>(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &hb_font_t,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
@@ -239,7 +239,7 @@ fn apply_forward(ctx: &mut OT::hb_ot_apply_context_t, lookup: &LookupInfo) -> bo
 
   let use_hot_subtable_cache = lookup.cache_enter(ctx);
 
-  while ctx.buffer.successful {
+  while ctx.buffer.state() == BufferState::Ready {
     let mut j = ctx.buffer.idx;
     while j < ctx.buffer.len && {
       let info = &ctx.buffer.info[j];
@@ -757,7 +757,7 @@ impl GlyphInfo {
 }
 
 pub fn _hb_clear_substitution_flags(
-  _: &hb_ot_shape_plan_t,
+  _: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> bool {

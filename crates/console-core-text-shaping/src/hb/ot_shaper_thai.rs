@@ -2,7 +2,7 @@ use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_layout::*;
 use super::ot_shape_normalize::HB_OT_SHAPE_NORMALIZATION_MODE_AUTO;
-use super::ot_shape_plan::hb_ot_shape_plan_t;
+use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::script;
 use super::unicode::GeneralCategory;
@@ -341,11 +341,7 @@ fn do_pua_shaping(face: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   }
 }
 
-fn preprocess_text(
-  plan: &hb_ot_shape_plan_t,
-  face: &mut FontFuncsDispatch,
-  buffer: &mut hb_buffer_t,
-) {
+fn preprocess_text(plan: &ShapePlan, face: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
   #[inline]
   fn is_sara_am(u: u32) -> bool {
     (u & !0x0080) == 0x0E33

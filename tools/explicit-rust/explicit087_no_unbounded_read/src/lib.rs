@@ -131,20 +131,19 @@ impl<'tcx> LateLintPass<'tcx> for Explicit087NoUnboundedRead {
         let (message, help) = match named.as_str() {
             "std::fs::read" | "std::fs::read_to_string" if !fixed_path(cx, reader, 4) => (
                 format!("`{named}` reads a runtime path with no byte limit"),
-                "open the file and enforce a byte budget while reading it. Handle reaching the \
-                 budget as a distinct outcome. A metadata size check alone leaves the read unbounded",
+                "use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and \
+                 choose a byte limit. A metadata size check alone leaves the read unbounded",
             ),
             "std::process::Command::output" | "std::process::Child::wait_with_output" => (
                 format!("`{named}` waits and captures subprocess output without limits"),
-                "use a subprocess runner that drains both pipes with a shared byte budget and \
-                 enforces a deadline, including cleanup when either limit is reached",
+                "use `console_core_processes::commands::capture_command` with a deadline and byte \
+                 budgets for stdout and stderr",
             ),
             named if reads_without_a_limit(named) && !ends(cx, reader) => (
                 format!("`{named}` reads for as long as the other end goes on writing"),
-                "read through `take(LIMIT)`, with the limit a `const` whose name says what it is the \
-                 most of, and decide what a stream that reached it means. Where the other end is this \
-                 desktop's own and what it sends is already bounded, allow this rule here and let the \
-                 reason say by what",
+                "use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` \
+                 and decide what reaching the limit means. Where the stream is already bounded, \
+                 give the bound in a local lint expectation",
             ),
             _ => return,
         };

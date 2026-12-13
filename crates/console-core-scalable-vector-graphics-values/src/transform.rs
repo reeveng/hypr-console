@@ -216,11 +216,8 @@ impl TransformListParser<'_> {
 
         let Ok(is_curr_byte_eq) = s.is_curr_byte_eq(b')');
 
-        match ::core::primitive::bool::then_some(
-          !matches!(is_curr_byte_eq, crate::IsCurrByteEqAnswer::Yes),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match is_curr_byte_eq {
+          crate::IsCurrByteEqAnswer::No => {
             let cx = s.parse_list_number()?;
             let cy = s.parse_list_number()?;
             self.rotate_ts = Some((cx, cy));
@@ -228,7 +225,7 @@ impl TransformListParser<'_> {
 
             TransformListToken::Translate { tx: cx, ty: cy }
           }
-          ::core::option::Option::None => TransformListToken::Rotate { angle: a },
+          crate::IsCurrByteEqAnswer::Yes => TransformListToken::Rotate { angle: a },
         }
       }
       b"skewX" => {

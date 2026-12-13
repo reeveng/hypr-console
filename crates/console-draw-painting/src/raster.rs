@@ -32,6 +32,20 @@ pub(crate) struct ClipMask {
   mask: Mask,
 }
 
+enum BoundsCoverage {
+  WithinOpaque,
+  NeedsMask,
+}
+
+impl From<bool> for BoundsCoverage {
+  fn from(contained: bool) -> Self {
+    match contained {
+      true => Self::WithinOpaque,
+      false => Self::NeedsMask,
+    }
+  }
+}
+
 impl ClipMask {
   #[must_use]
   pub(crate) fn mask(&self) -> Result<&Mask, Never> {
@@ -71,12 +85,13 @@ impl ClipMask {
     let Ok(end_x) = opaque.right();
     let Ok(end_y) = opaque.bottom();
 
-    Ok(
-      match (near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y).then_some(()) {
-        Some(()) => None,
-        None => Some(&self.mask),
-      },
-    )
+    let coverage =
+      BoundsCoverage::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y);
+
+    Ok(match coverage {
+      BoundsCoverage::WithinOpaque => None,
+      BoundsCoverage::NeedsMask => Some(&self.mask),
+    })
   }
 }
 
@@ -86,20 +101,16 @@ impl<'a> Canvas<'a> {
     device: Size<u32>,
     transform: Transform,
   ) -> Result<Self, Cannot> {
-    match ::core::primitive::bool::then_some(
-      ({
-        let Ok(explicit_value) = transform.is_finite();
-        explicit_value == console_core_paths::IsFiniteAnswer::Yes
-      }) && ({
-        let Ok(explicit_value) = transform.is_valid();
-        explicit_value == console_core_paths::IsValidAnswer::Yes
-      }) && transform.sx > 0.0
-        && transform.sy > 0.0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(Cannot::Transform),
-    }
+    (({
+      let Ok(explicit_value) = transform.is_finite();
+      explicit_value == console_core_paths::IsFiniteAnswer::Yes
+    }) && ({
+      let Ok(explicit_value) = transform.is_valid();
+      explicit_value == console_core_paths::IsValidAnswer::Yes
+    }) && transform.sx > 0.0
+      && transform.sy > 0.0)
+      .then_some(())
+      .ok_or_else(|| Cannot::Transform)?;
 
     let Ok(available) = fitted::<_, u64>(bytes.len());
     let required = u64::from(device.width)
@@ -304,13 +315,13 @@ pub fn rounded(rect: FloatRectangle, radius: f32) -> Result<Option<Path>, Never>
     }) / 2.0,
   );
 
-  match ::core::primitive::bool::then_some(radius_2 <= 0.0, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(radius_2), &(0.0)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       let Ok(path_builder) = PathBuilder::from_rect(rect);
 
       return Ok(Some(path_builder));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
   let Ok(left) = rect.left();

@@ -1,0 +1,58 @@
+[package]
+name = "console-compositor-service-wayland"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "console-compositor-service"
+path = "src/main.rs"
+
+[features]
+default = ["kms"]
+kms = ["console-operating-system-linux/kms", "dep:console-waiting"]
+vulkan = ["kms", "console-operating-system-linux/vulkan-display"]
+
+[dependencies]
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-file-watching.workspace = true
+console-operating-system-file-watching-local.workspace = true
+console-core-time.workspace = true
+console-compositor-core.workspace = true
+console-compositor-layout.workspace = true
+console-core-atomic-writes.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-effect = { workspace = true, features = ["host"] }
+console-core-external-programs.workspace = true
+console-core-finite-numbers.workspace = true
+console-core-geometry.workspace = true
+console-core-internal-programs.workspace = true
+console-core-interprocess-communication = { workspace = true, features = ["std"] }
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
+console-core-pixel-buffers.workspace = true
+console-core-places.workspace = true
+console-core-screen-orientation.workspace = true
+console-core-state-machine.workspace = true
+console-input-event-devices.workspace = true
+console-input-keymaps.workspace = true
+console-operating-system-linux = { workspace = true, features = ["direct-display", "raw-input"] }
+console-program-contract.workspace = true
+console-program-lifetime.workspace = true
+console-signals = { path = "../console-signals" }
+console-waiting = { workspace = true, optional = true }
+console-wayland = { path = "../console-wayland", features = ["server", "surface"] }
+rustix.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+console-compositor.workspace = true
+console-waiting.workspace = true
+console-core-temporary-directories.workspace = true
+
+[lints]
+workspace = true

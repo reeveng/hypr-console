@@ -6,6 +6,7 @@ use console_core_number_conversion::{index, wrapped};
 
 use crate::params::PictureTool;
 use crate::places::{read, window_mut, write};
+use crate::slicedec::NeighborAvailability;
 use crate::spec_tables::{INTRA_PRED_ANGLE, INV_ANGLE};
 
 #[derive(Clone)]
@@ -59,18 +60,18 @@ pub fn substitute(refs: &mut Refs, available: Available<'_>, block: Block) -> Re
   };
 
   for (sample, &present) in left.iter_mut().zip(left_available).rev() {
-    match present.then_some(()) {
-      Some(()) => previous = *sample,
-      None => *sample = previous,
+    match NeighborAvailability::from(present) {
+      NeighborAvailability::Available => previous = *sample,
+      NeighborAvailability::Unavailable => *sample = previous,
     }
   }
 
   let Ok(()) = write(top, 0, previous);
 
   for (sample, &present) in top.iter_mut().zip(top_available).skip(1) {
-    match present.then_some(()) {
-      Some(()) => previous = *sample,
-      None => *sample = previous,
+    match NeighborAvailability::from(present) {
+      NeighborAvailability::Available => previous = *sample,
+      NeighborAvailability::Unavailable => *sample = previous,
     }
   }
 
@@ -95,9 +96,9 @@ pub fn filter(
     _ => 0,
   };
 
-  match (distance <= threshold).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(threshold)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => return Ok(()),
+    Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
   let Ok(corner) = read(&refs.left, 0);
@@ -109,12 +110,12 @@ pub fn filter(
       let Ok(top) = curvature(&refs.top, corner);
       let Ok(left) = curvature(&refs.left, corner);
 
-      match (top < threshold_2 && left < threshold_2).then_some(()) {
-        Some(()) => {
+      match (top.cmp(&threshold_2), left.cmp(&threshold_2)) {
+        (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {
           let Ok(()) = interpolate_edge(&mut refs.top, corner);
           return interpolate_edge(&mut refs.left, corner);
         }
-        None => {}
+        (_, _) => {}
       }
     }
     _ => {}

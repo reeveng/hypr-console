@@ -1,6 +1,7 @@
 use crate::xkb::code::Code;
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanUnit;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -123,9 +124,9 @@ impl CodeMap {
     let Ok(found) =
       fitted::<_, u32>(self.ranges.partition_point(|range| range.span.hi < span.lo));
     let Ok(count) = self.codes();
-    let at = match ::core::primitive::bool::then_some(found == count, ()) {
-      ::core::option::Option::Some(()) => found.saturating_sub(1),
-      ::core::option::Option::None => found,
+    let at = match Equality::from(found == count) {
+      Equality::Equal => found.saturating_sub(1),
+      Equality::Unequal => found,
     };
     let Ok(at_index) = index(at);
     let range = match self.ranges.get(at_index) {

@@ -125,7 +125,9 @@ fn test_ligature_segmentation() -> Result<(), Box<dyn std::error::Error>> {
   use console_core_text_layout::{Buffer, FontSystem, LineHeight, Metrics, Shaping};
 
   let Ok(mut database) = fontdb::Database::new();
-  let font = std::fs::read("fonts/Inter-Regular.ttf")?;
+  let font = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read("fonts/Inter-Regular.ttf"),
+  )?;
   let Ok(()) = database.load_font_data(font);
   let Ok(mut fonts) = FontSystem::new_with_locale_and_db("en-US".to_string(), database);
   let Ok(metrics) = Metrics::new(14.0, LineHeight(20.0));

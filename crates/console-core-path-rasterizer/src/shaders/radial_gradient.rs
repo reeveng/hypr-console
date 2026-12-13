@@ -1,18 +1,27 @@
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 
 use console_core_geometry::Circle;
 use console_core_never::Never;
-use console_core_paths::{Scalar, ScalarProximity, ScaleFactors};
+use console_core_paths::{IsFiniteAnswer, Scalar, ScalarProximity, ScaleFactors};
 
 use crate::{ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 
-use super::gradient::{DEGENERATE_THRESHOLD, Gradient};
+use super::gradient::{DEGENERATE_THRESHOLD, Gradient, GradientTransform, SingularTransform};
 use crate::pipeline;
 use crate::pipeline::RasterPipelineBuilder;
 use crate::wide::u32x8;
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
+
+#[derive(Copy, Clone, PartialEq, Debug, Default)]
+enum FocalOrder {
+  #[default]
+  Original,
+  Swapped,
+}
 
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
 #[cfg_attr(
@@ -25,7 +34,7 @@ use console_core_paths::NoStdFloat;
 struct FocalData {
   r1: f32,
   focal_x: f32,
-  is_swapped: bool,
+  order: FocalOrder,
 }
 
 impl FocalData {
@@ -35,15 +44,11 @@ impl FocalData {
     matrix: &mut Transform,
   ) -> core::result::Result<crate::SetAnswer, console_core_never::Never> {
     let decided = {
-      self.is_swapped = false;
+      self.order = FocalOrder::Original;
       self.focal_x = r0 / (r0 - r1);
 
-      match ::core::primitive::bool::then_some(
-        (self.focal_x - 1.0).is_nearly_zero()
-          == console_core_paths::ScalarProximity::WithinTolerance,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match (self.focal_x - 1.0).is_nearly_zero() {
+        console_core_paths::ScalarProximity::WithinTolerance => {
           let Ok(post_translate) =
             matrix.post_translate_by(::console_core_paths::Point { x: -1.0, y: 0.0 });
           let Ok(post_scale) =
@@ -52,9 +57,9 @@ impl FocalData {
           core::mem::swap(&mut r0, &mut r1);
 
           self.focal_x = 0.0;
-          self.is_swapped = true;
+          self.order = FocalOrder::Swapped;
         }
-        ::core::option::Option::None => {}
+        console_core_paths::ScalarProximity::OutsideTolerance => {}
       }
 
       let Ok(point) = Point::from_xy(self.focal_x, 0.0);
@@ -94,10 +99,7 @@ impl FocalData {
       let focal_matrix = match answer {
         Some(m) => m,
         None => {
-          return Ok(match ::core::primitive::bool::then_some(false, ()) {
-            ::core::option::Option::Some(()) => crate::SetAnswer::Yes,
-            ::core::option::Option::None => crate::SetAnswer::No,
-          });
+          return Ok(crate::SetAnswer::No);
         }
       };
 
@@ -131,24 +133,16 @@ impl FocalData {
       true
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::SetAnswer::Yes,
-      ::core::option::Option::None => crate::SetAnswer::No,
-    })
+    Ok(crate::SetAnswer::from(decided))
   }
 
   fn is_focal_on_circle(
     &self,
   ) -> core::result::Result<crate::IsFocalOnCircleAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        (1.0 - self.r1).is_nearly_zero() == console_core_paths::ScalarProximity::WithinTolerance,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsFocalOnCircleAnswer::Yes,
-        ::core::option::Option::None => crate::IsFocalOnCircleAnswer::No,
-      },
-    )
+    Ok(match (1.0 - self.r1).is_nearly_zero() {
+      console_core_paths::ScalarProximity::WithinTolerance => crate::IsFocalOnCircleAnswer::Yes,
+      console_core_paths::ScalarProximity::OutsideTolerance => crate::IsFocalOnCircleAnswer::No,
+    })
   }
 
   fn is_well_behaved(
@@ -160,24 +154,16 @@ impl FocalData {
       !matches!(is_focal_on_circle, crate::IsFocalOnCircleAnswer::Yes) && self.r1 > 1.0
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::IsWellBehavedAnswer::Yes,
-      ::core::option::Option::None => crate::IsWellBehavedAnswer::No,
-    })
+    Ok(crate::IsWellBehavedAnswer::from(decided))
   }
 
   fn is_natively_focal(
     &self,
   ) -> core::result::Result<crate::IsNativelyFocalAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.focal_x.is_nearly_zero() == console_core_paths::ScalarProximity::WithinTolerance,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsNativelyFocalAnswer::Yes,
-        ::core::option::Option::None => crate::IsNativelyFocalAnswer::No,
-      },
-    )
+    Ok(match self.focal_x.is_nearly_zero() {
+      console_core_paths::ScalarProximity::WithinTolerance => crate::IsNativelyFocalAnswer::Yes,
+      console_core_paths::ScalarProximity::OutsideTolerance => crate::IsNativelyFocalAnswer::No,
+    })
   }
 }
 
@@ -222,9 +208,9 @@ impl RadialGradient {
     mode: SpreadMode,
     transform: Transform,
   ) -> Result<Option<Shader<'static>>, Never> {
-    match (start_radius < 0.0 || end_radius < 0.0).then_some(()) {
-      Some(()) => return Ok(None),
-      None => {}
+    match (start_radius.partial_cmp(&0.0), end_radius.partial_cmp(&0.0)) {
+      (Some(Ordering::Less), _) | (_, Some(Ordering::Less)) => return Ok(None),
+      _ => {}
     }
 
     let (first_color, last_color) = match stops.as_slice() {
@@ -232,18 +218,16 @@ impl RadialGradient {
       [stop] => return Ok(Some(Shader::SolidColor(stop.color))),
       [first, .., last] => (first.color, last.color),
     };
-    let Ok(inverse) = transform.invert();
-
-    match inverse {
-      Some(_) => {}
-      None => return Ok(None),
-    }
+    let valid_transform = match GradientTransform::checked(transform) {
+      Ok(invertible) => invertible,
+      Err(SingularTransform) => return Ok(None),
+    };
 
     let Ok(length) = (start_point - end_point).length();
 
-    match length.is_finite().then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match IsFiniteAnswer::from(length.is_finite()) {
+      IsFiniteAnswer::Yes => {}
+      IsFiniteAnswer::No => return Ok(None),
     }
 
     let centers = length.is_nearly_zero_within_tolerance(DEGENERATE_THRESHOLD);
@@ -264,11 +248,11 @@ impl RadialGradient {
         stops.extend([first, mid, last]);
 
         let Ok(circle) = Circle::new(console_core_geometry::Point::from(start_point), end_radius);
-        Self::new_radial_unchecked(circle, stops, mode, transform)
+        Self::new_radial_unchecked(circle, stops, mode, valid_transform)
       }
       (ScalarProximity::WithinTolerance, _, ScalarProximity::WithinTolerance) => {
         let Ok(circle) = Circle::new(console_core_geometry::Point::from(start_point), end_radius);
-        Self::new_radial_unchecked(circle, stops, mode, transform)
+        Self::new_radial_unchecked(circle, stops, mode, valid_transform)
       }
       _ => {
         let Ok(first) = Circle::new(
@@ -276,7 +260,7 @@ impl RadialGradient {
           start_radius,
         );
         let Ok(last) = Circle::new(console_core_geometry::Point::from(end_point), end_radius);
-        create([first, last], stops, mode, transform)
+        create([first, last], stops, mode, valid_transform)
       }
     }
   }
@@ -285,7 +269,7 @@ impl RadialGradient {
     Circle { center, radius }: Circle<f32>,
     stops: Vec<GradientStop>,
     mode: SpreadMode,
-    transform: Transform,
+    transform: GradientTransform,
   ) -> Result<Option<Shader<'static>>, Never> {
     let inv = radius.invert();
     let Ok(centered) = Transform::from_translation(Point {
@@ -345,11 +329,11 @@ impl RadialGradient {
           GradientType::Radial { .. } => {
             let Ok(()) = p_2.push(pipeline::Stage::XYToRadius);
 
-            match ::core::primitive::bool::then_some((p0, p1) != (1.0, 0.0), ()) {
-              ::core::option::Option::Some(()) => {
+            match Equality::from((p0, p1) == (1.0, 0.0)) {
+              Equality::Unequal => {
                 let Ok(()) = p_2.push(pipeline::Stage::ApplyConcentricScaleBias);
               }
-              ::core::option::Option::None => {}
+              Equality::Equal => {}
             }
           }
           GradientType::Band { .. } => {
@@ -370,57 +354,50 @@ impl RadialGradient {
                   crate::IsWellBehavedAnswer::Yes => {
                     let Ok(()) = p_2.push(pipeline::Stage::XYTo2PtConicalWellBehaved);
                   }
-                  crate::IsWellBehavedAnswer::No => match ::core::primitive::bool::then_some(
-                    fd.is_swapped || (1.0 - fd.focal_x) < 0.0,
-                    (),
-                  ) {
-                    ::core::option::Option::Some(()) => {
-                      let Ok(()) = p_2.push(pipeline::Stage::XYTo2PtConicalSmaller);
+                  crate::IsWellBehavedAnswer::No => {
+                    match (fd.order, (1.0 - fd.focal_x).partial_cmp(&0.0)) {
+                      (FocalOrder::Swapped, _) | (FocalOrder::Original, Some(Ordering::Less)) => {
+                        let Ok(()) = p_2.push(pipeline::Stage::XYTo2PtConicalSmaller);
+                      }
+                      (FocalOrder::Original, _) => {
+                        let Ok(()) = p_2.push(pipeline::Stage::XYTo2PtConicalGreater);
+                      }
                     }
-                    ::core::option::Option::None => {
-                      let Ok(()) = p_2.push(pipeline::Stage::XYTo2PtConicalGreater);
-                    }
-                  },
+                  }
                 }
               }
             }
 
             let Ok(is_well_behaved) = fd.is_well_behaved();
 
-            match ::core::primitive::bool::then_some(
-              !matches!(is_well_behaved, crate::IsWellBehavedAnswer::Yes),
-              (),
-            ) {
-              ::core::option::Option::Some(()) => {
+            match is_well_behaved {
+              crate::IsWellBehavedAnswer::No => {
                 let Ok(()) = p_2.push(pipeline::Stage::Mask2PtConicalDegenerates);
               }
-              ::core::option::Option::None => {}
+              crate::IsWellBehavedAnswer::Yes => {}
             }
 
-            match ::core::primitive::bool::then_some((1.0 - fd.focal_x) < 0.0, ()) {
-              ::core::option::Option::Some(()) => {
+            match ::core::cmp::PartialOrd::partial_cmp(&(1.0 - fd.focal_x), &(0.0)) {
+              Some(::core::cmp::Ordering::Less) => {
                 let Ok(()) = p_2.push(pipeline::Stage::NegateX);
               }
-              ::core::option::Option::None => {}
+              Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
             }
 
             let Ok(is_natively_focal) = fd.is_natively_focal();
 
-            match ::core::primitive::bool::then_some(
-              !matches!(is_natively_focal, crate::IsNativelyFocalAnswer::Yes),
-              (),
-            ) {
-              ::core::option::Option::Some(()) => {
+            match is_natively_focal {
+              crate::IsNativelyFocalAnswer::No => {
                 let Ok(()) = p_2.push(pipeline::Stage::Alter2PtConicalCompensateFocal);
               }
-              ::core::option::Option::None => {}
+              crate::IsNativelyFocalAnswer::Yes => {}
             }
 
-            match ::core::primitive::bool::then_some(fd.is_swapped, ()) {
-              ::core::option::Option::Some(()) => {
+            match fd.order {
+              FocalOrder::Swapped => {
                 let Ok(()) = p_2.push(pipeline::Stage::Alter2PtConicalUnswap);
               }
-              ::core::option::Option::None => {}
+              FocalOrder::Original => {}
             }
           }
         },
@@ -447,10 +424,7 @@ impl RadialGradient {
       matches!(push_stages, crate::PushStagesAnswer::Yes)
     };
 
-    Ok(match ::core::primitive::bool::then_some(decided, ()) {
-      ::core::option::Option::Some(()) => crate::PushStagesAnswer::Yes,
-      ::core::option::Option::None => crate::PushStagesAnswer::No,
-    })
+    Ok(crate::PushStagesAnswer::from(decided))
   }
 }
 
@@ -458,7 +432,7 @@ fn create(
   [first, last]: [Circle<f32>; 2],
   stops: Vec<GradientStop>,
   mode: SpreadMode,
-  transform: Transform,
+  transform: GradientTransform,
 ) -> Result<Option<Shader<'static>>, Never> {
   let c0 = Point::from(first.center);
   let c1 = Point::from(last.center);

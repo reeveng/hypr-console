@@ -77,7 +77,7 @@ use console_core_number_conversion::{
 use crate::j2c::{ComponentData, Header};
 use crate::jp2::cdef::{ChannelAssociation, ChannelType};
 use crate::jp2::cmap::ComponentMappingType;
-use crate::jp2::colr::{CieLab, EnumeratedColorspace};
+use crate::jp2::colr::{CieLab, ColorSpecificationBox, EnumeratedColorspace};
 use crate::jp2::{DecodedImage, ImageBoxes};
 
 pub mod error;
@@ -194,18 +194,14 @@ pub struct Image<'a> {
 
 impl<'a> Image<'a> {
   pub fn new(data: &'a [u8], settings: &DecodeSettings) -> Result<Self> {
-    match ::core::primitive::bool::then_some(data.starts_with(JP2_MAGIC), ()) {
-      ::core::option::Option::Some(()) => jp2::parse(data, *settings),
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(data.starts_with(CODESTREAM_MAGIC), ()) {
-          ::core::option::Option::Some(()) => j2c::parse(data, settings),
-          ::core::option::Option::None => {
-            Err(<crate::error::DecodeError as ::core::convert::From<
-              crate::error::FormatError,
-            >>::from(FormatError::InvalidSignature))
-          }
-        }
-      }
+    match PrefixMatch::from(data.starts_with(JP2_MAGIC)) {
+      PrefixMatch::Found => jp2::parse(data, *settings),
+      PrefixMatch::Missing => match PrefixMatch::from(data.starts_with(CODESTREAM_MAGIC)) {
+        PrefixMatch::Found => j2c::parse(data, settings),
+        PrefixMatch::Missing => Err(<crate::error::DecodeError as ::core::convert::From<
+          crate::error::FormatError,
+        >>::from(FormatError::InvalidSignature)),
+      },
     }
   }
 
@@ -425,6 +421,11 @@ pub struct Bitmap {
   pub original_bit_depth: u8,
 }
 
+enum SampleConversion {
+  Direct,
+  Normalized,
+}
+
 fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Result<()> {
   let first = components
     .first()
@@ -441,9 +442,13 @@ fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Resul
     .ok_or(ValidationError::InvalidDimensions)?;
   let Ok(stride) = index(channel_count);
 
-  let unscaled = (components.len() <= 4
-    && components.iter().all(|channel| channel.bit_depth == 8))
-  .then_some(());
+  let conversion = match (
+    channel_count,
+    components.iter().all(|channel| channel.bit_depth == 8),
+  ) {
+    (0..=4, true) => SampleConversion::Direct,
+    _ => SampleConversion::Normalized,
+  };
   let mut raster = Vec::with_capacity(components.len());
 
   for channel in components {
@@ -458,9 +463,9 @@ fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Resul
       }
     }
 
-    let denominator = match unscaled {
-      Some(()) => None,
-      None => {
+    let denominator = match conversion {
+      SampleConversion::Direct => None,
+      SampleConversion::Normalized => {
         let maximum = 1u32
           .wrapping_shl(u32::from(channel.bit_depth))
           .wrapping_sub(1);
@@ -491,13 +496,8 @@ fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Resul
 }
 
 fn convert_color_space(image: &mut DecodedImage<'_>, bit_depth: u8) -> Result<()> {
-  match &image
-    .boxes
-    .color_specification
-    .as_ref()
-    .map(|i| &i.color_space)
-  {
-    Some(jp2::colr::ColorSpace::Enumerated(e)) => match e {
+  match &image.boxes.color_specification {
+    ColorSpecificationBox::Present(jp2::colr::ColorSpace::Enumerated(e)) => match e {
       EnumeratedColorspace::Sycc => {
         sycc_to_rgb(image.decoded_components, bit_depth)?;
       }
@@ -524,19 +524,18 @@ fn convert_color_space(image: &mut DecodedImage<'_>, bit_depth: u8) -> Result<()
       | EnumeratedColorspace::ScRgb
       | EnumeratedColorspace::ScRgbGray => {}
     },
-    None | Some(jp2::colr::ColorSpace::Icc(_) | jp2::colr::ColorSpace::Unknown) => {}
+    ColorSpecificationBox::Missing
+    | ColorSpecificationBox::Present(
+      jp2::colr::ColorSpace::Icc(_) | jp2::colr::ColorSpace::Unknown,
+    ) => {}
   }
 
   Ok(())
 }
 
 fn get_color_space(boxes: &ImageBoxes, num_components: u64) -> Result<ColorSpace> {
-  let color = boxes
-    .color_specification
-    .as_ref()
-    .map(|entry| &entry.color_space);
-  let cs = match color {
-    Some(jp2::colr::ColorSpace::Enumerated(e)) => match e {
+  let cs = match &boxes.color_specification {
+    ColorSpecificationBox::Present(jp2::colr::ColorSpace::Enumerated(e)) => match e {
       EnumeratedColorspace::Cmyk => ColorSpace::CMYK,
       EnumeratedColorspace::Srgb => ColorSpace::RGB,
       EnumeratedColorspace::RommRgb => ColorSpace::Icc {
@@ -569,7 +568,7 @@ fn get_color_space(boxes: &ImageBoxes, num_components: u64) -> Result<ColorSpace
         >>::from(FormatError::Unsupported));
       }
     },
-    Some(jp2::colr::ColorSpace::Icc(icc)) => {
+    ColorSpecificationBox::Present(jp2::colr::ColorSpace::Icc(icc)) => {
       let Ok(profile_space) = ProfileColorSpace::from_header(icc);
 
       match profile_space {
@@ -584,7 +583,8 @@ fn get_color_space(boxes: &ImageBoxes, num_components: u64) -> Result<ColorSpace
         None => ColorSpace::RGB,
       }
     }
-    Some(jp2::colr::ColorSpace::Unknown) | None => match num_components {
+    ColorSpecificationBox::Present(jp2::colr::ColorSpace::Unknown)
+    | ColorSpecificationBox::Missing => match num_components {
       1 => ColorSpace::Gray,
       3 => ColorSpace::RGB,
       4 => ColorSpace::CMYK,
@@ -780,4 +780,18 @@ fn sycc_to_rgb(components: &mut [ComponentData], bit_depth: u8) -> Result<()> {
   );
 
   Ok(())
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
+  }
 }

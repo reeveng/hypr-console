@@ -184,21 +184,17 @@ compute_map! {
     for row in 0u32..rows {
       let mut y: i32 = i32::wrapping_add(base_y, u32::cast_signed(row));
 
-      let row_outside: bool = y < 0 || y >= height;
+      let row_outside: u32 = u32::from(y < 0 || y >= height);
 
-      match (row_outside && edge == 0).then_some(()) {
-        Some(()) => { continue; }
-        None => {}
-      }
-
-      match (row_outside).then_some(()) {
-        Some(()) => {
-          match (edge == 1).then_some(()) {
-            Some(()) => { y = i32::clamp(y, 0, i32::wrapping_sub(height, 1)); }
-            None => { y = i32::rem_euclid(y, height); }
+      match row_outside {
+        1u32 => {
+          match edge {
+            0u32 => { continue; }
+            1u32 => { y = i32::clamp(y, 0, i32::wrapping_sub(height, 1)); }
+            _ => { y = i32::rem_euclid(y, height); }
           }
         }
-        None => {}
+        _ => {}
       }
 
       for column in 0u32..columns {
@@ -207,18 +203,19 @@ compute_map! {
         let Ok(coefficient_word): Result<u32, Never> = item.word(u32::wrapping_sub(u32::wrapping_sub(pixels, 1), weight));
         let coefficient: f32 = f32::from_bits(coefficient_word);
 
-        let column_outside: bool = x < 0 || x >= width;
+        let column_outside: u32 = u32::from(x < 0 || x >= width);
+        let sample_available: u32 = u32::from(column_outside == 0 || edge != 0);
 
-        match (!column_outside || edge != 0).then_some(()) {
-          Some(()) => {
-            match (column_outside).then_some(()) {
-              Some(()) => {
-                match (edge == 1).then_some(()) {
-                  Some(()) => { x = i32::clamp(x, 0, i32::wrapping_sub(width, 1)); }
-                  None => { x = i32::rem_euclid(x, width); }
+        match sample_available {
+          1u32 => {
+            match column_outside {
+              1u32 => {
+                match edge {
+                  1u32 => { x = i32::clamp(x, 0, i32::wrapping_sub(width, 1)); }
+                  _ => { x = i32::rem_euclid(x, width); }
                 }
               }
-              None => {}
+              _ => {}
             }
 
             let position: u32 = i32::cast_unsigned(i32::wrapping_add(i32::wrapping_mul(y, width), x));
@@ -227,7 +224,7 @@ compute_map! {
             let Ok(normalized): Result<u32, Never> = item.word(u32::wrapping_add(5, channel));
             sum += f32::from_bits(normalized) * coefficient;
           }
-          None => {}
+          _ => {}
         }
       }
     }
@@ -246,6 +243,8 @@ mod tests {
   #[test]
   fn mapped_convolution_matches_rendered_alpha_and_edge_modes()
   -> Result<(), Box<dyn std::error::Error>> {
+    let _shader = super::CONVOLUTION.glsl()?;
+
     for edge in ["none", "duplicate", "wrap"] {
       for preserve in ["true", "false"] {
         let svg = format!(

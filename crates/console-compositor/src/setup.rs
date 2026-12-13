@@ -1,8 +1,8 @@
-//! Output layout and workspace placement reported by Hyprland.
+//! Output layout and workspace placement for the desktop's compositor clients.
 //! A display edit holds the same lock that excludes other edits and session snapshots.
 
 use console_core_never::Never;
-use rustix::fs::{OFlags, open};
+use console_operating_system_files::transactions::open_user_lock_file;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::fmt;
@@ -224,21 +224,23 @@ impl DisplayLock for LocalCompositor {
 pub fn try_edit<DisplayService: DisplayLock>()
 -> impl Effect<Option<File>, std::io::Error, DisplayService> {
   |display: &mut DisplayService| {
-    let request_socket = socket::socket(socket::Socket::Requests)
-      .run(display)
-      .map_err(|fault| std::io::Error::new(std::io::ErrorKind::NotFound, fault))?;
+    let Ok(native) = display.native_control();
+    let lock = match native {
+      Some(control) => control.with_extension("display.lock"),
+      None => {
+        let endpoint = socket::socket(socket::Socket::Requests)
+          .run(display)
+          .map_err(|fault| std::io::Error::new(std::io::ErrorKind::NotFound, fault))?;
+        endpoint.with_file_name("console-display.lock")
+      }
+    };
 
-    display.try_lock_display(&request_socket.with_file_name("console-display.lock"))
+    display.try_lock_display(&lock)
   }
 }
 
 fn lock_display(at: &Path) -> Result<Option<File>, std::io::Error> {
-  let descriptor = open(
-    at,
-    OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-    rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-  )?;
-  let lock = File::from(descriptor);
+  let lock = open_user_lock_file(at)?;
 
   match lock.try_lock() {
     Ok(()) => Ok(Some(lock)),
@@ -263,6 +265,10 @@ impl Question for Outputs {
       })
       .map(output)
       .collect()
+  }
+
+  fn console(at: &Path) -> Result<(Vec<Output>, String), crate::native::Error> {
+    crate::native::output_configurations(at)
   }
 }
 
@@ -412,6 +418,48 @@ pub struct OutputRule<'a> {
   pub transform: i64,
   pub mirror: Option<&'a str>,
   pub touch: TouchUpdate,
+}
+
+#[derive(Debug)]
+pub enum ConfigureOutputError {
+  Console(crate::native::Error),
+  Hyprland(String),
+}
+
+impl fmt::Display for ConfigureOutputError {
+  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Console(fault) => fault.fmt(output),
+      Self::Hyprland(message) => message.fmt(output),
+    }
+  }
+}
+
+#[must_use]
+pub fn configure_output<'rule, Connection: socket::Connection>(
+  rule: OutputRule<'rule>,
+  identifier: i64,
+) -> impl Effect<OutputRule<'rule>, ConfigureOutputError, Connection> {
+  move |connection: &mut Connection| {
+    let Ok(control) = connection.native_control();
+
+    match control {
+      Some(endpoint) => {
+        let scale = crate::native::configure_output(&endpoint, identifier, rule)
+          .map_err(ConfigureOutputError::Console)?;
+        Ok(OutputRule { scale, ..rule })
+      }
+      None => {
+        let Ok(script) = configure_outputs(&[rule]);
+        let Ok(result) = script.run().run(connection);
+
+        match result {
+          crate::DispatchResult::Success => Ok(rule),
+          crate::DispatchResult::Failure(message) => Err(ConfigureOutputError::Hyprland(message)),
+        }
+      }
+    }
+  }
 }
 
 pub fn configure_outputs(rules: &[OutputRule<'_>]) -> Result<Script, Never> {

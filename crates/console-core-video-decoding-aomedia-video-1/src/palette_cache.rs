@@ -241,14 +241,13 @@ mod tests {
     use crate::src::c_box::CBox;
     use crate::src::cdf::{rav1d_cdf_thread_copy, rav1d_cdf_thread_init_static};
     use crate::src::internal::Rav1dTileStateContext;
-    use crate::src::msac::{MsacContext, Rav1dMsacDSPContext};
+    use crate::src::msac::MsacContext;
 
     let Ok(initial) = rav1d_cdf_thread_init_static(0);
     let cdf = rav1d_cdf_thread_copy(&initial)?;
-    let Ok(dsp) = Rav1dMsacDSPContext::default();
     let Ok(bytes) = CBox::from_box(vec![0; 64].into_boxed_slice());
     let stored = CArc::wrap(bytes)?;
-    let Ok(msac) = MsacContext::new(stored, crate::src::msac::CdfUpdates::Allowed, &dsp);
+    let Ok(msac) = MsacContext::new(stored, crate::src::msac::CdfUpdates::Allowed);
 
     Ok(Rav1dTileStateContext { cdf, msac })
   }

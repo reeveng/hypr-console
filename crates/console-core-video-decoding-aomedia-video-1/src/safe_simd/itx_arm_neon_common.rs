@@ -27,7 +27,7 @@ use core::arch::aarch64::*;
 use archmage::rite;
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 pub(crate) const IDCT_COEFFS: [i16; 32] = [
   2896,
@@ -131,12 +131,12 @@ pub(crate) fn add_to_dst_4x4_8bpc(
   let mut dst_bytes_01 = [0u8; 8];
   dst_bytes_01[0..4].copy_from_slice(&dst[row0_off..row0_off + 4]);
   dst_bytes_01[4..8].copy_from_slice(&dst[row1_off..row1_off + 4]);
-  let v0 = safe_simd::vld1_u8(&dst_bytes_01);
+  let v0 = aarch64::vld1_u8(&dst_bytes_01);
 
   let mut dst_bytes_23 = [0u8; 8];
   dst_bytes_23[0..4].copy_from_slice(&dst[row2_off..row2_off + 4]);
   dst_bytes_23[4..8].copy_from_slice(&dst[row3_off..row3_off + 4]);
-  let v1 = safe_simd::vld1_u8(&dst_bytes_23);
+  let v1 = aarch64::vld1_u8(&dst_bytes_23);
 
   let sum_01 = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v16_wide), v0));
   let sum_23 = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(v18_wide), v1));
@@ -145,7 +145,7 @@ pub(crate) fn add_to_dst_4x4_8bpc(
   let result_23 = vqmovun_s16(sum_23);
 
   let mut out_01 = [0u8; 8];
-  safe_simd::vst1_u8(&mut out_01, result_01);
+  aarch64::vst1_u8(&mut out_01, result_01);
   dst[row0_off..row0_off + 4].copy_from_slice({
     let [_explicit_part @ .., _, _, _, _] = &out_01;
     let _explicit_slice: &[_] = _explicit_part;
@@ -158,7 +158,7 @@ pub(crate) fn add_to_dst_4x4_8bpc(
   });
 
   let mut out_23 = [0u8; 8];
-  safe_simd::vst1_u8(&mut out_23, result_23);
+  aarch64::vst1_u8(&mut out_23, result_23);
   dst[row2_off..row2_off + 4].copy_from_slice({
     let [_explicit_part @ .., _, _, _, _] = &out_23;
     let _explicit_slice: &[_] = _explicit_part;

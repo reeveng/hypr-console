@@ -32,7 +32,6 @@ use crate::src::cdf::rav1d_cdf_thread_update;
 use crate::src::cdf::{CdfModeInterContext, CdfMvComponent};
 use crate::src::ctx::case_set_al;
 use crate::src::ctx::{CaseSet, ContextRun};
-use crate::src::dequant_tables::dav1d_dq_tbl;
 use crate::src::disjoint_mut::DisjointMut;
 use crate::src::disjoint_mut::DisjointMutSlice;
 use crate::src::disjoint_mut::TryResizable;
@@ -63,6 +62,9 @@ use crate::src::error::Rav1dError::ENOPROTOOPT;
 use crate::src::error::Rav1dResult;
 use crate::src::internal::ChromaNeighborPrediction;
 use crate::src::internal::CodedBlockInfo;
+use crate::src::internal::FrameDecodeStatus;
+use crate::src::internal::FrameSlotPhase;
+use crate::src::internal::FrameStageProgress;
 use crate::src::internal::Rav1dBitDepthDSPContext;
 use crate::src::internal::Rav1dContext;
 use crate::src::internal::Rav1dContextTaskType;
@@ -75,7 +77,7 @@ use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::Rav1dTileState;
 use crate::src::internal::ScalableMotionParams;
 use crate::src::internal::TileStateRef;
-use crate::src::internal::{Bxy, FlushState};
+use crate::src::internal::{Bxy, DecoderFlush, FlushState, WorkerHealth};
 use crate::src::internal::{Rav1dTileStateContext, Rav1dTileStateTiling};
 use crate::src::internal::{RightEdgePixels, RightEdgeRows};
 use crate::src::intra_edge::EdgeIndex;
@@ -128,15 +130,15 @@ use crate::src::log::Rav1dLog;
 use crate::src::lr_apply::LrRestorePlanes;
 use crate::src::managed::Strictness;
 use crate::src::msac::EntropyBit;
-use crate::src::msac::rav1d_msac_decode_bool;
-use crate::src::msac::rav1d_msac_decode_bool_adapt;
-use crate::src::msac::rav1d_msac_decode_bool_equi;
-use crate::src::msac::rav1d_msac_decode_bools;
-use crate::src::msac::rav1d_msac_decode_subexp;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt4;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt8;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt16;
-use crate::src::msac::rav1d_msac_decode_uniform;
+use crate::src::msac::decode_bool;
+use crate::src::msac::decode_bool_adapt;
+use crate::src::msac::decode_bool_equi;
+use crate::src::msac::decode_bools;
+use crate::src::msac::decode_subexp;
+use crate::src::msac::decode_symbol_adapt4;
+use crate::src::msac::decode_symbol_adapt8;
+use crate::src::msac::decode_symbol_adapt16;
+use crate::src::msac::decode_uniform;
 use crate::src::msac::{MsacContext, SubexpParameters};
 use crate::src::pal::{
   PaletteBlock, PaletteCellBlock, PaletteOutput, PalettePlane, Rav1dPalDSPContext,
@@ -144,7 +146,7 @@ use crate::src::pal::{
 use crate::src::picture::rav1d_picture_alloc_copy;
 use crate::src::picture::rav1d_thread_picture_alloc;
 use crate::src::picture::{Rav1dThreadPicture, ThreadPictureRequest};
-use crate::src::qm::dav1d_qm_tbl;
+use crate::src::qm::QUANTIZATION_MATRICES;
 use crate::src::recon::{BlockTrace, PaletteCopy, PaletteRead, debug_block_info};
 use crate::src::refmvs::MotionRowPass;
 use crate::src::refmvs::MotionTileRow;
@@ -185,6 +187,8 @@ use crate::src::warpmv::rav1d_get_shear_params;
 use crate::src::warpmv::rav1d_set_affine_mv2d;
 use crate::src::warpmv::{WarpValidity, rav1d_find_affine_int};
 use aligned::Aligned;
+use console_core_aomedia_video_1_quantization::COEFFICIENTS;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_number_conversion::checked_index;
 use console_core_pixel_buffers::RowLayout;
@@ -209,7 +213,7 @@ fn init_quant_tables(
      }
    }],
 ) -> Rav1dResult {
-  let [depth8, depth10, depth12] = &dav1d_dq_tbl;
+  let [depth8, depth10, depth12] = &COEFFICIENTS;
   let table = match seq_hdr.hbd {
     0 => depth8,
     1 => depth10,
@@ -267,9 +271,9 @@ fn init_quant_matrices(
   let Ok(y_level) = console_core_number_conversion::index(quant.qm_y);
   let Ok(u_level) = console_core_number_conversion::index(quant.qm_u);
   let Ok(v_level) = console_core_number_conversion::index(quant.qm_v);
-  let [luma, _] = dav1d_qm_tbl.get(y_level).ok_or(EINVAL)?;
-  let [_, cb] = dav1d_qm_tbl.get(u_level).ok_or(EINVAL)?;
-  let [_, cr] = dav1d_qm_tbl.get(v_level).ok_or(EINVAL)?;
+  let [luma, _] = QUANTIZATION_MATRICES.get(y_level).ok_or(EINVAL)?;
+  let [_, cb] = QUANTIZATION_MATRICES.get(u_level).ok_or(EINVAL)?;
+  let [_, cr] = QUANTIZATION_MATRICES.get(v_level).ok_or(EINVAL)?;
 
   for (((matrix, &y), &u), &v) in matrices.iter_mut().zip(luma).zip(cb).zip(cr) {
     *matrix = [y, u, v];
@@ -290,23 +294,17 @@ fn read_mv_component_diff(
   probabilities: &mut CdfMvComponent,
   precision: ResidualPrecision,
 ) -> Rav1dResult<i16> {
-  let sign = matches!(
-    rav1d_msac_decode_bool_adapt(msac, &mut probabilities.sign),
-    Ok(EntropyBit::One)
-  );
-  let Ok(class) = rav1d_msac_decode_symbol_adapt16(msac, &mut *probabilities.classes, 10);
+  let Ok(sign) = decode_bool_adapt(msac, &mut probabilities.sign);
+  let Ok(class) = decode_symbol_adapt16(msac, &mut *probabilities.classes, 10);
   let (whole_value, fractions, high_bits) = match class {
     0 => {
-      let whole = matches!(
-        rav1d_msac_decode_bool_adapt(msac, &mut probabilities.class_0),
-        Ok(EntropyBit::One)
-      );
+      let Ok(whole) = decode_bool_adapt(msac, &mut probabilities.class_0);
       let [zero, one] = &mut *probabilities.class_0_fp;
-      let fractional = match ::core::primitive::bool::then_some(whole, ()) {
-        ::core::option::Option::Some(()) => one,
-        ::core::option::Option::None => zero,
+      let (whole_value, fractional) = match whole {
+        EntropyBit::Zero => (0, zero),
+        EntropyBit::One => (1, one),
       };
-      (u16::from(whole), fractional, &mut *probabilities.class_0_hp)
+      (whole_value, fractional, &mut *probabilities.class_0_hp)
     }
     1..=10 => {
       let Ok(class_size) = console_core_number_conversion::index(class);
@@ -318,10 +316,7 @@ fn read_mv_component_diff(
         .take(class_size)
         .zip(0u32..)
       {
-        let bit = matches!(
-          rav1d_msac_decode_bool_adapt(msac, distribution),
-          Ok(EntropyBit::One)
-        );
+        let bit = matches!(decode_bool_adapt(msac, distribution), Ok(EntropyBit::One));
         whole |= u16::from(bit).wrapping_shl(shift);
       }
 
@@ -336,24 +331,23 @@ fn read_mv_component_diff(
   let fraction = match precision {
     ResidualPrecision::Integer => 3,
     ResidualPrecision::QuarterPel | ResidualPrecision::EighthPel => {
-      let Ok(value) = rav1d_msac_decode_symbol_adapt4(msac, fractions, 3);
+      let Ok(value) = decode_symbol_adapt4(msac, fractions, 3);
       value
     }
   };
   let high = match precision {
     ResidualPrecision::Integer | ResidualPrecision::QuarterPel => true,
-    ResidualPrecision::EighthPel => matches!(
-      rav1d_msac_decode_bool_adapt(msac, high_bits),
-      Ok(EntropyBit::One)
-    ),
+    ResidualPrecision::EighthPel => {
+      matches!(decode_bool_adapt(msac, high_bits), Ok(EntropyBit::One))
+    }
   };
   let unsigned =
     (whole_value.wrapping_shl(3) | u16::from(fraction).wrapping_shl(1) | u16::from(high))
       .wrapping_add(1);
   let Ok(distance) = console_core_number_conversion::fitted::<_, i16>(unsigned);
-  Ok(match ::core::primitive::bool::then_some(sign, ()) {
-    ::core::option::Option::Some(()) => distance.wrapping_neg(),
-    ::core::option::Option::None => distance,
+  Ok(match sign {
+    EntropyBit::One => distance.wrapping_neg(),
+    EntropyBit::Zero => distance,
   })
 }
 
@@ -362,7 +356,7 @@ fn read_mv_residual(
   reference: &mut Mv,
   precision: ResidualPrecision,
 ) -> Rav1dResult {
-  let Ok(joint) = rav1d_msac_decode_symbol_adapt4(
+  let Ok(joint) = decode_symbol_adapt4(
     &mut tile.msac,
     &mut *tile.cdf.mv.joint,
     CdfMvContext::JOINT_THRESHOLDS,
@@ -440,10 +434,9 @@ fn update_transform_context<const LIMIT: usize>(
   let height = u64::from(extent.height);
   let width = u64::from(extent.width);
 
-  match (row.saturating_add(height) <= 32 && column.saturating_add(width) <= 32).then_some(()) {
-    Some(()) => {}
-    None => return Err(EINVAL),
-  }
+  (row.saturating_add(height) <= 32 && column.saturating_add(width) <= 32)
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
   let [left_value, above_value] = transforms;
   let left_run = ContextRun {
@@ -476,6 +469,15 @@ enum TransformPartition {
   Split,
 }
 
+impl From<bool> for TransformPartition {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Split,
+      false => Self::Whole,
+    }
+  }
+}
+
 fn transform_partition(
   tile: &mut Rav1dTileStateContext,
   neighbors: &mut TransformNeighborhood<'_>,
@@ -506,17 +508,10 @@ fn transform_partition(
     .get_mut(category_position)
     .and_then(|contexts| contexts.get_mut(context_position))
     .ok_or(EINVAL)?;
-  Ok(
-    match matches!(
-      rav1d_msac_decode_bool_adapt(&mut tile.msac, context),
-      Ok(EntropyBit::One)
-    )
-    .then_some(())
-    {
-      Some(()) => TransformPartition::Split,
-      None => TransformPartition::Whole,
-    },
-  )
+  Ok(TransformPartition::from(matches!(
+    decode_bool_adapt(&mut tile.msac, context),
+    Ok(EntropyBit::One)
+  )))
 }
 
 fn subdivide_transform(
@@ -807,9 +802,9 @@ fn scan_warp_edge(
   let mut distance = first_span;
 
   for _cell in 1..32 {
-    match (distance < visible_span && found.count < limit).then_some(()) {
-      Some(()) => {}
-      None => break,
+    match (distance.cmp(&visible_span), found.count.cmp(&limit)) {
+      (cmp::Ordering::Less, cmp::Ordering::Less) => {}
+      (_, _) => break,
     }
 
     let Ok(cell) = edge.neighbor(distance);
@@ -855,18 +850,18 @@ fn find_matching_ref(
     query.availability,
     NeighborAvailability::Both | NeighborAvailability::Left
   );
-  let mut above = match top_available.then_some(()) {
-    Some(()) => scan_warp_edge(&grid, &query, WarpEdge::Above, SAMPLE_LIMIT)?,
-    None => WarpEdgeMatches::default(),
+  let mut above = match EdgeAvailability::from(top_available) {
+    EdgeAvailability::Present => scan_warp_edge(&grid, &query, WarpEdge::Above, SAMPLE_LIMIT)?,
+    EdgeAvailability::Absent => WarpEdgeMatches::default(),
   };
-  let mut left = match (left_available && above.count < SAMPLE_LIMIT).then_some(()) {
-    Some(()) => scan_warp_edge(
+  let mut left = match EdgeAvailability::from(left_available && above.count < SAMPLE_LIMIT) {
+    EdgeAvailability::Present => scan_warp_edge(
       &grid,
       &query,
       WarpEdge::Left,
       SAMPLE_LIMIT.wrapping_sub(above.count),
     )?,
-    None => WarpEdgeMatches::default(),
+    EdgeAvailability::Absent => WarpEdgeMatches::default(),
   };
   let mut samples = above.count.wrapping_add(left.count);
   let references = [query.reference.wrapping_add(1), -1];
@@ -881,8 +876,8 @@ fn find_matching_ref(
     && !blocks_above_corner
     && !blocks_left_corner;
 
-  match top_left_available.then_some(()) {
-    Some(()) => {
+  match EdgeAvailability::from(top_left_available) {
+    EdgeAvailability::Present => {
       let corner = grid.sample(Point { x: -1, y: -1 })?;
 
       match ::core::cmp::Ord::cmp(
@@ -896,7 +891,7 @@ fn find_matching_ref(
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
     }
-    None => {}
+    EdgeAvailability::Absent => {}
   }
 
   let overlaps_above = above.first_span >= query.block.width
@@ -910,28 +905,46 @@ fn find_matching_ref(
       Ok(EdgeAvailability::Present)
     );
 
-  match top_right_available.then_some(()) {
-    Some(()) => {
+  match EdgeAvailability::from(top_right_available) {
+    EdgeAvailability::Present => {
       let tile = f.tile(t.tile_index)?;
 
-      match (origin.x.wrapping_add(query.block.width) < tile.tiling.col_end).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(origin.x.wrapping_add(query.block.width)),
+        &(tile.tiling.col_end),
+      ) {
+        Some(::core::cmp::Ordering::Less) => {
           let corner = grid.sample(Point {
             x: query.block.width,
             y: -1,
           })?;
           above.mask |= CORNER.wrapping_mul(u64::from(corner.r#ref.r#ref == references));
         }
-        None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
     }
-    None => {}
+    EdgeAvailability::Absent => {}
   }
 
   Ok([above.mask, left.mask])
 }
 
 type WarpFeaturePair = [[i32; 2]; 2];
+
+#[derive(Clone, Copy)]
+enum WarpFeatureRetention {
+  Retain,
+  Replace,
+}
+
+impl From<bool> for WarpFeatureRetention {
+  fn from(within_threshold: bool) -> Self {
+    match within_threshold {
+      true => Self::Retain,
+      false => Self::Replace,
+    }
+  }
+}
 
 struct WarpSamplePlacement {
   relative: Point<i32>,
@@ -1080,7 +1093,7 @@ impl WarpSamples {
     let Ok(count) = console_core_number_conversion::index(self.count);
     let features = self.features.get_mut(..count).ok_or(EINVAL)?;
     let threshold = extent.width.max(extent.height).clamp(4, 28).wrapping_mul(4);
-    let mut kept = [false; 8];
+    let mut kept = [WarpFeatureRetention::Replace; 8];
     let mut retained = 0_u8;
 
     for (keep, &[[x, y], [output_x, output_y]]) in kept.iter_mut().zip(features.iter()) {
@@ -1092,8 +1105,9 @@ impl WarpSamples {
         .wrapping_sub(y)
         .wrapping_sub(i32::from(motion.y))
         .wrapping_abs();
-      *keep = dx.wrapping_add(dy) <= threshold;
-      retained = retained.wrapping_add(u8::from(*keep));
+      let within_threshold = dx.wrapping_add(dy) <= threshold;
+      *keep = WarpFeatureRetention::from(within_threshold);
+      retained = retained.wrapping_add(u8::from(within_threshold));
     }
 
     match retained {
@@ -1103,16 +1117,20 @@ impl WarpSamples {
         let (prefix, tail) = features.split_at_mut_checked(prefix_count).ok_or(EINVAL)?;
         let flags = kept.get(..count).ok_or(EINVAL)?;
         let (prefix_flags, tail_flags) = flags.split_at_checked(prefix_count).ok_or(EINVAL)?;
-        let mut replacements = tail
-          .iter()
-          .zip(tail_flags)
-          .rev()
-          .filter_map(|(&feature, &keep)| keep.then_some(feature));
+        let mut replacements =
+          tail
+            .iter()
+            .zip(tail_flags)
+            .rev()
+            .filter_map(|(&feature, &keep)| match keep {
+              WarpFeatureRetention::Retain => Some(feature),
+              WarpFeatureRetention::Replace => None,
+            });
 
         for (feature, &keep) in prefix.iter_mut().zip(prefix_flags) {
-          match keep.then_some(()) {
-            Some(()) => {}
-            None => {
+          match keep {
+            WarpFeatureRetention::Retain => {}
+            WarpFeatureRetention::Replace => {
               let checked_value = replacements.next().ok_or(EINVAL)?;
               *feature = checked_value;
             }
@@ -1186,10 +1204,12 @@ fn odd_neighbor_prediction(
 ) -> Result<OddNeighborPrediction, console_core_never::Never> {
   let (pairs, _unpaired_cell) = context.as_chunks::<2>();
   Ok(
-    match pairs.iter().any(|&[_even, odd]| odd == 0).then_some(()) {
-      Some(()) => OddNeighborPrediction::HasInter,
-      None => OddNeighborPrediction::IntraOnly,
-    },
+    pairs
+      .iter()
+      .find(|&[_even, odd]| *odd == 0)
+      .map_or(OddNeighborPrediction::IntraOnly, |_| {
+        OddNeighborPrediction::HasInter
+      }),
   )
 }
 
@@ -1340,7 +1360,7 @@ fn read_pal_indices(
     PalettePlane::Chroma => chroma_cdf.get_mut(cdf_index),
   }
   .ok_or(EINVAL)?;
-  let initial = rav1d_msac_decode_uniform(&mut tile.msac, u32::from(entries))?;
+  let initial = decode_uniform(&mut tile.msac, u32::from(entries))?;
   let Ok(initial_index) = console_core_number_conversion::wrapped::<_, u8>(initial);
   let first = staging.first_mut().ok_or(EINVAL)?;
   *first = initial_index;
@@ -1372,7 +1392,7 @@ fn decode_palette_diagonals(
       let order = context.order()?;
       let Ok(cdf_index) = console_core_number_conversion::index(context.index);
       let table = cdf.get_mut(cdf_index).ok_or(EINVAL)?;
-      let Ok(selected) = rav1d_msac_decode_symbol_adapt8(msac, table, threshold_count);
+      let Ok(selected) = decode_symbol_adapt8(msac, table, threshold_count);
       let Ok(color_index) = console_core_number_conversion::index(selected);
       let color = order.get(color_index).ok_or(EINVAL)?;
       let Ok(destination) =
@@ -2004,12 +2024,9 @@ fn obmc_lowest_px(
     plane,
   }: OverlapBlock,
 ) -> Rav1dResult {
-  match { ::core::primitive::bool::then_some(t.b.x & 1 != 0 || t.b.y & 1 != 0, ()) } {
-    ::core::option::Option::Some(()) => {
-      return Err(EINVAL);
-    }
-    ::core::option::Option::None => {}
-  }
+  (!(t.b.x & 1 != 0 || t.b.y & 1 != 0))
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
   let tile = f.tile(t.tile_index)?;
   let origin = Point { x: t.b.x, y: t.b.y };
@@ -2040,8 +2057,8 @@ fn obmc_lowest_px(
     }
   };
 
-  match { ::core::primitive::bool::then_some(t.b.y > tile.tiling.row_start && fits_above, ()) } {
-    ::core::option::Option::Some(()) => {
+  match (t.b.y.cmp(&tile.tiling.row_start), fits_above) {
+    (core::cmp::Ordering::Greater, true) => {
       let count_limit = horizontal_limit.min(4);
       let overlap_height = block_height
         .min(16)
@@ -2053,16 +2070,9 @@ fn obmc_lowest_px(
       let mut count = 0_u8;
 
       for _ in 0..visible.width {
-        match {
-          ::core::primitive::bool::then_some(
-            distance >= visible.width || count >= count_limit,
-            (),
-          )
-        } {
-          ::core::option::Option::Some(()) => {
-            break;
-          }
-          ::core::option::Option::None => {}
+        match (distance.cmp(&visible.width), count.cmp(&count_limit)) {
+          (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+          _ => break,
         }
 
         let block = grid.sample(Point {
@@ -2096,26 +2106,19 @@ fn obmc_lowest_px(
         distance = distance.wrapping_add(i32::from(neighbor_width).max(2));
       }
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
-  match { ::core::primitive::bool::then_some(t.b.x > tile.tiling.col_start, ()) } {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(t.b.x), &(tile.tiling.col_start)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let count_limit = vertical_limit.min(4);
       let mut distance = 0_i32;
       let mut count = 0_u8;
 
       for _ in 0..visible.height {
-        match {
-          ::core::primitive::bool::then_some(
-            distance >= visible.height || count >= count_limit,
-            (),
-          )
-        } {
-          ::core::option::Option::Some(()) => {
-            break;
-          }
-          ::core::option::Option::None => {}
+        match (distance.cmp(&visible.height), count.cmp(&count_limit)) {
+          (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {}
+          _ => break,
         }
 
         let block = grid.sample(Point {
@@ -2146,7 +2149,7 @@ fn obmc_lowest_px(
         distance = distance.wrapping_add(neighbor_height_2.max(2));
       }
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(())
@@ -2182,24 +2185,20 @@ fn read_block_cdef(
     _ => return Ok(()),
   }
 
-  let Ok(strength) = rav1d_msac_decode_bools(msac, frame.cdef.n_bits);
+  let Ok(strength) = decode_bools(msac, frame.cdef.n_bits);
   let Ok(decoded) = console_core_number_conversion::wrapped::<_, i8>(strength);
 
   let updates = [
-    (0u8, true),
-    (1, size.width > 16),
-    (2, size.height > 16),
-    (3, size.width == 32 && size.height == 32),
+    Some(0u8),
+    (size.width > 16).then_some(1),
+    (size.height > 16).then_some(2),
+    (size.width == 32 && size.height == 32).then_some(3),
   ];
-  for (delta, update) in updates {
-    match update.then_some(()) {
-      None => continue,
-      Some(()) => {
-        let Ok(position) = console_core_number_conversion::index(quadrant.wrapping_add(delta));
-        let entry = indices.get(position).ok_or(EINVAL)?;
-        let Ok(()) = entry.set(decoded);
-      }
-    }
+
+  for delta in updates.into_iter().flatten() {
+    let Ok(position) = console_core_number_conversion::index(quadrant.wrapping_add(delta));
+    let entry = indices.get(position).ok_or(EINVAL)?;
+    let Ok(()) = entry.set(decoded);
   }
 
   match {
@@ -2267,10 +2266,9 @@ fn write_block_segments(
     .and_then(|start| start.checked_add(end_column))
     .ok_or(EINVAL)?;
 
-  match (end_column <= stride && end <= length).then_some(()) {
-    Some(()) => {}
-    None => return Err(EINVAL),
-  }
+  (end_column <= stride && end <= length)
+    .then_some(())
+    .ok_or_else(|| EINVAL)?;
 
   let Ok(count) = console_core_number_conversion::index(width);
 
@@ -2303,7 +2301,7 @@ fn read_chroma_scale(
     .wrapping_add(opposite);
   let Ok(table) = console_core_number_conversion::index(context);
   let cdf = tile.cdf.m.cfl_alpha.get_mut(table).ok_or(())?;
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt16(&mut tile.msac, cdf, 15);
+  let Ok(symbol) = decode_symbol_adapt16(&mut tile.msac, cdf, 15);
   let Ok(magnitude) = console_core_number_conversion::wrapped::<_, i8>(symbol.wrapping_add(1));
   let scale = match current {
     1 => magnitude.wrapping_neg(),
@@ -2356,6 +2354,15 @@ enum WarpAvailability {
   Allowed,
 }
 
+impl From<bool> for WarpAvailability {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Allowed,
+      false => Self::Disabled,
+    }
+  }
+}
+
 fn read_motion_mode(
   msac: &mut MsacContext,
   probabilities: &mut CdfModeInterContext,
@@ -2368,7 +2375,7 @@ fn read_motion_mode(
   match warp {
     WarpAvailability::Allowed => {
       let table = probabilities.motion_mode.get_mut(position).ok_or(EINVAL)?;
-      let Ok(code) = rav1d_msac_decode_symbol_adapt4(msac, table, 2);
+      let Ok(code) = decode_symbol_adapt4(msac, table, 2);
 
       match code {
         0 => Ok(MotionMode::Translation),
@@ -2379,7 +2386,7 @@ fn read_motion_mode(
     }
     WarpAvailability::Disabled => {
       let table = probabilities.obmc.get_mut(position).ok_or(EINVAL)?;
-      let Ok(code) = rav1d_msac_decode_bool_adapt(msac, table);
+      let Ok(code) = decode_bool_adapt(msac, table);
 
       match code {
         EntropyBit::Zero => Ok(MotionMode::Translation),
@@ -2620,15 +2627,11 @@ fn reconstruct_decoded_block(
       (ReconstructedMotion::Intra, intra.uv_mode)
     }
     Av1BlockIntraInter::Inter(inter) => {
-      match (frame_type.is_inter_or_switch()
-        && inter.comp_type.is_none()
-        && inter.motion_mode == MotionMode::Warp)
-        .then_some(())
-      {
-        Some(()) => {
+      match (frame_type, inter.comp_type, inter.motion_mode) {
+        (Rav1dFrameType::Inter | Rav1dFrameType::Switch, None, MotionMode::Warp) => {
           let Ok(()) = restore_block_warp(f, t, inter, extent);
         }
-        None => {}
+        (_, _, _) => {}
       }
 
       (bd_fn.recon_b_inter)(f, t, None, bs, b, inter)?;
@@ -2651,9 +2654,11 @@ fn reconstruct_decoded_block(
     }
   };
 
-  match frame_type.is_inter_or_switch().then_some(()) {
-    Some(()) => write_reconstructed_motion_edges(f, t, bs, extent, motion)?,
-    None => {}
+  match frame_type {
+    Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
+      write_reconstructed_motion_edges(f, t, bs, extent, motion)?
+    }
+    Rav1dFrameType::Key | Rav1dFrameType::Intra => {}
   }
 
   match chroma {
@@ -2712,7 +2717,7 @@ fn decode_drl_index(
     let context = get_drl_context(candidates, reference).map_err(|_invalid_context| ())?;
     let Ok(position) = console_core_number_conversion::wrapped_index(context);
     let cdf = tile.cdf.mi.drl_bit.get_mut(position).ok_or(())?;
-    let Ok(decision) = rav1d_msac_decode_bool_adapt(&mut tile.msac, cdf);
+    let Ok(decision) = decode_bool_adapt(&mut tile.msac, cdf);
 
     match decision {
       EntropyBit::One => selected = next,
@@ -2724,6 +2729,30 @@ fn decode_drl_index(
 }
 
 #[derive(Clone, Copy)]
+enum BlockPlanes {
+  LumaOnly,
+  LumaAndChroma,
+}
+
+impl From<bool> for BlockPlanes {
+  fn from(has_chroma: bool) -> Self {
+    match has_chroma {
+      true => Self::LumaAndChroma,
+      false => Self::LumaOnly,
+    }
+  }
+}
+
+impl BlockPlanes {
+  fn chroma<Value>(self, value: Value) -> Result<Option<Value>, console_core_never::Never> {
+    Ok(match self {
+      Self::LumaOnly => None,
+      Self::LumaAndChroma => Some(value),
+    })
+  }
+}
+
+#[derive(Clone, Copy)]
 struct BlockDecodeGeometry {
   dimensions: &'static [u8; 4],
   luma: Rectangle<i32>,
@@ -2731,7 +2760,7 @@ struct BlockDecodeGeometry {
   chroma: Rectangle<i32>,
   visible_chroma: Size<i32>,
   subsampling: Point<i32>,
-  has_chroma: bool,
+  planes: BlockPlanes,
 }
 
 impl BlockDecodeGeometry {
@@ -2795,7 +2824,7 @@ impl BlockDecodeGeometry {
       chroma,
       visible_chroma,
       subsampling,
-      has_chroma,
+      planes: BlockPlanes::from(has_chroma),
     })
   }
 }
@@ -2836,6 +2865,15 @@ enum SegmentCoding {
   Quantized,
 }
 
+impl From<bool> for SegmentCoding {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Lossless,
+      false => Self::Quantized,
+    }
+  }
+}
+
 fn intra_segment_coding(
   frame: &Rav1dFrameHeader,
   segment: SegmentId,
@@ -2844,10 +2882,7 @@ fn intra_segment_coding(
   let Ok(index) = console_core_number_conversion::index(number);
   let lossless = frame.segmentation.lossless.get(index).copied().ok_or(())?;
 
-  Ok(match lossless.then_some(()) {
-    Some(()) => SegmentCoding::Lossless,
-    None => SegmentCoding::Quantized,
-  })
+  Ok(SegmentCoding::from(lossless))
 }
 
 fn read_intra_angle(
@@ -2855,18 +2890,15 @@ fn read_intra_angle(
   mode: u8,
   &[_, _, width_log, height_log]: &[u8; 4],
 ) -> Result<i8, ()> {
-  let directional =
-    width_log.wrapping_add(height_log) >= 2 && (VERT_PRED..=VERT_LEFT_PRED).contains(&mode);
-
-  match directional.then_some(()) {
-    Some(()) => {
+  match (width_log.wrapping_add(height_log), mode) {
+    (2.., VERT_PRED..=VERT_LEFT_PRED) => {
       let Ok(index) = console_core_number_conversion::index(mode.wrapping_sub(VERT_PRED));
       let cdf = entropy.cdf.m.angle_delta.get_mut(index).ok_or(())?;
-      let Ok(symbol) = rav1d_msac_decode_symbol_adapt8(&mut entropy.msac, cdf, 6);
+      let Ok(symbol) = decode_symbol_adapt8(&mut entropy.msac, cdf, 6);
       let Ok(angle) = console_core_number_conversion::wrapped::<_, i8>(symbol);
       Ok(angle.wrapping_sub(3))
     }
-    None => Ok(0),
+    _ => Ok(0),
   }
 }
 
@@ -2912,8 +2944,7 @@ fn read_luma_intra_direction(
     }
   };
   let Ok(mode_count) = console_core_number_conversion::wrapped::<_, u8>(N_INTRA_PRED_MODES);
-  let Ok(mode) =
-    rav1d_msac_decode_symbol_adapt16(&mut entropy.msac, cdf, mode_count.wrapping_sub(1));
+  let Ok(mode) = decode_symbol_adapt16(&mut entropy.msac, cdf, mode_count.wrapping_sub(1));
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
 
   match trace {
@@ -2931,8 +2962,7 @@ fn read_intra_chroma_alpha(
   task: &Rav1dTaskContext,
   entropy: &mut Rav1dTileStateContext,
 ) -> Result<[i8; 2], ()> {
-  let Ok(symbol) =
-    rav1d_msac_decode_symbol_adapt8(&mut entropy.msac, &mut *entropy.cdf.m.cfl_sign, 7);
+  let Ok(symbol) = decode_symbol_adapt8(&mut entropy.msac, &mut *entropy.cdf.m.cfl_sign, 7);
   let sign = symbol.wrapping_add(1);
   let sign_u = sign.wrapping_div(3);
   let sign_v = sign.wrapping_sub(sign_u.wrapping_mul(3));
@@ -2969,9 +2999,9 @@ fn read_chroma_intra_direction(
   segment: SegmentId,
   luma_mode: u8,
 ) -> Result<IntraChroma, ()> {
-  match syntax.geometry.has_chroma.then_some(()) {
-    Some(()) => {}
-    None => {
+  match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {}
+    BlockPlanes::LumaOnly => {
       return Ok(IntraChroma {
         direction: IntraDirection { mode: 0, angle: 0 },
         alpha: [0; 2],
@@ -2999,7 +3029,7 @@ fn read_chroma_intra_direction(
   let cdf = row.get_mut(luma_index).ok_or(())?;
   let Ok(count) = console_core_number_conversion::wrapped::<_, u8>(N_UV_INTRA_PRED_MODES);
   let last = count.wrapping_sub(1).wrapping_sub(u8::from(!cfl_allowed));
-  let Ok(mode) = rav1d_msac_decode_symbol_adapt16(&mut entropy.msac, cdf, last);
+  let Ok(mode) = decode_symbol_adapt16(&mut entropy.msac, cdf, last);
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
 
   match trace {
@@ -3042,7 +3072,7 @@ fn read_luma_palette_size(
   let Ok(context) = console_core_number_conversion::index(neighbors);
   let row = entropy.cdf.m.pal_y.get_mut(block_size).ok_or(())?;
   let probability = row.get_mut(context).ok_or(())?;
-  let Ok(selected) = rav1d_msac_decode_bool_adapt(&mut entropy.msac, probability);
+  let Ok(selected) = decode_bool_adapt(&mut entropy.msac, probability);
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
 
   match trace {
@@ -3072,7 +3102,7 @@ fn read_chroma_palette_size(
 ) -> Result<u8, ()> {
   let Ok(context) = console_core_number_conversion::index(u8::from(luma_size > 0));
   let probability = entropy.cdf.m.pal_uv.get_mut(context).ok_or(())?;
-  let Ok(selected) = rav1d_msac_decode_bool_adapt(&mut entropy.msac, probability);
+  let Ok(selected) = decode_bool_adapt(&mut entropy.msac, probability);
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
 
   match trace {
@@ -3100,13 +3130,14 @@ fn read_intra_palette_sizes(
   [luma_mode, chroma_mode]: [u8; 2],
 ) -> Result<[u8; 2], ()> {
   let luma = syntax.geometry.luma;
-  let eligible = syntax.frame_header.allow_screen_content_tools
-    && luma.size.width.max(luma.size.height) <= 16
-    && luma.size.width.wrapping_add(luma.size.height) >= 4;
 
-  match eligible.then_some(()) {
-    Some(()) => {}
-    None => return Ok([0; 2]),
+  match (
+    syntax.frame_header.allow_screen_content_tools,
+    luma.size.width.max(luma.size.height),
+    luma.size.width.wrapping_add(luma.size.height),
+  ) {
+    (true, ..=16, 4..) => {}
+    _ => return Ok([0; 2]),
   }
 
   let &[_, _, width_log, height_log] = syntax.geometry.dimensions;
@@ -3126,8 +3157,8 @@ fn read_intra_palette_sizes(
     )?,
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => 0,
   };
-  let uv = match (syntax.geometry.has_chroma && chroma_mode == DC_PRED).then_some(()) {
-    Some(()) => read_chroma_palette_size(
+  let uv = match (syntax.geometry.planes, chroma_mode) {
+    (BlockPlanes::LumaAndChroma, DC_PRED) => read_chroma_palette_size(
       syntax,
       task,
       entropy,
@@ -3137,7 +3168,7 @@ fn read_intra_palette_sizes(
       },
       y,
     )?,
-    None => 0,
+    (_, _) => 0,
   };
 
   Ok([y, uv])
@@ -3151,24 +3182,25 @@ fn select_filtered_intra_direction(
   palette: u8,
 ) -> Result<IntraDirection, ()> {
   let &[_, _, width_log, height_log] = syntax.geometry.dimensions;
-  let enabled = original.mode == DC_PRED
-    && palette == 0
-    && width_log.max(height_log) <= 3
-    && syntax.sequence.filter_intra != 0;
 
-  match enabled.then_some(()) {
-    Some(()) => {}
-    None => return Ok(original),
+  match (
+    original.mode,
+    palette,
+    width_log.max(height_log),
+    syntax.sequence.filter_intra,
+  ) {
+    (DC_PRED, 0, ..=3, 1..) => {}
+    _ => return Ok(original),
   }
 
   let Ok(block) = syntax.block.ordinal();
   let Ok(index) = console_core_number_conversion::index(block);
   let probability = entropy.cdf.m.use_filter_intra.get_mut(index).ok_or(())?;
-  let Ok(selected) = rav1d_msac_decode_bool_adapt(&mut entropy.msac, probability);
+  let Ok(selected) = decode_bool_adapt(&mut entropy.msac, probability);
   let direction = match selected {
     EntropyBit::One => {
       let Ok(filter) =
-        rav1d_msac_decode_symbol_adapt8(&mut entropy.msac, &mut *entropy.cdf.m.filter_intra, 4);
+        decode_symbol_adapt8(&mut entropy.msac, &mut *entropy.cdf.m.filter_intra, 4);
       let Ok(angle) = console_core_number_conversion::wrapped::<_, i8>(filter);
       IntraDirection {
         mode: FILTER_PRED,
@@ -3210,8 +3242,9 @@ fn read_intra_palette_plane(
     .scratch
     .inter_intra_mut()
     .map_err(|_invalid_scratch| ())?;
-  let mut frame_output = match (task.frame_thread.pass != 0).then_some(()) {
-    Some(()) => {
+  let mut frame_output = match task.frame_thread.pass {
+    0 => None,
+    _ => {
       let Ok(pass) = console_core_number_conversion::wrapped_index(task.frame_thread.pass & 1);
       let buffer = syntax.tile.frame_thread.get(pass).ok_or(())?;
       let samples = cells
@@ -3233,7 +3266,6 @@ fn read_intra_palette_plane(
           .index_mut((first.., ..count)),
       )
     }
-    None => None,
   };
   let output = match (frame_output.as_deref_mut(), plane) {
     (Some(buffer), _) => PaletteOutput::Separate(buffer),
@@ -3326,7 +3358,7 @@ fn read_intra_transform_depth(
   let Ok(context_index) = console_core_number_conversion::wrapped_index(context);
   let row = entropy.cdf.m.txsz.get_mut(level_index).ok_or(())?;
   let cdf = row.get_mut(context_index).ok_or(())?;
-  let Ok(depth) = rav1d_msac_decode_symbol_adapt4(&mut entropy.msac, cdf, info.max.min(2));
+  let Ok(depth) = decode_symbol_adapt4(&mut entropy.msac, cdf, info.max.min(2));
 
   Ok(depth)
 }
@@ -3358,10 +3390,8 @@ fn read_intra_transform(
   let mut info = transform_info(transform).map_err(|_invalid_transform| ())?;
   let Ok(minimum) = TxfmSize::S4x4.ordinal();
 
-  match (syntax.frame_header.txfm_mode == Rav1dTxfmMode::Switchable && info.max > minimum)
-    .then_some(())
-  {
-    Some(()) => {
+  match (syntax.frame_header.txfm_mode, info.max.cmp(&minimum)) {
+    (Rav1dTxfmMode::Switchable, core::cmp::Ordering::Greater) => {
       let depth = read_intra_transform_depth(syntax, task, entropy, info)?;
 
       for _ in 0..depth {
@@ -3370,7 +3400,7 @@ fn read_intra_transform(
         info = next;
       }
     }
-    None => {}
+    _ => {}
   }
 
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
@@ -3427,8 +3457,8 @@ fn apply_intra_loopfilter(
     .and_then(|rows| rows.get_mut(..left_height))
     .ok_or(())?;
   let mut above_chroma;
-  let chroma_edges = match syntax.geometry.has_chroma.then_some(()) {
-    Some(()) => {
+  let chroma_edges = match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       let Ok(chroma_x) = console_core_number_conversion::wrapped_index(chroma.origin.x);
       let Ok(chroma_width) = console_core_number_conversion::wrapped_index(chroma.size.width);
       let Ok(chroma_y) = console_core_number_conversion::wrapped_index(chroma.origin.y);
@@ -3446,7 +3476,7 @@ fn apply_intra_loopfilter(
         .ok_or(())?;
       Some((&mut *above_chroma, left_chroma))
     }
-    None => None,
+    BlockPlanes::LumaOnly => None,
   };
   let filtered = create_lf_mask(
     FilterMaskBlock {
@@ -3500,14 +3530,14 @@ fn write_intra_luma_context(
   let tx_width = TxfmSize::from_repr(width_index).ok_or(())?;
   let Ok(neighbor_height) = console_core_number_conversion::wrapped::<_, i8>(transform.lh);
   let Ok(neighbor_width) = console_core_number_conversion::wrapped::<_, i8>(transform.lw);
-  let y_mode = match (intra.y_mode == FILTER_PRED).then_some(()) {
-    Some(()) => DC_PRED,
-    None => intra.y_mode,
+  let y_mode = match Equality::from(intra.y_mode == FILTER_PRED) {
+    Equality::Equal => DC_PRED,
+    Equality::Unequal => intra.y_mode,
   };
   let [y_palette, chroma_palette] = intra.pal_sz;
-  let uv_palette = match syntax.geometry.has_chroma.then_some(chroma_palette) {
-    Some(entries) => entries,
-    None => 0,
+  let uv_palette = match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => chroma_palette,
+    BlockPlanes::LumaOnly => 0,
   };
   let predicted_segment = u8::from(matches!(syntax.segment_origin, SegmentOrigin::Inherited));
 
@@ -3576,6 +3606,23 @@ fn copy_intra_palette(
   }
 }
 
+#[derive(Clone, Copy)]
+enum MotionFieldUse {
+  Inactive,
+  Inter,
+  IntraCopy,
+}
+
+impl MotionFieldUse {
+  fn for_header(header: &Rav1dFrameHeader) -> Result<Self, console_core_never::Never> {
+    Ok(match (header.allow_intrabc, header.frame_type) {
+      (true, _) => Self::IntraCopy,
+      (false, Rav1dFrameType::Inter | Rav1dFrameType::Switch) => Self::Inter,
+      (false, Rav1dFrameType::Key | Rav1dFrameType::Intra) => Self::Inactive,
+    })
+  }
+}
+
 fn update_intra_contexts(
   syntax: &BlockSyntaxContext<'_>,
   task: &mut Rav1dTaskContext,
@@ -3587,8 +3634,8 @@ fn update_intra_contexts(
   let [y_palette, uv_palette] = intra.pal_sz;
   copy_intra_palette(syntax, task, y_palette, PalettePlane::Luma)?;
 
-  match syntax.geometry.has_chroma.then_some(()) {
-    Some(()) => {
+  match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       let chroma = syntax.geometry.chroma;
       let Ok(left_start) = console_core_number_conversion::wrapped_index(chroma.origin.y);
       let Ok(left_count) = console_core_number_conversion::wrapped_index(chroma.size.height);
@@ -3602,13 +3649,13 @@ fn update_intra_contexts(
       }
       copy_intra_palette(syntax, task, uv_palette, PalettePlane::Chroma)?;
     }
-    None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
-  match (syntax.frame_header.frame_type.is_inter_or_switch() || syntax.frame_header.allow_intrabc)
-    .then_some(())
-  {
-    Some(()) => splat_intraref(
+  let Ok(field_use) = MotionFieldUse::for_header(syntax.frame_header);
+
+  match field_use {
+    MotionFieldUse::Inter | MotionFieldUse::IntraCopy => splat_intraref(
       syntax.decoder,
       task,
       &syntax.frame.rf,
@@ -3616,7 +3663,7 @@ fn update_intra_contexts(
       syntax.geometry.luma.size,
     )
     .map_err(|_invalid_motion| ()),
-    None => Ok(()),
+    MotionFieldUse::Inactive => Ok(()),
   }
 }
 
@@ -3677,8 +3724,9 @@ fn intrabc_tile_borders(
   let tile = &syntax.tile.tiling;
   let geometry = syntax.geometry;
   let Size { width, height } = geometry.luma.size;
-  let extra_left = geometry.has_chroma && width < 2 && geometry.subsampling.x != 0;
-  let extra_top = geometry.has_chroma && height < 2 && geometry.subsampling.y != 0;
+  let has_chroma = matches!(geometry.planes, BlockPlanes::LumaAndChroma);
+  let extra_left = has_chroma && width < 2 && geometry.subsampling.x != 0;
+  let extra_top = has_chroma && height < 2 && geometry.subsampling.y != 0;
   let pad = width.wrapping_sub(1);
   let right = (tile.col_end.wrapping_add(pad) & !pad).wrapping_mul(4);
   let top_left = Point {
@@ -3716,8 +3764,11 @@ fn fit_intrabc_source(
   let right = source.origin.x.wrapping_add(source.size.width);
   let bottom = source.origin.y.wrapping_add(source.size.height);
 
-  match (bottom > superblock.origin.y && right > superblock.origin.x).then_some(()) {
-    Some(()) => {
+  match (
+    bottom.cmp(&superblock.origin.y),
+    right.cmp(&superblock.origin.x),
+  ) {
+    (core::cmp::Ordering::Greater, core::cmp::Ordering::Greater) => {
       let vertical_overlap = bottom.wrapping_sub(superblock.origin.y);
       let horizontal_overlap = right.wrapping_sub(superblock.origin.x);
       let room_above = source.origin.y.wrapping_sub(tile.top_left.y);
@@ -3732,7 +3783,7 @@ fn fit_intrabc_source(
         (None, None) => {}
       }
     }
-    None => {}
+    _ => {}
   }
 
   let superblock_bottom = superblock.origin.y.wrapping_add(superblock.size.height);
@@ -3751,12 +3802,20 @@ fn fit_intrabc_source(
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
 
-  let crosses_current = source.origin.y.wrapping_add(source.size.height) > superblock.origin.y
-    && source.origin.x.wrapping_add(source.size.width) > superblock.origin.x;
-
-  match crosses_current.then_some(()) {
-    Some(()) => Err(()),
-    None => Ok(source),
+  match (
+    source
+      .origin
+      .y
+      .wrapping_add(source.size.height)
+      .cmp(&superblock.origin.y),
+    source
+      .origin
+      .x
+      .wrapping_add(source.size.width)
+      .cmp(&superblock.origin.x),
+  ) {
+    (core::cmp::Ordering::Greater, core::cmp::Ordering::Greater) => Err(()),
+    _ => Ok(source),
   }
 }
 
@@ -3858,13 +3917,16 @@ fn read_intrabc_motion(
       let superblock_before = t.b.y.wrapping_sub(16_i32.wrapping_shl(sb128));
       let upwards = 512_i32.wrapping_shl(sb128).wrapping_neg();
 
-      match (superblock_before < syntax.tile.tiling.row_start).then_some(()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(superblock_before),
+        &(syntax.tile.tiling.row_start),
+      ) {
+        Some(::core::cmp::Ordering::Less) => {
           let Ok(x) =
             console_core_number_conversion::wrapped::<_, i16>(upwards.wrapping_sub(2048));
           Mv { x, y: 0 }
         }
-        None => {
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
           let Ok(y) = console_core_number_conversion::wrapped::<_, i16>(upwards);
           Mv { x: 0, y }
         }
@@ -3936,9 +3998,9 @@ fn reconstruct_intrabc(
     tx_split0,
     tx_split1,
   } = transforms;
-  let filter2d = match (t.frame_thread.pass == 1).then_some(()) {
-    Some(()) => Filter2d::Bilinear,
-    None => Filter2d::default(),
+  let filter2d = match t.frame_thread.pass {
+    1 => Filter2d::Bilinear,
+    _ => Filter2d::default(),
   };
   b.uvtx = uvtx;
   let inter = Av1BlockInter {
@@ -3959,11 +4021,11 @@ fn reconstruct_intrabc(
   };
   b.ii = Av1BlockIntraInter::Inter(inter);
 
-  match (t.frame_thread.pass == 1).then_some(()) {
-    Some(()) => {
+  match t.frame_thread.pass {
+    1 => {
       (bd_fn.read_coef_blocks)(frame, t, entropy, block, b).map_err(|_invalid_coefficients| ())?
     }
-    None => (bd_fn.recon_b_inter)(frame, t, Some(entropy), block, b, &inter)?,
+    _ => (bd_fn.recon_b_inter)(frame, t, Some(entropy), block, b, &inter)?,
   }
 
   splat_intrabc_mv(
@@ -3984,7 +4046,6 @@ fn update_intrabc_context(
 ) -> Result<(), console_core_never::Never> {
   let ta = syntax.above;
   let b_dim = syntax.geometry.dimensions;
-  let has_chroma = syntax.geometry.has_chroma;
   let seg_pred = matches!(syntax.segment_origin, SegmentOrigin::Inherited);
   let Point { x: bx4, y: by4 } = syntax.geometry.luma.origin;
   let Size {
@@ -4021,8 +4082,8 @@ fn update_intrabc_context(
       skip = (b.skip, b.skip),
   }
 
-  match ::core::primitive::bool::then_some(has_chroma, ()) {
-    ::core::option::Option::Some(()) => {
+  match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       case_set_al! {
           <32, false>
           l: (&mut t.l, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cbh4); numeric_value }, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cby4); numeric_value }),
@@ -4030,7 +4091,7 @@ fn update_intrabc_context(
           uvmode = (DC_PRED, DC_PRED),
       }
     }
-    ::core::option::Option::None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   Ok(())
@@ -4125,7 +4186,7 @@ fn reference_bit(
 ) -> Result<EntropyBit, ()> {
   let Ok(position) = console_core_number_conversion::index(context);
   let cdf = table.get_mut(position).ok_or(())?;
-  let Ok(bit) = rav1d_msac_decode_bool_adapt(entropy, cdf);
+  let Ok(bit) = decode_bool_adapt(entropy, cdf);
   Ok(bit)
 }
 
@@ -4252,7 +4313,7 @@ fn wedge_context(block: BlockSize) -> Result<u8, ()> {
 fn read_wedge_index(tile: &mut Rav1dTileStateContext, context: u8) -> Result<u8, ()> {
   let Ok(position) = console_core_number_conversion::index(context);
   let cdf = tile.cdf.mi.wedge_idx.get_mut(position).ok_or(())?;
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt16(&mut tile.msac, cdf, 15);
+  let Ok(symbol) = decode_symbol_adapt16(&mut tile.msac, cdf, 15);
   let Ok(value) = console_core_number_conversion::wrapped::<_, u8>(symbol);
   Ok(value)
 }
@@ -4350,7 +4411,7 @@ fn read_masked_compound(
     }
     ::core::cmp::Ordering::Equal => None,
   };
-  let Ok(sign) = rav1d_msac_decode_bool_equi(&mut tile.msac);
+  let Ok(sign) = decode_bool_equi(&mut tile.msac);
   let blend = match wedge {
     Some(index) => CompoundBlend::Wedge { index, sign },
     None => CompoundBlend::Segment(sign),
@@ -4451,7 +4512,7 @@ fn read_compound_mode(
   let Ok(position) = console_core_number_conversion::wrapped_index(candidates.context);
   let cdf = tile.cdf.mi.comp_inter_mode.get_mut(position).ok_or(())?;
   let ceiling = N_COMP_INTER_PRED_MODES.wrapping_sub(1);
-  let Ok(mode) = rav1d_msac_decode_symbol_adapt8(&mut tile.msac, cdf, ceiling);
+  let Ok(mode) = decode_symbol_adapt8(&mut tile.msac, cdf, ceiling);
 
   match trace {
     BlockTrace::Enabled => println!(
@@ -4800,15 +4861,15 @@ fn read_single_motion_vector(
   reference: i8,
   candidates: BlockMotionCandidates<'_>,
 ) -> Result<SingleMotionVector, ()> {
-  let force_global = syntax
+  let choice = match syntax
     .segment
-    .is_some_and(|segment| segment.skip != 0 || segment.globalmv != 0);
-  let choice = match force_global.then_some(()) {
-    Some(()) => {
+    .map(|segment| (segment.skip, segment.globalmv))
+  {
+    Some((1.., _) | (_, 1..)) => {
       let selected = global_motion_vector(syntax, origin, reference)?;
       selected
     }
-    None => {
+    None | Some((0, 0)) => {
       let Ok(new_context) =
         console_core_number_conversion::wrapped::<_, u8>(candidates.context & 7);
       let new_mode = reference_bit(&mut tile.msac, &mut *tile.cdf.mi.newmv_mode, new_context)?;
@@ -4882,12 +4943,12 @@ fn read_interintra_syntax(
   let Ok(size_index) = console_core_number_conversion::index(ordinal);
   let &group = dav1d_ymode_size_context.get(size_index).ok_or(())?;
 
-  match (syntax.sequence.inter_intra != 0
-    && interintra_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal)) != 0)
-    .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(InterIntraSyntax::Off),
+  match (
+    syntax.sequence.inter_intra,
+    interintra_allowed_mask & 1_u32.wrapping_shl(u32::from(ordinal)),
+  ) {
+    (1.., 1..) => {}
+    _ => return Ok(InterIntraSyntax::Off),
   }
 
   let present = reference_bit(&mut tile.msac, &mut *tile.cdf.mi.interintra, group)?;
@@ -4900,7 +4961,7 @@ fn read_interintra_syntax(
   let Ok(context) = console_core_number_conversion::index(group);
   let cdf = tile.cdf.mi.interintra_mode.get_mut(context).ok_or(())?;
   let Ok(count) = console_core_number_conversion::wrapped::<_, u8>(InterIntraPredMode::COUNT);
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt4(&mut tile.msac, cdf, count.wrapping_sub(1));
+  let Ok(symbol) = decode_symbol_adapt4(&mut tile.msac, cdf, count.wrapping_sub(1));
   let Ok(position) = console_core_number_conversion::wrapped_index(symbol);
   let mode = InterIntraPredMode::from_repr(position).ok_or(())?;
   let wedge = wedge_context(syntax.block)?;
@@ -4933,9 +4994,9 @@ fn select_single_reference(
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
 
-      match (segment.globalmv != 0 || segment.skip != 0).then_some(()) {
-        Some(()) => return Ok(0),
-        None => {}
+      match (segment.globalmv, segment.skip) {
+        (0, 0) => {}
+        (_, _) => return Ok(0),
       }
     }
     None => {}
@@ -5112,19 +5173,20 @@ fn choose_single_motion_mode(
 ) -> Result<SingleMotionMode, ()> {
   let header = syntax.frame_header;
   let block = syntax.geometry.luma.size;
-  let signalled = header.switchable_motion_mode != 0
-    && input.interintra.is_none()
-    && block.width.min(block.height) >= 2;
 
-  match signalled.then_some(()) {
-    Some(()) => {}
-    None => return Ok(SingleMotionMode::Translation),
+  match (
+    header.switchable_motion_mode,
+    input.interintra,
+    block.width.min(block.height),
+  ) {
+    (1.., None, 2..) => {}
+    _ => return Ok(SingleMotionMode::Translation),
   }
 
   let Ok(index) = console_core_number_conversion::wrapped_index(input.selected);
 
-  match (!header.force_integer_mv && input.inter_mode == GLOBALMV).then_some(()) {
-    Some(()) => {
+  match (header.force_integer_mv, input.inter_mode) {
+    (false, GLOBALMV) => {
       let global = header.gmv.get(index).ok_or(())?;
 
       match ::core::cmp::Ord::cmp(
@@ -5135,7 +5197,7 @@ fn choose_single_motion_mode(
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
     }
-    None => {}
+    _ => {}
   }
 
   let neighbors = overlap_neighbors(syntax, task)?;
@@ -5163,10 +5225,7 @@ fn choose_single_motion_mode(
     && !header.force_integer_mv
     && header.warp_motion != 0
     && (above | left) != 0;
-  let availability = match allowed.then_some(()) {
-    Some(()) => WarpAvailability::Allowed,
-    None => WarpAvailability::Disabled,
-  };
+  let availability = WarpAvailability::from(allowed);
   let mode = read_motion_mode(
     &mut entropy.msac,
     &mut entropy.cdf.mi,
@@ -5268,7 +5327,7 @@ fn filter_symbol(
   let Ok(position) = console_core_number_conversion::index(context);
   let cdf = table.get_mut(position).ok_or(())?;
   let ceiling = u8::from(Rav1dFilterMode::N_SWITCHABLE_FILTERS).wrapping_sub(1);
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt4(&mut tile.msac, cdf, ceiling);
+  let Ok(symbol) = decode_symbol_adapt4(&mut tile.msac, cdf, ceiling);
   let Ok(selection) = console_core_number_conversion::wrapped_index(symbol);
   Rav1dFilterMode::from_repr(selection).ok_or(())
 }
@@ -5286,10 +5345,10 @@ fn read_filter_pair(
     location: Bxy { x, y },
     availability: syntax.neighbors,
   };
-  let arity = match prediction.comp_type {
-    Some(_) => ReferenceArity::Compound,
-    None => ReferenceArity::Single,
-  };
+  let arity = prediction
+    .comp_type
+    .as_ref()
+    .map_or(ReferenceArity::Single, |_| ReferenceArity::Compound);
   let [reference, _partner] = prediction.r#ref;
   let context = get_filter_ctx(neighbors(), arity, FilterAxis::Vertical, reference)
     .map_err(|_invalid_context| ())?;
@@ -5369,13 +5428,10 @@ fn inter_filter_prediction<'splits>(
   split_masks: &'splits [u16; 2],
 ) -> Result<FilterMaskPrediction<'splits>, console_core_never::Never> {
   let [reference, _partner] = inter.r#ref;
-  let global = match inter.comp_type {
-    Some(_) => GLOBALMV_GLOBALMV,
-    None => GLOBALMV,
-  };
-  let motion = match (inter.inter_mode == global).then_some(()) {
-    Some(()) => FilterMaskMotion::Global,
-    None => FilterMaskMotion::Other,
+  let global = inter.comp_type.map_or(GLOBALMV, |_| GLOBALMV_GLOBALMV);
+  let motion = match Equality::from(inter.inter_mode == global) {
+    Equality::Equal => FilterMaskMotion::Global,
+    Equality::Unequal => FilterMaskMotion::Other,
   };
   let scan = match block.skip {
     0 => EdgeScan::AllTransforms,
@@ -5405,9 +5461,9 @@ fn publish_inter_loopfilter(
   let Ok(segment) = block.seg_id.get();
   let Ok(segment_index) = console_core_number_conversion::index(segment);
   let &lossless = header.segmentation.lossless.get(segment_index).ok_or(())?;
-  let [ytx, uvtx] = match lossless.then_some(()) {
-    Some(()) => [TxfmSize::S4x4; 2],
-    None => [inter.max_ytx, block.uvtx],
+  let [ytx, uvtx] = match SegmentCoding::from(lossless) {
+    SegmentCoding::Lossless => [TxfmSize::S4x4; 2],
+    SegmentCoding::Quantized => [inter.max_ytx, block.uvtx],
   };
   let frame = syntax.frame;
   let Ok(level_source) = syntax.tile.lflvl.get();
@@ -5439,8 +5495,8 @@ fn publish_inter_loopfilter(
     .and_then(|rows| rows.get_mut(..height))
     .ok_or(())?;
   let mut above_chroma;
-  let chroma = match syntax.geometry.has_chroma.then_some(()) {
-    Some(()) => {
+  let chroma = match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       let Rectangle {
         origin: chroma_origin,
         size: chroma_size,
@@ -5459,7 +5515,7 @@ fn publish_inter_loopfilter(
         .ok_or(())?;
       Some((&mut *above_chroma, left))
     }
-    None => None,
+    BlockPlanes::LumaOnly => None,
   };
   let split_masks = [u16::from(inter.tx_split0), inter.tx_split1];
   let Ok(prediction) = inter_filter_prediction(block, inter, &split_masks);
@@ -5500,15 +5556,15 @@ fn select_inter_syntax(
   }
 
   let size = syntax.geometry.luma.size;
-  let switchable = matches!(
-    segment_prediction(syntax.segment),
-    Ok(SegmentPrediction::Open)
-  ) && syntax.frame_header.switchable_comp_refs != 0
-    && size.width.min(size.height) > 1;
+  let Ok(prediction) = segment_prediction(syntax.segment);
 
-  match switchable.then_some(()) {
-    Some(()) => {}
-    None => return read_single_motion(syntax, task, tile),
+  match (
+    prediction,
+    syntax.frame_header.switchable_comp_refs,
+    size.width.min(size.height),
+  ) {
+    (SegmentPrediction::Open, 1.., 2..) => {}
+    _ => return read_single_motion(syntax, task, tile),
   }
 
   let Point { x, y } = syntax.geometry.luma.origin;
@@ -5546,7 +5602,6 @@ fn publish_inter_neighbors(
 ) -> Result<(), console_core_never::Never> {
   let ta = syntax.above;
   let b_dim = syntax.geometry.dimensions;
-  let has_chroma = syntax.geometry.has_chroma;
   let seg_pred = matches!(syntax.segment_origin, SegmentOrigin::Inherited);
   let Point { x: bx4, y: by4 } = syntax.geometry.luma.origin;
   let Size {
@@ -5594,8 +5649,8 @@ fn publish_inter_neighbors(
       r#ref[1] = (match r#ref { [_, element, ..] => element }, match r#ref { [_, element, ..] => element }),
   }
 
-  match ::core::primitive::bool::then_some(has_chroma, ()) {
-    ::core::option::Option::Some(()) => {
+  match syntax.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       case_set_al! {
           <32, false>
           l: (&mut t.l, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cbh4); numeric_value }, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cby4); numeric_value }),
@@ -5603,7 +5658,7 @@ fn publish_inter_neighbors(
           uvmode = (DC_PRED, DC_PRED),
       }
     }
-    ::core::option::Option::None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   Ok(())
@@ -5677,7 +5732,9 @@ fn decode_inter_syntax(
   let decoder = syntax.decoder;
 
   match comp_type {
-    Some(_) => {
+    Some(
+      CompInterType::WeightedAvg | CompInterType::Avg | CompInterType::Seg | CompInterType::Wedge,
+    ) => {
       splat_tworef_mv(decoder, t, &f.rf, bs, &inter, size).map_err(|_invalid_motion| ())?;
     }
     None => {
@@ -5693,6 +5750,15 @@ enum BlockPredictionForm {
   Intra,
   IntraCopy,
   Inter,
+}
+
+impl From<bool> for BlockPredictionForm {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::IntraCopy,
+      false => Self::Inter,
+    }
+  }
 }
 
 struct BlockSyntaxPrefix<'frame> {
@@ -5717,13 +5783,10 @@ fn read_block_skip_modes(
     height: bh4,
   } = syntax.geometry.luma.size;
 
-  match ::core::primitive::bool::then_some(
-    matches!(segment_prediction(seg), Ok(SegmentPrediction::Open))
-      && frame_hdr.skip_mode.enabled != 0
-      && cmp::min(bw4, bh4) > 1,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  let Ok(prediction) = segment_prediction(seg);
+
+  match (prediction, frame_hdr.skip_mode.enabled, cmp::min(bw4, bh4)) {
+    (SegmentPrediction::Open, 1.., 2..) => {
       let smctx = u8::wrapping_add(
         *ta.skip_mode.index({
           let Ok(numeric_value) = console_core_number_conversion::wrapped_index(bx4);
@@ -5738,7 +5801,7 @@ fn read_block_skip_modes(
         },
       );
       b.skip_mode = u8::from(matches!(
-        rav1d_msac_decode_bool_adapt(
+        decode_bool_adapt(
           &mut ts_c_2.msac,
           &mut *match <[_]>::get_mut(&mut *ts_c_2.cdf.mi.skip_mode, {
             let Ok(numeric_value) = console_core_number_conversion::wrapped_index(smctx);
@@ -5761,23 +5824,16 @@ fn read_block_skip_modes(
         BlockTrace::Disabled => {}
       }
     }
-    ::core::option::Option::None => {
+    _ => {
       b.skip_mode = 0;
     }
   }
 
-  match ::core::primitive::bool::then_some(
-    b.skip_mode != 0
-      || match seg.map(|seg_11| seg_11.skip != 0) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => false,
-      },
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (b.skip_mode, seg.map(|segment| segment.skip)) {
+    (1.., _) | (_, Some(1..)) => {
       b.skip = 1;
     }
-    ::core::option::Option::None => {
+    (0, None | Some(0)) => {
       let sctx = u8::wrapping_add(
         *ta.skip.index({
           let Ok(numeric_value) = console_core_number_conversion::wrapped_index(bx4);
@@ -5792,7 +5848,7 @@ fn read_block_skip_modes(
         },
       );
       b.skip = u8::from(matches!(
-        rav1d_msac_decode_bool_adapt(
+        decode_bool_adapt(
           &mut ts_c_2.msac,
           &mut *match <[_]>::get_mut(&mut *ts_c_2.cdf.m.skip, {
             let Ok(numeric_value) = console_core_number_conversion::wrapped_index(sctx);
@@ -5825,13 +5881,13 @@ fn read_scaled_delta(
   cdf: &mut [u16; 4],
   shift: u8,
 ) -> Result<i32, console_core_never::Never> {
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt4(entropy, cdf, 3);
+  let Ok(symbol) = decode_symbol_adapt4(entropy, cdf, 3);
   let magnitude = match symbol {
     3 => {
-      let Ok(prefix) = rav1d_msac_decode_bools(entropy, 3);
+      let Ok(prefix) = decode_bools(entropy, 3);
       let Ok(bits) = console_core_number_conversion::wrapped::<_, u8>(prefix);
       let count = bits.wrapping_add(1);
-      let Ok(payload) = rav1d_msac_decode_bools(entropy, count);
+      let Ok(payload) = decode_bools(entropy, count);
       let value = payload
         .wrapping_add(1)
         .wrapping_add(1_u32.wrapping_shl(u32::from(count)));
@@ -5842,7 +5898,7 @@ fn read_scaled_delta(
   };
   let signed = match magnitude {
     0 => return Ok(0),
-    _ => match rav1d_msac_decode_bool_equi(entropy) {
+    _ => match decode_bool_equi(entropy) {
       Ok(EntropyBit::Zero) => magnitude,
       Ok(EntropyBit::One) => magnitude.wrapping_neg(),
     },
@@ -5939,18 +5995,21 @@ fn read_block_delta(
     _ => (BlockSize::Bs128x128, 31),
   };
 
-  match ((task.b.x | task.b.y) & alignment == 0).then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match (task.b.x | task.b.y) & alignment {
+    0 => {}
+    _ => return Ok(()),
   }
 
   let Ok(previous_qidx) = syntax.tile.last_qidx.get();
   let options = &syntax.frame_header.delta.q;
-  let may_update = options.present != 0 && (syntax.block != superblock || block.skip == 0);
   let Ok(previous_lf) = syntax.tile.last_delta_lf.get();
 
-  match may_update.then_some(()) {
-    Some(()) => {
+  match (
+    options.present,
+    Equality::from(syntax.block == superblock),
+    block.skip,
+  ) {
+    (1.., Equality::Unequal, _) | (1.., _, 0) => {
       let Ok(delta) =
         read_scaled_delta(&mut tile.msac, &mut *tile.cdf.m.delta_q, options.res_log2);
       let quantizer = clip(i32::from(previous_qidx).wrapping_add(delta), 1, 255);
@@ -5967,7 +6026,7 @@ fn read_block_delta(
 
       read_loopfilter_deltas(syntax, task.b, tile)?;
     }
-    None => {}
+    _ => {}
   }
 
   update_delta_tables(syntax, previous_qidx, previous_lf)
@@ -6038,22 +6097,18 @@ fn read_segment_residual(
   let Ok(position) = console_core_number_conversion::index(context);
   let cdf = tile.cdf.m.seg_id.get_mut(position).ok_or(())?;
   let Ok(count) = console_core_number_conversion::wrapped::<_, u8>(SegmentId::COUNT);
-  let Ok(difference) =
-    rav1d_msac_decode_symbol_adapt8(&mut tile.msac, cdf, count.wrapping_sub(1));
+  let Ok(difference) = decode_symbol_adapt8(&mut tile.msac, cdf, count.wrapping_sub(1));
   let last = syntax.frame_header.segmentation.seg_data.last_active_segid;
   let limit = last.wrapping_add(1).cast_unsigned();
   let Ok(value) = neg_deinterleave(SegmentRemap { difference, limit }, predicted);
 
-  match (syntax.decoder.strictness >= Strictness::Strict && value > last.max(0).cast_unsigned())
+  (!(syntax.decoder.strictness >= Strictness::Strict && value > last.max(0).cast_unsigned()))
     .then_some(())
-  {
-    Some(()) => return Err(()),
-    None => {}
-  }
+    .ok_or_else(|| ())?;
 
-  let id = match (last >= 0 && value > last.cast_unsigned()).then_some(()) {
-    Some(()) => 0,
-    None => value,
+  let id = match (last, value.cmp(&last.cast_unsigned())) {
+    (0.., core::cmp::Ordering::Greater) => 0,
+    _ => value,
   };
   let Ok(segment) = SegmentId::new(id);
   let Ok(minimum) = SegmentId::min();
@@ -6197,22 +6252,27 @@ fn read_prediction_form(
   match block.skip_mode {
     0 => {}
     _ => {
-      return Ok(match header.frame_type.is_key_or_intra().then_some(()) {
-        Some(()) => BlockPredictionForm::IntraCopy,
-        None => BlockPredictionForm::Inter,
-      });
+      return Ok(BlockPredictionForm::from(
+        header.frame_type.is_key_or_intra(),
+      ));
     }
   }
 
-  match header.frame_type.is_inter_or_switch().then_some(()) {
-    Some(()) => read_inter_or_intra(syntax, task, tile, segment),
-    None => {
-      match header.allow_intrabc.then_some(()) {
-        Some(()) => {}
-        None => return Ok(BlockPredictionForm::Intra),
+  match header.frame_type {
+    Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
+      read_inter_or_intra(syntax, task, tile, segment)
+    }
+    Rav1dFrameType::Key | Rav1dFrameType::Intra => {
+      let Ok(field_use) = MotionFieldUse::for_header(header);
+
+      match field_use {
+        MotionFieldUse::IntraCopy => {}
+        MotionFieldUse::Inactive | MotionFieldUse::Inter => {
+          return Ok(BlockPredictionForm::Intra);
+        }
       }
 
-      let Ok(copy) = rav1d_msac_decode_bool_adapt(&mut tile.msac, &mut *tile.cdf.m.intrabc);
+      let Ok(copy) = decode_bool_adapt(&mut tile.msac, &mut *tile.cdf.m.intrabc);
       let Ok(trace) = debug_block_info(syntax.frame, task.b);
 
       match trace {
@@ -6340,17 +6400,14 @@ impl ReferenceTracking<'_> {
     plane: TrackedPlane,
   ) -> Rav1dResult<Option<&Rav1dWarpedMotionParams>> {
     let &[width, height, ..] = self.geometry.dimensions;
-    let allowed_size = match (count, plane) {
-      (ReferenceArity::Single, TrackedPlane::Luma) => width.min(height) > 1,
-      (ReferenceArity::Compound, TrackedPlane::Luma) => true,
-      (_, TrackedPlane::Chroma(chroma)) => {
-        chroma.dimensions.width.min(chroma.dimensions.height) > 1
-      }
+    let minimum_size = match plane {
+      TrackedPlane::Luma => i32::from(width.min(height)),
+      TrackedPlane::Chroma(chroma) => chroma.dimensions.width.min(chroma.dimensions.height),
     };
 
-    match allowed_size.then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match (count, plane, minimum_size) {
+      (ReferenceArity::Compound, TrackedPlane::Luma, _) | (_, _, 2..) => {}
+      _ => return Ok(None),
     }
 
     let global_mode = match count {
@@ -6372,9 +6429,9 @@ impl ReferenceTracking<'_> {
       && self.inter.motion_mode == MotionMode::Warp
       && self.task.warpmv.r#type > Rav1dWarpedMotionType::Translation;
 
-    match (global_warp || local_warp).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match (global_warp, local_warp) {
+      (false, false) => return Ok(None),
+      (true, _) | (_, true) => {}
     }
 
     match (count, self.inter.motion_mode) {
@@ -6539,9 +6596,13 @@ impl ReferenceTracking<'_> {
   fn update(&self, lowest: &mut [[c_int; 2]; 7]) -> Rav1dResult {
     let vectors = self.inter.nd.one_d.mv;
     let references = self.inter.r#ref;
+    let arity = self
+      .inter
+      .comp_type
+      .map_or(ReferenceArity::Single, |_| ReferenceArity::Compound);
 
-    match self.inter.comp_type {
-      None => {
+    match arity {
+      ReferenceArity::Single => {
         let [reference, _] = references;
         let [motion, _] = vectors;
         let projection = self.record(
@@ -6558,7 +6619,7 @@ impl ReferenceTracking<'_> {
           None => Ok(()),
         }
       }
-      Some(_) => {
+      ReferenceArity::Compound => {
         for (reference, motion) in references.into_iter().zip(vectors) {
           let _projection = self.record(
             lowest,
@@ -6665,7 +6726,7 @@ fn record_decoded_block_references(
     (Av1BlockIntraInter::Inter(inter), Some(())) => inter,
     (Av1BlockIntraInter::Intra(_), _) | (Av1BlockIntraInter::Inter(_), None) => return Ok(()),
   };
-  let chroma = geometry.has_chroma.then_some(TrackedChroma {
+  let Ok(chroma) = geometry.planes.chroma(TrackedChroma {
     dimensions: geometry.chroma.size,
     vertical_subsampling: geometry.subsampling.y,
   });
@@ -6718,12 +6779,13 @@ fn decode_b(
   let ts_c = match pass {
     FrameThreadPassState::First(first_pass) => first_pass,
     FrameThreadPassState::Second => {
+      let Ok(chroma) = geometry.planes.chroma(geometry.chroma);
       let replay = ReconstructionBlock {
         size: bs,
         edge_flags: intra_edge_flags,
         frame_type,
         luma: geometry.luma,
-        chroma: geometry.has_chroma.then_some(geometry.chroma),
+        chroma,
       };
       return reconstruct_decoded_block(f, t, ta, b, replay);
     }
@@ -6761,15 +6823,15 @@ fn decode_b(
   };
   decoded?;
 
-  match (header.segmentation.enabled != 0 && header.segmentation.update_map != 0).then_some(()) {
-    Some(()) => {
+  match (header.segmentation.enabled, header.segmentation.update_map) {
+    (1.., 1..) => {
       let block = Rectangle {
         origin: Point { x: t.b.x, y: t.b.y },
         size: geometry.luma.size,
       };
       write_block_segments(f, block, b.seg_id).map_err(|_invalid_segment_map| ())?;
     }
-    None => {}
+    _ => {}
   }
 
   match b.skip {
@@ -6951,9 +7013,9 @@ struct PartitionLayout {
 }
 
 fn align_subblock_coefficients(tile: &Rav1dTileState, task: &Rav1dTaskContext) -> Result<(), ()> {
-  match (cfg!(target_arch = "x86_64") && task.frame_thread.pass != 0).then_some(()) {
-    Some(()) => {}
-    None => return Ok(()),
+  match (cfg!(target_arch = "x86_64"), task.frame_thread.pass) {
+    (true, 1..) => {}
+    _ => return Ok(()),
   }
 
   let Ok(pass) = console_core_number_conversion::wrapped_index(task.frame_thread.pass & 1);
@@ -7479,8 +7541,8 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      match ::core::primitive::bool::then_some(t.b.y < f.bh, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(t.b.y), &(f.bh)) {
+        Some(::core::cmp::Ordering::Less) => {
           decode_b(
             c,
             t,
@@ -7494,7 +7556,7 @@ fn decode_partition_layout(
             },
           )?;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       {
@@ -7552,8 +7614,8 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      match ::core::primitive::bool::then_some(t.b.x < f.bw, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(t.b.x), &(f.bw)) {
+        Some(::core::cmp::Ordering::Less) => {
           decode_b(
             c,
             t,
@@ -7567,7 +7629,7 @@ fn decode_partition_layout(
             },
           )?;
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       {
@@ -7607,16 +7669,16 @@ fn read_partition_boundary(
       let Ok(index) = console_core_number_conversion::index(position);
       let block = frame.frame_thread.b.index(index);
 
-      return Ok(match (block.bl != boundary.level).then_some(()) {
-        Some(()) => BoundaryDecision::Split,
-        None => BoundaryDecision::Unsplit,
+      return Ok(match Equality::from(block.bl == boundary.level) {
+        Equality::Unequal => BoundaryDecision::Split,
+        Equality::Equal => BoundaryDecision::Unsplit,
       });
     }
   };
 
   let cdf = partition_cdf(&mut entropy.cdf, boundary.level, context)?;
   let Ok(probability) = gather_partition_probability(cdf, boundary.level, boundary.edge);
-  let Ok(bit) = rav1d_msac_decode_bool(&mut entropy.msac, probability);
+  let Ok(bit) = decode_bool(&mut entropy.msac, probability);
   let position = match (bit, boundary.edge, frame.cur.p.layout) {
     (EntropyBit::One, _, _) => BlockPartition::Split,
     (EntropyBit::Zero, PartitionEdge::Top, _) => BlockPartition::H,
@@ -7666,9 +7728,9 @@ fn read_partition_symbol(
         .map_err(|_invalid_block| ())?;
       let Ok(index) = console_core_number_conversion::index(position);
       let block = frame.frame_thread.b.index(index);
-      return Ok(match (block.bl == level).then_some(()) {
-        Some(()) => block.bp,
-        None => BlockPartition::Split,
+      return Ok(match Equality::from(block.bl == level) {
+        Equality::Equal => block.bp,
+        Equality::Unequal => BlockPartition::Split,
       });
     }
   };
@@ -7677,7 +7739,7 @@ fn read_partition_symbol(
   let Ok(level_number) = level.ordinal();
   let Ok(level_index) = console_core_number_conversion::index(level_number);
   let &symbols = dav1d_partition_type_count.get(level_index).ok_or(())?;
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt16(&mut entropy.msac, cdf, symbols);
+  let Ok(symbol) = decode_symbol_adapt16(&mut entropy.msac, cdf, symbols);
   let Ok(symbol_index) = console_core_number_conversion::wrapped_index(symbol);
   let partition = BlockPartition::from_repr(symbol_index).ok_or(())?;
 
@@ -7690,10 +7752,7 @@ fn read_partition_symbol(
         | BlockPartition::RightSplit
     );
 
-  match prohibited.then_some(()) {
-    Some(()) => return Err(()),
-    None => {}
-  }
+  (!(prohibited)).then_some(()).ok_or_else(|| ())?;
 
   let Ok(trace) = debug_block_info(frame, task.b);
 
@@ -7735,6 +7794,12 @@ fn decode_partition(
   });
   let have_h_split = f.bw > i32::wrapping_add(t.b.x, hsz);
   let have_v_split = f.bh > i32::wrapping_add(t.b.y, hsz);
+  let coverage = match (have_h_split, have_v_split) {
+    (false, false) => PartitionCoverage::TopLeft,
+    (true, false) => PartitionCoverage::TopRow,
+    (false, true) => PartitionCoverage::LeftColumn,
+    (true, true) => PartitionCoverage::AllQuadrants,
+  };
 
   let seq_hdr = f.seq_hdr().map_err(|_missing_header| ())?;
   let superblock_size = match seq_hdr.sb128 {
@@ -7743,8 +7808,8 @@ fn decode_partition(
   };
   let intra_edge = &IntraEdges::DEFAULT;
 
-  match ::core::primitive::bool::then_some(!have_h_split && !have_v_split, ()) {
-    ::core::option::Option::Some(()) => {
+  match coverage {
+    PartitionCoverage::TopLeft => {
       let Ok(bl_decrease) = bl.decrease();
       let next_bl = bl_decrease.ok_or(())?;
 
@@ -7759,7 +7824,9 @@ fn decode_partition(
         coverage: PartitionCoverage::TopLeft,
       }));
     }
-    ::core::option::Option::None => {}
+    PartitionCoverage::TopRow
+    | PartitionCoverage::LeftColumn
+    | PartitionCoverage::AllQuadrants => {}
   }
 
   let f_frame_hdr = f.frame_hdr.as_ref().ok_or(())?;
@@ -7770,16 +7837,6 @@ fn decode_partition(
   let mut by8 = 0;
   let ctx = match pass {
     FrameThreadPassState::First(ts_c) => {
-      match ::core::primitive::bool::then_some(false && bl == BlockLevel::Bl64x64, ()) {
-        ::core::option::Option::Some(()) => {
-          println!(
-            "poc={},y={},x={},bl={:?},r={}",
-            frame_hdr.frame_offset, t.b.y, t.b.x, bl, ts_c.msac.rng,
-          );
-        }
-        ::core::option::Option::None => {}
-      }
-
       bx8 = i32::wrapping_shr(t.b.x & 31, 1_u32);
       by8 = i32::wrapping_shr(t.b.y & 31, 1_u32);
 
@@ -7803,8 +7860,8 @@ fn decode_partition(
     FrameThreadPassState::Second => None,
   };
 
-  match ::core::primitive::bool::then_some(have_h_split && have_v_split, ()) {
-    ::core::option::Option::Some(()) => {
+  match coverage {
+    PartitionCoverage::AllQuadrants => {
       let parsed = read_partition_symbol(f, t, ctx, bl, frame_hdr.frame_offset)?;
       bp = parsed;
 
@@ -7825,99 +7882,59 @@ fn decode_partition(
         PartitionStep::Split(children) => return Ok(PartitionStep::Split(children)),
       }
     }
-    ::core::option::Option::None => match ::core::primitive::bool::then_some(have_h_split, ()) {
-      ::core::option::Option::Some(()) => {
-        let boundary = read_partition_boundary(
-          f,
-          t,
-          ctx,
-          PartitionBoundary {
-            level: bl,
-            edge: PartitionEdge::Top,
-            frame_offset: frame_hdr.frame_offset,
-          },
-        )?;
+    PartitionCoverage::TopRow | PartitionCoverage::LeftColumn => {
+      let edge = match coverage {
+        PartitionCoverage::TopRow => PartitionEdge::Top,
+        PartitionCoverage::LeftColumn => PartitionEdge::Left,
+        PartitionCoverage::TopLeft | PartitionCoverage::AllQuadrants => return Err(()),
+      };
+      let boundary = read_partition_boundary(
+        f,
+        t,
+        ctx,
+        PartitionBoundary {
+          level: bl,
+          edge,
+          frame_offset: frame_hdr.frame_offset,
+        },
+      )?;
 
-        let Ok(bl_decrease) = bl.decrease();
-        let next_bl = bl_decrease.ok_or(())?;
+      let Ok(bl_decrease) = bl.decrease();
+      let next_bl = bl_decrease.ok_or(())?;
 
-        match boundary {
-          BoundaryDecision::Split => {
-            let branch = intra_edge
-              .branch(superblock_size, edge_index)
-              .map_err(|_edge| ())?;
-            return Ok(PartitionStep::Split(SplitPartition {
-              origin,
-              child_level: next_bl,
-              step: hsz,
-              edges: branch.split,
-              coverage: PartitionCoverage::TopRow,
-            }));
-          }
-          BoundaryDecision::Unsplit => {
-            let node = intra_edge
-              .node(superblock_size, edge_index)
-              .map_err(|_edge| ())?;
-            bp = BlockPartition::H;
-            let [primary_size, _] = partition_block_sizes(bl, bp)?;
-            let [flags, ..] = node.h;
-            decode_b(c, t, f, pass, bl, primary_size, bp, flags)?;
-          }
+      match boundary {
+        BoundaryDecision::Split => {
+          let branch = intra_edge
+            .branch(superblock_size, edge_index)
+            .map_err(|_edge| ())?;
+          return Ok(PartitionStep::Split(SplitPartition {
+            origin,
+            child_level: next_bl,
+            step: hsz,
+            edges: branch.split,
+            coverage,
+          }));
+        }
+        BoundaryDecision::Unsplit => {
+          let node = intra_edge
+            .node(superblock_size, edge_index)
+            .map_err(|_edge| ())?;
+          let (partition, [flags, ..]) = match edge {
+            PartitionEdge::Top => (BlockPartition::H, node.h),
+            PartitionEdge::Left => (BlockPartition::V, node.v),
+          };
+          bp = partition;
+          let [primary_size, _] = partition_block_sizes(bl, bp)?;
+          decode_b(c, t, f, pass, bl, primary_size, bp, flags)?;
         }
       }
-      ::core::option::Option::None => {
-        match have_v_split.then_some(()) {
-          Some(()) => {}
-          None => return Err(()),
-        }
-
-        let boundary = read_partition_boundary(
-          f,
-          t,
-          ctx,
-          PartitionBoundary {
-            level: bl,
-            edge: PartitionEdge::Left,
-            frame_offset: frame_hdr.frame_offset,
-          },
-        )?;
-
-        let Ok(bl_decrease) = bl.decrease();
-        let next_bl = bl_decrease.ok_or(())?;
-
-        match boundary {
-          BoundaryDecision::Split => {
-            let branch = intra_edge
-              .branch(superblock_size, edge_index)
-              .map_err(|_edge| ())?;
-            return Ok(PartitionStep::Split(SplitPartition {
-              origin,
-              child_level: next_bl,
-              step: hsz,
-              edges: branch.split,
-              coverage: PartitionCoverage::LeftColumn,
-            }));
-          }
-          BoundaryDecision::Unsplit => {
-            let node = intra_edge
-              .node(superblock_size, edge_index)
-              .map_err(|_edge| ())?;
-            bp = BlockPartition::V;
-            let [primary_size, _] = partition_block_sizes(bl, bp)?;
-            let [flags, ..] = node.v;
-            decode_b(c, t, f, pass, bl, primary_size, bp, flags)?;
-          }
-        }
-      }
-    },
+    }
+    PartitionCoverage::TopLeft => return Err(()),
   }
 
-  match ::core::primitive::bool::then_some(
-    matches!(pass, FrameThreadPassState::First(_))
-      && (bp != BlockPartition::Split || bl == BlockLevel::Bl8x8),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (pass, Equality::from(bp == BlockPartition::Split), bl) {
+    (FrameThreadPassState::First(_), Equality::Unequal, _)
+    | (FrameThreadPassState::First(_), _, BlockLevel::Bl8x8) => {
       let above = f.above_context(t.above_index).map_err(|_invalid_slot| ())?;
       let Ok(level) = bl.ordinal();
       let Ok(partition) = bp.ordinal();
@@ -7938,7 +7955,7 @@ fn decode_partition(
           partition = (vertical_context, horizontal_context),
       }
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   Ok(PartitionStep::Complete)
@@ -8053,9 +8070,9 @@ fn set_tile_buffer_offsets(
   settings: &SetupTileArguments,
 ) -> Rav1dResult {
   let &[coefficient_scale, palette_scale] = ss_size_mul.checked(frame.picture.p.layout)?;
-  let palette = match frame.buffers.pal_idx.is_empty().then_some(()) {
-    Some(()) => 0,
-    None => settings
+  let palette = match Emptiness::from(frame.buffers.pal_idx.is_empty()) {
+    Emptiness::Empty => 0,
+    Emptiness::Nonempty => settings
       .palette_start
       .wrapping_mul(u32::from(palette_scale))
       .wrapping_div(8),
@@ -8063,13 +8080,13 @@ fn set_tile_buffer_offsets(
   let coding = settings
     .palette_start
     .wrapping_mul(u32::from(coefficient_scale));
-  let blocks = match frame.buffers.cbi.is_empty().then_some(()) {
-    Some(()) => 0,
-    None => coding.wrapping_div(64),
+  let blocks = match Emptiness::from(frame.buffers.cbi.is_empty()) {
+    Emptiness::Empty => 0,
+    Emptiness::Nonempty => coding.wrapping_div(64),
   };
-  let coefficients = match frame.buffers.cf.is_empty().then_some(()) {
-    Some(()) => 0,
-    None => {
+  let coefficients = match Emptiness::from(frame.buffers.cf.is_empty()) {
+    Emptiness::Empty => 0,
+    Emptiness::Nonempty => {
       let bpc = BPC::from_bitdepth_max(settings.bitdepth_max);
       bpc.coef_stride(coding.wrapping_shr(u32::from(frame.sequence.hbd == 0)))
     }
@@ -8235,7 +8252,7 @@ fn setup_tile(
     0 => crate::src::msac::CdfUpdates::Allowed,
     _ => crate::src::msac::CdfUpdates::Frozen,
   };
-  let Ok(entropy) = MsacContext::new(input.payload, updates, &decoder.dsp.msac);
+  let Ok(entropy) = MsacContext::new(input.payload, updates);
   context.msac = entropy;
   let tiling = boundaries.tiling(&settings)?;
   tile.tiling = tiling;
@@ -8295,7 +8312,7 @@ fn read_optional_restoration_type(
   probabilities: &mut [u16; 2],
   enabled: Rav1dRestorationType,
 ) -> Result<Rav1dRestorationType, console_core_never::Never> {
-  let Ok(use_filter) = rav1d_msac_decode_bool_adapt(entropy, probabilities);
+  let Ok(use_filter) = decode_bool_adapt(entropy, probabilities);
 
   Ok(match use_filter {
     EntropyBit::One => enabled,
@@ -8319,7 +8336,7 @@ fn read_restoration_info(
 
   lr.r#type = match frame_type {
     Rav1dRestorationType::Switchable => {
-      let Ok(filter) = rav1d_msac_decode_symbol_adapt4(msac, &mut *cdf.m.restore_switchable, 2);
+      let Ok(filter) = decode_symbol_adapt4(msac, &mut *cdf.m.restore_switchable, 2);
 
       match filter {
         0 => Rav1dRestorationType::None,
@@ -8356,7 +8373,7 @@ fn read_restoration_info(
   ) -> Result<i8, console_core_never::Never> {
     let Ok(base) =
       console_core_number_conversion::wrapped::<_, u32>(reference.wrapping_add(adjustment));
-    let Ok(symbol) = rav1d_msac_decode_subexp(
+    let Ok(symbol) = decode_subexp(
       msac,
       SubexpParameters {
         reference: base,
@@ -8413,8 +8430,8 @@ fn read_restoration_info(
       let saved = references_2.get_mut(plane_index).ok_or(EINVAL)?;
       *saved = *lr;
 
-      match { ::core::primitive::bool::then_some(debug_block_info == BlockTrace::Enabled, ()) } {
-        ::core::option::Option::Some(()) => {
+      match debug_block_info {
+        BlockTrace::Enabled => {
           let [v0, v1, v2] = lr.filter_v;
           let [h0, h1, h2] = lr.filter_h;
           console_core_logging::trace!(
@@ -8422,11 +8439,11 @@ fn read_restoration_info(
             msac.rng,
           );
         }
-        ::core::option::Option::None => {}
+        BlockTrace::Disabled => {}
       }
     }
     Rav1dRestorationType::SgrProj(_) => {
-      let Ok(raw_index) = rav1d_msac_decode_bools(msac, 4);
+      let Ok(raw_index) = decode_bools(msac, 4);
       let Ok(parameter_index) = console_core_number_conversion::index(raw_index);
       let sgr_index = SgrIdx::from_repr(parameter_index).ok_or(EINVAL)?;
       let &[outer_scale, inner_scale] = dav1d_sgr_params.get(parameter_index).ok_or(EINVAL)?;
@@ -8468,14 +8485,14 @@ fn read_restoration_info(
       let saved = references_3.get_mut(plane_index).ok_or(EINVAL)?;
       *saved = *lr;
 
-      match { ::core::primitive::bool::then_some(debug_block_info == BlockTrace::Enabled, ()) } {
-        ::core::option::Option::Some(()) => {
+      match debug_block_info {
+        BlockTrace::Enabled => {
           console_core_logging::trace!(
             "Post-lr_sgrproj[pl={plane},idx={sgr_index},w[{outer},{inner}]]: r={}",
             msac.rng,
           );
         }
-        ::core::option::Option::None => {}
+        BlockTrace::Disabled => {}
       }
     }
     Rav1dRestorationType::None | Rav1dRestorationType::Switchable => {}
@@ -8505,12 +8522,9 @@ fn check_trailing_bits_after_symbol_coder(msac: &MsacContext) -> Result<(), ()> 
   let pattern = 128u8.wrapping_shr(shift);
   let significant_bits = pattern.wrapping_add(pattern.wrapping_sub(1));
 
-  match (first & significant_bits == pattern && padding.iter().all(|&byte| byte == 0))
+  (first & significant_bits == pattern && padding.iter().all(|&byte| byte == 0))
     .then_some(())
-  {
-    Some(()) => Ok(()),
-    None => Err(()),
-  }
+    .ok_or(())
 }
 
 struct RestorationGrid {
@@ -8607,12 +8621,13 @@ impl RestorationGrid {
       .wrapping_shr(horizontal);
     let half = unit_size.wrapping_shr(1);
 
-    match (column & unit_size.wrapping_sub(1) != 0
-      || (column != 0 && column.wrapping_add(half) > width))
-      .then_some(())
-    {
-      Some(()) => return Ok(()),
-      None => {}
+    match (
+      column & unit_size.wrapping_sub(1),
+      column,
+      column.wrapping_add(half).cmp(&width),
+    ) {
+      (0, 0, _) | (0, _, core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => {}
+      _ => return Ok(()),
     }
 
     let address = Point {
@@ -8640,26 +8655,24 @@ fn decode_superblock_restoration(
   let [luma_unit, chroma_unit] = header.restoration.unit_size;
 
   for plane in 0u8..3 {
-    match (frame
+    match frame
       .lf
       .restore_planes
       .bits()
       .wrapping_shr(u32::from(plane))
       & 1
-      == 0)
-      .then_some(())
     {
-      Some(()) => continue,
-      None => {}
+      0 => continue,
+      _ => {}
     }
 
     let is_chroma = plane != 0;
     let vertical = i32::from(is_chroma && frame.cur.p.layout == Rav1dPixelLayout::I420);
     let horizontal = u8::from(is_chroma && frame.cur.p.layout != Rav1dPixelLayout::I444);
     let Ok(vertical_shift) = console_core_number_conversion::wrapped::<_, u32>(vertical);
-    let unit_shift = match is_chroma.then_some(()) {
-      Some(()) => chroma_unit,
-      None => luma_unit,
+    let unit_shift = match plane {
+      0 => luma_unit,
+      1.. => chroma_unit,
     };
     let row = task.b.y.wrapping_mul(4).wrapping_shr(vertical_shift);
     let height = frame
@@ -8670,12 +8683,11 @@ fn decode_superblock_restoration(
       .wrapping_shr(vertical_shift);
     let size = 1_i32.wrapping_shl(u32::from(unit_shift));
 
-    match (row & size.wrapping_sub(1) != 0
-      || (row != 0 && row.wrapping_add(size.wrapping_shr(1)) > height))
-      .then_some(())
-    {
-      Some(()) => continue,
-      None => {}
+    let end = row.wrapping_add(size.wrapping_shr(1));
+
+    match (row & size.wrapping_sub(1), row, end.cmp(&height)) {
+      (0, 0, _) | (0, _, core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => {}
+      _ => continue,
     }
 
     let Ok(index) = console_core_number_conversion::index(plane);
@@ -8705,11 +8717,10 @@ fn prepare_tile_row(
   ts: &Rav1dTileState,
   frame_hdr: &Rav1dFrameHeader,
 ) -> Result<(), ()> {
-  match ::core::primitive::bool::then_some(
-    frame_hdr.frame_type.is_inter_or_switch() || frame_hdr.allow_intrabc,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  let Ok(field_use) = MotionFieldUse::for_header(frame_hdr);
+
+  match field_use {
+    MotionFieldUse::Inter | MotionFieldUse::IntraCopy => {
       let Ok(row_shift) = console_core_number_conversion::wrapped::<_, u32>(f.sb_shift);
       let reference_motion = rav1d_refmvs_tile_sbrow_init(
         &f.rf,
@@ -8735,14 +8746,11 @@ fn prepare_tile_row(
       .map_err(|_invalid_motion_row| ())?;
       t.rt = reference_motion;
     }
-    ::core::option::Option::None => {}
+    MotionFieldUse::Inactive => {}
   }
 
-  match ::core::primitive::bool::then_some(
-    frame_hdr.frame_type.is_inter_or_switch() && c.fc.len() > 1,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (frame_hdr.frame_type, c.fc.len()) {
+    (Rav1dFrameType::Inter | Rav1dFrameType::Switch, 2..) => {
       let sby = i32::wrapping_shr(i32::wrapping_sub(t.b.y, ts.tiling.row_start), {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(f.sb_shift);
         numeric_value
@@ -8753,7 +8761,7 @@ fn prepare_tile_row(
       let Ok(address) = console_core_number_conversion::index(position);
       *f.lowest_pixel_mem.index_mut(address) = [[i32::MIN; 2]; 7];
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   let initialization = match t.frame_thread.pass {
@@ -8825,9 +8833,9 @@ fn validate_tile_row(
     }
   }
 
-  match (strictness >= Strictness::Strict).then_some(()) {
-    None => return Ok(()),
-    Some(()) => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(strictness), &(Strictness::Strict)) {
+    Some(::core::cmp::Ordering::Less) | None => return Ok(()),
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
   }
 
   let header = f.frame_hdr().map_err(|_missing_header| ())?;
@@ -8883,8 +8891,8 @@ pub(crate) fn rav1d_decode_tile_sbrow(
 
   prepare_tile_row(c, t, f, ts, frame_hdr)?;
 
-  match ::core::primitive::bool::then_some(t.frame_thread.pass == 2, ()) {
-    ::core::option::Option::Some(()) => {
+  match t.frame_thread.pass {
+    2 => {
       let off_2pass = match c.tc.len().cmp(&1) {
         ::core::cmp::Ordering::Greater => {
           let Ok(rows) = console_core_number_conversion::wrapped::<_, i32>(frame_hdr.tiling.rows);
@@ -8902,21 +8910,19 @@ pub(crate) fn rav1d_decode_tile_sbrow(
       for bx in (ts.tiling.col_start..ts.tiling.col_end).step_by(step.max(1)) {
         t.b.x = bx;
 
-        match ::core::primitive::bool::then_some(c.flush.load(Ordering::Acquire), ()) {
-          ::core::option::Option::Some(()) => {
-            return Err(());
-          }
-          ::core::option::Option::None => {}
+        match c.flush.load(Ordering::Acquire) {
+          DecoderFlush::Idle => {}
+          DecoderFlush::Requested => return Err(()),
         }
 
         let Ok(root) = EdgeIndex::root();
         decode_sb(c, t, f, &mut FrameThreadPassState::Second, root_bl, root)?;
 
-        match ::core::primitive::bool::then_some(t.b.x & 16 != 0 || sequence.sb128 != 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match (t.b.x & 16, sequence.sb128) {
+          (0, 0) => {}
+          _ => {
             t.above_index = t.above_index.wrapping_add(1);
           }
-          ::core::option::Option::None => {}
         }
       }
 
@@ -8926,12 +8932,11 @@ pub(crate) fn rav1d_decode_tile_sbrow(
       (f_bd_fn.stitch_recon_band)(f, t).map_err(|_invalid_band| ())?;
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
-  match ::core::primitive::bool::then_some(c.tc.len() > 1 && frame_hdr.use_ref_frame_mvs != 0, ())
-  {
-    ::core::option::Option::Some(()) => {
+  match (c.tc.len(), frame_hdr.use_ref_frame_mvs) {
+    (2.., 1..) => {
       c.dsp
         .refmvs
         .load_tmvs
@@ -8946,7 +8951,7 @@ pub(crate) fn rav1d_decode_tile_sbrow(
         )
         .map_err(|_invalid_motion| ())?;
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
   *{
@@ -8964,11 +8969,9 @@ pub(crate) fn rav1d_decode_tile_sbrow(
   for bx in (ts.tiling.col_start..ts.tiling.col_end).step_by(step.max(1)) {
     t.b.x = bx;
 
-    match ::core::primitive::bool::then_some(c.flush.load(Ordering::Acquire), ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(());
-      }
-      ::core::option::Option::None => {}
+    match c.flush.load(Ordering::Acquire) {
+      DecoderFlush::Idle => {}
+      DecoderFlush::Requested => return Err(()),
     }
 
     reset_superblock_cdef(f, t, root_bl).map_err(|_invalid_cdef| ())?;
@@ -8983,21 +8986,18 @@ pub(crate) fn rav1d_decode_tile_sbrow(
       decode_sb(c, t, f, &mut pass, root_bl, root_edge)?;
     }
 
-    match ::core::primitive::bool::then_some(t.b.x & 16 != 0 || sequence.sb128 != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match (t.b.x & 16, sequence.sb128) {
+      (0, 0) => {}
+      _ => {
         t.above_index = t.above_index.wrapping_add(1);
 
         t.lf_mask = t.lf_mask.map(|i| i.wrapping_add(1));
       }
-      ::core::option::Option::None => {}
     }
   }
 
-  match ::core::primitive::bool::then_some(
-    sequence.ref_frame_mvs != 0 && c.tc.len() > 1 && frame_hdr.frame_type.is_inter_or_switch(),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match (sequence.ref_frame_mvs, c.tc.len(), frame_hdr.frame_type) {
+    (1.., 2.., Rav1dFrameType::Inter | Rav1dFrameType::Switch) => {
       c.dsp
         .refmvs
         .save_tmvs
@@ -9012,15 +9012,15 @@ pub(crate) fn rav1d_decode_tile_sbrow(
         )
         .map_err(|_invalid_motion| ())?;
     }
-    ::core::option::Option::None => {}
+    _ => {}
   }
 
-  match ::core::primitive::bool::then_some(t.frame_thread.pass != 1, ()) {
-    ::core::option::Option::Some(()) => {
+  match t.frame_thread.pass {
+    1 => {}
+    _ => {
       let Ok(bd_fn) = f.bd_fn();
       (bd_fn.backup_ipred_edge)(f, t).map_err(|_invalid_band| ())?;
     }
-    ::core::option::Option::None => {}
   }
 
   let Ok(bd_fn) = f.bd_fn();
@@ -9435,8 +9435,10 @@ fn initialize_frame_thread_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -
         )
         .map_err(|_| ENOMEM)?;
 
-      match ::core::primitive::bool::then_some(frame_hdr.allow_screen_content_tools, ()) {
-        ::core::option::Option::Some(()) => {
+      use crate::src::obu::ScreenContentTools;
+
+      match ScreenContentTools::from(frame_hdr.allow_screen_content_tools) {
+        ScreenContentTools::Enabled => {
           let superblocks = u64::try_from(num_sb128).map_err(|_invalid_palette_grid| EINVAL)?;
           let palette_entries = superblocks.wrapping_mul(256).wrapping_shl(bit_depth_shift);
           f_2.frame_thread.pal.try_resize(palette_entries)?;
@@ -9457,7 +9459,7 @@ fn initialize_frame_thread_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -
             )
             .map_err(|_| ENOMEM)?;
         }
-        ::core::option::Option::None => match f_2.frame_thread.pal.pixels() {
+        ScreenContentTools::Disabled => match f_2.frame_thread.pal.pixels() {
           Ok(crate::src::internal::PalettePixels::Present) => {
             let _ = mem::take(&mut f_2.frame_thread.pal);
             let _ = mem::take(&mut f_2.frame_thread.pal_idx);
@@ -9595,15 +9597,12 @@ fn initialize_loop_filter_masks(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
       .sum::<u8>(),
   );
 
-  match ::core::primitive::bool::then_some(
-    frame_hdr.loopfilter.sharpness != f_2.lf.last_sharpness,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(frame_hdr.loopfilter.sharpness == f_2.lf.last_sharpness) {
+    Equality::Unequal => {
       let Ok(()) = rav1d_calc_eih(&mut *f_2.lf.lim_lut, frame_hdr.loopfilter.sharpness);
       f_2.lf.last_sharpness = frame_hdr.loopfilter.sharpness;
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   let Ok(()) = rav1d_calc_lf_values(&mut f_2.lf.lvl, &frame_hdr, &[0, 0, 0, 0]);
@@ -9635,11 +9634,10 @@ fn initialize_frame_edge_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> 
   let edge_capacity = edge_rows.wrapping_mul(u64::from(frame_hdr.tiling.cols));
   f_2.lf.tx_lpf_right_edge.resize(edge_capacity)?;
 
-  match ::core::primitive::bool::then_some(
-    frame_hdr.frame_type.is_inter_or_switch() || frame_hdr.allow_intrabc,
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
+  let Ok(field_use) = MotionFieldUse::for_header(frame_hdr);
+
+  match field_use {
+    MotionFieldUse::Inter | MotionFieldUse::IntraCopy => {
       let Ok(length) = console_core_number_conversion::wrapped::<_, u32>(c.tc.len());
       let Ok(c_length) = console_core_number_conversion::wrapped::<_, u32>(c.fc.len());
       rav1d_refmvs_init_frame(
@@ -9655,7 +9653,7 @@ fn initialize_frame_edge_storage(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> 
         },
       )?;
     }
-    ::core::option::Option::None => {}
+    MotionFieldUse::Inactive => {}
   }
 
   init_quant_tables(seq_hdr, frame_hdr, frame_hdr.quant.yac, &f_2.dq)?;
@@ -9810,8 +9808,6 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
     }
   }
 
-  let uses_2pass = c.fc.len() > 1;
-
   let tiling = &frame_hdr.tiling;
 
   let rows = u64::from(tiling.rows);
@@ -9832,9 +9828,12 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
     let last = checked_index(i64::from(tile.hdr.end).wrapping_add(1))
       .map_err(|_invalid_tile_span| EINVAL)?;
     let slots = f.ts.get_mut(..last).ok_or(EINVAL)?;
-    let starts = match uses_2pass.then_some(()) {
-      Some(()) => f.frame_thread.tile_start_off.get(..last).ok_or(EINVAL)?,
-      None => &[],
+    let starts = match c.fc.len() {
+      2.. => {
+        let offsets = f.frame_thread.tile_start_off.get(..last).ok_or(EINVAL)?;
+        offsets
+      }
+      0 | 1 => &[],
     };
     let offsets = starts.iter().copied().chain(iter::repeat_n(0, last));
 
@@ -9885,12 +9884,11 @@ pub(crate) fn rav1d_decode_frame_init_cdf(
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
-      match ::core::primitive::bool::then_some(j == update && frame_hdr.refresh_context != 0, ())
-      {
-        ::core::option::Option::Some(()) => {
+      match (j.cmp(&update), frame_hdr.refresh_context) {
+        (core::cmp::Ordering::Equal, 1..) => {
           let Ok(()) = fc.task_thread.update_set.set(true);
         }
-        ::core::option::Option::None => {}
+        _ => {}
       }
 
       data = rest_data;
@@ -9939,8 +9937,8 @@ fn decode_frame_row(
     rav1d_decode_tile_sbrow(c, task, frame).map_err(|()| EINVAL)?;
   }
 
-  match header.frame_type.is_inter_or_switch().then_some(()) {
-    Some(()) => {
+  match header.frame_type {
+    Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
       c.dsp.refmvs.save_tmvs.call(
         &task.rt,
         &frame.rf,
@@ -9951,7 +9949,7 @@ fn decode_frame_row(
         },
       )?;
     }
-    None => {}
+    Rav1dFrameType::Key | Rav1dFrameType::Intra => {}
   }
 
   let Ok(backend) = frame.bd_fn();
@@ -10067,9 +10065,13 @@ pub(crate) fn rav1d_decode_frame_exit(
   let tasks = &fc.task_thread;
   let mut frame = fc.data.write();
 
-  match &frame.sr_cur.p.data {
-    Some(_) => tasks.error.store(0, Ordering::Relaxed),
-    None => {}
+  match StoredPicture::from(frame.sr_cur.p.data.is_some()) {
+    StoredPicture::Present => {
+      let Ok(()) = tasks
+        .decode_health
+        .store(FrameDecodeStatus::Healthy, Ordering::Relaxed);
+    }
+    StoredPicture::Empty => {}
   }
 
   let checked = match (outcome, c.fc.len(), c.strictness >= Strictness::Strict) {
@@ -10080,7 +10082,9 @@ pub(crate) fn rav1d_decode_frame_exit(
     (Ok(()), 2.., true) => match check_frame_reference_progress(&frame) {
       Ok(()) => Ok(()),
       Err(error) => {
-        tasks.error.store(1, Ordering::SeqCst);
+        let Ok(()) = tasks
+          .decode_health
+          .store(FrameDecodeStatus::Invalid, Ordering::SeqCst);
 
         let Ok(counters) = frame.sr_cur.progress();
 
@@ -10111,7 +10115,9 @@ pub(crate) fn rav1d_decode_frame_exit(
     Ok(()) => None,
     Err(error) => Some(error),
   };
-  tasks.finished.store(true, Ordering::SeqCst);
+  tasks
+    .slot_phase
+    .store(FrameSlotPhase::Available, Ordering::SeqCst);
   checked
 }
 
@@ -10133,7 +10139,9 @@ fn recover_frame_workers(
   mut scheduler: MutexGuard<'_, ()>,
 ) -> Result<(), console_core_never::Never> {
   let control = &context.task_thread;
-  context.flush.store(true, Ordering::SeqCst);
+  context
+    .flush
+    .store(DecoderFlush::Requested, Ordering::SeqCst);
   control.cond.notify_all();
 
   for worker in context.tc.iter() {
@@ -10148,9 +10156,15 @@ fn recover_frame_workers(
   let Ok(()) = control.cur.set(frame_count);
   control.reset_task_cur.store(None, Ordering::SeqCst);
   control.cond_signaled.store(0, Ordering::SeqCst);
-  context.flush.store(false, Ordering::SeqCst);
+  context.flush.store(DecoderFlush::Idle, Ordering::SeqCst);
   drop(scheduler);
   Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReconstructionStatus {
+  Pending,
+  Complete,
 }
 
 fn await_frame_reconstruction(
@@ -10160,24 +10174,29 @@ fn await_frame_reconstruction(
 ) -> Rav1dResult {
   let control = &context.task_thread;
   let tasks = &frame.task_thread;
-  let [reconstruction, _entropy] = &tasks.done;
+  let [reconstruction, _entropy] = &tasks.stage_completion;
   let waiting = control.lock.lock();
   control.cond.notify_one();
   queued?;
 
-  let pending = || {
-    reconstruction.load(Ordering::SeqCst) == 0 || tasks.task_counter.load(Ordering::SeqCst) > 0
+  let status = || match reconstruction.load(Ordering::SeqCst) {
+    FrameStageProgress::Pending => ReconstructionStatus::Pending,
+    FrameStageProgress::Complete => match tasks.task_counter.load(Ordering::SeqCst) {
+      1.. => ReconstructionStatus::Pending,
+      _ => ReconstructionStatus::Complete,
+    },
   };
   let scheduler = wait_while(&tasks.cond, waiting, |_state| {
-    !control.panicked.load(Ordering::SeqCst) && pending()
+    control.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
+      && status() == ReconstructionStatus::Pending
   });
 
-  match pending().then_some(()) {
-    Some(()) => {
+  match status() {
+    ReconstructionStatus::Pending => {
       let Ok(()) = recover_frame_workers(context, frame, scheduler);
       Err(EGeneric)
     }
-    None => {
+    ReconstructionStatus::Complete => {
       drop(scheduler);
       let result = tasks.retval.try_lock().ok_or(EINVAL)?;
 
@@ -10268,27 +10287,21 @@ fn discard_submitted_frame(
   m: &Rav1dDataProps,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    fc.task_thread.error.store(1, Ordering::Relaxed);
+    let Ok(()) = fc
+      .task_thread
+      .decode_health
+      .store(FrameDecodeStatus::Invalid, Ordering::Relaxed);
     drop(mem::take(&mut *fc.in_cdf.write()));
 
-    match ::core::primitive::bool::then_some(
-      f.frame_hdr
-        .as_ref()
-        .is_some_and(|hdr| hdr.refresh_context != 0),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match f.frame_hdr.as_ref().map(|header| header.refresh_context) {
+      Some(1..) => {
         let _ = mem::take(&mut f.out_cdf);
       }
-      ::core::option::Option::None => {}
+      Some(0) | None => {}
     }
 
     for (reference, motion) in f.refp.iter_mut().zip(&mut f.ref_mvs) {
-      match &reference.p.frame_hdr {
-        Some(_) => drop(mem::take(reference)),
-        None => {}
-      }
-
+      let Ok(()) = clear_initialized_picture(reference);
       drop(mem::take(motion));
     }
 
@@ -10301,7 +10314,9 @@ fn discard_submitted_frame(
     *cached_error_props = m.clone();
 
     f.tiles.clear();
-    fc.task_thread.finished.store(true, Ordering::SeqCst);
+    fc.task_thread
+      .slot_phase
+      .store(FrameSlotPhase::Available, Ordering::SeqCst);
   };
 
   Ok(())
@@ -10359,7 +10374,10 @@ fn initialize_submission_geometry(
   frame.b4_stride = stride;
   let bit_depth = u32::from(frame.cur.p.bpc);
   frame.bitdepth_max = 1_i32.wrapping_shl(bit_depth).wrapping_sub(1);
-  fc.task_thread.error.store(0, Ordering::Relaxed);
+  let Ok(()) = fc
+    .task_thread
+    .decode_health
+    .store(FrameDecodeStatus::Healthy, Ordering::Relaxed);
   let workers = u32::try_from(c.tc.len()).map_err(|_too_many_workers| EINVAL)?;
   let Ok(tile_count) = console_core_number_conversion::wrapped::<_, i32>(tiles);
   let passes_shift = u32::from(c.fc.len() > 1);
@@ -10391,6 +10409,31 @@ fn refreshed_references<'a>(
   )
 }
 
+enum StoredPicture {
+  Present,
+  Empty,
+}
+
+impl From<bool> for StoredPicture {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Empty,
+    }
+  }
+}
+
+fn clear_initialized_picture(
+  picture: &mut Rav1dThreadPicture,
+) -> Result<(), console_core_never::Never> {
+  match StoredPicture::from(picture.p.frame_hdr.is_some()) {
+    StoredPicture::Present => drop(mem::take(picture)),
+    StoredPicture::Empty => {}
+  }
+
+  Ok(())
+}
+
 fn publish_reference_frames(
   context: &Rav1dFrameContext,
   frame: &Rav1dFrameData,
@@ -10401,11 +10444,7 @@ fn publish_reference_frames(
   let Ok(refreshed) = refreshed_references(header.refresh_frame_flags, references, cdfs);
 
   for (reference, cdf) in refreshed {
-    match reference.p.p.frame_hdr.as_ref() {
-      Some(_) => drop(mem::take(&mut reference.p)),
-      None => {}
-    }
-
+    let Ok(()) = clear_initialized_picture(&mut reference.p);
     reference.p = frame.sr_cur.clone();
     *cdf = match header.refresh_context {
       0 => {
@@ -10431,11 +10470,7 @@ fn clear_reference_frames(
   let Ok(refreshed) = refreshed_references(flags, references, cdfs);
 
   for (reference, cdf) in refreshed {
-    match reference.p.p.frame_hdr.as_ref() {
-      Some(_) => drop(mem::take(&mut reference.p)),
-      None => {}
-    }
-
+    let Ok(()) = clear_initialized_picture(&mut reference.p);
     drop(mem::take(cdf));
     drop(reference.segmap.take());
     drop(reference.refmvs.take());
@@ -10449,12 +10484,12 @@ fn initialize_submission_cdf(
   header: &Rav1dFrameHeader,
   previous: &[CdfThreadContext; 8],
 ) -> Rav1dResult {
-  let initial = match (header.primary_ref_frame == RAV1D_PRIMARY_REF_NONE).then_some(()) {
-    Some(()) => {
+  let initial = match Equality::from(header.primary_ref_frame == RAV1D_PRIMARY_REF_NONE) {
+    Equality::Equal => {
       let Ok(provided) = rav1d_cdf_thread_init_static(header.quant.yac);
       provided
     }
-    None => {
+    Equality::Unequal => {
       let Ok(position) = console_core_number_conversion::index(header.primary_ref_frame);
       let &reference = header.refidx.get(position).ok_or(EINVAL)?;
       let Ok(index) = console_core_number_conversion::wrapped_index(reference);
@@ -10482,10 +10517,11 @@ fn initialize_reference_motion(
   parallelism: &crate::src::internal::ScratchParallelism,
 ) -> Rav1dResult {
   let header = frame.frame_hdr.as_deref().ok_or(EINVAL)?;
+  let Ok(field_use) = MotionFieldUse::for_header(header);
 
-  match (header.frame_type.is_inter_or_switch() || header.allow_intrabc).then_some(()) {
-    Some(()) => {}
-    None => {
+  match field_use {
+    MotionFieldUse::Inter | MotionFieldUse::IntraCopy => {}
+    MotionFieldUse::Inactive => {
       frame.mvs = None;
       frame.ref_mvs.fill_with(Default::default);
       return Ok(());
@@ -10499,9 +10535,9 @@ fn initialize_reference_motion(
   let motion = crate::src::disjoint_mut::dm_arc_try_new(length, Default::default(), parallelism)?;
   frame.mvs = Some(motion);
 
-  match header.allow_intrabc.then_some(()) {
-    Some(()) => frame.refpoc.fill(0),
-    None => {
+  match field_use {
+    MotionFieldUse::IntraCopy => frame.refpoc.fill(0),
+    MotionFieldUse::Inter | MotionFieldUse::Inactive => {
       for (reference, output) in frame.refp.iter().zip(&mut frame.refpoc) {
         let reference_header = reference.p.frame_hdr.as_deref().ok_or(EINVAL)?;
         let Ok(frame_offset) =
@@ -10572,8 +10608,8 @@ fn initialize_segment_maps(
 
   frame.prev_segmap = None;
 
-  match (header.segmentation.temporal != 0 || header.segmentation.update_map == 0).then_some(()) {
-    Some(()) => {
+  match (header.segmentation.temporal, header.segmentation.update_map) {
+    (1.., _) | (_, 0) => {
       let Ok(slot) = console_core_number_conversion::index(header.primary_ref_frame);
       let &width = coded_widths.get(slot).ok_or(EINVAL)?;
       let picture = frame.refp.get(slot).ok_or(EINVAL)?;
@@ -10582,23 +10618,23 @@ fn initialize_segment_maps(
         height: picture.p.p.h,
       });
 
-      match (grid
-        == (Size {
-          width: frame.bw,
-          height: frame.bh,
-        }))
-      .then_some(())
-      {
-        Some(()) => {
+      match Equality::from(
+        grid
+          == (Size {
+            width: frame.bw,
+            height: frame.bh,
+          }),
+      ) {
+        Equality::Equal => {
           let &reference = header.refidx.get(slot).ok_or(EINVAL)?;
           let Ok(index) = console_core_number_conversion::wrapped_index(reference);
           let source = references.get(index).ok_or(EINVAL)?;
           frame.prev_segmap = source.segmap.clone();
         }
-        None => {}
+        Equality::Unequal => {}
       }
     }
-    None => {}
+    (0, 1..) => {}
   }
 
   let current = match (
@@ -10626,21 +10662,25 @@ enum ReferenceSize {
   OutsideLimits,
 }
 
+impl From<bool> for ReferenceSize {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Suitable,
+      false => Self::OutsideLimits,
+    }
+  }
+}
+
 fn reference_fits_frame(
   reference: Size<i32>,
   coded: Size<i32>,
 ) -> Result<ReferenceSize, console_core_never::Never> {
-  Ok(
-    match (coded.width.wrapping_mul(2) >= reference.width
+  Ok(ReferenceSize::from(
+    coded.width.wrapping_mul(2) >= reference.width
       && coded.height.wrapping_mul(2) >= reference.height
       && coded.width <= reference.width.wrapping_mul(16)
-      && coded.height <= reference.height.wrapping_mul(16))
-    .then_some(())
-    {
-      Some(()) => ReferenceSize::Suitable,
-      None => ReferenceSize::OutsideLimits,
-    },
-  )
+      && coded.height <= reference.height.wrapping_mul(16),
+  ))
 }
 
 fn configure_reference_scale(
@@ -10648,12 +10688,12 @@ fn configure_reference_scale(
   reference: Size<i32>,
   coded: Size<i32>,
 ) -> Rav1dResult {
-  match (reference == coded).then_some(()) {
-    Some(()) => {
+  match Equality::from(reference == coded) {
+    Equality::Equal => {
       vertical.scale = 0;
       horizontal.scale = 0;
     }
-    None => {
+    Equality::Unequal => {
       let input_scale = scale_factor(ResolutionScale {
         input: reference.width,
         output: coded.width,
@@ -10726,10 +10766,16 @@ fn inspect_primary_reference(
   let Ok(index) = console_core_number_conversion::wrapped_index(reference);
   let primary = references.get(index).ok_or(EINVAL)?;
 
-  Ok(match primary.p.p.data.as_ref() {
-    Some(_) => PrimaryReference::Ready,
-    None => PrimaryReference::MissingPicture,
-  })
+  Ok(
+    primary
+      .p
+      .p
+      .data
+      .as_ref()
+      .map_or(PrimaryReference::MissingPicture, |_| {
+        PrimaryReference::Ready
+      }),
+  )
 }
 
 pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
@@ -10865,8 +10911,9 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
 
   initialize_submission_cdf(fc, frame_hdr, &state.cdf)?;
 
-  match ::core::primitive::bool::then_some(frame_hdr.refresh_context != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  match frame_hdr.refresh_context {
+    0 => {}
+    _ => {
       let threading = match c.fc.len() {
         0 | 1 => CdfThreading::Serial,
         _ => CdfThreading::ParallelFrames,
@@ -10884,14 +10931,15 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         }
       }
     }
-    ::core::option::Option::None => {}
   }
 
   f.tiles.clear();
   mem::swap(&mut f.tiles, &mut state.tiles);
-  fc.task_thread
-    .finished
-    .store(f.tiles.is_empty(), Ordering::SeqCst);
+  let phase = match f.tiles.as_slice() {
+    [] => FrameSlotPhase::Available,
+    [_, ..] => FrameSlotPhase::InUse,
+  };
+  fc.task_thread.slot_phase.store(phase, Ordering::SeqCst);
 
   let itut_t35 = mem::take(&mut state.itut_t35);
   let res = rav1d_thread_picture_alloc(
@@ -10939,19 +10987,15 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
   }
 
   match c.fc.len().cmp(&1) {
-    ::core::cmp::Ordering::Equal => match ::core::primitive::bool::then_some(
-      show_frame != 0
-        || c.frame_visibility == crate::src::internal::FrameVisibilityPolicy::IncludeInvisible,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    ::core::cmp::Ordering::Equal => match (show_frame, c.frame_visibility) {
+      (1.., _) | (_, crate::src::internal::FrameVisibilityPolicy::IncludeInvisible) => {
         *out = f.sr_cur.clone();
         state.event_flags |=
           <crate::include::dav1d::dav1d::Rav1dEventFlags as ::core::convert::From<
             crate::src::picture::PictureFlags,
           >>::from(f.sr_cur.flags);
       }
-      ::core::option::Option::None => {}
+      _ => {}
     },
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       *out = f.sr_cur.clone();
@@ -10968,4 +11012,18 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
   drop(frame_guard);
 
   launch_submitted_frame(c, fc, state, refresh_frame_flags)
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }

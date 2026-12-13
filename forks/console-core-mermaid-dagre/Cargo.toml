@@ -20,6 +20,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 [dev-dependencies]
+console-core-time = { path = "../../crates/console-core-time" }
 criterion = "=0.8.2"
 
 [[bench]]

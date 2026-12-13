@@ -13,6 +13,7 @@ use console_core_audio_decoding_interfaces::errors::{
   Error, Result, decode_error, unsupported_error,
 };
 use console_core_byte_streams::ReadBytes;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 
@@ -153,17 +154,31 @@ impl StsdAtom {
   }
 }
 
-fn pcm_format(kind: Kind) -> std::result::Result<Option<(CodecType, u32)>, Never> {
-  Ok(match kind {
-    PCM_U8 => Some((CODEC_TYPE_PCM_U8, 1)),
-    PCM_S16_LE => Some((CODEC_TYPE_PCM_S16LE, 2)),
-    PCM_S16_BE => Some((CODEC_TYPE_PCM_S16BE, 2)),
-    PCM_S24 => Some((CODEC_TYPE_PCM_S24LE, 3)),
-    PCM_S32 => Some((CODEC_TYPE_PCM_S32LE, 4)),
-    PCM_F32 => Some((CODEC_TYPE_PCM_F32LE, 4)),
-    PCM_F64 => Some((CODEC_TYPE_PCM_F64LE, 8)),
-    _ => None,
-  })
+struct FixedPcm {
+  codec_type: CodecType,
+  bytes: u32,
+}
+
+enum Encoding {
+  Fixed(FixedPcm),
+  Linear,
+  Other,
+}
+
+fn encoding(kind: Kind) -> std::result::Result<Encoding, Never> {
+  let (codec_type, bytes) = match kind {
+    PCM_U8 => (CODEC_TYPE_PCM_U8, 1),
+    PCM_S16_LE => (CODEC_TYPE_PCM_S16LE, 2),
+    PCM_S16_BE => (CODEC_TYPE_PCM_S16BE, 2),
+    PCM_S24 => (CODEC_TYPE_PCM_S24LE, 3),
+    PCM_S32 => (CODEC_TYPE_PCM_S32LE, 4),
+    PCM_F32 => (CODEC_TYPE_PCM_F32LE, 4),
+    PCM_F64 => (CODEC_TYPE_PCM_F64LE, 8),
+    LINEAR_PCM => return Ok(Encoding::Linear),
+    _ => return Ok(Encoding::Other),
+  };
+
+  Ok(Encoding::Fixed(FixedPcm { codec_type, bytes }))
 }
 
 fn lpcm_codec_type(
@@ -237,34 +252,29 @@ fn pcm_codec(
 }
 
 fn pcm_entry(
-  kind: Kind,
+  format: FixedPcm,
   sample_size: u32,
   num_channels: ChannelCount,
 ) -> Result<Option<AudioCodecSpecific>> {
-  let Ok(format) = pcm_format(kind);
-  let (codec_type, bytes) = format.ok_or(NOT_PCM)?;
-  let bits_per_sample = bytes.checked_mul(8).ok_or(OVERFLOW)?;
+  let bits_per_sample = format.bytes.checked_mul(8).ok_or(OVERFLOW)?;
 
-  match ::core::primitive::bool::then_some(sample_size == bits_per_sample, ()) {
-    ::core::option::Option::Some(()) => pcm_codec(codec_type, bits_per_sample, num_channels),
-    ::core::option::Option::None => decode_error("isomp4: invalid pcm sample size"),
+  match Equality::from(sample_size == bits_per_sample) {
+    Equality::Equal => pcm_codec(format.codec_type, bits_per_sample, num_channels),
+    Equality::Unequal => decode_error("isomp4: invalid pcm sample size"),
   }
 }
 
 fn pcm_entry_with_packets(
-  kind: Kind,
+  format: FixedPcm,
   bytes_per_audio_sample: u32,
   num_channels: ChannelCount,
 ) -> Result<Option<AudioCodecSpecific>> {
-  let Ok(format) = pcm_format(kind);
-  let (codec_type, bytes) = format.ok_or(NOT_PCM)?;
-
-  match ::core::primitive::bool::then_some(bytes_per_audio_sample == bytes, ()) {
-    ::core::option::Option::Some(()) => {
-      let parsed_bits_per_sample = bytes.checked_mul(8).ok_or(OVERFLOW)?;
-      pcm_codec(codec_type, parsed_bits_per_sample, num_channels)
+  match Equality::from(bytes_per_audio_sample == format.bytes) {
+    Equality::Equal => {
+      let bits_per_sample = format.bytes.checked_mul(8).ok_or(OVERFLOW)?;
+      pcm_codec(format.codec_type, bits_per_sample, num_channels)
     }
-    ::core::option::Option::None => decode_error("isomp4: invalid pcm bytes per sample"),
+    Equality::Unequal => decode_error("isomp4: invalid pcm bytes per sample"),
   }
 }
 
@@ -363,26 +373,25 @@ fn read_audio_sample_entry<B: ReadBytes>(
   reader.ignore_bytes(4)?;
   let parsed_sample_rate = reader.read_be_u32()?;
   let mut sample_rate = f64::from(parsed_sample_rate) / 65536.0;
-  let Ok(format) = pcm_format(header.kind);
-  let pcm = format.is_some() || header.kind == LINEAR_PCM;
-  let mut codec_specific = match (version, pcm) {
-    (0, true) => pcm_entry(header.kind, sample_size, ChannelCount(num_channels))?,
-    (0, false) => None,
-    (1, _) => {
+  let Ok(format) = encoding(header.kind);
+  let mut codec_specific = match (version, format) {
+    (0, Encoding::Fixed(pcm)) => pcm_entry(pcm, sample_size, ChannelCount(num_channels))?,
+    (0, Encoding::Linear) => return Err(NOT_PCM),
+    (0, Encoding::Other) => None,
+    (1, packet_encoding) => {
       reader.ignore_bytes(4)?;
       let bytes_per_audio_sample = reader.read_be_u32()?;
       reader.ignore_bytes(8)?;
 
-      match ::core::primitive::bool::then_some(pcm, ()) {
-        ::core::option::Option::Some(()) => pcm_entry_with_packets(
-          header.kind,
-          bytes_per_audio_sample,
-          ChannelCount(num_channels),
-        )?,
-        ::core::option::Option::None => None,
+      match packet_encoding {
+        Encoding::Fixed(pcm) => {
+          pcm_entry_with_packets(pcm, bytes_per_audio_sample, ChannelCount(num_channels))?
+        }
+        Encoding::Linear => return Err(NOT_PCM),
+        Encoding::Other => None,
       }
     }
-    (2, _) => {
+    (2, packet_encoding) => {
       reader.ignore_bytes(4)?;
       let parsed_sample_rate_2 = reader.read_be_f64()?;
       sample_rate = parsed_sample_rate_2;
@@ -403,8 +412,8 @@ fn read_audio_sample_entry<B: ReadBytes>(
       let lpcm_frames_per_packet = reader.read_be_u32()?;
       let Ok(linear_codec_type) = lpcm_codec_type(bits_per_sample, LinearSampleFlags(lpcm_flags));
 
-      match (pcm, linear_codec_type) {
-        (true, Some(codec_type)) => {
+      match (packet_encoding, linear_codec_type) {
+        (Encoding::Fixed(_) | Encoding::Linear, Some(codec_type)) => {
           let parsed_channels = lpcm_channels(num_channels)?;
           Some(AudioCodecSpecific::Pcm(Pcm {
             codec_type,
@@ -413,7 +422,7 @@ fn read_audio_sample_entry<B: ReadBytes>(
             channels: parsed_channels,
           }))
         }
-        (true, None) | (false, _) => None,
+        (Encoding::Fixed(_) | Encoding::Linear, None) | (Encoding::Other, _) => None,
       }
     }
     _ => return unsupported_error("isomp4: unknown sample entry version"),
@@ -434,22 +443,16 @@ fn read_audio_sample_entry<B: ReadBytes>(
     }
   }
 
-  match ::core::primitive::bool::then_some(header.kind == MP3, ()) {
-    ::core::option::Option::Some(()) => {
-      match codec_specific {
-        ::core::option::Option::Some(_) => return Err(INVALID_ENTRY),
-        ::core::option::Option::None => {}
-      }
-
-      codec_specific = Some(AudioCodecSpecific::Mp3);
-    }
-    ::core::option::Option::None => {}
-  }
+  let decoded = match (header.kind, codec_specific) {
+    (MP3, Some(_)) => return Err(INVALID_ENTRY),
+    (MP3, None) => Some(AudioCodecSpecific::Mp3),
+    (_, configured) => configured,
+  };
 
   let Ok(hertz) = toward_zero_u32(sample_rate);
 
   Ok(AudioSampleEntry {
     sample_rate: SampleRateHertz(hertz),
-    codec_specific,
+    codec_specific: decoded,
   })
 }

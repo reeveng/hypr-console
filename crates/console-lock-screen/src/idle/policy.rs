@@ -1,5 +1,6 @@
 //! Seat, compositor and logind observations drive one idle policy.
 
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
@@ -20,11 +21,7 @@ pub enum Display {
   Off,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Session {
-  Unlocked,
-  Locked,
-}
+pub type Session = console_compositor_core::session::Protection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sleep {
@@ -37,6 +34,15 @@ pub enum Sleep {
 pub enum Inhibition {
   Clear,
   Held,
+}
+
+impl From<bool> for Inhibition {
+  fn from(inhibited: bool) -> Self {
+    match inhibited {
+      true => Self::Held,
+      false => Self::Clear,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,19 +121,19 @@ impl State {
   }
 
   fn display(&mut self, wanted: Display, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match (self.display != wanted).then_some(()) {
-      Some(()) => {
+    match Equality::from(self.display == wanted) {
+      Equality::Unequal => {
         self.display = wanted;
         effects.offer(Effect::Display(wanted))
       }
-      None => Ok(()),
+      Equality::Equal => Ok(()),
     }
   }
 
   fn lock(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
     match self.session {
       Session::Unlocked => effects.offer(Effect::StartLock),
-      Session::Locked => Ok(()),
+      Session::Securing | Session::Locked => Ok(()),
     }
   }
 
@@ -152,9 +158,9 @@ impl State {
   fn lock_due(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
     let Ok(timer) = self.timing(Action::Lock);
 
-    match self.due.contains(&timer).then_some(()) {
-      Some(()) => self.lock(effects),
-      None => Ok(()),
+    match Membership::from(self.due.contains(&timer)) {
+      Membership::Included => self.lock(effects),
+      Membership::Excluded => Ok(()),
     }
   }
 
@@ -237,20 +243,25 @@ impl State {
   }
 
   fn session_changed(&mut self, now: Session, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match (self.session != now).then_some(()) {
-      Some(()) => {
-        self.session = now;
+    let before = self.session;
+    self.session = now;
+
+    match (Equality::from(before == now), now) {
+      (Equality::Unequal, Session::Unlocked | Session::Locked) => {
         let Ok(()) = effects.offer(Effect::ReportSession(now));
       }
-      None => {}
+      (Equality::Equal, _) | (Equality::Unequal, Session::Securing) => {}
     }
 
-    match (self.sleep, now) {
-      (Sleep::AwaitingLock, Session::Locked) => {
+    match (self.sleep, before, now) {
+      (Sleep::AwaitingLock, _, Session::Locked) => {
         self.sleep = Sleep::Preparing;
         effects.offer(Effect::ReleaseSleepDelay)
       }
-      (Sleep::Awake | Sleep::Preparing, _) | (Sleep::AwaitingLock, Session::Unlocked) => Ok(()),
+      (Sleep::AwaitingLock, Session::Securing, Session::Unlocked) => self.lock(effects),
+      (Sleep::Awake | Sleep::Preparing, _, _)
+      | (Sleep::AwaitingLock, Session::Unlocked | Session::Locked, Session::Unlocked)
+      | (Sleep::AwaitingLock, _, Session::Securing) => Ok(()),
     }
   }
 
@@ -260,7 +271,7 @@ impl State {
         let Ok(()) = effects.offer(Effect::ReportSleep(Sleep::Preparing));
 
         match (self.lock_before_sleep, self.session) {
-          (LockScreen::On, Session::Unlocked) => {
+          (LockScreen::On, Session::Unlocked | Session::Securing) => {
             self.sleep = Sleep::AwaitingLock;
             self.lock(effects)
           }
@@ -410,6 +421,7 @@ mod tests {
         LockScreen::On,
         [
           Request::PreparingForSleep,
+          Request::Session(Session::Securing),
           Request::PreparingForSleep,
           Request::Session(Session::Locked),
           Request::ResumedFromSleep,
@@ -419,6 +431,7 @@ mod tests {
       Ok(vec![
         vec![Effect::HoldSleepDelay],
         vec![Effect::ReportSleep(Sleep::Preparing), Effect::StartLock],
+        vec![],
         vec![],
         vec![
           Effect::ReportSession(Session::Locked),
@@ -432,6 +445,29 @@ mod tests {
         ],
         vec![
           Effect::ReportSleep(Sleep::Preparing),
+          Effect::ReleaseSleepDelay
+        ],
+      ]),
+    );
+  }
+
+  #[test]
+  fn an_in_progress_lock_is_not_requested_again_and_still_delays_sleep() {
+    assert_eq!(
+      effects(
+        LockScreen::On,
+        [
+          Request::Session(Session::Securing),
+          Request::PreparingForSleep,
+          Request::Session(Session::Locked),
+        ],
+      ),
+      Ok(vec![
+        vec![Effect::HoldSleepDelay],
+        vec![],
+        vec![Effect::ReportSleep(Sleep::Preparing)],
+        vec![
+          Effect::ReportSession(Session::Locked),
           Effect::ReleaseSleepDelay
         ],
       ]),
@@ -569,5 +605,19 @@ mod tests {
         vec![Effect::Suspend],
       ]),
     );
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

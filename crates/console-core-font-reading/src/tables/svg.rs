@@ -11,14 +11,16 @@ impl<'a> Svg<'a> {
     let svg_document = match document_records.binary_search_by(|r| {
       let Ok(value_1) = r.start_glyph_id.get();
 
-      match ::core::primitive::bool::then_some(value_1 > glyph_id, ()) {
-        ::core::option::Option::Some(()) => Ordering::Greater,
-        ::core::option::Option::None => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(value_1), &(glyph_id)) {
+        Some(::core::cmp::Ordering::Greater) => Ordering::Greater,
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(value_2) = r.end_glyph_id.get();
 
-          match ::core::primitive::bool::then_some(value_2 < glyph_id, ()) {
-            ::core::option::Option::Some(()) => Ordering::Less,
-            ::core::option::Option::None => Ordering::Equal,
+          match ::core::cmp::PartialOrd::partial_cmp(&(value_2), &(glyph_id)) {
+            Some(::core::cmp::Ordering::Less) => Ordering::Less,
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+              Ordering::Equal
+            }
           }
         }
       }

@@ -1,23 +1,24 @@
 //! A session keeps one setup per set of connected displays. Output IDs only
 //! identify the current compositor's outputs and never go into the setup file.
 
+use console_core_time::Duration;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_compositor::setup::{
   Mode, ModeMatch, Output, OutputFocus, OutputRule, OutputScale, Outputs, RefreshHertz,
   TouchUpdate, WorkspaceLocations, configure_outputs, workspace_selector,
 };
 use console_compositor::{DispatchResult, Operation, Script};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_core_atomic_writes::{Effect, Reader, Stored};
 use console_core_never::Never;
 use console_program_lifetime::Detached;
 use console_waiting::Schedule;
 use serde::{Deserialize, Serialize};
 
-use super::Really;
+use super::{DisplayServices, Really};
 use crate::Unresumed;
 
 mod first_connection;
@@ -28,13 +29,18 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 const DISPLAY_WAIT: Duration = Duration::from_secs(2);
 const DISPLAY_POLL: Duration = Duration::from_millis(100);
 
-fn try_edit() -> Result<Option<std::fs::File>, Unresumed> {
-  console_compositor::LocalCompositor::run(console_compositor::setup::try_edit())
+fn try_edit(services: &mut impl DisplayServices) -> Result<Option<std::fs::File>, Unresumed> {
+  console_compositor::setup::try_edit()
+    .run(services.compositor())
     .map_err(|fault| Unresumed::ApplyingSetup(fault.to_string()))
 }
 
-pub(super) fn edit() -> Result<std::fs::File, Unresumed> {
-  let editing = try_edit()?;
+pub(super) fn edit(services: &mut impl DisplayServices) -> Result<std::fs::File, Unresumed> {
+  let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
+  let Ok(mut clock) = services.waiting_clock();
+  let editing =
+    console_waiting::until_some_handed_result(patience, services, try_edit).run(&mut clock)?;
+
   editing
     .ok_or_else(|| Unresumed::ApplyingSetup("another display change is in progress".to_owned()))
 }
@@ -105,6 +111,20 @@ impl From<bool> for Agreement {
   }
 }
 
+enum ModeValidity {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for ModeValidity {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 impl Geometry {
   fn matches(&self, actual: &Self) -> Result<Agreement, Never> {
     let saved_mode = Mode {
@@ -126,10 +146,11 @@ impl Geometry {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "bool", into = "bool")]
-enum Focus {
+pub(super) enum Focus {
   Focused,
+  #[default]
   Unfocused,
 }
 
@@ -197,7 +218,7 @@ impl<'de> serde::de::Visitor<'de> for ScreenSequence {
     let extra = input.next_element::<serde::de::IgnoredAny>()?;
 
     match extra {
-      Some(_) => Err(serde::de::Error::custom(
+      Some(serde::de::IgnoredAny) => Err(serde::de::Error::custom(
         "too many displays in the session setup",
       )),
       None => Ok(ScreenList(screens)),
@@ -228,8 +249,8 @@ pub(super) struct Live {
 pub(super) struct Topology(Vec<(Display, String, i64)>);
 
 impl Live {
-  pub(super) fn read() -> Result<Self, Unresumed> {
-    let outputs = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))?;
+  pub(super) fn read(services: &mut impl DisplayServices) -> Result<Self, Unresumed> {
+    let outputs = console_compositor::ask(Outputs).run(services.compositor())?;
 
     let Ok(live) = Self::from_outputs(outputs);
     Ok(live)
@@ -311,9 +332,8 @@ impl Live {
     })
   }
 
-  fn snapshot(&self) -> Result<Profile, Unresumed> {
-    let locations =
-      console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))?;
+  fn snapshot(&self, services: &mut impl DisplayServices) -> Result<Profile, Unresumed> {
+    let locations = console_compositor::ask(WorkspaceLocations).run(services.compositor())?;
     let mut connectors = BTreeMap::new();
 
     for (display, output) in &self.outputs {
@@ -359,9 +379,9 @@ impl Live {
   }
 }
 
-pub(super) fn read(at: &Path) -> Result<Vec<Profile>, Unresumed> {
+pub(super) fn read(at: &Path, files: &mut impl Reader) -> Result<Vec<Profile>, Unresumed> {
   let file = at.join(SETUPS);
-  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&file));
+  let Ok(stored) = console_core_atomic_writes::read(&file).run(files);
 
   match stored {
     Stored::Absent => Ok(Vec::new()),
@@ -449,28 +469,29 @@ impl Watcher {
     at: &Path,
     really: Really,
     recall: RecallMode,
+    services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
-    let too_soon = self
+    let since_sample = self
       .last_sample
-      .is_some_and(|last| now.duration_since(last) < SAMPLE_EVERY);
+      .map_or(SAMPLE_EVERY, |last| now.duration_since(last));
 
-    match bool::then_some(too_soon, ()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match since_sample.cmp(&SAMPLE_EVERY) {
+      Ordering::Less => return Ok(()),
+      Ordering::Equal | Ordering::Greater => {}
     }
 
     self.last_sample = Some(now);
-    let Ok(notifications) = console_program_lifetime::LocalChildren::run(
-      console_program_lifetime::reap(std::mem::take(&mut self.notifications)),
-    );
+    let Ok(notifications) =
+      console_program_lifetime::reap(std::mem::take(&mut self.notifications))
+        .run(services.children());
     self.notifications = notifications;
 
-    let available_edit = try_edit()?;
+    let available_edit = try_edit(services)?;
     let editing = match available_edit {
       Some(available) => available,
       None => return Ok(()),
     };
-    let live = Live::read()?;
+    let live = Live::read(services)?;
     let Ok(displays) = live.displays();
 
     match displays {
@@ -487,8 +508,8 @@ impl Watcher {
     match (observed, recall) {
       (Observation::Wait, _) => return Ok(()),
       (Observation::Activate(topology), RecallMode::Recall) => {
-        let profiles = read(at)?;
-        let recalled = self.activate(at, really, &profiles, live, editing);
+        let profiles = read(at, services.files())?;
+        let recalled = self.activate(at, really, &profiles, live, editing, services);
 
         return match recalled {
           Ok(()) => {
@@ -510,7 +531,7 @@ impl Watcher {
     }
 
     match really {
-      Really::Truly => save(at, &live),
+      Really::Truly => save(at, &live, services),
       Really::Simulated => Ok(()),
     }
   }
@@ -522,22 +543,22 @@ impl Watcher {
     profiles: &[Profile],
     live: Live,
     editing: std::fs::File,
+    services: &mut impl DisplayServices,
   ) -> Result<(), Unresumed> {
     let Ok(profile) = matching(profiles, &live);
 
     match (profile, really) {
-      (Some(saved), _) => saved.recall(&live, really),
+      (Some(saved), _) => saved.recall(&live, really, services),
       (None, Really::Simulated) => Ok(()),
       (None, Really::Truly) => {
-        let (current, notices) = first_connection::prepare(profiles, live)?;
-        save(at, &current)?;
+        let (current, notices) = first_connection::prepare(profiles, live, services)?;
+        save(at, &current, services)?;
         drop(editing);
-        self
-          .notifications
-          .extend(notices.into_iter().filter_map(|notice| {
-            let Ok(child) = first_connection::notify(notice);
-            child
-          }));
+
+        for notice in notices {
+          let Ok(child) = first_connection::notify(notice, services);
+          self.notifications.extend(child);
+        }
 
         Ok(())
       }
@@ -545,7 +566,11 @@ impl Watcher {
   }
 }
 
-pub(super) fn save(at: &Path, live: &Live) -> Result<(), Unresumed> {
+pub(super) fn save(
+  at: &Path,
+  live: &Live,
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
   let Ok(displays) = live.displays();
 
   match displays {
@@ -553,28 +578,32 @@ pub(super) fn save(at: &Path, live: &Live) -> Result<(), Unresumed> {
     Displays::Connected => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+  console_core_atomic_writes::filesystem::create_folders(at)
+    .run(services.files())
     .map_err(|fault| Unresumed::Making(at.to_owned(), fault))?;
   let lock = at.join(LOCK);
-  let guard = LocalFiles::run(console_core_atomic_writes::open_lock_file(&lock))
+  let guard = console_core_atomic_writes::open_lock_file(&lock)
+    .run(services.files())
     .map_err(|fault| Unresumed::Making(lock.clone(), fault))?;
-  guard
-    .lock()
-    .map_err(|fault| Unresumed::Unsaid(lock.display().to_string(), fault))?;
+  console_core_state_machine::portable::Effect::run(
+    console_core_atomic_writes::filesystem::lock(),
+    &mut &guard,
+  )
+  .map_err(|fault| Unresumed::Unsaid(lock.display().to_string(), fault))?;
 
-  let mut profiles = read(at)?;
-  let current = live.snapshot()?;
+  let mut profiles = read(at, services.files())?;
+  let current = live.snapshot(services)?;
 
   match profiles
     .iter()
     .position(|profile| matches!(profile.matches(live), Ok(Agreement::Same)))
   {
     Some(previous) => {
-      match { ::core::primitive::bool::then_some(profiles.get(previous) == Some(&current), ()) } {
-        ::core::option::Option::Some(()) => {
+      match Agreement::from(profiles.get(previous) == Some(&current)) {
+        Agreement::Same => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Agreement::Different => {}
       }
 
       profiles = profiles
@@ -588,22 +617,24 @@ pub(super) fn save(at: &Path, live: &Live) -> Result<(), Unresumed> {
 
   profiles.push(current);
 
-  let live_read = Live::read()?;
+  let live_read = Live::read(services)?;
 
   let Ok(observed) = live_read.topology();
   let Ok(expected) = live.topology();
 
-  match bool::then_some(observed != expected, ()) {
-    ::core::option::Option::Some(()) => {
+  match Agreement::from(observed == expected) {
+    Agreement::Different => {
       return Err(Unresumed::DisplaysChanged);
     }
-    ::core::option::Option::None => {}
+    Agreement::Same => {}
   }
 
   let file = at.join(SETUPS);
   let bytes =
     serde_json::to_vec(&profiles).map_err(|fault| Unresumed::Unparsed(file.clone(), fault))?;
-  LocalFiles::run(console_core_atomic_writes::whole(&file, &bytes)).map_err(Unresumed::Unwritten)
+  console_core_atomic_writes::whole(&file, &bytes)
+    .run(services.files())
+    .map_err(Unresumed::Unwritten)
 }
 
 impl Profile {
@@ -633,14 +664,24 @@ impl Profile {
     )
   }
 
-  pub(super) fn recall(&self, live: &Live, really: Really) -> Result<(), Unresumed> {
-    self.apply_displays(live, really)?;
-    let current = Live::read()?;
+  pub(super) fn recall(
+    &self,
+    live: &Live,
+    really: Really,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    self.apply_displays(live, really, services)?;
+    let current = Live::read(services)?;
 
-    self.apply_workspaces(&current, really)
+    self.apply_workspaces(&current, really, services)
   }
 
-  pub(super) fn apply_displays(&self, live: &Live, really: Really) -> Result<(), Unresumed> {
+  pub(super) fn apply_displays(
+    &self,
+    live: &Live,
+    really: Really,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
     let mut rules = Vec::new();
 
     for screen in self.screens.iter() {
@@ -663,25 +704,22 @@ impl Profile {
         Agreement::Different => {}
       }
 
-      match {
-        ::core::primitive::bool::then_some(
-          geometry.mode.0 <= 0
-            || geometry.mode.1 <= 0
-            || !f64::from(geometry.refresh).is_finite()
-            || f64::from(geometry.refresh) <= 0.0
-            || !f64::from(geometry.scale).is_finite()
-            || f64::from(geometry.scale) <= 0.0
-            || !(0..=7).contains(&geometry.transform),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      match ModeValidity::from(
+        geometry.mode.0 > 0
+          && geometry.mode.1 > 0
+          && f64::from(geometry.refresh).is_finite()
+          && f64::from(geometry.refresh) > 0.0
+          && f64::from(geometry.scale).is_finite()
+          && f64::from(geometry.scale) > 0.0
+          && (0..=7).contains(&geometry.transform),
+      ) {
+        ModeValidity::Invalid => {
           return Err(Unresumed::ApplyingSetup(format!(
             "the saved display mode for {} is invalid",
             output.connector
           )));
         }
-        ::core::option::Option::None => {}
+        ModeValidity::Valid => {}
       }
 
       let mirror = geometry
@@ -706,11 +744,9 @@ impl Profile {
       });
     }
 
-    match { ::core::primitive::bool::then_some(rules.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match rules.as_slice() {
+      [] => return Ok(()),
+      [_, ..] => {}
     }
 
     let duplicated: BTreeSet<_> = rules.iter().filter_map(|rule| rule.mirror).collect();
@@ -719,14 +755,14 @@ impl Profile {
       .copied()
       .partition(|rule| rule.mirror.is_none() && duplicated.contains(rule.connector));
 
-    match { ::core::primitive::bool::then_some(!sources.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match sources.as_slice() {
+      [_, ..] => {
         let Ok(script) = configure_outputs(&sources);
-        apply(&script, really)?;
+        apply(&script, really, services)?;
 
-        match { ::core::primitive::bool::then_some(really == Really::Truly, ()) } {
-          ::core::option::Option::Some(()) => {
-            self.wait_for_outputs(|current| {
+        match really {
+          Really::Truly => {
+            self.wait_for_outputs(services, |current| {
               let ready: BTreeSet<_> = current
                 .outputs
                 .iter()
@@ -739,23 +775,21 @@ impl Profile {
                 .all(|source| ready.contains(source.connector))
             })?;
           }
-          ::core::option::Option::None => {}
+          Really::Simulated => {}
         }
       }
-      ::core::option::Option::None => {}
+      [] => {}
     }
 
     let Ok(script) = configure_outputs(&remaining);
-    apply(&script, really)?;
+    apply(&script, really, services)?;
 
-    match { ::core::primitive::bool::then_some(really == Really::Simulated, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match really {
+      Really::Simulated => return Ok(()),
+      Really::Truly => {}
     }
 
-    self.wait_for_outputs(|current| {
+    self.wait_for_outputs(services, |current| {
       self.screens.iter().all(|screen| {
         let Ok(found) = current.output(&screen.display);
         found.is_some_and(|output| {
@@ -767,29 +801,29 @@ impl Profile {
     })
   }
 
-  fn wait_for_outputs(&self, ready: impl Fn(&Live) -> bool) -> Result<(), Unresumed> {
+  fn wait_for_outputs(
+    &self,
+    services: &mut impl DisplayServices,
+    ready: impl Fn(&Live) -> bool,
+  ) -> Result<(), Unresumed> {
     let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
-    let Ok(ready_2) =
-      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
-        let current = match Live::read() {
-          Ok(current) => current,
-          Err(fault) => return Ok(Some(Err(fault))),
-        };
+    let Ok(mut clock) = services.waiting_clock();
+    let Ok(ready_2) = console_waiting::until_some_handed(patience, services, |host| {
+      let current = match Live::read(host) {
+        Ok(current) => current,
+        Err(fault) => return Ok(Some(Err(fault))),
+      };
 
-        match {
-          ::core::primitive::bool::then_some(
-            matches!(self.matches(&current), Ok(Agreement::Different)),
-            (),
-          )
-        } {
-          ::core::option::Option::Some(()) => {
-            return Ok(Some(Err(Unresumed::DisplaysChanged)));
-          }
-          ::core::option::Option::None => {}
+      match self.matches(&current) {
+        Ok(Agreement::Different) => {
+          return Ok(Some(Err(Unresumed::DisplaysChanged)));
         }
+        Ok(Agreement::Same) => {}
+      }
 
-        Ok(ready(&current).then_some(Ok(())))
-      }));
+      Ok(ready(&current).then_some(Ok(())))
+    })
+    .run(&mut clock);
 
     match ready_2 {
       ::core::option::Option::Some(present) => present,
@@ -799,21 +833,20 @@ impl Profile {
     }
   }
 
-  pub(super) fn apply_workspaces(&self, live: &Live, really: Really) -> Result<(), Unresumed> {
-    match {
-      ::core::primitive::bool::then_some(
-        matches!(self.matches(live), Ok(Agreement::Different)),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+  pub(super) fn apply_workspaces(
+    &self,
+    live: &Live,
+    really: Really,
+    services: &mut impl DisplayServices,
+  ) -> Result<(), Unresumed> {
+    match self.matches(live) {
+      Ok(Agreement::Different) => {
         return Err(Unresumed::DisplaysChanged);
       }
-      ::core::option::Option::None => {}
+      Ok(Agreement::Same) => {}
     }
 
-    let locations =
-      console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))?;
+    let locations = console_compositor::ask(WorkspaceLocations).run(services.compositor())?;
     let located: BTreeMap<_, _> = locations
       .iter()
       .map(|location| {
@@ -829,21 +862,21 @@ impl Profile {
 
       match (located.get(workspace), found) {
         (Some(connector), Some(output)) => {
-          let move_to = *connector != output.connector && output.mirror.is_none();
-
-          match bool::then_some(move_to, ()) {
-            Some(()) => operations.push(Operation::MoveWorkspaceToOutput {
-              workspace,
-              output: &output.connector,
-            }),
-            None => {}
+          match (connector.cmp(&output.connector.as_str()), &output.mirror) {
+            (Ordering::Less | Ordering::Greater, None) => {
+              operations.push(Operation::MoveWorkspaceToOutput {
+                workspace,
+                output: &output.connector,
+              })
+            }
+            (Ordering::Equal, _) | (_, Some(_)) => {}
           }
         }
         (Some(_) | None, None) | (None, Some(_)) => {}
       }
     }
 
-    let moved = !operations.is_empty();
+    let Ok(workspace_moves) = console_core_number_conversion::fixed_index(operations.len());
 
     for screen in self.screens.iter() {
       let (active, output) = {
@@ -856,11 +889,9 @@ impl Profile {
         }
       };
 
-      match { ::core::primitive::bool::then_some(output.mirror.is_some(), ()) } {
-        ::core::option::Option::Some(()) => {
-          continue;
-        }
-        ::core::option::Option::None => {}
+      match &output.mirror {
+        Some(_source) => continue,
+        None => {}
       }
 
       let visible = output.active.as_ref().map(|workspace| {
@@ -868,19 +899,18 @@ impl Profile {
         selector
       });
 
-      match { ::core::primitive::bool::then_some(!moved && visible.as_ref() == Some(active), ()) }
-      {
-        ::core::option::Option::Some(()) => {
+      match (workspace_moves, visible.as_ref().cmp(&Some(active))) {
+        (0, Ordering::Equal) => {
           continue;
         }
-        ::core::option::Option::None => {}
+        (1.., _) | (_, Ordering::Less | Ordering::Greater) => {}
       }
 
-      match { ::core::primitive::bool::then_some(!located.contains_key(active), ()) } {
-        ::core::option::Option::Some(()) => {
+      match located.get(active) {
+        None => {
           operations.push(Operation::FocusMonitor(&output.connector));
         }
-        ::core::option::Option::None => {}
+        Some(_connector) => {}
       }
 
       operations.push(Operation::FocusWorkspace(active));
@@ -906,28 +936,30 @@ impl Profile {
       None => {}
     }
 
-    match { ::core::primitive::bool::then_some(operations.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match operations.as_slice() {
+      [] => return Ok(()),
+      [_, ..] => {}
     }
 
     let Ok(script) = Script::operations(&operations);
-    apply(&script, really)
+    apply(&script, really, services)
   }
 }
 
-fn apply(script: &Script, really: Really) -> Result<(), Unresumed> {
-  match { ::core::primitive::bool::then_some(really == Really::Simulated, ()) } {
-    ::core::option::Option::Some(()) => {
+fn apply(
+  script: &Script,
+  really: Really,
+  services: &mut impl DisplayServices,
+) -> Result<(), Unresumed> {
+  match really {
+    Really::Simulated => {
       println!("{script}");
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Really::Truly => {}
   }
 
-  let Ok(result) = console_compositor::LocalCompositor::run(script.run());
+  let Ok(result) = script.run().run(services.compositor());
 
   match result {
     DispatchResult::Success => Ok(()),

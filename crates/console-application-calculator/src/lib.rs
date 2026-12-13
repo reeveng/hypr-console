@@ -20,8 +20,8 @@ pub mod sum;
 #[cfg(feature = "desktop")]
 pub use card::{COMMAND, WHO, card, card_with_format, door};
 
-#[cfg(all(feature = "desktop", target_os = "linux"))]
-pub mod linux;
+#[cfg(feature = "desktop")]
+pub mod local;
 
 pub mod configuration {
   pub use console_application_calculator_configuration::*;

@@ -734,19 +734,13 @@ pub(crate) fn feature_variation_index(
 ) -> core::result::Result<Option<u32>, console_core_never::Never> {
   let Ok(feature_variation_records) = feature_vars.feature_variation_records();
 
-  for (index, rec) in feature_variation_records.iter().enumerate() {
+  for (index, rec) in (0u32..).zip(feature_variation_records.iter()) {
     let Ok(condition_set_offset) = rec.condition_set_offset();
-    let Ok(value_1) = condition_set_offset.nullness();
-    let value_1_2 = matches!(value_1, font_types::Nullness::Null);
+    let Ok(nullness) = condition_set_offset.nullness();
 
-    match ::core::primitive::bool::then_some(value_1_2, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(Some({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(index);
-          migrated_value
-        }));
-      }
-      ::core::option::Option::None => {}
+    match nullness {
+      font_types::Nullness::Null => return Ok(Some(index)),
+      font_types::Nullness::NonNull => {}
     }
 
     let Ok(condition_data) = feature_vars.offset_data();
@@ -759,40 +753,33 @@ pub(crate) fn feature_variation_index(
     let Ok(condition_set_conditions) = condition_set.conditions();
     let Ok(conditions) = condition_set_conditions.iter();
 
-    match ::core::primitive::bool::then_some(
-      {
-        conditions.filter_map(Result::ok).all(|cond| match cond {
-          Condition::Format1AxisRange(format1) => {
-            let Ok(axis_index) = format1.axis_index();
-            let Ok(axis) = console_core_number_conversion::index(u64::from(axis_index));
-            let coord = match coords.get(axis) {
-              Some(coordinate) => *coordinate,
-              None => NormalizedCoord::ZERO,
-            };
-            let Ok(filter_range_min_value) = format1.filter_range_min_value();
+    let matches_axes = conditions.filter_map(Result::ok).all(|cond| match cond {
+      Condition::Format1AxisRange(format1) => {
+        let Ok(axis_index) = format1.axis_index();
+        let Ok(axis) = console_core_number_conversion::index(u64::from(axis_index));
+        let coord = match coords.get(axis) {
+          Some(coordinate) => *coordinate,
+          None => NormalizedCoord::ZERO,
+        };
+        let Ok(filter_range_min_value) = format1.filter_range_min_value();
 
-            coord >= filter_range_min_value
-              && coord
-                <= ({
-                  let Ok(explicit_value) = format1.filter_range_max_value();
-                  explicit_value
-                })
-          }
-          Condition::Format2VariableValue(_)
-          | Condition::Format3And(_)
-          | Condition::Format4Or(_)
-          | Condition::Format5Negate(_) => false,
-        })
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(Some({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(index);
-          migrated_value
-        }));
+        coord >= filter_range_min_value
+          && coord
+            <= ({
+              let Ok(explicit_value) = format1.filter_range_max_value();
+              explicit_value
+            })
       }
-      ::core::option::Option::None => {}
+      Condition::Format2VariableValue(_)
+      | Condition::Format3And(_)
+      | Condition::Format4Or(_)
+      | Condition::Format5Negate(_) => false,
+    });
+    let selected = matches_axes.then_some(index);
+
+    match selected {
+      Some(record) => return Ok(Some(record)),
+      None => {}
     }
   }
 

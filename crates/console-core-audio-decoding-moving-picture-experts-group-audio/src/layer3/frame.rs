@@ -6,7 +6,8 @@
 //! been found, which is why a [`GranuleChannel`] starts with none.
 
 use console_core_audio_decoding_interfaces::errors::Result;
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 
 use crate::common::Switch;
 
@@ -70,11 +71,11 @@ pub enum ScaleFactorGroup {
   Reuse,
 }
 
-impl From<FlagBit> for ScaleFactorGroup {
-  fn from(flag: FlagBit) -> Self {
+impl From<Bit> for ScaleFactorGroup {
+  fn from(flag: Bit) -> Self {
     match flag {
-      FlagBit::Zero => Self::Read,
-      FlagBit::One => Self::Reuse,
+      Bit::Zero => Self::Read,
+      Bit::One => Self::Reuse,
     }
   }
 }
@@ -91,8 +92,8 @@ pub trait Switches: ReadBitsLtr {
     let bit = self.read_flag()?;
 
     Ok(match bit {
-      FlagBit::One => Switch::On,
-      FlagBit::Zero => Switch::Off,
+      Bit::One => Switch::On,
+      Bit::Zero => Switch::Off,
     })
   }
 }

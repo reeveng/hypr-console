@@ -5,7 +5,7 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_lock_screen::idle;
-use console_lock_screen::{LockScreen, Method};
+use console_lock_screen::{LocalPreferences, LockScreen, Method};
 use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
 use console_panel_user_interface::page::{Aside, Handler, Row, Showing};
 use console_response_times::measuring::{self, Measuring};
@@ -15,7 +15,9 @@ use crate::enrollment::Enrollment;
 const LOCK_SCREEN: &str = "Lock Screen";
 
 pub fn lock_screen(chosen: LockScreen) -> Result<Row, Never> {
-  lock_switch(LOCK_SCREEN, chosen, console_lock_screen::choose)
+  lock_switch(LOCK_SCREEN, chosen, |lock| {
+    LocalPreferences::run(console_lock_screen::choose(lock))
+  })
 }
 
 pub fn lock_switch(
@@ -102,7 +104,7 @@ fn unlock_method(preferred: Option<Method>) -> Result<Row, Never> {
     {
       match OPTIONS.get(index) {
         Some(method) => {
-          let Ok(()) = console_lock_screen::prefer(*method);
+          let Ok(()) = LocalPreferences::run(console_lock_screen::prefer(*method));
           let Ok(()) = apply_lock_timing(showing);
         }
         ::core::option::Option::None => {}
@@ -184,9 +186,9 @@ pub fn measurements(measuring: Measuring) -> Result<Row, Never> {
 }
 
 pub(super) fn security_rows(enrollment: &Enrollment) -> Result<Vec<Row>, Never> {
-  let Ok(pattern) = console_lock_screen::session_pattern();
-  let Ok(preferred) = console_lock_screen::preferred();
-  let Ok(chosen) = console_lock_screen::for_method(&pattern, preferred);
+  let Ok(pattern) = LocalPreferences::run(console_lock_screen::session_pattern());
+  let Ok(preferred) = LocalPreferences::run(console_lock_screen::preferred());
+  let Ok(chosen) = LocalPreferences::run(console_lock_screen::for_method(&pattern, preferred));
   let Ok(lock) = lock_screen(chosen);
   let Ok(method) = unlock_method(preferred);
   let Ok(pattern_rows) = login_rows(pattern);

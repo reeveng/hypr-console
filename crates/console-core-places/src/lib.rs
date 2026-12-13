@@ -160,12 +160,7 @@ impl Locations for LocalPlaces {
 fn env_var(name: &str) -> Result<Option<String>, Never> {
   Ok(match std::env::var(name) {
     Ok(said) => Some(said),
-    Err(std::env::VarError::NotPresent) => None,
-    Err(fault) => {
-      eprintln!("{name}: {fault}");
-
-      None
-    }
+    Err(std::env::VarError::NotPresent | std::env::VarError::NotUnicode(_)) => None,
   })
 }
 
@@ -447,17 +442,7 @@ impl Folder {
 
     let held = match read {
       Stored::Text(held) => held,
-
-      Stored::Absent => String::new(),
-
-      Stored::Failed(fault) => {
-        eprintln!(
-          "console: {}: reading where this account keeps its folders: {fault}",
-          at.display()
-        );
-
-        String::new()
-      }
+      Stored::Absent | Stored::Failed(_) => String::new(),
     };
 
     let told = self.from_user_dirs(home, &held)?;

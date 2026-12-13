@@ -45,6 +45,7 @@
 
 use console_application_settings::hours;
 use console_application_settings::rows::{configuration, where_you_are};
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_panel_user_interface::description::{Description, Standing};
@@ -107,10 +108,14 @@ fn drawn_again(stage: &mut Device, since: u32) -> Result<Outcome, Never> {
     |seen| {
       let Ok((now, _)) = latest(seen);
 
-      Ok(match ::core::primitive::bool::then_some(now > since, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      })
+      Ok(
+        match ::core::cmp::PartialOrd::partial_cmp(&(now), &(since)) {
+          Some(::core::cmp::Ordering::Greater) => Ready::Yes,
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+            Ready::NotYet
+          }
+        },
+      )
     },
     PATIENCE,
   )
@@ -125,12 +130,7 @@ fn wait_for_highlight_to_move(stage: &mut Device, says: &str) -> Result<Outcome,
         None => Ok(None),
       };
 
-      Ok(
-        match ::core::primitive::bool::then_some(on.is_some_and(|(_, on_2)| on_2 != says), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(Ready::from(on.is_some_and(|(_, shown)| shown != says)))
     },
     PATIENCE,
   )
@@ -206,7 +206,7 @@ fn asked_for(stage: &mut Device, tab: &str) -> Result<Outcome, Never> {
   match stage.in_session(&[console, "device-runtime-file", "remove", TOLD]) {
     Ok(_) => {}
     Err(fault) => {
-      eprintln!("console-check: {fault}");
+      console_core_logging::warn!("console-check: {fault}");
       return Ok(Outcome::RanOut);
     }
   }
@@ -220,10 +220,7 @@ fn asked_for(stage: &mut Device, tab: &str) -> Result<Outcome, Never> {
     |seen| {
       let Ok(where_) = seen.layer(console_application_settings::WHO);
 
-      Ok(match where_ {
-        Some(_) => Ready::Yes,
-        None => Ready::NotYet,
-      })
+      Ok(where_.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
     },
     PATIENCE,
   )
@@ -310,12 +307,10 @@ fn there(stage: &mut Device) -> CheckResult {
   let there = |seen: &mut Device| -> Result<Ready, Never> {
     let Ok(now) = zone(seen);
 
-    Ok(
-      match ::core::primitive::bool::then_some(now == going_3, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match Equality::from(now == going_3) {
+      Equality::Equal => Ready::Yes,
+      Equality::Unequal => Ready::NotYet,
+    })
   };
 
   let Ok(moved) = stage.until(there, ANSWERS);
@@ -362,16 +357,14 @@ fn first_row(stage: &mut Device) -> CheckResult {
   let Ok(on) = highlighted(&card_3);
 
   match (first, on) {
-    (Some(first_2), Some((at, _))) => {
-      match ::core::primitive::bool::then_some(first_2.at == at, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => failed(format!(
-          "{tab} opened with {} highlighted and not {}, the row under a pointer resting in the middle of the screen",
-          on.map_or("nothing", |(_, says)| says),
-          first_2.says
-        )),
-      }
-    }
+    (Some(first_2), Some((at, _))) => match Equality::from(first_2.at == at) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => failed(format!(
+        "{tab} opened with {} highlighted and not {}, the row under a pointer resting in the middle of the screen",
+        on.map_or("nothing", |(_, says)| says),
+        first_2.says
+      )),
+    },
     (Some(first_3), None) => failed(format!(
       "{tab} opened with nothing highlighted rather than {}",
       first_3.says

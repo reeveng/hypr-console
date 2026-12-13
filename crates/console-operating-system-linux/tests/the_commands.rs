@@ -1,11 +1,12 @@
 //! The Linux command contract, including a child that cannot exit until its
 //! progress callback opens a FIFO, and output larger than a pipe can hold.
 
-use std::io;
+use console_core_time::Duration;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system_linux::program_runtime::commands::{
@@ -133,16 +134,12 @@ struct Progress {
 }
 
 impl Reporter for Progress {
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "the gate is a FIFO: the child waits for bytes on that pipe and an atomic replacement would leave its reader blocked"
-    )
-  )]
   fn line(&mut self, line: &str) -> Result<(), Never> {
     match line {
-      "first\n" => self.opened = std::fs::write(&self.gate, b"continue\n"),
+      "first\n" => {
+        self.opened = LocalFiles::run(filesystem::open_pipe_writer(&self.gate))
+          .and_then(|mut gate| gate.write_all(b"continue\n"));
+      }
       _ => {}
     }
 

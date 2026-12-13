@@ -63,7 +63,7 @@ use console_login_window::sessions::{self, SESSIONS};
 use console_login_window::stored_pattern::{self, Hash, PatternAttempts, PatternStoreError};
 use console_login_window::system::{self, LocalLoginResources, Person, Terminal};
 use console_login_window::way_in::{Autologin, Before, Ended, FELL, WayIn, way_in};
-use console_operating_system_linux::program_lifetime::alongside;
+use console_operating_system_process_supervision_local::alongside;
 use console_session::LoginBackend;
 use console_session_plasma::PlasmaLogin;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -176,13 +176,12 @@ fn main() -> ExitCode {
           return ExitCode::FAILURE;
         }
       };
-      let Ok(status) =
-        console_operating_system_linux::program_lifetime::LocalPipes::run(password::work(
-          service,
-          login_name,
-          input,
-          &console_waiting::clock::SystemMonotonicClock,
-        ));
+      let Ok(status) = console_core_processes::pipe::LocalPipes::run(password::work(
+        service,
+        login_name,
+        input,
+        &console_waiting::clock::SystemMonotonicClock,
+      ));
       return status;
     }
     Some((fingerprint::WORKER, [operation, person])) => {
@@ -327,7 +326,7 @@ fn turn(around: Turn<'_>, before: Before) -> Result<Step<Before, ()>, LoginWindo
     greeter,
     autologin,
   } = around;
-  let looked = stored_pattern::stored(&person.home);
+  let looked = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(&person.home));
   let stored = looked.map_err(LoginWindowError::Pattern)?;
   let Ok(way) = way_in(autologin, before, stored);
   let choice = match way {
@@ -467,15 +466,13 @@ fn desktop(person: &Person) -> Result<Ended, LoginWindowError> {
   let Ok(mut starting) = worker(Worker::Desktop, person);
   let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait());
+  let waited = console_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(LoginWindowError::Starting)?;
 
-  Ok(
-    match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => Ended::Well,
-      ::core::option::Option::None => Ended::Fell,
-    },
-  )
+  Ok(match status.code() {
+    Some(0) => Ended::Well,
+    Some(_) | None => Ended::Fell,
+  })
 }
 
 struct SessionEntry<'a>(&'a OsStr);
@@ -529,7 +526,7 @@ fn desktop_session(
   let transaction = begun.map_err(LoginWindowError::Session)?;
   let opened = opened(transaction, person, "user", Credentials::Establish);
   let session = opened?;
-  let mut starting = Command::new(program);
+  let Ok(mut starting) = console_core_external_programs::command_for(program);
   let Ok(()) = prepared(&mut starting, &session, person);
   let opened_2 = LocalLoginResources::run(system::console(Path::new(CONSOLE)));
   let console = opened_2.map_err(LoginWindowError::Console)?;
@@ -546,17 +543,15 @@ fn desktop_session(
   .map_err(LoginWindowError::Starting)?;
   let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait());
+  let waited = console_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(LoginWindowError::Starting)?;
 
   drop(session);
 
-  Ok(
-    match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => Ended::Well,
-      ::core::option::Option::None => Ended::Fell,
-    },
-  )
+  Ok(match status.code() {
+    Some(0) => Ended::Well,
+    Some(_) | None => Ended::Fell,
+  })
 }
 
 fn wired(command: &mut Command, console: &File) -> Result<(), LoginWindowError> {
@@ -599,17 +594,15 @@ fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindo
     .map_err(LoginWindowError::Starting)?;
   let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_operating_system_linux::program_lifetime::LiveClock::run(running.wait());
+  let waited = console_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(LoginWindowError::Starting)?;
 
   drop(session);
 
-  Ok(
-    match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => Ended::Well,
-      ::core::option::Option::None => Ended::Fell,
-    },
-  )
+  Ok(match status.code() {
+    Some(0) => Ended::Well,
+    Some(_) | None => Ended::Fell,
+  })
 }
 
 fn greeted(
@@ -639,11 +632,16 @@ fn greeted(
     patterns: PatternAttempts::default(),
   };
   let ended = iterate(&mut conversation, |current| {
-    Ok(match current.heard(hash, std::time::Instant::now) {
-      Ok(Step::Again(())) => Step::Again(current),
-      Ok(Step::Halt(choice)) => Step::Halt(Ok(choice)),
-      Err(fault) => Step::Halt(Err(fault)),
-    })
+    Ok(
+      match current.heard(hash, || {
+        let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+        clock_reading
+      }) {
+        Ok(Step::Again(())) => Step::Again(current),
+        Ok(Step::Halt(choice)) => Step::Halt(Ok(choice)),
+        Err(fault) => Step::Halt(Err(fault)),
+      },
+    )
   });
   let choice = match ended {
     Ok(outcome) => outcome?,
@@ -654,9 +652,8 @@ fn greeted(
 
   match choice {
     Choice::LoggedIn => {
-      let _greeter_exit =
-        console_operating_system_linux::program_lifetime::LiveClock::run(running.wait())
-          .inspect_err(|why| eprintln!("login-window: cannot wait for the greeter: {why}"));
+      let _greeter_exit = console_waiting::clock::LiveClock::run(running.wait())
+        .inspect_err(|why| eprintln!("login-window: cannot wait for the greeter: {why}"));
     }
     Choice::Terminal => {}
   }

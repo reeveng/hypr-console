@@ -1,16 +1,17 @@
 //! Suggested library metadata is reviewed before it is stored as a local overlay.
 
+use console_core_time::Duration;
+use console_operating_system_wall_clock::{WallClock, wall_time};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
 
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::LocalPlaces;
 use console_core_places::Locations;
 use console_music_service::tags::Album;
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
+use console_waiting::{Schedule, clock::Clock, until_some_handed_result};
 use serde::{Deserialize, Serialize};
 
 use crate::album_art::ArtworkProcesses;
@@ -311,27 +312,10 @@ fn forget_removed(
     let Ok(online) = stored_path(path, Store::Online, places);
     let Ok(accepted) = stored_path(path, Store::Accepted, places);
 
-    match online {
-      Some(at) => match crate::review::read_json::<Vec<Proposal>, _>(&at).run(files) {
-        Ok(Some(saved)) => match (saved.iter().all(|proposal| proposal.file.path == *path)).then_some(at) {
-          Some(obsolete) => crate::review::remove(&obsolete).run(files)?,
-          None => {}
-        },
-        Ok(None) => {}
-      },
-      None => {}
-    }
-
-    match accepted {
-      Some(at) => match crate::review::read_json::<Proposal, _>(&at).run(files) {
-        Ok(Some(saved)) => match (saved.file.path == *path).then_some(at) {
-          Some(obsolete) => crate::review::remove(&obsolete).run(files)?,
-          None => {}
-        },
-        Ok(None) => {}
-      },
-      None => {}
-    }
+    remove_track_record::<Vec<Proposal>>(online, files, |saved| {
+      saved.iter().all(|proposal| proposal.file.path == *path)
+    })?;
+    remove_track_record::<Proposal>(accepted, files, |saved| saved.file.path == *path)?;
   }
 
   let at = cache.join("metadata-suggestions-v1.json");
@@ -342,6 +326,23 @@ fn forget_removed(
       crate::review::write_json(&at, &proposals).run(files)
     }
     Ok(None) => Ok(()),
+  }
+}
+
+fn remove_track_record<Record: serde::de::DeserializeOwned>(
+  at: Option<PathBuf>,
+  files: &mut (impl FileSystem + Reader + Writer),
+  belongs_to_track: impl FnOnce(&Record) -> bool,
+) -> io::Result<()> {
+  let path = match at {
+    Some(path) => path,
+    None => return Ok(()),
+  };
+  let Ok(saved) = crate::review::read_json::<Record, _>(&path).run(files);
+
+  match saved.filter(belongs_to_track) {
+    Some(_record) => crate::review::remove(&path).run(files),
+    None => Ok(()),
   }
 }
 
@@ -434,7 +435,10 @@ fn apply_overlays(
     song.tags.title = tags.title;
     song.tags.artist = tags.artist;
 
-    match (song.tags.album.title.as_str(), (!tags.album.is_empty()).then_some(tags.album)) {
+    match (
+      song.tags.album.title.as_str(),
+      (!tags.album.is_empty()).then_some(tags.album),
+    ) {
       ("", Some(title)) => {
         song.tags.album = Album {
           title,
@@ -585,50 +589,73 @@ fn proposals(response: Response, search: &Search) -> Result<Vec<Proposal>, Never
 
 fn request_slot(
   cache: &Path,
-  observe: impl FnMut() -> SystemTime,
+  wall_clock: &impl WallClock,
+  waiting: &mut impl Clock,
   files: &mut (impl FileSystem + Writer),
 ) -> io::Result<std::fs::File> {
-  let Ok(mut clock) = LiveClock::started();
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(45), Duration::from_millis(150));
+  let mut handed = files;
   let available = console_waiting::Effect::run(
-    until_some_handed_result(patience, &mut (observe, files), |(now, files_2)| {
+    until_some_handed_result(patience, &mut handed, |storage| {
       use crate::album_art::RequestSlot;
 
-      let slot = crate::album_art::requests(cache, now()).run(*files_2)?;
+      let Ok(observed) = run_shared(wall_time(), wall_clock);
+      let slot = crate::album_art::requests(cache, observed).run(*storage)?;
 
       Ok::<_, io::Error>(match slot {
         RequestSlot::Granted(lock) => Some(lock),
         RequestSlot::Busy | RequestSlot::CoolingDown => None,
       })
     }),
-    &mut clock,
+    waiting,
   )?;
 
   available.ok_or_else(|| io::Error::other("MusicBrainz request limit did not clear in time"))
 }
 
+pub struct SearchServices<Places, Files, Processes, Wall, Waiting> {
+  pub places: Places,
+  pub files: Files,
+  pub processes: Processes,
+  pub wall_clock: Wall,
+  pub waiting: Waiting,
+}
+
 #[must_use]
-pub fn search<Places: Locations, Files: FileSystem + Writer, Processes: ArtworkProcesses>(
+pub fn search<
+  Places: Locations,
+  Files: FileSystem + Writer,
+  Processes: ArtworkProcesses,
+  Wall: WallClock,
+  Waiting: Clock,
+>(
   search: &Search,
-  observe: impl FnMut() -> SystemTime,
-) -> impl Effect<(), io::Error, (Places, Files, Processes)> {
-  move |(places, files, processes): &mut (Places, Files, Processes)| {
-    lookup(search, observe, places, files, processes)
+) -> impl Effect<(), io::Error, SearchServices<Places, Files, Processes, Wall, Waiting>> {
+  move |services: &mut SearchServices<Places, Files, Processes, Wall, Waiting>| {
+    lookup(search, services)
   }
 }
 
 fn lookup(
   search: &Search,
-  observe: impl FnMut() -> SystemTime,
-  places: &mut impl Locations,
-  files: &mut (impl FileSystem + Writer),
-  processes: &mut impl ArtworkProcesses,
+  services: &mut SearchServices<
+    impl Locations,
+    impl FileSystem + Writer,
+    impl ArtworkProcesses,
+    impl WallClock,
+    impl Clock,
+  >,
 ) -> io::Result<()> {
-  let Ok(destination) = stored_path(&search.file.path, Store::Online, places);
+  let Ok(destination) = stored_path(&search.file.path, Store::Online, &mut services.places);
   let at = destination.ok_or_else(|| io::Error::other("metadata cache is unavailable"))?;
-  let Ok(cache) = Base::Cache.ours().run(places);
+  let Ok(cache) = Base::Cache.ours().run(&mut services.places);
   let root = cache.ok_or_else(|| io::Error::other("music cache is unavailable"))?;
-  let _guard = request_slot(&root.join("music").join("album-art-v2"), observe, files)?;
+  let _guard = request_slot(
+    &root.join("music").join("album-art-v2"),
+    &services.wall_clock,
+    &mut services.waiting,
+    &mut services.files,
+  )?;
   let quote = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
   let title = quote(&search.title);
   let artist = quote(&search.artist);
@@ -646,7 +673,7 @@ fn lookup(
     "limit=20",
     "https://musicbrainz.org/ws/2/recording/",
   ])
-  .run(processes)?;
+  .run(&mut services.processes)?;
   let proposals: Vec<_> = match response {
     Some(bytes) => {
       let response_2: Response = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -657,11 +684,11 @@ fn lookup(
     None => Vec::new(),
   };
   let bytes = serde_json::to_vec(&proposals).map_err(io::Error::other)?;
-  let _metadata = lock(&root.join("music"), files)?;
-  validate(&search.file, files)?;
+  let _metadata = lock(&root.join("music"), &mut services.files)?;
+  validate(&search.file, &mut services.files)?;
 
   console_core_atomic_writes::whole_with_folders(&at, &bytes)
-    .run(files)
+    .run(&mut services.files)
     .map_err(io::Error::other)
 }
 
@@ -672,15 +699,38 @@ mod tests {
   #[test]
   fn a_following_lookup_waits_for_the_shared_rate_limit() -> Result<(), Box<dyn std::error::Error>>
   {
+    use console_operating_system_wall_clock::UnixTime;
+    use console_operating_system_wall_clock_local::{SystemWallClock, from_system_time};
+    use console_waiting::clock::TestClock;
+    use std::cell::Cell;
+
+    struct Observations(Cell<Duration>);
+
+    impl WallClock for Observations {
+      fn now(&self) -> Result<UnixTime, Never> {
+        let current = self.0.get();
+        self.0.set(current.saturating_add(Duration::from_secs(1)));
+
+        Ok(UnixTime::SinceEpoch(current))
+      }
+    }
+
     let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("musicbrainz-search-permits"),
     )?;
     let mut files = console_core_atomic_writes::LocalFiles;
-    let first = request_slot(&cache, SystemTime::now, &mut files)?;
+    let mut waiting = TestClock::default();
+    let first = request_slot(&cache, &SystemWallClock, &mut waiting, &mut files)?;
     drop(first);
 
-    let next = request_slot(&cache, SystemTime::now, &mut files)?;
+    let stamp = filesystem::metadata(cache.join("musicbrainz-last-request")).run(&mut files)?;
+    let modified = stamp.modified()?;
+    let Ok(stamped) = from_system_time(modified);
+    let Ok(observed) = stamped.since_epoch_or_zero();
+    let clock = Observations(Cell::new(observed));
+    let next = request_slot(&cache, &clock, &mut waiting, &mut files)?;
     drop(next);
+    assert_eq!(waiting.paused, [Duration::from_millis(150)]);
 
     Ok(())
   }

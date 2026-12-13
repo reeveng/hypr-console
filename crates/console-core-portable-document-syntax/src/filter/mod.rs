@@ -223,8 +223,5 @@ pub fn ccitt_size_ok(
     && columns <= MAX_COLUMNS
     && u64::wrapping_mul(u64::from(columns), u64::from(rows.max(1))) <= MAX_PIXELS;
 
-  Ok(match ::core::primitive::bool::then_some(fits, ()) {
-    ::core::option::Option::Some(()) => crate::CcittSizeOkAnswer::Yes,
-    ::core::option::Option::None => crate::CcittSizeOkAnswer::No,
-  })
+  Ok(crate::CcittSizeOkAnswer::from(fits))
 }

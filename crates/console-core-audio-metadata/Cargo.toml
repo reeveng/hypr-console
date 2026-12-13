@@ -4,24 +4,50 @@ version = "0.25.4"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The tags, pictures and length kept inside an audio file"
+description = "Audio tags and pictures for playback, file inspection and editing."
 
 [lib]
 name = "console_core_audio_metadata"
 path = "src/lib.rs"
 
+[features]
+default = ["file"]
+file = [
+  "dep:console-content-types",
+  "dep:console-core-audio-decoding-advanced-audio-coding",
+  "dep:console-core-base-media-boxes",
+  "dep:console-core-computer-concepts",
+  "dep:console-core-deflate",
+  "dep:console-core-moving-picture-experts-group-audio-frames",
+  "dep:console-core-ogg-pages",
+  "dep:console-core-time",
+]
+playback = ["dep:console-core-logging", "dep:encoding_rs"]
+
+[[test]]
+name = "the_songs"
+required-features = ["file"]
+
+[[test]]
+name = "the_tags"
+required-features = ["playback"]
+
 [dependencies]
-console-content-types = { path = "../console-content-types", default-features = false }
-console-core-bytes.workspace = true
-console-core-audio-decoding-advanced-audio-coding = { path = "../console-core-audio-decoding-advanced-audio-coding" }
+console-core-time = { workspace = true, optional = true }
+console-content-types = { path = "../console-content-types", default-features = false, optional = true }
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-byte-streams.workspace = true
+console-core-audio-decoding-advanced-audio-coding = { path = "../console-core-audio-decoding-advanced-audio-coding", optional = true }
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
-console-core-moving-picture-experts-group-audio-frames.workspace = true
-console-core-base-media-boxes.workspace = true
-console-core-computer-concepts.workspace = true
-console-core-deflate.workspace = true
+console-core-moving-picture-experts-group-audio-frames = { workspace = true, optional = true }
+console-core-base-media-boxes = { workspace = true, optional = true }
+console-core-computer-concepts = { workspace = true, optional = true }
+console-core-deflate = { workspace = true, optional = true }
+console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-ogg-pages.workspace = true
+console-core-ogg-pages = { workspace = true, optional = true }
+encoding_rs = { version = "0.8.17", optional = true }
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true

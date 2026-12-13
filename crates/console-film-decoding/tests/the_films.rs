@@ -8,6 +8,7 @@ use console_core_subtitle_files::{Seconds, Written};
 use console_film_decoding::{
   Bitmap, Effect, Facts, Film, FramesPerSecond, LocalFilmFiles, Pictures, Sound, open, run_shared,
 };
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
 const EVERY_CODEC: [(&str, Sound); 4] = [
   ("red-then-blue.h264.mp4", Sound::Silent),
@@ -228,10 +229,7 @@ fn whole_milliseconds(seconds: Seconds) -> Result<i64, Never> {
 #[test]
 fn a_picture_drawn_smaller_is_its_own_colours_upright_at_that_size() -> Result<(), Box<dyn Error>>
 {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
 
   for (named, _) in EVERY_CODEC {
     let film = film(named)?;

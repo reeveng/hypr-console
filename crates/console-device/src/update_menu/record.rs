@@ -70,14 +70,20 @@ pub enum Hex {
   Invalid,
 }
 
+impl From<bool> for Hex {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 pub fn hex<const LENGTH: u8>(text: &str) -> Result<Hex, Never> {
   let valid = u8::try_from(text.len()) == Ok(LENGTH)
     && text
       .bytes()
       .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
 
-  Ok(match bool::then_some(valid, ()) {
-    Some(()) => Hex::Valid,
-    None => Hex::Invalid,
-  })
+  Ok(Hex::from(valid))
 }

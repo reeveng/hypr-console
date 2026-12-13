@@ -7,7 +7,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use rustix::fs::{Dir, Mode, OFlags, ResolveFlags, open, openat2};
+pub(crate) use console_operating_system_files::transactions::ReadMode;
+use console_operating_system_files::transactions::{
+  open_directory_no_follow, open_read_only_beneath, read_directory_descriptor,
+};
 
 use crate::device::{INPUT, NODE};
 
@@ -28,28 +31,19 @@ impl AsRef<Path> for NodeName {
   }
 }
 
-pub(crate) enum ReadMode {
-  Blocking,
-  Nonblocking,
-}
-
 impl InputDirectory {
   pub(crate) fn grant() -> io::Result<Self> {
     Self::at(Path::new(INPUT))
   }
 
   pub(crate) fn at(path: &Path) -> io::Result<Self> {
-    let directory = open(
-      path,
-      OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-      Mode::empty(),
-    )?;
+    let directory = open_directory_no_follow(path)?;
 
     Ok(Self(directory))
   }
 
   pub(crate) fn nodes(&self) -> io::Result<Vec<NodeName>> {
-    let directory = Dir::read_from(&self.0)?;
+    let directory = read_directory_descriptor(&self.0)?;
 
     Ok(
       directory
@@ -65,49 +59,32 @@ impl InputDirectory {
   }
 
   pub(crate) fn read_node(&self, name: &OsStr, mode: ReadMode) -> io::Result<File> {
-    let read_mode = match mode {
-      ReadMode::Blocking => OFlags::empty(),
-      ReadMode::Nonblocking => OFlags::NONBLOCK,
-    };
-    let file = openat2(
-      &self.0,
-      name,
-      OFlags::RDONLY | OFlags::CLOEXEC | read_mode,
-      Mode::empty(),
-      ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )?;
-
-    Ok(File::from(file))
+    open_read_only_beneath(&self.0, Path::new(name), mode).map_err(io::Error::from)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_atomic_writes::{LocalFiles, whole_without_overwriting};
+  use console_core_temporary_directories::{LocalTemporaryDirectories, create_private, private};
+  use console_operating_system_files::transactions::symbolic_link;
   use rustix::io::Errno;
 
   fn empty_file(at: &Path) -> io::Result<()> {
-    let _created = open(
-      at,
-      OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
-      Mode::RUSR | Mode::WUSR,
-    )?;
-
-    Ok(())
+    LocalFiles::run(whole_without_overwriting(at, b"")).map_err(io::Error::other)
   }
 
   #[test]
   fn the_kernel_refuses_to_resolve_a_node_outside_the_input_grant() -> io::Result<()> {
-    let base = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("console-input-grant"),
-    )
-    .map_err(io::Error::other)?;
+    let base =
+      LocalTemporaryDirectories::run(private("console-input-grant")).map_err(io::Error::other)?;
     let inside = base.join("input");
     let outside = base.join("outside");
-    std::fs::create_dir(&inside)?;
+    LocalTemporaryDirectories::run(create_private(&inside))?;
     empty_file(&inside.join("event0"))?;
     empty_file(&outside)?;
-    std::os::unix::fs::symlink(&outside, inside.join("event1"))?;
+    symbolic_link(&outside, &inside.join("event1"))?;
     let grant = InputDirectory::at(&inside)?;
 
     let _inside_node = grant.read_node(OsStr::new("event0"), ReadMode::Blocking)?;

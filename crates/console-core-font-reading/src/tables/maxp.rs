@@ -23,6 +23,15 @@ enum Profile {
   TrueType,
 }
 
+impl From<bool> for Profile {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::TrueType,
+      false => Self::PostScript,
+    }
+  }
+}
+
 #[derive(Clone)]
 pub struct Maxp<'a> {
   data: FontData<'a>,
@@ -45,10 +54,7 @@ impl<'a> FontRead<'a> for Maxp<'a> {
     let Ok(version) = prefix_2.version.get();
     let Ok(has_limits) = version.compatibility((1u16, 0u16));
     let has_limits_2 = matches!(has_limits, font_types::Compatibility::Compatible);
-    let profile = match ::core::primitive::bool::then_some(has_limits_2, ()) {
-      ::core::option::Option::Some(()) => Profile::TrueType,
-      ::core::option::Option::None => Profile::PostScript,
-    };
+    let profile = Profile::from(has_limits_2);
     let Ok(bytes) = data.as_bytes();
     let minimum = bytes.get(..6).ok_or(ReadError::OutOfBounds)?;
 

@@ -47,9 +47,9 @@ fn run(operation: Operation<'_>) -> Result<ExitCode, Box<dyn std::error::Error>>
   let status =
     console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut mise)?;
 
-  Ok(match status.success().then_some(()) {
-    Some(()) => ExitCode::SUCCESS,
-    None => ExitCode::FAILURE,
+  Ok(match status.code() {
+    Some(0) => ExitCode::SUCCESS,
+    Some(_) | None => ExitCode::FAILURE,
   })
 }
 

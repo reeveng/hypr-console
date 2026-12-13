@@ -6,10 +6,12 @@
 //! one kind of frame. A frame that only shows another is a different answer from the parse
 //! rather than a header with one flag set and every other field meaningless.
 
+use console_core_computer_concepts::Bit;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_video_decoding_bitstream::{BitReader, FlagBit};
+use console_core_video_decoding_bitstream::BitReader;
 
 use crate::boolcoder::BoolDecoder;
 use crate::error::{Error, Invalid, MissingReference, Result};
@@ -128,7 +130,17 @@ pub struct Segmentation {
   pub features: [[Option<i16>; 4]; 8],
 }
 
+pub(crate) enum SegmentSkip {
+  Forced,
+  Signaled,
+}
+
 impl Segmentation {
+  pub(crate) fn skip_mode(&self, segment: u8) -> std::result::Result<SegmentSkip, Never> {
+    let Ok(feature) = self.feature(segment, SEG_LVL_SKIP);
+    Ok(feature.map_or(SegmentSkip::Signaled, |_| SegmentSkip::Forced))
+  }
+
   #[inline]
   pub fn feature(&self, segment: u8, feature: u64) -> std::result::Result<Option<i16>, Never> {
     let Ok(at) = console_core_number_conversion::index(segment);
@@ -354,8 +366,8 @@ fn color_config(reader: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> 
         bit_depth,
         color_space,
         color_range: match range {
-          FlagBit::Zero => SampleRange::Limited,
-          FlagBit::One => SampleRange::Full,
+          Bit::Zero => SampleRange::Limited,
+          Bit::One => SampleRange::Full,
         },
         subsampling: Subsampling { x, y },
       })
@@ -368,8 +380,8 @@ fn color_config(reader: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> 
         bit_depth,
         color_space,
         color_range: match range {
-          FlagBit::Zero => SampleRange::Limited,
-          FlagBit::One => SampleRange::Full,
+          Bit::Zero => SampleRange::Limited,
+          Bit::One => SampleRange::Full,
         },
         subsampling: HALVED,
       })
@@ -732,19 +744,19 @@ fn loop_filter_params(reader: &mut BitReader<'_>, filter: &mut LoopFilterParams)
 
   let checked_value_3 = reader.read_flag()?;
   filter.deltas = match checked_value_3 {
-    FlagBit::Zero => LoopFilterDeltas::Disabled,
-    FlagBit::One => LoopFilterDeltas::Enabled,
+    Bit::Zero => LoopFilterDeltas::Disabled,
+    Bit::One => LoopFilterDeltas::Enabled,
   };
 
   let update = match filter.deltas {
-    LoopFilterDeltas::Disabled => FlagBit::Zero,
+    LoopFilterDeltas::Disabled => Bit::Zero,
     LoopFilterDeltas::Enabled => reader.read_flag()?,
   };
 
   match update {
-    FlagBit::Zero => {}
+    Bit::Zero => {}
 
-    FlagBit::One => {
+    Bit::One => {
       for delta in filter
         .ref_deltas
         .iter_mut()
@@ -788,8 +800,8 @@ fn segmentation_params(
 ) -> Result<()> {
   let checked_value = reader.read_flag()?;
   segmentation.status = match checked_value {
-    FlagBit::Zero => SegmentationStatus::Disabled,
-    FlagBit::One => SegmentationStatus::Enabled,
+    Bit::Zero => SegmentationStatus::Disabled,
+    Bit::One => SegmentationStatus::Enabled,
   };
   segmentation.map = MapUpdate::Retained;
 
@@ -846,11 +858,7 @@ fn segment_features(reader: &mut BitReader<'_>, segmentation: &mut Segmentation)
   };
 
   for features in segmentation.features.iter_mut() {
-    for ((feature, bits), signed) in features
-      .iter_mut()
-      .zip(SEGMENTATION_FEATURE_BITS)
-      .zip(SEGMENTATION_FEATURE_SIGNED)
-    {
+    for (feature, (bits, sign)) in features.iter_mut().zip(SEGMENTATION_FEATURE_SYNTAX) {
       let enabled = reader.read_bits(1)?;
 
       *feature = match enabled {
@@ -859,9 +867,9 @@ fn segment_features(reader: &mut BitReader<'_>, segmentation: &mut Segmentation)
         _enabled => {
           let magnitude = reader.read_bits(bits)?;
 
-          let negative = match ::core::primitive::bool::then_some(signed, ()) {
-            ::core::option::Option::Some(()) => reader.read_bits(1)?,
-            ::core::option::Option::None => 0,
+          let negative = match sign {
+            FeatureSign::Signed => reader.read_bits(1)?,
+            FeatureSign::Unsigned => 0,
           };
 
           let Ok(value) = fitted::<u32, i16>(magnitude);
@@ -981,10 +989,10 @@ fn decode_term_subexp(decoder: &mut BoolDecoder<'_>) -> std::result::Result<u32,
 
   let Ok(value) = decoder.read_literal(7);
 
-  match ::core::primitive::bool::then_some(value < 65, ()) {
-    ::core::option::Option::Some(()) => Ok(value.wrapping_add(64)),
+  match ::core::cmp::PartialOrd::partial_cmp(&(value), &(65)) {
+    Some(::core::cmp::Ordering::Less) => Ok(value.wrapping_add(64)),
 
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
       let Ok(bit) = decoder.read_literal(1);
 
       Ok(value.wrapping_shl(1).wrapping_sub(1).wrapping_add(bit))
@@ -1013,13 +1021,13 @@ fn inv_remap_prob(delta: u32, probability: u8) -> std::result::Result<u8, Never>
   let value = i32::from(mapped);
   let middle = i32::from(probability).wrapping_sub(1);
 
-  let remapped = match ::core::primitive::bool::then_some(middle.wrapping_shl(1) <= 255, ()) {
-    ::core::option::Option::Some(()) => {
+  let remapped = match ::core::cmp::PartialOrd::partial_cmp(&(middle.wrapping_shl(1)), &(255)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       let Ok(recentred) = inv_recenter_nonneg(Recentring { value, middle });
 
       recentred.wrapping_add(1)
     }
-    ::core::option::Option::None => {
+    Some(::core::cmp::Ordering::Greater) | None => {
       let Ok(recentred) = inv_recenter_nonneg(Recentring {
         value,
         middle: 254_i32.wrapping_sub(middle),
@@ -1297,14 +1305,14 @@ pub fn split_superframe(data: &[u8]) -> std::result::Result<Vec<&[u8]>, Never> {
   let index_size = frames.wrapping_mul(size_bytes).wrapping_add(2);
   let end = total.wrapping_sub(index_size);
 
-  let Ok(first) = match ::core::primitive::bool::then_some(total >= index_size, ()) {
-    ::core::option::Option::Some(()) => read(data, end),
-    ::core::option::Option::None => Ok(!last),
+  let Ok(first) = match ::core::cmp::PartialOrd::partial_cmp(&(total), &(index_size)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => read(data, end),
+    Some(::core::cmp::Ordering::Less) | None => Ok(!last),
   };
 
-  match ::core::primitive::bool::then_some(first == last, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(vec![data]),
+  match Equality::from(first == last) {
+    Equality::Equal => {}
+    Equality::Unequal => return Ok(vec![data]),
   }
 
   let Ok(sizes) = crate::places::span(data, end.wrapping_add(1)..total.wrapping_sub(1));
@@ -1319,15 +1327,15 @@ pub fn split_superframe(data: &[u8]) -> std::result::Result<Vec<&[u8]>, Never> {
       .rev()
       .fold(0_u64, |size, byte| size.wrapping_shl(8) | u64::from(*byte));
 
-    match ::core::primitive::bool::then_some(position.wrapping_add(size) > end, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(position.wrapping_add(size)), &(end)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(rest) = crate::places::span(data, position..end);
 
         found.push(rest);
 
         return Ok(found);
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(frame) = crate::places::span(data, position..position.wrapping_add(size));
 
         found.push(frame);

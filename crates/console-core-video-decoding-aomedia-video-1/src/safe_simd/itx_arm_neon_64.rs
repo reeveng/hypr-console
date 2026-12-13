@@ -5,7 +5,7 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 use archmage::{Arm64, arcane, rite};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -73,9 +73,9 @@ pub(crate) struct LargeNeonBlock<'a> {
 
 #[rite(neon)]
 pub(super) fn add_pixel_lane(target: &mut [u8; 8], residual: int16x8_t) -> Result<(), Never> {
-  let pixels = safe_simd::vld1_u8(target);
+  let pixels = aarch64::vld1_u8(target);
   let sum = vreinterpretq_s16_u16(vaddw_u8(vreinterpretq_u16_s16(residual), pixels));
-  safe_simd::vst1_u8(target, vqmovun_s16(sum));
+  aarch64::vst1_u8(target, vqmovun_s16(sum));
   Ok(())
 }
 
@@ -235,7 +235,7 @@ fn add_transformed(output: LargeNeonOutput<'_>, scratch: &[[i32; 64]; 64]) -> Ra
         let Ok(sample) = console_core_number_conversion::fitted::<_, i16>(code);
         sample
       });
-      let Ok(()) = add_pixel_lane(target, safe_simd::vld1q_s16(&residuals));
+      let Ok(()) = add_pixel_lane(target, aarch64::vld1q_s16(&residuals));
     }
   }
 
@@ -376,7 +376,7 @@ fn write_identity_tile(
       .get_mut(position..)
       .and_then(<[_]>::first_chunk_mut)
       .ok_or(EINVAL)?;
-    let loaded = safe_simd::vld1q_s16(coefficients);
+    let loaded = aarch64::vld1q_s16(coefficients);
     let Ok(scaled) = scale_identity_column(loaded, scaling);
     *target = scaled;
     coefficients.fill(0);

@@ -110,13 +110,15 @@ impl<'a> MemoryMap<'a> {
     )
   )]
   pub fn new(bytes: &'a [u8], descriptor_size: u64) -> Result<Self, MemoryError> {
-    let stride = match ::core::primitive::bool::then_some(descriptor_size >= DESCRIPTOR_SIZE, ())
-    {
-      ::core::option::Option::Some(()) => {
-        usize::try_from(descriptor_size).map_err(|_too_wide| MemoryError::Overflow)
-      }
-      ::core::option::Option::None => Err(MemoryError::DescriptorTooSmall(descriptor_size)),
-    };
+    let stride =
+      match ::core::cmp::PartialOrd::partial_cmp(&(descriptor_size), &(DESCRIPTOR_SIZE)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          usize::try_from(descriptor_size).map_err(|_too_wide| MemoryError::Overflow)
+        }
+        Some(::core::cmp::Ordering::Less) | None => {
+          Err(MemoryError::DescriptorTooSmall(descriptor_size))
+        }
+      };
     let stride_2 = stride?;
 
     let descriptors = bytes.chunks_exact(stride_2);
@@ -153,9 +155,14 @@ impl<'a> MemoryMap<'a> {
   }
 
   fn validate(&self) -> Result<(), MemoryError> {
+    enum RegionOrder {
+      Sorted,
+      Unordered,
+    }
+
     let mut previous_start = 0;
     let mut previous_end = 0;
-    let mut unordered = false;
+    let mut order = RegionOrder::Sorted;
     let Ok(regions) = self.regions();
 
     for (_, region) in regions {
@@ -166,7 +173,7 @@ impl<'a> MemoryMap<'a> {
       }
 
       match (region.start < previous_start, region.start < previous_end) {
-        (true, _) => unordered = true,
+        (true, _) => order = RegionOrder::Unordered,
         (false, true) => return Err(MemoryError::OverlappingRegions),
         (false, false) => {}
       }
@@ -176,9 +183,9 @@ impl<'a> MemoryMap<'a> {
       previous_end = checked_value;
     }
 
-    match ::core::primitive::bool::then_some(unordered, ()) {
-      ::core::option::Option::Some(()) => self.validate_unordered(),
-      ::core::option::Option::None => Ok(()),
+    match order {
+      RegionOrder::Sorted => Ok(()),
+      RegionOrder::Unordered => self.validate_unordered(),
     }
   }
 
@@ -196,13 +203,9 @@ impl<'a> MemoryMap<'a> {
       for (_, later) in later_regions {
         let checked_value = later.end()?;
 
-        match ::core::primitive::bool::then_some(
-          region.start < checked_value && later.start < end,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => return Err(MemoryError::OverlappingRegions),
-          ::core::option::Option::None => {}
-        }
+        (!(region.start < checked_value && later.start < end))
+          .then_some(())
+          .ok_or_else(|| MemoryError::OverlappingRegions)?;
       }
     }
 
@@ -248,14 +251,16 @@ impl<'a> Frames<'a> {
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;
     let cursor = self.next;
 
-    match ::core::primitive::bool::then_some(self.region_end.saturating_sub(cursor) >= bytes, ())
-    {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(self.region_end.saturating_sub(cursor)),
+      &(bytes),
+    ) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         let checked_value = cursor.checked_add(bytes).ok_or(MemoryError::Overflow)?;
         self.next = checked_value;
         return Ok(cursor);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(usable) = self.map.usable();
@@ -265,13 +270,13 @@ impl<'a> Frames<'a> {
       let from = region.start.max(cursor);
       let end = region.end()?;
 
-      match ::core::primitive::bool::then_some(end.saturating_sub(from) >= bytes, ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(end.saturating_sub(from)), &(bytes)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           lowest = Some(lowest.map_or((from, end), |previous: (u64, u64)| {
             previous.min((from, end))
           }));
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
     }
 

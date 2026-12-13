@@ -175,9 +175,7 @@ fn find_lane(y1: f64, y2: f64, lanes: &mut Vec<f64>, depth: usize) -> f64 {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
     }
 
-    let ok = lanes.iter().all(|lane| (lane - candidate).abs() >= 10.0);
-
-    if ok {
+    if lanes.iter().all(|lane| (lane - candidate).abs() >= 10.0) {
         lanes.push(candidate);
         return candidate;
     }

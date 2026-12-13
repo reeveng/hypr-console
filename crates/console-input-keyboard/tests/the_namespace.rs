@@ -77,9 +77,9 @@ fn the_bin() -> Result<String, Failure> {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(line.contains("src/bin/keyboard.rs"), ()) {
-      ::core::option::Option::Some(()) => name = seen.clone(),
-      ::core::option::Option::None => {}
+    match Membership::from(line.contains("src/bin/keyboard.rs")) {
+      Membership::Included => name = seen.clone(),
+      Membership::Excluded => {}
     }
   }
 
@@ -122,7 +122,7 @@ fn the_keyboard_is_built_and_not_also_carried() -> Result<(), Failure> {
   let shipped = Path::new(ROOT).join("files/usr/local/bin").join(KEYBOARD);
 
   assert!(
-    matches!(shipped.symlink_metadata(), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
+    matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&shipped)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
     "there is a compiled keyboard in the tree again. The device builds this one now, and a \
          carried copy is the stale-binary bug this file exists for."
   );
@@ -190,4 +190,18 @@ fn the_keyboard_is_a_system_surface() {
       .contains(&console_input_controller::mode::KEYBOARD),
     "the keyboard is not in SYSTEM_SURFACES, so a keyboard over the desktop is read as a window"
   );
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

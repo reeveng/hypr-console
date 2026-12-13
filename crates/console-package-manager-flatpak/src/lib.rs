@@ -99,32 +99,30 @@ fn application(line: &str, installation: Installation) -> Result<Option<Applicat
     _ => return Ok(None),
   };
 
-  Ok(
-    match (id.contains('.') && !branch.is_empty()).then_some(()) {
-      Some(()) => Some(Application {
-        reference: Reference {
-          id: id.to_owned(),
-          branch: branch.to_owned(),
-          remote: remote.to_owned(),
-          installation,
-        },
-        title: match title {
-          "" => id.to_owned(),
-          _ => title.to_owned(),
-        },
-        version: version.to_owned(),
-      }),
-      None => None,
-    },
-  )
+  Ok(match (id.split_once('.'), branch) {
+    (None, _) | (Some(_), "") => None,
+    (Some(_), _) => Some(Application {
+      reference: Reference {
+        id: id.to_owned(),
+        branch: branch.to_owned(),
+        remote: remote.to_owned(),
+        installation,
+      },
+      title: match title {
+        "" => id.to_owned(),
+        _ => title.to_owned(),
+      },
+      version: version.to_owned(),
+    }),
+  })
 }
 
 fn invoke(mut command: Command, programs: &mut impl Programs) -> io::Result<String> {
   let output = programs.capture(command.env("LC_ALL", "C").stdin(Stdio::null()))?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    None => {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
+    Some(_) | None => {
       let detail = match std::str::from_utf8(&output.stderr) {
         Ok(message) => message.trim().to_owned(),
         Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),

@@ -39,6 +39,7 @@ use crate::src::owned_recon::ReconDst;
 use crate::src::strided::Strided;
 
 use console_core_geometry::Size;
+use console_core_never::Never;
 use std::num::NonZeroU32;
 
 #[derive(Clone, Copy)]
@@ -54,6 +55,57 @@ pub(super) type Itx1dFn =
 enum DcShortcut {
   Available,
   Unavailable,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RectangularScale {
+  Apply,
+  Skip,
+}
+
+impl From<bool> for RectangularScale {
+  fn from(two_to_one: bool) -> Self {
+    match two_to_one {
+      true => Self::Apply,
+      false => Self::Skip,
+    }
+  }
+}
+
+impl RectangularScale {
+  #[cfg(target_arch = "x86_64")]
+  pub(crate) const fn for_transform(size: TxfmSize) -> Result<Self, Never> {
+    use TxfmSize::*;
+
+    Ok(match size {
+      R4x8 | R8x4 | R8x16 | R16x8 | R16x32 | R32x16 | R32x64 | R64x32 => Self::Apply,
+      S4x4 | S8x8 | S16x16 | S32x32 | S64x64 | R4x16 | R16x4 | R8x32 | R32x8 | R16x64
+      | R64x16 => Self::Skip,
+    })
+  }
+
+  #[inline]
+  fn coefficient(self, sample: i32) -> Result<i32, Never> {
+    Ok(match self {
+      Self::Apply => sample.wrapping_mul(181).wrapping_add(128).wrapping_shr(8),
+      Self::Skip => sample,
+    })
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TransformDispatch {
+  Applied,
+  Fallback,
+}
+
+impl From<bool> for TransformDispatch {
+  fn from(applied: bool) -> Self {
+    match applied {
+      true => Self::Applied,
+      false => Self::Fallback,
+    }
+  }
 }
 
 struct TransformPlan {
@@ -123,7 +175,8 @@ fn inv_txfm_add_body<BD: BitDepth>(
   let bitdepth_max = bd.bitdepth_max().as_::<i32>();
   let col_stride = NonZeroU32::new(width).ok_or(Rav1dError::EINVAL)?;
   let shift = u32::from(plan.shift);
-  let is_rect2 = width.wrapping_mul(2) == height || height.wrapping_mul(2) == width;
+  let scaling =
+    RectangularScale::from(width.wrapping_mul(2) == height || height.wrapping_mul(2) == width);
   let rnd = 1_i32.wrapping_shl(shift).wrapping_shr(1);
   let Ok(w) = console_core_number_conversion::index(width);
   let Ok(h) = console_core_number_conversion::index(height);
@@ -137,19 +190,13 @@ fn inv_txfm_add_body<BD: BitDepth>(
     DcShortcut::Unavailable => 0_i32,
   };
 
-  match ::core::primitive::bool::then_some(eob < dc_threshold, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(eob), &(dc_threshold)) {
+    Some(::core::cmp::Ordering::Less) => {
       let coefficient = coeff.first_mut().ok_or(Rav1dError::EINVAL)?;
-      let mut dc = (*coefficient).as_::<i32>();
+      let sample = (*coefficient).as_::<i32>();
       *coefficient = BD::Coef::from(0_i16);
 
-      dc = match ::core::primitive::bool::then_some(is_rect2, ()) {
-        ::core::option::Option::Some(()) => {
-          dc.wrapping_mul(181).wrapping_add(128).wrapping_shr(8)
-        }
-        ::core::option::Option::None => dc,
-      };
-
+      let Ok(mut dc) = scaling.coefficient(sample);
       dc = dc.wrapping_mul(181).wrapping_add(128).wrapping_shr(8);
       dc = dc.wrapping_add(rnd).wrapping_shr(shift);
       dc = dc
@@ -174,7 +221,7 @@ fn inv_txfm_add_body<BD: BitDepth>(
 
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let TransformBuffers {
@@ -198,12 +245,8 @@ fn inv_txfm_add_body<BD: BitDepth>(
     for (pixel, column) in row.iter_mut().zip(coeff_2.chunks_exact(sh.max(1))) {
       let coefficient = column.get(y).ok_or(Rav1dError::EINVAL)?;
       let sample = (*coefficient).as_::<i32>();
-      *pixel = match ::core::primitive::bool::then_some(is_rect2, ()) {
-        ::core::option::Option::Some(()) => {
-          sample.wrapping_mul(181).wrapping_add(128).wrapping_shr(8)
-        }
-        ::core::option::Option::None => sample,
-      };
+      let Ok(scaled) = scaling.coefficient(sample);
+      *pixel = scaled;
     }
 
     (plan.row)(
@@ -538,10 +581,9 @@ fn check_transform<BD: BitDepth>(
     S64x64 => kind == DCT_DCT,
   };
 
-  match ::core::primitive::bool::then_some(supported && eob >= 0, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(Rav1dError::EINVAL),
-  }
+  (supported && eob >= 0)
+    .then_some(())
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   let Ok(extent) = size.extent();
   let Ok(bounds) = extent.map(u64::from);
@@ -567,7 +609,7 @@ impl Rav1dInvTxfmDSPContext {
     let Ok(ordinal) = size.ordinal();
     let Ok(tx_size) = console_core_number_conversion::index(ordinal);
 
-    let simd_handled = match ::core::cmp::Ord::cmp(
+    let dispatch = match ::core::cmp::Ord::cmp(
       &::core::convert::identity(available),
       &::core::convert::identity(full_coefficients),
     ) {
@@ -578,27 +620,23 @@ impl Rav1dInvTxfmDSPContext {
 
         #[cfg(target_arch = "x86_64")]
         {
-          use crate::src::safe_simd::itx::{TransformDispatch, itxfm_add_dispatch};
+          use crate::src::safe_simd::itx::itxfm_add_dispatch;
 
-          let Ok(dispatch) = itxfm_add_dispatch::<BD>(size, kind, dst, coeff, eob, bd);
-
-          match dispatch {
-            TransformDispatch::Applied => true,
-            TransformDispatch::Fallback => false,
-          }
+          let Ok(result) = itxfm_add_dispatch::<BD>(size, kind, dst, coeff, eob, bd);
+          result
         }
 
         #[cfg(target_arch = "aarch64")]
         {
-          crate::src::safe_simd::itx_arm::itxfm_add_dispatch::<BD>(
+          TransformDispatch::from(crate::src::safe_simd::itx_arm::itxfm_add_dispatch::<BD>(
             tx_size, tx_type, dst, coeff, eob, bd,
-          )
+          ))
         }
         #[cfg(target_arch = "wasm32")]
         {
-          crate::src::safe_simd::itx_wasm::itxfm_add_dispatch::<BD>(
+          TransformDispatch::from(crate::src::safe_simd::itx_wasm::itxfm_add_dispatch::<BD>(
             tx_size, tx_type, dst, coeff, eob, bd,
-          )
+          ))
         }
         #[cfg(not(any(
           target_arch = "x86_64",
@@ -607,16 +645,20 @@ impl Rav1dInvTxfmDSPContext {
         )))]
         {
           let _ = (tx_size, tx_type);
-          false
+          TransformDispatch::Fallback
         }
       }
-      ::core::cmp::Ordering::Less => false,
+      ::core::cmp::Ordering::Less => TransformDispatch::Fallback,
     };
-    let Ok(()) = crate::src::ablate::note_itx_shape(tx_size, BD::BITDEPTH, simd_handled);
+    let Ok(()) = crate::src::ablate::note_itx_shape(
+      tx_size,
+      BD::BITDEPTH,
+      matches!(dispatch, TransformDispatch::Applied),
+    );
 
-    match ::core::primitive::bool::then_some(simd_handled, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => add_scalar::<BD>(size, kind, dst, coeff, eob, bd),
+    match dispatch {
+      TransformDispatch::Applied => Ok(()),
+      TransformDispatch::Fallback => add_scalar::<BD>(size, kind, dst, coeff, eob, bd),
     }
   }
 }

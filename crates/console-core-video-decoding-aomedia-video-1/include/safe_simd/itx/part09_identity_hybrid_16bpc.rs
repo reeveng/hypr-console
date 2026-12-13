@@ -6,10 +6,9 @@ fn square_identity_residuals<const SIDE: usize>(
 ) -> Rav1dResult<[[i32; SIDE]; SIDE]> {
   let (columns, tail) = coefficients.as_chunks::<SIDE>();
 
-  match bool::then_some(columns.len() == SIDE && tail.is_empty(), ()) {
-    Some(()) => {}
-    None => return Err(Rav1dError::EINVAL),
-  }
+  (columns.len() == SIDE && tail.is_empty())
+    .then_some(())
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   let mut samples = [[0; SIDE]; SIDE];
 

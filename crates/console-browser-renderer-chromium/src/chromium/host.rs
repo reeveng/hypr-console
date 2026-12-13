@@ -13,7 +13,7 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::SingleEffectMachine;
-use console_operating_system_linux::calendar::LinuxClock;
+use console_operating_system_wall_clock_local::SystemWallClock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
 use rustix::net::{Shutdown, shutdown};
@@ -187,7 +187,7 @@ impl Host {
     let result = match message {
       Message::Reply(reply) => tab.reply(&mut self.pipe, reply),
       Message::Event(event) | Message::PageEvent(_, event) => {
-        tab.devtools_event(&mut self.pipe, event, &LinuxClock)
+        tab.devtools_event(&mut self.pipe, event, &SystemWallClock)
       }
       Message::Ignored => Ok(()),
     };

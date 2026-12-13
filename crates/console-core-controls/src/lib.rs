@@ -51,6 +51,7 @@
 
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -118,10 +119,7 @@ pub(crate) fn edges(frame: Rectangle<i32>) -> Result<Edges, Never> {
 pub(crate) fn inside(frame: Rectangle<i32>, at: Point<i32>) -> Result<Inside, Never> {
   let Ok(found) = console_core_highlight::under(at, std::slice::from_ref(&frame));
 
-  Ok(match found {
-    Some(_) => Inside::Yes,
-    None => Inside::No,
-  })
+  Ok(found.map_or(Inside::No, |_frame_index| Inside::Yes))
 }
 
 pub(crate) fn pill(frame: Rectangle<i32>, fill: Oklch) -> Result<Panel, Never> {
@@ -149,12 +147,10 @@ pub(crate) fn whole(many: u32) -> Result<i32, Never> {
 }
 
 pub(crate) fn toward<T: PartialEq>(now: T, wanted: T) -> Result<Answer<T>, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(now == wanted, ()) {
-      ::core::option::Option::Some(()) => Answer::Same,
-      ::core::option::Option::None => Answer::Now(wanted),
-    },
-  )
+  Ok(match Equality::from(now == wanted) {
+    Equality::Equal => Answer::Same,
+    Equality::Unequal => Answer::Now(wanted),
+  })
 }
 
 #[cfg(test)]

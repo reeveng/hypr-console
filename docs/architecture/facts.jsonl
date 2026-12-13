@@ -2428,7 +2428,6 @@
 {"package":"console-core-audio-decoding-moving-picture-experts-group-audio","target":"lib","kind":"builds","what":"console_core_audio_decoding_moving_picture_experts_group_audio"}
 {"package":"console-core-audio-decoding-ogg-container","target":"lib","kind":"builds","what":"console_core_audio_decoding_ogg_container"}
 {"package":"console-core-audio-decoding-opus","target":"lib","kind":"builds","what":"console_core_audio_decoding_opus"}
-{"package":"console-core-audio-decoding-tags","target":"lib","kind":"builds","what":"console_core_audio_decoding_tags"}
 {"package":"console-core-audio-decoding-uncompressed","target":"lib","kind":"builds","what":"console_core_audio_decoding_uncompressed"}
 {"package":"console-core-audio-decoding-vorbis","target":"lib","kind":"builds","what":"console_core_audio_decoding_vorbis"}
 {"package":"console-core-audio-decoding-wave-container","target":"lib","kind":"builds","what":"console_core_audio_decoding_wave_container"}

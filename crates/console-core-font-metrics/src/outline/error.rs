@@ -3,7 +3,8 @@
 use core::fmt;
 use read_fonts::types::GlyphId;
 
-pub use read_fonts::{ReadError, ps::error::Error as CffError};
+pub use read_fonts::ReadError;
+use read_fonts::ps;
 
 pub use super::glyf::HintError;
 pub use super::path::ToPathError;
@@ -26,7 +27,7 @@ pub enum DrawError {
   /// An anchor point had invalid indices.
   InvalidAnchorPoint(GlyphId, u16),
   /// Error occurred while loading a PostScript (CFF/CFF2) glyph.
-  PostScript(CffError),
+  PostScript(ps::error::Error),
   /// Conversion from outline to path failed.
   ToPath(ToPathError),
   /// Error occurred when reading font data.
@@ -53,8 +54,8 @@ impl From<ReadError> for DrawError {
   }
 }
 
-impl From<CffError> for DrawError {
-  fn from(value: CffError) -> Self {
+impl From<ps::error::Error> for DrawError {
+  fn from(value: ps::error::Error) -> Self {
     Self::PostScript(value)
   }
 }

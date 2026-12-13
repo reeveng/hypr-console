@@ -1,18 +1,20 @@
+use console_core_time::Duration;
 use std::io;
 use std::os::fd::AsFd;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read, run_main};
 use console_core_effect::{Cause, Classified, LiveClock, Recovery};
 use console_core_logging::{LocalLogging, LogDestination, Severity, install};
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_tracing::{Descriptor, SpanId};
 use console_events::ipc::{Client, Reply, Request, Trace};
-use console_events::{Unserved, place, serving};
+use console_events::{Unserved, place, serving, sources};
 use console_operating_system_linux::systemd::LocalSystemd;
 use console_operating_system_linux::{
-  program_lifetime::{LocalStopControls, StopSocket, stop_and_wait},
+  Effect,
+  program_lifetime::{LocalStopControls, StopControls, StopSocket, stop_and_wait},
   systemd,
 };
 use rustix::process::Pid;
@@ -109,14 +111,21 @@ fn main() -> ExitCode {
 const FATAL: u8 = 78;
 
 fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
-  let run = std::process::id();
+  let process = rustix::process::getpid();
+  let run = process.as_raw_pid().unsigned_abs();
   let Ok(clock) = LiveClock::started();
+  let Ok(controls) = LocalStopControls::with_clock(clock);
   let descriptor = Descriptor {
     name: "event relay",
     id: SpanId(u64::from(run)),
     parent: None,
   };
-  let served = serve(trace, managed, &clock, descriptor);
+  let served = serve(trace, managed, process, &clock, descriptor).run(&mut (
+    LocalPlaces,
+    LocalSystemd,
+    controls,
+    serving::LocalRelay::default(),
+  ));
 
   Ok(match served {
     Ok(()) => ExitCode::SUCCESS,
@@ -135,35 +144,49 @@ fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
   })
 }
 
-fn serve(
+#[must_use]
+fn serve<
+  Places: Locations,
+  Systemd: systemd::Service,
+  Controls: StopControls,
+  Relay: serving::Host,
+>(
   trace: Trace,
   managed: Presence,
+  process: Pid,
   clock: &LiveClock,
   descriptor: Descriptor,
-) -> Result<(), Unserved> {
-  let socket = console_core_places::LocalPlaces::run(place::socket())?;
-  let stop = match managed {
-    Presence::Absent => None,
-    Presence::Present => {
-      let control = LocalSystemd::run(systemd::stop_socket_path(rustix::process::getpid()))
-        .map_err(Unserved::Control)?;
-      let stop = LocalStopControls::run(StopSocket::bind(&control)).map_err(Unserved::Control)?;
+) -> impl Effect<(), Unserved, (Places, Systemd, Controls, Relay)> {
+  move |(places, service, controls, relay): &mut (Places, Systemd, Controls, Relay)| {
+    let socket = place::socket().run(places)?;
+    let stop = match managed {
+      Presence::Absent => None,
+      Presence::Present => {
+        let control = systemd::stop_socket_path(process)
+          .run(service)
+          .map_err(Unserved::Control)?;
+        let stop = StopSocket::bind(&control)
+          .run(controls)
+          .map_err(Unserved::Control)?;
 
-      Some(stop)
+        Some(stop)
+      }
+    };
+    let ended = serving::serve_live(
+      &socket,
+      |group, say| sources::LocalSources::run(sources::hold_at(*clock, group, say)),
+      trace,
+      clock,
+      descriptor,
+      stop.as_ref().map(AsFd::as_fd),
+    )
+    .run(relay);
+
+    match ended {
+      Ok(()) | Err(Cause::Interrupt) => Ok(()),
+      Err(Cause::Fail(fault)) => Err(fault),
+      Err(cause) => Err(Unserved::Scope(Box::new(cause))),
     }
-  };
-  let ended = serving::LocalSocket::run(serving::serve_live(
-    &socket,
-    trace,
-    clock,
-    descriptor,
-    stop.as_ref().map(AsFd::as_fd),
-  ));
-
-  match ended {
-    Ok(()) | Err(Cause::Interrupt) => Ok(()),
-    Err(Cause::Fail(fault)) => Err(fault),
-    Err(cause) => Err(Unserved::Scope(Box::new(cause))),
   }
 }
 

@@ -140,9 +140,9 @@ impl From<Unchecked> for Why {
 fn after_removal(checked: CheckResult, at: &Path, removal: std::io::Result<()>) -> CheckResult {
   let fault = match removal {
     Ok(()) => return checked,
-    Err(fault) => match bool::then_some(fault.kind() == std::io::ErrorKind::NotFound, ()) {
-      Some(()) => return checked,
-      None => fault,
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return checked,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => fault,
     },
   };
   let cleanup = format!("could not remove {}: {fault}", at.display());
@@ -258,10 +258,7 @@ mod tests {
     let mut twice: Vec<&str> = Vec::new();
 
     for check in CHECKS {
-      match ::core::primitive::bool::then_some(seen.insert(check.name), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => twice.push(check.name),
-      }
+      twice.extend(seen.replace(check.name));
     }
 
     assert!(twice.is_empty(), "two checks are called {twice:?}");

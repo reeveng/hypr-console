@@ -175,30 +175,26 @@ pub fn pool(said: &str) -> Result<BTreeSet<u32>, Never> {
 
   for row in &rows {
     match row.as_slice() {
-      [_, _, _, _, local, _, _, peer, ..] => {
-        match ::core::primitive::bool::then_some(local.ends_with(socket) && *peer != "0", ()) {
-          ::core::option::Option::Some(()) => {
-            let _ = peers.insert(*peer);
-          }
-          ::core::option::Option::None => {}
+      [_, _, _, _, local, _, _, peer, ..] => match (local.ends_with(socket), *peer) {
+        (true, "0") | (false, _) => {}
+        (true, peer_address) => {
+          let _ = peers.insert(peer_address);
         }
-      }
+      },
       _ => {}
     }
   }
 
   for row in &rows {
     match row.as_slice() {
-      [_, _, _, _, _, inode, _, _, users, ..] => {
-        match ::core::primitive::bool::then_some(peers.contains(inode), ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(found) = pids(users);
+      [_, _, _, _, _, inode, _, _, users, ..] => match Membership::from(peers.contains(inode)) {
+        Membership::Included => {
+          let Ok(found) = pids(users);
 
-            connected.extend(found);
-          }
-          ::core::option::Option::None => {}
+          connected.extend(found);
         }
-      }
+        Membership::Excluded => {}
+      },
       _ => {}
     }
   }
@@ -215,24 +211,27 @@ fn subscribes(facts: &[Fact], target: &Target) -> Result<Subscribes, Never> {
   };
   let linked = |fact: &&Fact| fact.target == LIBRARY && reach.contains(&fact.package);
 
-  Ok(
-    match ::core::primitive::bool::then_some(
-      facts
-        .iter()
-        .filter(|fact| fact.kind == Kind::Subscribes)
-        .any(|fact| own(&fact) || linked(&fact)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Subscribes::Yes,
-      ::core::option::Option::None => Subscribes::No,
-    },
-  )
+  Ok(Subscribes::from(
+    facts
+      .iter()
+      .filter(|fact| fact.kind == Kind::Subscribes)
+      .any(|fact| own(&fact) || linked(&fact)),
+  ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Subscribes {
   Yes,
   No,
+}
+
+impl From<bool> for Subscribes {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub fn subscribers(facts: &[Fact]) -> Result<BTreeSet<String>, Never> {
@@ -311,10 +310,11 @@ fn units_compared(architecture: &Architecture, seen: &Seen) -> Result<Vec<Differ
   }) {
     let Ok(declines) = field(&unit.text, SERVICE, DECLINES);
 
-    match declines {
-      Some(_) => {}
-      None => found.push(Difference::NotRunning(unit.name.clone())),
-    }
+    found.extend(
+      declines
+        .is_none()
+        .then(|| Difference::NotRunning(unit.name.clone())),
+    );
   }
 
   Ok(found)
@@ -586,5 +586,19 @@ u_str ESTAB  0      0      * 301 * 302 users:((\"pipewire\",pid=30,fd=5))
         Difference::Orphaned(String::from("console-bar"), 20),
       ]
     );
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

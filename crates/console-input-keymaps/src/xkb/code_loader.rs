@@ -109,9 +109,9 @@ impl CodeLoader {
     self.partial_path.extend_from_slice(name);
     let wanted = Path::new(OsStr::from_bytes(&self.partial_path));
 
-    let walk = match ::core::primitive::bool::then_some(wanted.is_absolute(), ()) {
-      ::core::option::Option::Some(()) => CodeIterTy::Absolute { path: Some(wanted) },
-      ::core::option::Option::None => {
+    let walk = match PathOrigin::from(wanted.is_absolute()) {
+      PathOrigin::Absolute => CodeIterTy::Absolute { path: Some(wanted) },
+      PathOrigin::Relative => {
         let Ok(relative) = RelativeName::new(wanted);
 
         match relative {
@@ -282,4 +282,18 @@ fn read(
   };
   entry.push(Some(res.clone()));
   Ok(Some(Ok((res.path, res.code))))
+}
+
+enum PathOrigin {
+  Absolute,
+  Relative,
+}
+
+impl ::core::convert::From<bool> for PathOrigin {
+  fn from(absolute: bool) -> Self {
+    match absolute {
+      true => Self::Absolute,
+      false => Self::Relative,
+    }
+  }
 }

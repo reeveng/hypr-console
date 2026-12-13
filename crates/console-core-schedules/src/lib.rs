@@ -41,7 +41,7 @@
 #![forbid(unsafe_code)]
 
 use console_core_never::Never;
-use core::time::Duration;
+use console_core_time::Duration;
 
 pub const BETWEEN: Duration = Duration::from_millis(50);
 

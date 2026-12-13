@@ -16,7 +16,6 @@
 //! the first press says why.
 
 use console_core_internal_programs::InternalProgram;
-use std::path::{Path, PathBuf};
 
 use console_core_arguments::{Flag, Presence, Takes};
 use console_core_bytes::Bytes;
@@ -24,7 +23,7 @@ use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_input_bindings::moved::Tasks;
 use console_input_controller::actions::special_workspace_job;
-use console_program_contract::{Command, Effect, Event, FileWrite, Notification};
+use console_program_contract::{Command, Effect, Event, FilePath, FileWrite, Notification};
 
 use crate::rows::{Part, question};
 
@@ -55,9 +54,9 @@ impl Empty {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
   Nowhere,
-  Initial { at: PathBuf, empty: Empty },
-  Set { at: PathBuf },
-  NamingSpecialWorkspace { at: PathBuf },
+  Initial { at: FilePath, empty: Empty },
+  Set { at: FilePath },
+  NamingSpecialWorkspace { at: FilePath },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,12 +200,12 @@ fn decide(
   Ok(turn)
 }
 
-fn emptied(at: &Path) -> Result<FileWrite, Never> {
+fn emptied(at: &FilePath) -> Result<FileWrite, Never> {
   let Ok(none) = Tasks::none();
   let Ok(contents) = none.serialize();
 
   Ok(FileWrite {
-    path: console_program_contract::FilePath::from(at),
+    path: at.clone(),
     contents: Bytes::from(contents),
   })
 }
@@ -219,7 +218,7 @@ mod tests {
 
   fn table(at: &str, empty: Empty) -> Result<Setting, Never> {
     Ok(Setting::Initial {
-      at: PathBuf::from(at),
+      at: FilePath::from(at),
       empty,
     })
   }

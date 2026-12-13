@@ -53,9 +53,11 @@ where
   fn filter(&self, kind: DiagnosticKind, fatality: Fatality) -> Result<Relevance, Never> {
     let Ok(severity) = kind.severity();
 
-    match ::core::primitive::bool::then_some(severity >= self.1, ()) {
-      ::core::option::Option::Some(()) => self.0.filter(kind, fatality),
-      ::core::option::Option::None => Ok(Relevance::Irrelevant),
+    match ::core::cmp::PartialOrd::partial_cmp(&(severity), &(self.1)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        self.0.filter(kind, fatality)
+      }
+      Some(::core::cmp::Ordering::Less) | None => Ok(Relevance::Irrelevant),
     }
   }
 

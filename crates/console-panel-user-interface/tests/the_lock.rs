@@ -14,12 +14,19 @@
 //! goes. Ask through the door it came out of and nothing replaces it, which is
 //! how a finger closes a panel it opened from the bar.
 
+use console_core_time::Duration;
 use std::io::BufReader;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::Stdio;
 
+use console_core_external_programs::command_for;
 use console_core_never::Never;
+use console_core_processes::pipe::TimedReader;
+use console_operating_system_linux::Effect;
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_program_lifetime::LocalChildren;
+use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -64,61 +71,54 @@ fn runtime(what: &str) -> Result<PathBuf, Failure> {
   Ok(runtime)
 }
 
-#[cfg(test)]
-fn spawn_other(runtime: &Path, how: How, name: &str) -> Result<Child, Failure> {
+fn spawn_other(runtime: &Path, how: How, name: &str) -> Result<BoundToParent, Failure> {
   let Ok(word) = how.word();
-  let mut child = Command::new(OTHER)
+  let Ok(mut command) = command_for(OTHER);
+  command
     .args([word, name])
     .env("XDG_RUNTIME_DIR", runtime)
-    .stdout(Stdio::piped())
-    .spawn()?;
-  let voice = child.stdout.take().ok_or("the picker has no voice")?;
-  let reader = console_operating_system_linux::program_lifetime::TimedReader::new(
-    std::os::fd::OwnedFd::from(voice),
-    PATIENCE,
-  )?;
+    .stdout(Stdio::piped());
+  let mut child = alongside().run(&mut command)?;
+  let Ok(stdout) = child.take_stdout();
+  let voice = stdout.ok_or("the picker has no voice")?;
+  let reader = TimedReader::new(OwnedFd::from(voice), PATIENCE)?;
   let Ok(mut lines) = console_core_bounded_reads::text_lines(BufReader::new(reader), 64);
   let spoken = lines.next().transpose()?;
   let said = spoken.ok_or("the picker closed its voice")?;
 
-  assert_eq!(said.trim(), "held");
-
-  Ok(child)
+  match said.trim() {
+    "held" => Ok(child),
+    other => Err(Failure::from(format!(
+      "expected the picker to report it held the lock, got {other:?}"
+    ))),
+  }
 }
 
 fn run_other(runtime: &Path, how: How, name: &str) -> Result<String, Failure> {
   let Ok(word) = how.word();
-  let done = console_program_lifetime::Effect::run(
-    console_program_lifetime::capture_output(),
-    Command::new(OTHER)
-      .args([word, name])
-      .env("XDG_RUNTIME_DIR", runtime),
-  )?;
+  let Ok(mut command) = command_for(OTHER);
+  command.args([word, name]).env("XDG_RUNTIME_DIR", runtime);
+  let done = console_program_lifetime::capture_output().run(&mut command)?;
 
   let said = String::from_utf8(done.stdout)?;
 
   Ok(said.trim().to_owned())
 }
 
-fn ended(up: &mut Child) -> Result<Ended, Never> {
-  let Ok(patience) = console_waiting::Schedule::of(PATIENCE);
-  let ended =
-    console_waiting::clock::LiveClock::run(console_waiting::until_handed(patience, up, |up_2| {
-      Ok(match up_2.try_wait() {
-        Ok(Some(_ended)) => console_waiting::Ready::Yes,
-        Ok(None) => console_waiting::Ready::NotYet,
-        Err(_unasked) => console_waiting::Ready::NotYet,
-      })
-    }));
+fn ended(up: &mut BoundToParent) -> Result<Ended, Failure> {
+  let Ok(patience) = Schedule::of(PATIENCE);
+  let exited = LiveClock::run(until_some_handed_result(patience, up, |child| {
+    LocalChildren::run(child.try_wait())
+  }))?;
 
-  Ok(match ended {
-    Ok(console_waiting::Outcome::Happened) => Ended::Yes,
-    Ok(console_waiting::Outcome::RanOut) => {
-      let _the_child_may_exit_at_the_timeout = up.kill();
+  match exited {
+    Some(_status) => Ok(Ended::Yes),
+    None => {
+      let _terminated = LiveClock::run(up.terminate_within(PATIENCE))?;
 
-      Ended::No
+      Ok(Ended::No)
     }
-  })
+  }
 }
 
 #[test]
@@ -126,13 +126,10 @@ fn the_door_that_opened_it_closes_it() -> Result<(), Failure> {
   let runtime = runtime("same-door")?;
   let mut up = spawn_other(&runtime, How::Hold, "settings Sound")?;
   let answer = run_other(&runtime, How::Ask, "settings Sound")?;
+  let dismissed = ended(&mut up)?;
 
   assert_eq!(answer, "no");
-  assert_eq!(
-    ended(&mut up),
-    Ok(Ended::Yes),
-    "the panel that was up is still up"
-  );
+  assert_eq!(dismissed, Ended::Yes, "the panel that was up is still up");
 
   Ok(())
 }
@@ -142,11 +139,12 @@ fn a_door_that_names_no_tab_is_still_the_door_it_came_out_of() -> Result<(), Fai
   let runtime = runtime("no-tab")?;
   let mut up = spawn_other(&runtime, How::Hold, "notifications ")?;
   let answer = run_other(&runtime, How::Ask, "notifications ")?;
+  let dismissed = ended(&mut up)?;
 
   assert_eq!(answer, "no");
   assert_eq!(
-    ended(&mut up),
-    Ok(Ended::Yes),
+    dismissed,
+    Ended::Yes,
     "the bell opened again the panel it had just put away"
   );
 
@@ -158,9 +156,10 @@ fn another_door_takes_its_place() -> Result<(), Failure> {
   let runtime = runtime("other-door")?;
   let mut up = spawn_other(&runtime, How::Hold, "settings Sound")?;
   let answer = run_other(&runtime, How::Ask, "settings Battery")?;
+  let dismissed = ended(&mut up)?;
 
   assert_eq!(answer, "yes");
-  assert_eq!(ended(&mut up), Ok(Ended::Yes), "two panels are up at once");
+  assert_eq!(dismissed, Ended::Yes, "two panels are up at once");
 
   Ok(())
 }
@@ -170,12 +169,10 @@ fn the_screen_is_taken_before_it_is_drawn_on() -> Result<(), Failure> {
   let runtime = runtime("in-order")?;
   let mut up = spawn_other(&runtime, How::Hold, "menu")?;
   let answer = run_other(&runtime, How::Ask, "settings ")?;
+  let exited = LocalChildren::run(up.try_wait())?;
 
   assert_eq!(answer, "yes");
-  assert!(
-    up.try_wait().is_ok_and(|ended| ended.is_some()),
-    "it drew before the last one had gone"
-  );
+  assert!(exited.is_some(), "it drew before the last one had gone");
 
   Ok(())
 }
@@ -207,18 +204,15 @@ fn a_picker_on_its_way_is_left_to_come() -> Result<(), Failure> {
   let runtime = runtime("coming")?;
   let mut coming = spawn_other(&runtime, How::Coming, "menu")?;
   let answer = run_other(&runtime, How::Ask, "menu")?;
+  let exited = LocalChildren::run(coming.try_wait())?;
 
   assert_eq!(answer, "no");
   assert!(
-    coming.try_wait().is_ok_and(|ended| ended.is_none()),
+    exited.is_none(),
     "the menu that was coming was cancelled by the press that waited for it"
   );
 
-  coming.kill()?;
-  let _cleaned_up = console_program_lifetime::Children::wait(
-    &mut console_program_lifetime::LocalChildren,
-    &mut coming,
-  )?;
+  let _cleaned_up = LiveClock::run(coming.terminate_within(PATIENCE))?;
 
   Ok(())
 }
@@ -231,11 +225,7 @@ fn a_picker_whose_window_has_gone_hands_the_screen_over() -> Result<(), Failure>
 
   assert_eq!(answer, "yes");
 
-  let _the_previous_picker_may_already_be_gone = last.kill();
-  let _exit = console_program_lifetime::Children::wait(
-    &mut console_program_lifetime::LocalChildren,
-    &mut last,
-  )?;
+  let _exit = LiveClock::run(last.terminate_within(PATIENCE))?;
 
   Ok(())
 }
@@ -248,11 +238,7 @@ fn a_picker_that_never_draws_is_taken_over() -> Result<(), Failure> {
 
   assert_eq!(answer, "yes");
 
-  let _the_timed_out_picker_may_already_be_gone = never.kill();
-  let _exit = console_program_lifetime::Children::wait(
-    &mut console_program_lifetime::LocalChildren,
-    &mut never,
-  )?;
+  let _exit = LiveClock::run(never.terminate_within(PATIENCE))?;
 
   Ok(())
 }

@@ -14,12 +14,12 @@ impl<'a> IRI<'a> {
     let Ok(()) = s.skip_spaces();
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(calc_char_pos) = s.calc_char_pos();
         return Err(Error::UnexpectedData(calc_char_pos));
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     Ok(Self(link))
@@ -40,12 +40,12 @@ impl<'a> FuncIRI<'a> {
     let Ok(()) = s.skip_spaces();
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(calc_char_pos) = s.calc_char_pos();
         return Err(Error::UnexpectedData(calc_char_pos));
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     Ok(Self(link))
@@ -75,17 +75,13 @@ impl<'a> Stream<'a> {
 
     let opening = self.curr_byte()?;
     let quote = match opening {
-      quoted @ (b'\'' | b'"') => Some(quoted),
-      _ => None,
-    };
-
-    match quote {
-      ::core::option::Option::Some(_) => {
+      quoted @ (b'\'' | b'"') => {
         let Ok(()) = self.advance(1);
         let Ok(()) = self.skip_spaces();
+        Some(quoted)
       }
-      ::core::option::Option::None => {}
-    }
+      _ => None,
+    };
 
     self.consume_byte(b'#')?;
     let link = match quote {
@@ -108,12 +104,9 @@ impl<'a> Stream<'a> {
       1.. => {}
     }
 
-    match ::core::primitive::bool::then_some(link.contains('\'') || link.contains('"'), ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(Error::InvalidValue);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(link.contains('\'') || link.contains('"')))
+      .then_some(())
+      .ok_or_else(|| Error::InvalidValue)?;
 
     let Ok(()) = self.skip_spaces();
 

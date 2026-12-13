@@ -76,7 +76,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_words::Words;
 pub use console_operating_system_linux::Effect;
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use std::process::{Command, Stdio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Words)]
@@ -254,7 +254,6 @@ impl Drop for Staying {
 #[cfg(test)]
 mod tests {
   use std::error::Error;
-  use std::process::Command;
 
   use super::*;
 
@@ -300,7 +299,7 @@ mod tests {
   }
 
   fn taking_with(program: &str) -> Result<InhibitResult, Never> {
-    let mut asking = Command::new(program);
+    let Ok(mut asking) = console_core_external_programs::command_for(program);
     asking.stdin(Stdio::piped());
 
     Ok(
@@ -330,7 +329,11 @@ mod tests {
     };
     drop(staying);
 
-    match std::fs::metadata(format!("/proc/{id}/stat")) {
+    let metadata = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::metadata(format!("/proc/{id}/stat")),
+    );
+
+    match metadata {
       Ok(_) => {
         return Err(std::io::Error::other(
           "the child holding the lock outlived the lock",

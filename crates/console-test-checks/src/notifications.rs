@@ -48,6 +48,7 @@
 //! gesture on the card now, which is a line of code nothing but a screen would
 //! ever catch the loss of.
 
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -179,9 +180,9 @@ fn dismiss_by_touch(stage: &mut Desktop) -> CheckResult {
   let at = inside(stage)?;
   let after = stage.color(at)?;
 
-  let gone = match ::core::primitive::bool::then_some(after == panel, ()) {
-    ::core::option::Option::Some(()) => Ready::NotYet,
-    ::core::option::Option::None => Ready::Yes,
+  let gone = match Equality::from(after == panel) {
+    Equality::Equal => Ready::NotYet,
+    Equality::Unequal => Ready::Yes,
   };
 
   expect_ready(gone, || {
@@ -197,10 +198,7 @@ fn dismiss_by_touch(stage: &mut Desktop) -> CheckResult {
 fn came_up(stage: &mut Device) -> Result<Ready, Never> {
   let Ok(where_) = stage.layer(showing::WHO);
 
-  Ok(match where_ {
-    Some(_) => Ready::Yes,
-    None => Ready::NotYet,
-  })
+  Ok(where_.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
 }
 
 fn closed_state(stage: &mut Device) -> Result<Ready, Never> {

@@ -17,10 +17,10 @@
 //! libnotify does.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_external_programs::{LocalPrograms, Programs};
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::Command;
 
 const UPDATING: &str = env!("CARGO_BIN_EXE_console-updating");
 
@@ -61,21 +61,21 @@ impl Subscriber {
   }
 
   fn run(&self, word: &str) -> Result<(), Failure> {
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      allow(
-        explicit026_env_read_once,
-        reason = "the program is run with the stub in front of the path this test was given, so the path it was given is what is read"
-      )
-    )]
-    let given = std::env::var("PATH")?;
+    let Ok(configured) = LocalPrograms.path_setting();
+    let search_path = configured.ok_or(std::env::VarError::NotPresent)?;
+    let given = search_path
+      .into_string()
+      .map_err(std::env::VarError::NotUnicode)?;
     let path = format!("{}:{given}", self.here.join("bin").display());
     let _status = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      Command::new(UPDATING)
-        .arg(word)
-        .env("PATH", path)
-        .env("XDG_RUNTIME_DIR", self.here.join("run")),
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(UPDATING);
+        prepared_command
+      }
+      .arg(word)
+      .env("PATH", path)
+      .env("XDG_RUNTIME_DIR", self.here.join("run")),
     )?;
 
     Ok(())

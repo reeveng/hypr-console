@@ -39,6 +39,20 @@ use std::path::Path;
 use console_manifest_engine::machines;
 use reading::{Failure, Section, read, root, section};
 
+enum ProgramName {
+  Known,
+  Unknown,
+}
+
+impl From<bool> for ProgramName {
+  fn from(known: bool) -> Self {
+    match known {
+      true => Self::Known,
+      false => Self::Unknown,
+    }
+  }
+}
+
 fn crates() -> Result<Vec<String>, Failure> {
   let Ok(root) = root();
   let mut found = Vec::new();
@@ -142,20 +156,14 @@ fn every_desktop_entry_is_named_for_something_this_tree_still_uses() -> Result<(
   let mut stale = Vec::new();
 
   for name in entries {
-    match known.contains(&name).then_some(()) {
-      Some(()) => continue,
-      None => {}
+    match ProgramName::from(known.contains(&name)) {
+      ProgramName::Known => continue,
+      ProgramName::Unknown => {}
     }
 
     let program = executable(&name)?;
 
-    match program
-      .is_some_and(|command| known.contains(&command))
-      .then_some(())
-    {
-      Some(()) => {}
-      None => stale.push(name),
-    }
+    stale.extend((!program.is_some_and(|command| known.contains(&command))).then_some(name));
   }
 
   assert!(

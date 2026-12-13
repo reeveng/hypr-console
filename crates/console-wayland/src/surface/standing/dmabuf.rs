@@ -4,6 +4,7 @@
 
 use std::os::fd::BorrowedFd;
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_response_times::frames::PresentationCounts;
@@ -346,9 +347,9 @@ impl Dispatch<wl_buffer::WlBuffer, Imported> for Bound {
     _: &Connection,
     _: &QueueHandle<Self>,
   ) {
-    match matches!(event, wl_buffer::Event::Release).then_some(()) {
-      Some(()) => buffer.destroy(),
-      None => {}
+    match Equality::from(matches!(event, wl_buffer::Event::Release)) {
+      Equality::Equal => buffer.destroy(),
+      Equality::Unequal => {}
     }
   }
 }

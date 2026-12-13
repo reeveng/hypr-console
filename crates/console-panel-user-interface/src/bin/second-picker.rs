@@ -14,12 +14,13 @@ use console_core_arguments::{Command, Operands, Subcommand, ValidationError, rea
 use console_core_never::Never;
 use console_core_words::Words;
 use console_panel_user_interface::picker::{Again, Alone, alone, gone, mark_drawn};
+use console_waiting::clock::{Clock, LiveClock};
 
-const KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+const KEPT: console_core_time::Duration = console_core_time::Duration::from_secs(30);
 
-const DRAWING: std::time::Duration = std::time::Duration::from_millis(200);
+const DRAWING: console_core_time::Duration = console_core_time::Duration::from_millis(200);
 
-const GOING: std::time::Duration = std::time::Duration::from_millis(300);
+const GOING: console_core_time::Duration = console_core_time::Duration::from_millis(300);
 
 fn as_word(so: Alone) -> Result<&'static str, Never> {
   Ok(match so {
@@ -28,17 +29,8 @@ fn as_word(so: Alone) -> Result<&'static str, Never> {
   })
 }
 
-fn posing(for_: std::time::Duration) -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit021_no_sleeping",
-    allow(
-      explicit021_no_sleeping,
-      reason = "this program is a clock and nothing else: it exists so a test has a second process that holds the screen for a known length of time, or draws late, or leaves late, and the waiting is the behavior being posed rather than something being waited for"
-    )
-  )]
-  std::thread::sleep(for_);
-
-  Ok(())
+fn posing(for_: console_core_time::Duration) -> Result<(), Never> {
+  LiveClock::run(|clock: &mut LiveClock| clock.pause(for_))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]

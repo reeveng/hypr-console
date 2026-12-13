@@ -65,12 +65,12 @@ impl core::str::FromStr for Angle {
 
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(calc_char_pos) = s.calc_char_pos();
         return Err(Error::UnexpectedData(calc_char_pos));
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     let Ok(angle) = Self::new(l.number, l.unit);

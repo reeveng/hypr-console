@@ -168,9 +168,23 @@ fn filter_for_function(
       return Ok(None);
     }
   };
-  let Ok(rect) = match matches!(kind, Kind::DropShadow(_) | Kind::GaussianBlur(_)).then_some(()) {
-    Some(()) => NonZeroRect::from_xywh(-0.5, -0.5, 2.0, 2.0),
-    None => NonZeroRect::from_xywh(-0.1, -0.1, 1.2, 1.2),
+  let Ok(rect) = match &kind {
+    Kind::DropShadow(_) | Kind::GaussianBlur(_) => NonZeroRect::from_xywh(-0.5, -0.5, 2.0, 2.0),
+    Kind::Blend(_)
+    | Kind::ColorMatrix(_)
+    | Kind::ComponentTransfer(_)
+    | Kind::Composite(_)
+    | Kind::ConvolveMatrix(_)
+    | Kind::DiffuseLighting(_)
+    | Kind::DisplacementMap(_)
+    | Kind::Flood(_)
+    | Kind::Image(_)
+    | Kind::Merge(_)
+    | Kind::Morphology(_)
+    | Kind::Offset(_)
+    | Kind::SpecularLighting(_)
+    | Kind::Tile(_)
+    | Kind::Turbulence(_) => NonZeroRect::from_xywh(-0.1, -0.1, 1.2, 1.2),
   };
   let region = match rect {
     Some(region) => region,
@@ -284,10 +298,12 @@ fn convert_url(
   let Ok(units) = convert_units(node, AId::FilterUnits, Units::ObjectBoundingBox);
   let Ok(primitive_units) = convert_units(node, AId::PrimitiveUnits, Units::UserSpaceOnUse);
 
-  let cacheable = units == Units::UserSpaceOnUse && primitive_units == Units::UserSpaceOnUse;
+  let reuse = converter::DefinitionReuse::from(
+    units == Units::UserSpaceOnUse && primitive_units == Units::UserSpaceOnUse,
+  );
 
-  match ::core::primitive::bool::then_some(cacheable, ()) {
-    ::core::option::Option::Some(()) => {
+  match reuse {
+    converter::DefinitionReuse::Shared => {
       let Ok(element_id) = node.element_id();
 
       match cache.filters.get(element_id) {
@@ -297,7 +313,7 @@ fn convert_url(
         None => {}
       }
     }
-    ::core::option::Option::None => {}
+    converter::DefinitionReuse::PerObject => {}
   }
 
   let rect_2 = filter_definition_region(node, units, state, object_bbox)?;
@@ -329,19 +345,19 @@ fn convert_url(
   let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
   let mut id = non_empty_string.ok_or(FilterReferenceFault::MissingId)?;
 
-  match ::core::primitive::bool::then_some(
-    !cacheable
-      && cache.filters.contains_key({
-        let Ok(explicit_value) = id.get();
-        explicit_value
-      }),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      let Ok(gen_filter_id) = cache.gen_filter_id();
-      id = gen_filter_id;
+  match reuse {
+    converter::DefinitionReuse::PerObject => {
+      let Ok(name) = id.get();
+
+      match crate::Presence::from(cache.filters.contains_key(name)) {
+        crate::Presence::Present => {
+          let Ok(new_id) = cache.gen_filter_id();
+          id = new_id;
+        }
+        crate::Presence::Absent => {}
+      }
     }
-    ::core::option::Option::None => {}
+    converter::DefinitionReuse::Shared => {}
   }
 
   let id_copy = ({
@@ -421,8 +437,8 @@ fn collect_children(
     idx: 1,
   };
 
-  let scale = match ::core::primitive::bool::then_some(units == Units::ObjectBoundingBox, ()) {
-    ::core::option::Option::Some(()) => match object_bbox {
+  let scale = match units {
+    Units::ObjectBoundingBox => match object_bbox {
       Some(object_bbox_2) => {
         let Ok(size) = object_bbox_2.size();
 
@@ -432,7 +448,7 @@ fn collect_children(
         return Ok(Vec::new());
       }
     },
-    ::core::option::Option::None => {
+    Units::UserSpaceOnUse => {
       let Ok(size) = Size::from_wh(1.0, 1.0);
 
       match size {
@@ -634,12 +650,10 @@ fn resolve_primitive_region(
         None => return Ok(None),
       };
 
-      match matches!(kind, EId::FeFlood | EId::FeImage).then_some(()) {
-        Some(()) => match bbox {
-          Some(bounds) => rect.bbox_transform(bounds),
-          None => Ok(None),
-        },
-        None => region.bbox_transform(rect),
+      match (kind, bbox) {
+        (EId::FeFlood | EId::FeImage, Some(bounds)) => rect.bbox_transform(bounds),
+        (EId::FeFlood | EId::FeImage, None) => Ok(None),
+        (_, _) => region.bbox_transform(rect),
       }
     }
   }
@@ -672,13 +686,10 @@ fn resolve_input(
 
   match &input {
     Input::SourceGraphic | Input::SourceAlpha => Ok(input),
-    Input::Reference(name) => match primitives
+    Input::Reference(name) => primitives
       .iter()
       .find(|primitive| primitive.result == *name)
-    {
-      Some(_) => Ok(input),
-      None => previous_input(primitives),
-    },
+      .map_or_else(|| previous_input(primitives), |_| Ok(input)),
   }
 }
 
@@ -1479,11 +1490,11 @@ fn convert_specular_lighting(
     ::core::option::Option::None => 1.0,
   };
 
-  match ::core::primitive::bool::then_some(!(1.0..=128.0).contains(&specular_exponent), ()) {
-    ::core::option::Option::Some(()) => {
+  match RangeMembership::from((1.0..=128.0).contains(&specular_exponent)) {
+    RangeMembership::Outside => {
       return Ok(None);
     }
-    ::core::option::Option::None => {}
+    RangeMembership::Within => {}
   }
 
   let Ok(specular_exponent_2) = crate::f32_bound(crate::UnitClamp {
@@ -1817,18 +1828,11 @@ fn convert_turbulence(fe: SvgNode) -> core::result::Result<Kind, console_core_ne
     None => (PositiveF32::ZERO, PositiveF32::ZERO),
   };
 
-  let Ok(fe_attribute) = fe.attribute(AId::NumOctaves);
-  let mut num_octaves = match fe_attribute {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => 1.0,
+  let Ok(octaves) = fe.attribute::<f32>(AId::NumOctaves);
+  let num_octaves = match octaves {
+    Some(authored) => authored,
+    None => 1.0,
   };
-
-  match ::core::primitive::bool::then_some(num_octaves.is_sign_negative(), ()) {
-    ::core::option::Option::Some(()) => {
-      num_octaves = 0.0;
-    }
-    ::core::option::Option::None => {}
-  }
 
   let kind = match match {
     let Ok(explicit_value) = fe.attribute(AId::Type);
@@ -2120,4 +2124,18 @@ fn convert_drop_shadow_function(
     color: color_2,
     opacity,
   }))
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
 }

@@ -20,7 +20,7 @@ pub fn palette() -> Result<BTreeMap<String, String>, console_core_never::Never> 
   ) {
     Ok(said) => said,
     Err(fault) => {
-      eprintln!("console-test-stages: {}: {fault}", at.display());
+      console_core_logging::warn!("console-test-stages: {}: {fault}", at.display());
 
       String::new()
     }

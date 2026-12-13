@@ -26,15 +26,12 @@ pub(crate) fn apply_inverse(
   let Ok(transform1) = info1.wavelet_transform();
   let Ok(transform2) = info2.wavelet_transform();
 
-  match (wavelet == transform1
+  (wavelet == transform1
     && transform1 == transform2
     && s0.container.len() == s1.container.len()
     && s1.container.len() == s2.container.len())
   .then_some(())
-  {
-    Some(()) => {}
-    None => return Err(crate::DecodeError::Color(ColorError::Mct)),
-  }
+  .ok_or_else(|| crate::DecodeError::Color(ColorError::Mct))?;
 
   let Ok(first) = s0.container.samples_mut();
   let Ok(second) = s1.container.samples_mut();

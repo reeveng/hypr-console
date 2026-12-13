@@ -1,5 +1,4 @@
 use std::os::unix::process::ExitStatusExt;
-use std::process::Command;
 
 use console_application_calculator_configuration::{Error, Format, Request};
 use console_program_runtime::configuration;
@@ -182,9 +181,10 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
       }
     }
 
+    let Ok(mut command) = console_core_external_programs::command_for(&executable);
     let status = console_core_processes::Effect::run(
       console_core_processes::wait_for_exit(),
-      Command::new(&executable)
+      command
         .args([
           "--exact",
           "scoped_tests::killed_calculator_writer",

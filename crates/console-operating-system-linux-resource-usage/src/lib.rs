@@ -110,17 +110,16 @@
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use console_battery::Charge;
-use console_core_atomic_writes::{Effect, LocalFiles, read};
+use console_core_atomic_writes::{Effect, LocalFiles, filesystem, read};
 use console_core_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
-use console_operating_system_linux_battery::{LocalBattery, charge, first_system_battery};
+use console_operating_system_battery::charge;
+use console_operating_system_battery_linux::{LocalBattery, first_system_battery};
 
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, Seconds, WattHours, largest, serialize};
 
@@ -605,8 +604,7 @@ fn measure(at: u64) -> Result<Moment, Never> {
     }
     None => (None, None),
   };
-  let Ok(text) = LocalBattery::run(charge());
-  let Ok(charged) = Charge::of(&text);
+  let Ok(charged) = LocalBattery::run(charge());
   let Ok(Running { busy, held }) = running_processes();
   let Ok(restarts) = restarts();
   let Ok(crashes) = crashes();
@@ -651,18 +649,11 @@ fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
     None => {}
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "a log appended to a line at a time: a rename over it would take away every reading already in it, and one short line written to an O_APPEND descriptor lands whole"
-    )
-  )]
-  let mut file = OpenOptions::new()
-    .create(true)
-    .append(true)
-    .open(at)
-    .map_err(|fault| Unsaid::Opening(at.to_path_buf(), fault))?;
+  let mut file = LocalFiles::run(filesystem::open_append(
+    at,
+    filesystem::AppendFile::CreateIfMissing,
+  ))
+  .map_err(|fault| Unsaid::Opening(at.to_path_buf(), fault))?;
 
   file
     .write_all(format!("{text}\n").as_bytes())

@@ -35,12 +35,13 @@
 //! The incoming and outgoing panels can overlap during handoff. Each drawing
 //! thread has its own queue so either can drain notices while the other sleeps.
 
+use console_core_time::Duration;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
 
 use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
 use console_core_geometry::Size;
@@ -424,18 +425,19 @@ pub(crate) fn with_current<Context, T>(
     None => return Ok(None),
   };
 
-  match holding.frame.as_mut() {
-    Some(looked) => match ::core::primitive::bool::then_some(looked.of.as_path() == of, ()) {
-      ::core::option::Option::Some(()) => {
-        looked.room = room;
+  match holding
+    .frame
+    .as_mut()
+    .filter(|looked| looked.of.as_path() == of)
+  {
+    Some(looked) => {
+      looked.room = room;
 
-        return match &looked.held {
-          FrameState::Decoded(pixels) => view(context, pixels, &looked.said).map(Some),
-          FrameState::Decoding | FrameState::Failed => Ok(None),
-        };
-      }
-      ::core::option::Option::None => {}
-    },
+      return match &looked.held {
+        FrameState::Decoded(pixels) => view(context, pixels, &looked.said).map(Some),
+        FrameState::Decoding | FrameState::Failed => Ok(None),
+      };
+    }
     None => {}
   }
 
@@ -461,10 +463,7 @@ fn submit_decode(mut holding: MutexGuard<'_, Resident>, request: Decode) -> Resu
 }
 
 fn decode(request: Decode) -> Result<(), Never> {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
     console_pictures::LocalPictureSources::run(console_pictures::decoded(
       cores,
@@ -552,13 +551,16 @@ pub fn said(of: &Path) -> Result<Vec<String>, Never> {
     None => return Ok(Vec::new()),
   };
 
-  Ok(match holding.frame.as_ref() {
-    Some(looked) => match ::core::primitive::bool::then_some(looked.of.as_path() == of, ()) {
-      ::core::option::Option::Some(()) => looked.said.clone(),
-      ::core::option::Option::None => Vec::new(),
+  Ok(
+    match holding
+      .frame
+      .as_ref()
+      .filter(|looked| looked.of.as_path() == of)
+    {
+      Some(looked) => looked.said.clone(),
+      None => Vec::new(),
     },
-    None => Vec::new(),
-  })
+  )
 }
 
 pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never> {
@@ -748,8 +750,8 @@ pub(crate) fn a_red_picture(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_time::Duration;
   use std::cell::Cell;
-  use std::time::Duration;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -855,7 +857,9 @@ mod tests {
 
         current(&at, space)
       }));
-    std::fs::remove_file(&at)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
 
     let drawn_2 = drawn.ok_or("the picture was never decoded")?;
 

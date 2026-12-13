@@ -1,6 +1,7 @@
 //! Match windows by their launch tag. Older sessions and windows managed by
 //! a shared process still have class, title and workspace as a fallback.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_compositor::{Window, setup::SessionClient};
@@ -48,11 +49,11 @@ impl<'a> Machine for Restoration<'a> {
     _previous: Option<Self::State>,
     effects: &mut Queue<Effect<'a>>,
   ) -> Result<Self::State, Never> {
-    match { ::core::primitive::bool::then_some(!targets.windows.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match targets.windows {
+      [_, ..] => {
         let Ok(()) = effects.offer(Effect::Observe);
       }
-      ::core::option::Option::None => {}
+      [] => {}
     }
 
     Ok(Claims {
@@ -76,11 +77,8 @@ impl<'a> Machine for Restoration<'a> {
     let mut used_addresses: BTreeSet<_> = claims.placed.values().cloned().collect();
 
     for client in clients {
-      match used_addresses
-        .contains(&client.window.address)
-        .then_some(())
-      {
-        Some(()) => continue,
+      match used_addresses.get(&client.window.address) {
+        Some(_placed_address) => continue,
         None => {}
       }
 
@@ -100,13 +98,11 @@ impl<'a> Machine for Restoration<'a> {
       }
     }
 
-    match {
-      ::core::primitive::bool::then_some(claims.placed.len() < claims.targets.windows.len(), ())
-    } {
-      ::core::option::Option::Some(()) => {
+    match claims.placed.len().cmp(&claims.targets.windows.len()) {
+      Ordering::Less => {
         let Ok(()) = effects.offer(Effect::Observe);
       }
-      ::core::option::Option::None => {}
+      Ordering::Equal | Ordering::Greater => {}
     }
 
     Ok(claims)
@@ -139,9 +135,9 @@ impl<'a> Claims<'a> {
 
         let Ok(same) = is_same_client(saved, &client.window);
 
-        match (same == Differs::No && !claimed_tag).then_some(()) {
-          Some(()) => {}
-          None => return None,
+        match (same, Differs::from(claimed_tag)) {
+          (Differs::No, Differs::No) => {}
+          (Differs::Yes, _) | (_, Differs::Yes) => return None,
         }
 
         let in_workspace = saved.workspace_named == client.window.workspace_named;

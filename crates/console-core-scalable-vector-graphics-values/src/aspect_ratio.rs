@@ -1,4 +1,6 @@
-use crate::{Error, Stream};
+use console_core_never::Never;
+
+use crate::{Error, PrefixMatch, Stream};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Align {
@@ -15,6 +17,27 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Defer {
+  Specified,
+  Omitted,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AspectFit {
+  Meet,
+  Slice,
+}
+
+impl From<bool> for AspectFit {
+  fn from(slice: bool) -> Self {
+    match slice {
+      true => Self::Slice,
+      false => Self::Meet,
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(
   dylint_lib = "explicit065_checked_constructors",
   expect(
@@ -22,19 +45,18 @@ pub enum Align {
     reason = "default and named alignments are valid typed values, and FromStr refuses malformed SVG text"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "defer and slice encode separate SVG tokens and the grammar permits all combinations"
-  )
-)]
 pub struct AspectRatio {
-  pub defer: bool,
+  pub defer: Defer,
 
   pub align: Align,
 
   pub slice: bool,
+}
+
+impl AspectRatio {
+  pub fn fit(self) -> Result<AspectFit, Never> {
+    Ok(AspectFit::from(self.slice))
+  }
 }
 
 impl core::str::FromStr for AspectRatio {
@@ -46,16 +68,15 @@ impl core::str::FromStr for AspectRatio {
     let Ok(()) = s.skip_spaces();
 
     let Ok(starts_with) = s.starts_with(b"defer");
-    let defer = matches!(starts_with, crate::PrefixMatch::Matches);
-
-    match ::core::primitive::bool::then_some(defer, ()) {
-      ::core::option::Option::Some(()) => {
+    let defer = match starts_with {
+      PrefixMatch::Matches => {
         let Ok(()) = s.advance(5);
         s.consume_byte(b' ')?;
         let Ok(()) = s.skip_spaces();
+        Defer::Specified
       }
-      ::core::option::Option::None => {}
-    }
+      PrefixMatch::Different => Defer::Omitted,
+    };
 
     let Ok(start) = s.pos();
     let Ok(align) = s.consume_ascii_ident();
@@ -82,8 +103,8 @@ impl core::str::FromStr for AspectRatio {
     let mut slice = false;
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(start_2) = s.pos();
         let Ok(v) = s.consume_ascii_ident();
 
@@ -98,7 +119,7 @@ impl core::str::FromStr for AspectRatio {
           }
         };
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     Ok(Self {
@@ -113,7 +134,7 @@ impl Default for AspectRatio {
   #[inline]
   fn default() -> Self {
     Self {
-      defer: false,
+      defer: Defer::Omitted,
       align: Align::XMidYMid,
       slice: false,
     }
@@ -143,31 +164,31 @@ mod tests {
     }
 
     test!(parse_1, "none", AspectRatio {
-        defer: false,
+        defer: Defer::Omitted,
         align: Align::None,
         slice: false,
     });
 
     test!(parse_2, "defer none", AspectRatio {
-        defer: true,
+        defer: Defer::Specified,
         align: Align::None,
         slice: false,
     });
 
     test!(parse_3, "xMinYMid", AspectRatio {
-        defer: false,
+        defer: Defer::Omitted,
         align: Align::XMinYMid,
         slice: false,
     });
 
     test!(parse_4, "xMinYMid slice", AspectRatio {
-        defer: false,
+        defer: Defer::Omitted,
         align: Align::XMinYMid,
         slice: true,
     });
 
     test!(parse_5, "xMinYMid meet", AspectRatio {
-        defer: false,
+        defer: Defer::Omitted,
         align: Align::XMinYMid,
         slice: false,
     });

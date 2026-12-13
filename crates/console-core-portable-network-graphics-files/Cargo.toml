@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-pixel-buffers.workspace = true
 console-core-checksums.workspace = true
 console-core-geometry.workspace = true

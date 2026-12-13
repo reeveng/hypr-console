@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -55,12 +56,12 @@ impl<'a, 'b: 'a> RasterPipelineBlitter<'a, 'b> {
     pixmap: &'a mut SubPixmapMut<'b>,
   ) -> Result<Option<Self>, Never> {
     let masking = match mask {
-      Some(mask_2) => match (mask_2.size != pixmap.size).then_some(()) {
-        Some(()) => {
+      Some(mask_2) => match Equality::from(mask_2.size == pixmap.size) {
+        Equality::Unequal => {
           console_core_logging::warn!("Pixmap and Mask are expected to have the same size");
           return Ok(None);
         }
-        None => Masking::Present,
+        Equality::Equal => Masking::Present,
       },
       None => Masking::None,
     };
@@ -248,11 +249,11 @@ fn rectangle_stages(
   colorspace: ColorSpace,
   mode: BlendMode,
 ) -> Result<(), Never> {
-  match (mode != BlendMode::Source).then_some(()) {
-    Some(()) => {
+  match Equality::from(mode == BlendMode::Source) {
+    Equality::Unequal => {
       let Ok(()) = pipeline.push(Stage::LoadDestination);
     }
-    None => return Ok(()),
+    Equality::Equal => return Ok(()),
   }
 
   let Ok(stage) = mode.to_stage();

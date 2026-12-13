@@ -148,24 +148,37 @@ enum Availability {
   MissingApplication,
 }
 
+impl From<bool> for Availability {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Available,
+      false => Self::MissingApplication,
+    }
+  }
+}
+
 enum IdValidity {
   Valid,
   Invalid,
 }
 
+impl From<bool> for IdValidity {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 fn id_validity(id: &str) -> Result<IdValidity, Never> {
-  Ok(
-    match (id.len() <= 120
+  Ok(IdValidity::from(
+    id.len() <= 120
       && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
       && id
         .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
-    .then_some(())
-    {
-      Some(()) => IdValidity::Valid,
-      None => IdValidity::Invalid,
-    },
-  )
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
+  ))
 }
 
 fn label(text: &str) -> Result<String, Never> {
@@ -249,9 +262,9 @@ pub fn discover(folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<App
       console_core_atomic_writes::filesystem::read_directory(folder),
     ) {
       Ok(entries) => entries,
-      Err(error) => match (error.kind() == io::ErrorKind::NotFound).then_some(()) {
-        Some(()) => continue,
-        None => {
+      Err(error) => match error.kind().cmp(&io::ErrorKind::NotFound) {
+        ::core::cmp::Ordering::Equal => continue,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           console_core_logging::warn!("{}: {error}", folder.display());
 
           continue;
@@ -359,10 +372,7 @@ impl Applet {
           roots,
         ));
 
-        match found {
-          Some(_) => Ok(Availability::Available),
-          None => Ok(Availability::MissingApplication),
-        }
+        Ok(Availability::from(found.is_some()))
       }
     }
   }

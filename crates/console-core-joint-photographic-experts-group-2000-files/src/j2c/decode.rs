@@ -76,11 +76,11 @@ pub(crate) fn decode<'a>(
     )?;
   }
 
-  match ::core::primitive::bool::then_some(initial.mct, ()) {
-    ::core::option::Option::Some(()) => {
+  match initial.mct {
+    crate::states::ComponentTransform::Enabled => {
       mct::apply_inverse(&mut ctx.channel_data, &initial.component_infos, header)?;
     }
-    ::core::option::Option::None => {}
+    crate::states::ComponentTransform::Disabled => {}
   }
 
   let Ok(()) = apply_sign_shift(&mut ctx.channel_data, &header.component_infos);
@@ -325,19 +325,18 @@ fn decode_sub_band_bitplanes(
       .and_then(|x| x.checked_sub(1))
       .ok_or(DecodingError::InvalidBitplaneCount)?;
 
-    match ::core::primitive::bool::then_some(
-      num_bitplanes
-        > (match console_core_number_conversion::wrapped::<u8, u16>(MAX_BITPLANE_COUNT) {
-          Ok(converted) => converted,
-        }),
-      (),
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(num_bitplanes),
+      &(match console_core_number_conversion::wrapped::<u8, u16>(MAX_BITPLANE_COUNT) {
+        Ok(converted) => converted,
+      }),
     ) {
-      ::core::option::Option::Some(()) => {
+      Some(::core::cmp::Ordering::Greater) => {
         return Err(<crate::error::DecodeError as ::core::convert::From<
           crate::error::DecodingError,
         >>::from(DecodingError::TooManyBitplanes));
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     match console_core_number_conversion::wrapped::<u16, u8>(num_bitplanes) {

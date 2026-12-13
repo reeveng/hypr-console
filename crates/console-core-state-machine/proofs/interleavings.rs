@@ -41,7 +41,7 @@ fn two_streams_visit_every_fifo_merge_once_and_honor_the_limit() {
   kani::cover!(limit == 5);
 }
 
-fn encoded(order: [usize; 4]) -> (u16, u16) {
+fn encoded(order: [u64; 4]) -> (u16, u16) {
   let mut lexicographic = 0;
   let mut counts = 0;
 
@@ -65,9 +65,9 @@ fn a_successor_is_the_least_greater_order_of_the_same_producers() {
       .chain(&candidate)
       .all(|producer| *producer < 3),
   );
-  let original = original.map(usize::from);
+  let original = original.map(u64::from);
   let (before, counts) = encoded(original);
-  let (compared, candidate_counts) = encoded(candidate.map(usize::from));
+  let (compared, candidate_counts) = encoded(candidate.map(u64::from));
   kani::assume(counts == candidate_counts);
   let mut order = original;
 

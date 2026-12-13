@@ -14,8 +14,9 @@ use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error, unsupported_error};
 use console_core_byte_streams::{
-  BitReaderRtl, BufReader, FiniteBitStream, FlagBit, ReadBitsRtl, ReadBytes,
+  BitReaderRtl, BufReader, FiniteBitStream, ReadBitsRtl, ReadBytes,
 };
+use console_core_computer_concepts::Bit;
 use console_core_logging::debug;
 use console_core_number_conversion::fitted;
 
@@ -249,8 +250,8 @@ fn read_couplings(bs: &mut BitReaderRtl<'_>, channels: u8) -> Result<Vec<Couplin
   let mut couplings = Vec::new();
 
   match coupled {
-    FlagBit::Zero => return Ok(couplings),
-    FlagBit::One => {}
+    Bit::Zero => return Ok(couplings),
+    Bit::One => {}
   }
 
   let steps_raw = bs.read_bits_leq32(8)?;
@@ -302,8 +303,8 @@ fn read_multiplex(
 fn read_mapping(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Mapping, Error> {
   let submap_count = bs.read_flag()?;
   let listed = match submap_count {
-    FlagBit::One => bs.bits_u8(4)?,
-    FlagBit::Zero => 0,
+    Bit::One => bs.bits_u8(4)?,
+    Bit::Zero => 0,
   };
   let num_submaps = listed.saturating_add(1);
   let couplings = read_couplings(bs, limits.channels)?;
@@ -355,8 +356,8 @@ fn read_modes(bs: &mut BitReaderRtl<'_>, mappings: u8) -> Result<Vec<Mode>, Erro
   for _ in 0..count {
     let long_block_flag = bs.read_flag()?;
     let block = match long_block_flag {
-      FlagBit::One => Block::Long,
-      FlagBit::Zero => Block::Short,
+      Bit::One => Block::Long,
+      Bit::Zero => Block::Short,
     };
     let window_type = bs.bits_u16(16)?;
     let transform_type = bs.bits_u16(16)?;
@@ -425,8 +426,8 @@ pub(crate) fn read_setup(
   let framing = bs.read_flag()?;
 
   match framing {
-    FlagBit::One => {}
-    FlagBit::Zero => return decode_error("vorbis: setup header framing flag unset"),
+    Bit::One => {}
+    Bit::Zero => return decode_error("vorbis: setup header framing flag unset"),
   }
 
   match bs.bits_left() {

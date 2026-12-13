@@ -86,19 +86,21 @@ pub mod measuring;
 pub mod summary;
 pub mod writing;
 
-use std::ffi::OsString;
+use console_core_time::Duration;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
 pub use console_core_external_programs::Effect;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Locations;
 use console_core_time::MonotonicClock;
+use console_operating_system_wall_clock::wall_time;
+use console_operating_system_wall_clock_local::SystemWallClock;
 use console_waiting::clock::SystemMonotonicClock;
 use rustix::param::clock_ticks_per_second;
 use rustix::time::{ClockId, DynamicClockId, clock_gettime, clock_gettime_dynamic};
@@ -374,9 +376,11 @@ impl Waiting {
     move |services: &mut Dependency| {
       let Ok(so_far) = self.so_far().run(services);
 
-      match (so_far >= FELT).then_some(()) {
-        Some(()) => self.finish().run(services),
-        None => Ok(()),
+      match ::core::cmp::PartialOrd::partial_cmp(&(so_far), &(FELT)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          self.finish().run(services)
+        }
+        Some(::core::cmp::Ordering::Less) | None => Ok(()),
       }
     }
   }
@@ -420,8 +424,6 @@ pub trait TimingSources: MonotonicClock<Instant = Instant> {
   fn monotonic(&mut self) -> Result<Option<Duration>, Never>;
 
   fn environment(&mut self, name: &str) -> Result<Option<String>, Never>;
-
-  fn first_argument(&mut self) -> Result<Option<OsString>, Never>;
 }
 
 pub struct LocalTiming;
@@ -446,7 +448,10 @@ impl TimingSources for LocalTiming {
   }
 
   fn unix_seconds(&mut self) -> Result<u64, Never> {
-    unix_now()
+    let Ok(now) = run_shared(wall_time(), &SystemWallClock);
+    let Ok(since_epoch) = now.since_epoch_or_zero();
+
+    Ok(since_epoch.as_secs())
   }
 
   fn since_boot(&mut self) -> Result<Option<Duration>, Never> {
@@ -463,10 +468,6 @@ impl TimingSources for LocalTiming {
 
   fn environment(&mut self, name: &str) -> Result<Option<String>, Never> {
     env_var(name)
-  }
-
-  fn first_argument(&mut self) -> Result<Option<OsString>, Never> {
-    Ok(std::env::args_os().next())
   }
 }
 
@@ -518,21 +519,6 @@ fn record_with(
 
   let Ok(said) = line::serialize(&entry);
   writing::line(&said).run(services)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit039_no_reading_the_clock",
-  allow(
-    explicit039_no_reading_the_clock,
-    reason = "the wall clock is what `at` on a written line means -- when this happened, so a week of them can be read in order -- and no instant handed in would say that"
-  )
-)]
-fn unix_now() -> Result<u64, Never> {
-  Ok(
-    SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .map_or(0, |since| since.as_secs()),
-  )
 }
 
 #[must_use]
@@ -665,9 +651,10 @@ fn lasted(when: rustix::time::Timespec, clock: &str) -> Result<Option<Duration>,
     match (u64::try_from(when.tv_sec), u32::try_from(when.tv_nsec)) {
       (Ok(seconds), Ok(nanoseconds)) => Some(Duration::new(seconds, nanoseconds)),
       (Err(_out_of_range), _) | (_, Err(_out_of_range)) => {
-        eprintln!(
+        console_core_logging::warn!(
           "console-response-times: the {clock} clock said {}s {}ns",
-          when.tv_sec, when.tv_nsec
+          when.tv_sec,
+          when.tv_nsec
         );
 
         None
@@ -690,7 +677,9 @@ pub fn started_at(stat: &str) -> Result<Option<f64>, Never> {
   match field.parse() {
     Ok(started) => Ok(Some(started)),
     Err(fault) => {
-      eprintln!("console-response-times: /proc/self/stat: field 22 is {field:?}: {fault}");
+      console_core_logging::warn!(
+        "console-response-times: /proc/self/stat: field 22 is {field:?}: {fault}"
+      );
 
       Ok(None)
     }
@@ -762,9 +751,9 @@ fn waited_since_with(
 
 pub fn fresh(waited: Duration) -> Result<Option<Duration>, Never> {
   Ok(
-    match ::core::primitive::bool::then_some(waited > STALE, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(waited),
+    match ::core::cmp::PartialOrd::partial_cmp(&(waited), &(STALE)) {
+      Some(::core::cmp::Ordering::Greater) => None,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Some(waited),
     },
   )
 }
@@ -788,40 +777,6 @@ pub fn press_stamp<Dependency: TimingSources>()
     let Ok(clock) = services.monotonic();
 
     Ok(clock.map(|now| (PRESSED, now.as_nanos().to_string())))
-  }
-}
-
-#[must_use]
-pub fn this_program<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, Dependency>
-{
-  |services: &mut Dependency| {
-    let Ok(argument) = services.first_argument();
-    let at = match argument {
-      Some(word) => PathBuf::from(word),
-      None => return Ok(None),
-    };
-
-    Ok(
-      at.file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .map(str::to_string),
-    )
-  }
-}
-
-#[must_use]
-pub fn pressed_here<Dependency: TimingSources>(
-  starting: &mut Command,
-) -> impl Effect<(), Never, Dependency> {
-  move |services: &mut Dependency| {
-    let Ok(told) = this_program().run(services);
-
-    let named = match told.as_deref() {
-      Some(named) => named,
-      None => "",
-    };
-
-    pressed(starting, named).run(services)
   }
 }
 
@@ -1072,7 +1027,7 @@ mod tests {
     let Ok(store) = console_core_places::LocalPlaces::run(where_());
     let store_2 = store.ok_or("no home to keep the times under")?;
 
-    let before = match store_2.metadata() {
+    let before = match LocalFiles::run(filesystem::metadata(&store_2)) {
       Ok(about) => about.len(),
       Err(_nothing_written_yet) => 0,
     };
@@ -1086,7 +1041,7 @@ mod tests {
       let Ok(()) = LocalTiming::run(waiting.mark("thinking about it"));
     }
 
-    let after = match store_2.metadata() {
+    let after = match LocalFiles::run(filesystem::metadata(&store_2)) {
       Ok(about) => about.len(),
       Err(_nothing_written_yet) => 0,
     };

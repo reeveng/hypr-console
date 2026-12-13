@@ -13,6 +13,7 @@ use super::{
   },
   Engine, F26Dot6, HintErrorKind, OpResult, Point,
 };
+use console_core_computer_concepts::Equality;
 
 impl Engine<'_> {
   pub(super) fn op_svtca(&mut self, opcode: u8) -> OpResult {
@@ -21,14 +22,14 @@ impl Engine<'_> {
     let x = i32::wrapping_shl(opcode_2 & 1, 14_u32);
     let y = x ^ 0x4000;
 
-    match ::core::primitive::bool::then_some(opcode_2 < 4, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(opcode_2), &(4)) {
+      Some(::core::cmp::Ordering::Less) => {
         self.graphics.proj_vector.x = x;
         self.graphics.proj_vector.y = y;
         self.graphics.dual_proj_vector.x = x;
         self.graphics.dual_proj_vector.y = y;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     match opcode_2 & 2 {
@@ -61,21 +62,14 @@ impl Engine<'_> {
       value
     }
     .point(index1)?;
-    let Ok(vector) = line_vector(
-      p1,
-      p2,
-      match ::core::primitive::bool::then_some(is_parallel, ()) {
-        ::core::option::Option::Some(()) => LineOrientation::Parallel,
-        ::core::option::Option::None => LineOrientation::Perpendicular,
-      },
-    );
+    let Ok(vector) = line_vector(p1, p2, LineOrientation::from(is_parallel));
 
-    match ::core::primitive::bool::then_some(opcode < 8, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(opcode), &(8)) {
+      Some(::core::cmp::Ordering::Less) => {
         self.graphics.proj_vector = vector;
         self.graphics.dual_proj_vector = vector;
       }
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         self.graphics.freedom_vector = vector;
       }
     }
@@ -115,14 +109,7 @@ impl Engine<'_> {
     }
     .original(index1)?;
     self.graphics.dual_proj_vector = {
-      let Ok(value) = line_vector(
-        p1,
-        p2,
-        match ::core::primitive::bool::then_some(is_parallel, ()) {
-          ::core::option::Option::Some(()) => LineOrientation::Parallel,
-          ::core::option::Option::None => LineOrientation::Perpendicular,
-        },
-      );
+      let Ok(value) = line_vector(p1, p2, LineOrientation::from(is_parallel));
       value
     };
 
@@ -137,14 +124,7 @@ impl Engine<'_> {
     }
     .point(index1)?;
     self.graphics.proj_vector = {
-      let Ok(value) = line_vector(
-        p1_2,
-        p2_2,
-        match ::core::primitive::bool::then_some(is_parallel, ()) {
-          ::core::option::Option::Some(()) => LineOrientation::Parallel,
-          ::core::option::Option::None => LineOrientation::Perpendicular,
-        },
-      );
+      let Ok(value) = line_vector(p1_2, p2_2, LineOrientation::from(is_parallel));
       value
     };
 
@@ -171,9 +151,9 @@ impl Engine<'_> {
       });
       value
     });
-    let vector = match ::core::primitive::bool::then_some((x, y) == (0, 0), ()) {
-      ::core::option::Option::Some(()) => self.graphics.proj_vector,
-      ::core::option::Option::None => {
+    let vector = match Equality::from((x, y) == (0, 0)) {
+      Equality::Equal => self.graphics.proj_vector,
+      Equality::Unequal => {
         let Ok(math_result_1) = math::normalize14(read_fonts::types::Point { x, y });
         math_result_1
       }
@@ -204,9 +184,9 @@ impl Engine<'_> {
       });
       value
     });
-    let vector = match ::core::primitive::bool::then_some((x, y) == (0, 0), ()) {
-      ::core::option::Option::Some(()) => self.graphics.freedom_vector,
-      ::core::option::Option::None => {
+    let vector = match Equality::from((x, y) == (0, 0)) {
+      Equality::Equal => self.graphics.freedom_vector,
+      Equality::Unequal => {
         let Ok(math_result_2) = math::normalize14(read_fonts::types::Point { x, y });
         math_result_2
       }
@@ -340,11 +320,11 @@ impl Engine<'_> {
   pub(super) fn op_sloop(&mut self) -> OpResult {
     let n = self.value_stack.pop()?;
 
-    match ::core::primitive::bool::then_some(n < 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(n), &(0)) {
+      Some(::core::cmp::Ordering::Less) => {
         return Err(HintErrorKind::NegativeLoopCounter);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     self.graphics.loop_counter = {
@@ -371,11 +351,11 @@ impl Engine<'_> {
       answer
     });
 
-    match ::core::primitive::bool::then_some(!(1..=3).contains(&selector), ()) {
-      ::core::option::Option::Some(()) => {
+    match RangeMembership::from((1..=3).contains(&selector)) {
+      RangeMembership::Outside => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      RangeMembership::Within => {}
     }
 
     let selector_flag = u32::wrapping_shl(1, {
@@ -384,11 +364,9 @@ impl Engine<'_> {
       value_2
     });
 
-    match ::core::primitive::bool::then_some(value != 0 && value != selector_flag, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match (value, Equality::from(value == selector_flag)) {
+      (0, _) | (1.., Equality::Equal) => {}
+      (1.., Equality::Unequal) => return Ok(()),
     }
 
     match (selector, self.graphics.target) {
@@ -435,63 +413,26 @@ impl Engine<'_> {
 
       0 => self.graphics.scan_control = DropoutControl::Disabled,
       _ => {
-        let ppem = self.graphics.ppem;
-        let is_rotated = self.graphics.is_rotated;
-        let is_stretched = self.graphics.is_stretched;
-        let scan_control = &mut self.graphics.scan_control;
+        const ENABLE_FLAGS: i32 = 0x100 | 0x200 | 0x400;
+        const DISABLE_FLAGS: i32 = 0x800 | 0x1000 | 0x2000;
+        let size_flags = match self.graphics.ppem.cmp(&threshold) {
+          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => 0x100,
+          core::cmp::Ordering::Greater => 0x800,
+        };
+        let rotation_flags = match self.graphics.is_rotated {
+          crate::Rotation::Rotated => 0x200 | 0x1000,
+          crate::Rotation::Unrotated => 0,
+        };
+        let stretch_flags = match self.graphics.is_stretched {
+          crate::Stretch::Stretched => 0x400 | 0x2000,
+          crate::Stretch::Unstretched => 0,
+        };
+        let selected = n & (size_flags | rotation_flags | stretch_flags);
 
-        match ::core::primitive::bool::then_some((n & 0x100) != 0 && ppem <= threshold, ()) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Enabled;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          (n & 0x200) != 0 && matches!(is_rotated, crate::Rotation::Rotated),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Enabled;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          (n & 0x400) != 0 && matches!(is_stretched, crate::Stretch::Stretched),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Enabled;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some((n & 0x800) != 0 && ppem > threshold, ()) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Disabled;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          (n & 0x1000) != 0 && matches!(is_rotated, crate::Rotation::Rotated),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Disabled;
-          }
-          ::core::option::Option::None => {}
-        }
-
-        match ::core::primitive::bool::then_some(
-          (n & 0x2000) != 0 && matches!(is_stretched, crate::Stretch::Stretched),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            *scan_control = DropoutControl::Disabled;
-          }
-          ::core::option::Option::None => {}
+        match (selected & DISABLE_FLAGS, selected & ENABLE_FLAGS) {
+          (1.., _) => self.graphics.scan_control = DropoutControl::Disabled,
+          (0, 1..) => self.graphics.scan_control = DropoutControl::Enabled,
+          _ => {}
         }
       }
     }
@@ -559,15 +500,15 @@ impl Engine<'_> {
   pub(super) fn op_sds(&mut self) -> OpResult {
     let n = self.value_stack.pop()?;
 
-    match ::core::primitive::bool::then_some(
-      {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &({
         let Ok(value) = console_core_number_conversion::wrapped::<_, u32>(n);
         value
-      } > 6,
-      (),
+      }),
+      &(6),
     ) {
-      ::core::option::Option::Some(()) => Err(HintErrorKind::InvalidStackValue(n)),
-      ::core::option::Option::None => {
+      Some(::core::cmp::Ordering::Greater) => Err(HintErrorKind::InvalidStackValue(n)),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         self.graphics.delta_shift = {
           let Ok(value) = console_core_number_conversion::wrapped::<_, u16>(n);
           value
@@ -609,6 +550,15 @@ fn line_vector(
 enum LineOrientation {
   Parallel,
   Perpendicular,
+}
+
+impl From<bool> for LineOrientation {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Parallel,
+      false => Self::Perpendicular,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -1061,5 +1011,19 @@ mod tests {
     assert_eq!(engine.graphics.scan_control, DropoutControl::Enabled);
 
     Ok(())
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }

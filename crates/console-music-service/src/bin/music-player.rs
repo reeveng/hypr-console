@@ -25,7 +25,9 @@ use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
-use console_music_service::bus::{Modified, PlayerState, changed, handle_message, moved};
+use console_music_service::bus::{
+  LocalPlayer, Modified, PlaybackRequest, PlayerState, changed, handle_message, moved,
+};
 use console_music_service::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_operating_system_linux::{run_shared, unix_datagram};
 use std::cmp::Ordering;
@@ -39,6 +41,7 @@ use console_music_service::answers;
 
 struct Answering {
   player: PlayerState,
+  services: LocalPlayer,
   hearing: Receiver,
   saying: Sender,
   wakeup: UnixDatagram,
@@ -60,7 +63,7 @@ impl Answering {
   }
 
   fn answer(&mut self, message: &Message) -> Result<(), ConnectionError> {
-    let Ok(turn) = handle_message(&mut self.player, message);
+    let Ok(turn) = handle_message(&mut self.player, message).run(&mut self.services);
 
     match turn.say {
       Some(say) => {
@@ -71,7 +74,7 @@ impl Answering {
 
     match turn.changed {
       Modified::Yes => {
-        let Ok(()) = changed(&self.saying, &self.player);
+        let Ok(()) = run_shared(changed(&self.player), &self.saying);
       }
       Modified::No => {}
     }
@@ -84,10 +87,14 @@ impl Answering {
 
     match run_shared(unix_datagram::receive(&mut signal), &self.wakeup) {
       Ok(_received) => {}
-      Err(fault) => match (!matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)).then_some(fault) {
-        Some(failure) => return Err(ConnectionError::from(failure)),
-        None => return Ok(()),
-      },
+      Err(fault) => {
+        match (!matches!(fault.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted))
+          .then_some(fault)
+        {
+          Some(failure) => return Err(ConnectionError::from(failure)),
+          None => return Ok(()),
+        }
+      }
     }
 
     let Ok(completed) = self.player.sounding.completed();
@@ -95,22 +102,27 @@ impl Answering {
     match (completed, signal) {
       (Completion::Ended, _) => {
         self.since_checkpoint = 0;
-        let Ok(()) = self.player.finished();
-        let Ok(()) = self.player.remember();
-        let Ok(()) = changed(&self.saying, &self.player);
+        let Ok(()) = self
+          .player
+          .apply(PlaybackRequest::Ended)
+          .run(&mut self.services);
+        let Ok(()) = run_shared(changed(&self.player), &self.saying);
       }
       (Completion::Pending, [SECOND]) => {
         self.since_checkpoint = self.since_checkpoint.saturating_add(1);
 
         match self.since_checkpoint.cmp(&CHECKPOINT_SECONDS) {
           Ordering::Greater | Ordering::Equal => {
-            let Ok(()) = self.player.remember_position();
+            let Ok(()) = self
+              .player
+              .apply(PlaybackRequest::SavePosition)
+              .run(&mut self.services);
             self.since_checkpoint = 0;
           }
           Ordering::Less => {}
         }
 
-        let Ok(()) = moved(&self.saying);
+        let Ok(()) = run_shared(moved(), &self.saying);
       }
       (Completion::Pending, _) => {}
     }
@@ -352,22 +364,21 @@ fn answering(
   } = LocalDatagrams::run(pair(PairMode::Nonblocking))?;
 
   let Ok(sounding) = LocalPlayback::run(Sounding::new(move |progress| wake(&audio, progress)));
-  let Ok(mut player) = PlayerState::new(sounding, folder);
+  let Ok(mut services) = LocalPlayer::new();
+  let Ok(mut player) = PlayerState::new(sounding, folder).run(&mut services);
 
-  match (ordered, song) {
-    (Some(Ordered::Album(tracks)), _) => {
-      let Ok(()) = player.opened_album(&tracks);
-      let Ok(()) = player.remember();
+  let requested = match (ordered.as_ref(), song.as_deref()) {
+    (Some(Ordered::Album(tracks)), _) => Some(PlaybackRequest::OpenAlbum(tracks)),
+    (Some(Ordered::Tracks(tracks)), _) => Some(PlaybackRequest::OpenTracks(tracks)),
+    (None, Some(path)) => Some(PlaybackRequest::OpenTrack(path)),
+    (None, None) => None,
+  };
+
+  match requested {
+    Some(request) => {
+      let Ok(()) = player.apply(request).run(&mut services);
     }
-    (Some(Ordered::Tracks(tracks)), _) => {
-      let Ok(()) = player.opened_tracks(&tracks);
-      let Ok(()) = player.remember();
-    }
-    (None, Some(path)) => {
-      let Ok(()) = player.opened(&path);
-      let Ok(()) = player.remember();
-    }
-    (None, None) => {}
+    None => {}
   }
 
   let Ok((hearing, saying)) = bus.split();
@@ -376,6 +387,7 @@ fn answering(
     saying,
     wakeup,
     player,
+    services,
     since_checkpoint: 0,
   };
   let heard = console_core_iteration::iterate(owned, |mut answering| {

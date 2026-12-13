@@ -7,11 +7,9 @@ use crate::jp2::ImageBoxes;
 use crate::reader::BitReader;
 
 pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
-  match ::core::primitive::bool::then_some(boxes.color_specification.is_some(), ()) {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  match boxes.color_specification {
+    ColorSpecificationBox::Present(_) => return Ok(()),
+    ColorSpecificationBox::Missing => {}
   }
 
   let Ok(mut reader) = BitReader::new(data);
@@ -46,16 +44,16 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
     _ => ColorSpace::Unknown,
   };
 
-  boxes.color_specification = Some(ColorSpecificationBox {
-    color_space: method,
-  });
+  boxes.color_specification = ColorSpecificationBox::Present(method);
 
   Ok(())
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ColorSpecificationBox {
-  pub(crate) color_space: ColorSpace,
+#[derive(Debug, Clone, Default)]
+pub(crate) enum ColorSpecificationBox {
+  #[default]
+  Missing,
+  Present(ColorSpace),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

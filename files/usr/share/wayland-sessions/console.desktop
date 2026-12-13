@@ -2,6 +2,6 @@
 Type=Application
 Name=Console
 Comment=A handheld desktop, driven by its controller
-Exec=/usr/local/bin/console-compositor start /home/@user@/.config/console/hypr/hyprland.lua
+Exec=/usr/local/bin/session-start --desktop /home/@user@/.config/console/hypr/hyprland.lua --native-kms /dev/dri/card0
 DesktopNames=Hyprland
 Keywords=tiling;wayland;compositor;

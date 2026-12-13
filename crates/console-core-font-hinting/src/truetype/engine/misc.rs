@@ -13,121 +13,73 @@ impl Engine<'_> {
     let selector = self.value_stack.pop()?;
     let mut result = 0;
 
-    match ::core::primitive::bool::then_some((selector & VERSION_SELECTOR_BIT) != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match selector & VERSION_SELECTOR_BIT {
+      0 => {}
+      _ => {
         result = 40;
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      (selector & GLYPH_ROTATED_SELECTOR_BIT) != 0
-        && matches!(self.graphics.is_rotated, crate::Rotation::Rotated),
-      (),
+    match (
+      selector & GLYPH_ROTATED_SELECTOR_BIT,
+      self.graphics.is_rotated,
     ) {
-      ::core::option::Option::Some(()) => {
-        result |= GLYPH_ROTATED_RESULT_BIT;
-      }
-      ::core::option::Option::None => {}
+      (0, _) | (_, crate::Rotation::Unrotated) => {}
+      (_, crate::Rotation::Rotated) => result |= GLYPH_ROTATED_RESULT_BIT,
     }
 
-    match ::core::primitive::bool::then_some(
-      (selector & GLYPH_STRETCHED_SELECTOR_BIT) != 0
-        && matches!(self.graphics.is_stretched, crate::Stretch::Stretched),
-      (),
+    match (
+      selector & GLYPH_STRETCHED_SELECTOR_BIT,
+      self.graphics.is_stretched,
     ) {
-      ::core::option::Option::Some(()) => {
-        result |= GLYPH_STRETCHED_RESULT_BIT;
-      }
-      ::core::option::Option::None => {}
+      (0, _) | (_, crate::Stretch::Unstretched) => {}
+      (_, crate::Stretch::Stretched) => result |= GLYPH_STRETCHED_RESULT_BIT,
     }
 
-    match ::core::primitive::bool::then_some(
-      (selector & FONT_VARIATIONS_SELECTOR_BIT) != 0 && self.axis_count != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        result |= FONT_VARIATIONS_RESULT_BIT;
-      }
-      ::core::option::Option::None => {}
+    match (selector & FONT_VARIATIONS_SELECTOR_BIT, self.axis_count) {
+      (0, _) | (_, 0) => {}
+      _ => result |= FONT_VARIATIONS_RESULT_BIT,
     }
 
-    let is_smooth = matches!(self.graphics.target, crate::Target::Smooth { .. });
-    let is_vertical_lcd = matches!(
-      self.graphics.target,
+    match self.graphics.target {
+      crate::Target::Mono => {}
       crate::Target::Smooth {
-        mode: crate::SmoothMode::VerticalLcd,
+        mode,
+        symmetric_rendering,
         ..
-      }
-    );
-    let symmetric_rendering = matches!(
-      self.graphics.target,
-      crate::Target::Smooth {
-        symmetric_rendering: crate::SymmetricRendering::Enabled,
-        ..
-      }
-    );
-    let is_grayscale_cleartype = matches!(
-      self.graphics.target,
-      crate::Target::Smooth {
-        mode: crate::SmoothMode::Normal | crate::SmoothMode::Light,
-        ..
-      }
-    );
-
-    match ::core::primitive::bool::then_some(is_smooth, ()) {
-      ::core::option::Option::Some(()) => {
-        match ::core::primitive::bool::then_some(
-          (selector & SUBPIXEL_HINTING_SELECTOR_BIT) != 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            result |= SUBPIXEL_HINTING_RESULT_BIT;
-          }
-          ::core::option::Option::None => {}
+      } => {
+        match selector & SUBPIXEL_HINTING_SELECTOR_BIT {
+          0 => {}
+          _ => result |= SUBPIXEL_HINTING_RESULT_BIT,
         }
 
-        match ::core::primitive::bool::then_some(
-          (selector & VERTICAL_LCD_SELECTOR_BIT) != 0 && is_vertical_lcd,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            result |= VERTICAL_LCD_RESULT_BIT;
-          }
-          ::core::option::Option::None => {}
+        match (selector & VERTICAL_LCD_SELECTOR_BIT, mode) {
+          (0, _) => {}
+          (_, crate::SmoothMode::VerticalLcd) => result |= VERTICAL_LCD_RESULT_BIT,
+          _ => {}
         }
 
-        match ::core::primitive::bool::then_some(
-          (selector & SUBPIXEL_POSITIONED_SELECTOR_BIT) != 0,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            result |= SUBPIXEL_POSITIONED_RESULT_BIT;
-          }
-          ::core::option::Option::None => {}
+        match selector & SUBPIXEL_POSITIONED_SELECTOR_BIT {
+          0 => {}
+          _ => result |= SUBPIXEL_POSITIONED_RESULT_BIT,
         }
 
-        match ::core::primitive::bool::then_some(
-          (selector & SYMMETRICAL_SMOOTHING_SELECTOR_BIT) != 0 && symmetric_rendering,
-          (),
+        match (
+          selector & SYMMETRICAL_SMOOTHING_SELECTOR_BIT,
+          symmetric_rendering,
         ) {
-          ::core::option::Option::Some(()) => {
-            result |= SYMMETRICAL_SMOOTHING_RESULT_BIT;
-          }
-          ::core::option::Option::None => {}
+          (0, _) | (_, crate::SymmetricRendering::Disabled) => {}
+          (_, crate::SymmetricRendering::Enabled) => result |= SYMMETRICAL_SMOOTHING_RESULT_BIT,
         }
 
-        match ::core::primitive::bool::then_some(
-          (selector & GRAYSCALE_CLEARTYPE_SELECTOR_BIT) != 0 && is_grayscale_cleartype,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match (selector & GRAYSCALE_CLEARTYPE_SELECTOR_BIT, mode) {
+          (0, _) => {}
+          (_, crate::SmoothMode::Normal | crate::SmoothMode::Light) => {
             result |= GRAYSCALE_CLEARTYPE_RESULT_BIT;
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
       }
-      ::core::option::Option::None => {}
     }
 
     self.value_stack.push(result)

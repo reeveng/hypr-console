@@ -8,6 +8,11 @@ use console_core_number_conversion::fixed_index;
 
 use super::{MessageId, QueuedMessage};
 
+pub(super) enum QueueStatus {
+  Empty,
+  Occupied,
+}
+
 pub(super) struct WaitingMessages {
   first: Option<(MessageId, QueuedMessage)>,
   additional: BTreeMap<MessageId, QueuedMessage>,
@@ -21,10 +26,22 @@ impl WaitingMessages {
 
   pub(super) fn count(&self) -> Result<u64, Never> {
     let Ok(additional) = fixed_index(self.additional.len());
-    Ok(match self.first {
-      Some(_) => additional.saturating_add(1),
-      None => additional,
-    })
+
+    Ok(
+      self
+        .first
+        .as_ref()
+        .map_or(additional, |_| additional.saturating_add(1)),
+    )
+  }
+
+  pub(super) fn status(&self) -> Result<QueueStatus, Never> {
+    Ok(
+      self
+        .first
+        .as_ref()
+        .map_or(QueueStatus::Empty, |_| QueueStatus::Occupied),
+    )
   }
 
   pub(super) fn front(&self) -> Result<Option<&QueuedMessage>, Never> {
@@ -36,9 +53,11 @@ impl WaitingMessages {
     identifier: MessageId,
     message: QueuedMessage,
   ) -> Result<(), Never> {
-    match self.first {
-      None => self.first = Some((identifier, message)),
-      Some(_) => {
+    let Ok(status) = self.status();
+
+    match status {
+      QueueStatus::Empty => self.first = Some((identifier, message)),
+      QueueStatus::Occupied => {
         let _previous = self.additional.insert(identifier, message);
       }
     }

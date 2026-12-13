@@ -1,5 +1,6 @@
 //! Prepared device pixels for each sound icon in the current bar scene.
 
+use console_core_computer_concepts::Equality;
 use std::io;
 
 use console_core_geometry::Size;
@@ -176,13 +177,27 @@ struct VolumePixels {
   tile: Option<Patch>,
 }
 
+enum Retention {
+  Available,
+  Fallback,
+}
+
+impl From<bool> for Retention {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Available,
+      false => Self::Fallback,
+    }
+  }
+}
+
 impl VolumeTiles {
   pub fn prepare(scene: Scene<'_>, device: Size<u32>) -> io::Result<Option<Self>> {
     let Ok(base_volume) = Volume::observed(scene.held);
 
-    match base_volume {
-      Some(_) => {}
-      None => return Ok(None),
+    match Retention::from(base_volume.is_some()) {
+      Retention::Available => {}
+      Retention::Fallback => return Ok(None),
     }
 
     let Ok(baseline) = scene.render();
@@ -206,14 +221,14 @@ impl VolumeTiles {
       None => return Ok(None),
     };
 
-    match (area.left >= bounds.left
-      && area.top >= bounds.top
-      && area.right <= bounds.right
-      && area.bottom <= bounds.bottom)
-      .then_some(())
-    {
-      Some(()) => {}
-      None => return Ok(None),
+    match Retention::from(
+      area.left >= bounds.left
+        && area.top >= bounds.top
+        && area.right <= bounds.right
+        && area.bottom <= bounds.bottom,
+    ) {
+      Retention::Available => {}
+      Retention::Fallback => return Ok(None),
     }
 
     let Ok(aligned) = Tile::aligned(
@@ -312,9 +327,9 @@ fn variants(
     })
     .render();
 
-    match (baseline.touching == drawn.touching).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match Equality::from(baseline.touching == drawn.touching) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(None),
     }
 
     paint_pixels(&drawn, device, &mut scratch)?;

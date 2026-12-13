@@ -95,6 +95,15 @@ pub enum Timing {
   AfterDeployment,
 }
 
+impl From<bool> for Timing {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::AfterDeployment,
+      false => Self::BeforeDeployment,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstApply {
   Remember,
@@ -108,17 +117,14 @@ impl Migration {
       .iter()
       .any(|step| matches!(step, Step::RemovePackage(_) | Step::SetupNixDaemon));
 
-    Ok(match needs_deployment.then_some(()) {
-      Some(()) => Timing::AfterDeployment,
-      None => Timing::BeforeDeployment,
-    })
+    Ok(Timing::from(needs_deployment))
   }
 
   pub fn first_apply(&self) -> Result<FirstApply, Never> {
     Ok(
-      match self.steps.contains(&Step::SetupNixDaemon).then_some(()) {
-        Some(()) => FirstApply::Run,
-        None => FirstApply::Remember,
+      match Membership::from(self.steps.contains(&Step::SetupNixDaemon)) {
+        Membership::Included => FirstApply::Run,
+        Membership::Excluded => FirstApply::Remember,
       },
     )
   }
@@ -186,25 +192,38 @@ pub fn setting(said: &str, copy: &CopySetting) -> Result<Option<String>, Never> 
   )
 }
 
+enum RewriteMatch {
+  Matches,
+  Unchanged,
+}
+
+impl From<bool> for RewriteMatch {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Matches,
+      false => Self::Unchanged,
+    }
+  }
+}
+
 pub fn rewrite(said: &str, rewrite: &Rewrite) -> Result<Option<String>, Never> {
   let found = said.lines().any(|line| line == rewrite.was);
 
-  Ok(match ::core::primitive::bool::then_some(found, ()) {
-    ::core::option::Option::Some(()) => Some(
+  Ok(match RewriteMatch::from(found) {
+    RewriteMatch::Matches => Some(
       said
         .split_inclusive('\n')
         .map(|line| {
-          match ::core::primitive::bool::then_some(
-            line.strip_suffix('\n') == Some(rewrite.was) || line == rewrite.was,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => line.replacen(rewrite.was, rewrite.becomes, 1),
-            ::core::option::Option::None => line.to_string(),
+          let same_line = line.strip_suffix('\n') == Some(rewrite.was) || line == rewrite.was;
+
+          match RewriteMatch::from(same_line) {
+            RewriteMatch::Matches => line.replacen(rewrite.was, rewrite.becomes, 1),
+            RewriteMatch::Unchanged => line.to_string(),
           }
         })
         .collect(),
     ),
-    ::core::option::Option::None => None,
+    RewriteMatch::Unchanged => None,
   })
 }
 
@@ -321,5 +340,19 @@ mod tests {
 
     assert_eq!(gamescope, None);
     assert_eq!(longer, None);
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

@@ -114,15 +114,16 @@ pub fn one_rows(
   let Ok(heading) = Row::text(&by, Aside(&says));
   let mut rows = vec![way_back, heading];
 
-  let worth_a_row = !notification.body.trim().is_empty() && notification.body.trim() != says;
+  let body = notification.body.trim();
+  let duplicate = console_core_computer_concepts::Equality::from(body == says);
 
-  match ::core::primitive::bool::then_some(worth_a_row, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(body) = Row::text("", Aside(notification.body.trim()));
+  match (body, duplicate) {
+    ("", _) | (_, console_core_computer_concepts::Equality::Equal) => {}
+    (detail, console_core_computer_concepts::Equality::Unequal) => {
+      let Ok(row) = Row::text("", Aside(detail));
 
-      rows.push(body);
+      rows.push(row);
     }
-    ::core::option::Option::None => {}
   }
 
   match open {

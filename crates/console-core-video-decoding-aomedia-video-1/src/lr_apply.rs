@@ -341,11 +341,13 @@ fn restoration_units(
     .wrapping_mul(i32::from(band.row_start != 0));
   let logical_row = band.row_start.wrapping_add(margin);
   let aligned = logical_row & !width.wrapping_sub(1);
-  let top =
-    match (aligned != 0 && aligned.wrapping_add(half) > band.dimensions.height).then_some(()) {
-      Some(()) => aligned.wrapping_sub(width),
-      None => aligned,
-    };
+  let top = match (
+    aligned,
+    aligned.wrapping_add(half).cmp(&band.dimensions.height),
+  ) {
+    (0, _) | (_, Ordering::Less | Ordering::Equal) => aligned,
+    (_, Ordering::Greater) => aligned.wrapping_sub(width),
+  };
   let full_row = top.wrapping_shl(band.sampling.y);
   let first = RestorationMaskPosition {
     block: full_row.wrapping_shr(7).wrapping_mul(f.sr_sb128w),
@@ -359,6 +361,11 @@ fn restoration_units(
     combined_width,
     column_shift: 7_u32.wrapping_sub(band.sampling.x),
   })
+}
+
+enum LeftBackup {
+  First,
+  Second,
 }
 
 fn lr_sbrow<BD: BitDepth>(
@@ -380,7 +387,7 @@ fn lr_sbrow<BD: BitDepth>(
   let columns = end.max(0).cast_unsigned().div_ceil(step_width.get());
   let pixel = BD::Pixel::from(0_u8);
   let mut saved: Align16<_> = Aligned([[[pixel; 4]; 128 + 8]; 2]);
-  let mut alternate = false;
+  let mut left_backup = LeftBackup::Second;
   let mut x = 0;
   let mut edges = match band.row_start {
     1.. => LrEdgeFlags::TOP | LrEdgeFlags::RIGHT,
@@ -399,9 +406,9 @@ fn lr_sbrow<BD: BitDepth>(
     };
     let next = restoration_unit(f, next_position)?;
     let [first, second] = &mut *saved;
-    let (left, right) = match alternate.then_some(()) {
-      Some(()) => (first, second),
-      None => (second, first),
+    let (left, right) = match left_backup {
+      LeftBackup::First => (first, second),
+      LeftBackup::Second => (second, first),
     };
 
     match next.r#type {
@@ -439,7 +446,10 @@ fn lr_sbrow<BD: BitDepth>(
     picture += step;
     active = next;
     edges.insert(LrEdgeFlags::LEFT);
-    alternate = !alternate;
+    left_backup = match left_backup {
+      LeftBackup::First => LeftBackup::Second,
+      LeftBackup::Second => LeftBackup::First,
+    };
   }
 
   match active.r#type {
@@ -448,9 +458,9 @@ fn lr_sbrow<BD: BitDepth>(
     | Rav1dRestorationType::Wiener
     | Rav1dRestorationType::SgrProj(_) => {
       let [first, second] = &*saved;
-      let left = match alternate.then_some(()) {
-        Some(()) => first,
-        None => second,
+      let left = match left_backup {
+        LeftBackup::First => first,
+        LeftBackup::Second => second,
       };
       edges.remove(LrEdgeFlags::RIGHT);
       let stripe = RestorationStripe {
@@ -484,9 +494,9 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   let planes = [LrRestorePlanes::Y, LrRestorePlanes::U, LrRestorePlanes::V];
 
   'planes: for ((plane, flag), picture) in (0_i32..).zip(planes).zip(dst) {
-    match f.lf.restore_planes.contains(flag).then_some(()) {
-      Some(()) => {}
-      None => continue 'planes,
+    match Membership::from(f.lf.restore_planes.contains(flag)) {
+      Membership::Included => {}
+      Membership::Excluded => continue 'planes,
     }
 
     let sampling = Point {
@@ -526,4 +536,18 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

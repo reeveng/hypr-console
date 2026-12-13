@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::io::{self, Read, Write};
+use std::io::{self, IoSlice};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Instant;
 
@@ -9,6 +9,8 @@ use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
+use console_operating_system_linux::run_shared;
+use console_operating_system_linux::unix_stream::{self, Listeners, Mode};
 use rustix::event::PollFlags;
 
 use super::{MAX_PNG_REQUEST, MAX_REQUEST, PNG_TIME, Reply, Request, TIMEOUT, decode_request};
@@ -166,16 +168,22 @@ fn received(
 }
 
 impl Peer {
-  pub(crate) fn accept(listener: &UnixListener, now: Instant) -> io::Result<Self> {
-    let (stream, _peer) = listener.accept()?;
-    stream.set_nonblocking(true)?;
-    let deadline = now.checked_add(TIMEOUT).ok_or(io::ErrorKind::TimedOut)?;
-    let Ok(turn) = Transfer::initialize(&(now, deadline), None);
+  #[must_use]
+  pub(crate) fn accept<Dependency: Listeners>(
+    listener: &UnixListener,
+    now: Instant,
+  ) -> impl super::Effect<Self, io::Error, Dependency> {
+    move |sockets: &mut Dependency| {
+      let (stream, _peer) = super::Effect::run(unix_stream::accept(listener), sockets)?;
+      run_shared(unix_stream::stream_mode(Mode::Nonblocking), &stream)?;
+      let deadline = now.checked_add(TIMEOUT).ok_or(io::ErrorKind::TimedOut)?;
+      let Ok(turn) = Transfer::initialize(&(now, deadline), None);
 
-    Ok(Self {
-      stream,
-      state: turn.state,
-    })
+      Ok(Self {
+        stream,
+        state: turn.state,
+      })
+    }
   }
 
   pub(crate) fn expires(&self) -> Result<Option<Instant>, Never> {
@@ -215,8 +223,8 @@ impl Peer {
   ) -> io::Result<Option<Self>> {
     let mut chunk = [0_u8; 64 * 1024];
     let observed = match &self.state {
-      State::Reading { .. } => read(&mut self.stream, &mut chunk, room),
-      State::Writing { bytes, offset, .. } => write(&mut self.stream, bytes, *offset),
+      State::Reading { .. } => read(&self.stream, &mut chunk, room),
+      State::Writing { bytes, offset, .. } => write(&self.stream, bytes, *offset),
       State::Handling | State::Finished | State::Oversized => return Ok(None),
     };
     let update = match observed {
@@ -253,38 +261,25 @@ impl Peer {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the poll owner reads one chunk from this nonblocking peer per turn"
-  )
-)]
 fn read<'a>(
-  stream: &mut UnixStream,
+  stream: &UnixStream,
   chunk: &'a mut [u8],
   room: u64,
 ) -> io::Result<Option<Update<'a>>> {
-  match stream.read(chunk) {
-    Ok(0) => Ok(Some(Update::End)),
-    Ok(amount) => {
-      let part = chunk.get(..amount).ok_or(io::ErrorKind::InvalidData)?;
-
-      Ok(Some(Update::Read { part, room }))
-    }
+  match run_shared(unix_stream::read_available(chunk), stream) {
+    Ok([]) => Ok(Some(Update::End)),
+    Ok(part) => Ok(Some(Update::Read { part, room })),
     Err(fault) => pending(fault),
   }
 }
 
-fn write(
-  stream: &mut UnixStream,
-  bytes: &[u8],
-  offset: u64,
-) -> io::Result<Option<Update<'static>>> {
+fn write(stream: &UnixStream, bytes: &[u8], offset: u64) -> io::Result<Option<Update<'static>>> {
   let Ok(position) = index(offset);
   let remaining = bytes.get(position..).ok_or(io::ErrorKind::InvalidData)?;
 
-  match stream.write(remaining) {
+  let batch = [IoSlice::new(remaining)];
+
+  match run_shared(unix_stream::write_vectored_available(&batch), stream) {
     Ok(0) => Err(io::Error::from(io::ErrorKind::WriteZero)),
     Ok(sent) => {
       let Ok(amount) = fixed_index(sent);
@@ -313,7 +308,8 @@ mod tests {
 
   #[test]
   fn the_answer_effect_waits_for_eof_and_partial_writes_keep_the_reply() {
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(opened) = Transfer::initialize(&(now, now), None);
     let Ok(fragment) = Transfer::handle(
       opened.state,
@@ -349,7 +345,8 @@ mod tests {
 
   #[test]
   fn a_peer_cannot_append_past_the_shared_request_budget() {
-    let now = Instant::now();
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(opened) = Transfer::initialize(&(now, now), None);
     let Ok(refused) = Transfer::handle(
       opened.state,

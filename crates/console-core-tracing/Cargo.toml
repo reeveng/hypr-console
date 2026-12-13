@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+console-core-time.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-waiting.workspace = true

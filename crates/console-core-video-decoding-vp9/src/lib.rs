@@ -128,10 +128,9 @@ pub enum KeyframeStatus {
 pub fn keyframe_status(chunk: &[u8]) -> KeyframeStatus {
   let Ok(info) = keyframe_info(chunk);
 
-  match info {
-    Some(_) => KeyframeStatus::Keyframe,
-    None => KeyframeStatus::NoKeyframe,
-  }
+  info
+    .as_ref()
+    .map_or(KeyframeStatus::NoKeyframe, |_| KeyframeStatus::Keyframe)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

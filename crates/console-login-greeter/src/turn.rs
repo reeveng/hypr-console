@@ -13,15 +13,14 @@
 //! is held against it, and only the rows between the first and the last that
 //! differ are turned onto the panel -- a finger dragged between two dots
 //! changes the rows the line runs through and nothing else, and turning the
-//! whole picture for it was most of what a frame cost. The turning walks the
-//! panel's rows in order, so what reaches the mapped buffer is written the
-//! way that memory wants it, a row at a time. The band is a stretch of the
-//! picture, and the panel rows it lands on are asked of the same rule rather
-//! than worked out here for the one way up this machine is mounted.
+//! whole picture for it was most of what a frame cost. Pixel-buffer copying
+//! applies the same screen orientation that maps touch onto the picture.
 
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_pixel_buffers::{PixelTarget, RowLayoutError, copy_rotated_region};
 use console_core_screen_orientation::{Mounted, Transform};
 
 const PIXEL: u32 = 4;
@@ -61,9 +60,11 @@ pub fn changed(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Row
     to: drawn.height,
   };
 
-  match ::core::primitive::bool::then_some(before.len() == now.len(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(Some(every)),
+  match ::core::cmp::PartialOrd::partial_cmp(&(before.len()), &(now.len())) {
+    Some(::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
+      return Ok(Some(every));
+    }
   }
 
   let Ok(across) = index(drawn.width.saturating_mul(PIXEL));
@@ -72,14 +73,10 @@ pub fn changed(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Row
       .chunks_exact(across.max(1))
       .zip(now.chunks_exact(across.max(1)))
   };
-  let differing =
-    |(row, (was, is)): (u32, (&[u8], &[u8]))| match ::core::primitive::bool::then_some(
-      was == is,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(row),
-    };
+  let differing = |(row, (was, is)): (u32, (&[u8], &[u8]))| match Equality::from(was == is) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(row),
+  };
   let first = (0_u32..).zip(pairs()).find_map(differing);
   let last = (0_u32..).zip(pairs()).filter_map(differing).last();
 
@@ -105,7 +102,7 @@ pub fn laid_into(
   rows: Rows,
   target: &mut [u8],
   pitch: u32,
-) -> Result<(), Never> {
+) -> Result<(), RowLayoutError> {
   let Ok(transform) = mounting(panel);
 
   laid_at(
@@ -120,92 +117,35 @@ pub fn laid_into(
   )
 }
 
-fn laid_at(picture: &[u8], onto: Onto, rows: Rows, target: &mut [u8]) -> Result<(), Never> {
-  match onto.transform {
-    Transform::Normal => copied(picture, onto, rows, target),
-    Transform::Degrees90 | Transform::Degrees180 | Transform::Degrees270 => {
-      turned(picture, onto, rows, target)
-    }
-  }
-}
-
-fn copied(picture: &[u8], onto: Onto, rows: Rows, target: &mut [u8]) -> Result<(), Never> {
-  let Ok(pitch) = index(onto.pitch);
-  let Ok(across) = index(onto.panel.width.saturating_mul(PIXEL));
-  let Ok(from) = index(rows.from);
-  let Ok(many) = index(rows.to.saturating_sub(rows.from));
-
-  for (row, laid) in picture
-    .chunks_exact(across.max(1))
-    .zip(target.chunks_mut(pitch.max(1)))
-    .skip(from)
-    .take(many)
-  {
-    match laid.get_mut(..across) {
-      Some(visible) => {
-        for (destination_byte, source_byte) in visible.iter_mut().zip(row) {
-          *destination_byte = *source_byte;
-        }
-      }
-      None => {}
-    }
-  }
-
-  Ok(())
-}
-
-fn turned(picture: &[u8], onto: Onto, rows: Rows, target: &mut [u8]) -> Result<(), Never> {
-  let Onto {
-    transform,
-    panel,
-    pitch,
-  } = onto;
-  let Ok(drawn) = transform.picture_size(panel);
-  let band = Rectangle {
-    origin: Point { x: 0, y: rows.from },
+fn laid_at(
+  picture: &[u8],
+  onto: Onto,
+  rows: Rows,
+  target: &mut [u8],
+) -> Result<(), RowLayoutError> {
+  let Ok(drawn) = onto.transform.picture_size(onto.panel);
+  let top = rows.from.min(drawn.height);
+  let bottom = rows.to.min(drawn.height);
+  let area = Rectangle {
+    origin: Point { x: 0, y: top },
     size: Size {
       width: drawn.width,
-      height: rows.to.saturating_sub(rows.from),
+      height: bottom.saturating_sub(top),
     },
   };
-  let Ok(covered) = transform.rectangle_on_panel(panel, band);
-  let Ok(pitch_2) = index(pitch);
-  let Ok(from) = index(covered.origin.y);
-  let Ok(many) = index(covered.size.height);
-  let along = covered.origin.x..covered.origin.x.saturating_add(covered.size.width);
+  let destination = PixelTarget {
+    bytes: target,
+    size: onto.panel,
+    stride: onto.pitch,
+  };
 
-  for (down, laid) in (0_u32..)
-    .zip(target.chunks_mut(pitch_2.max(1)))
-    .skip(from)
-    .take(many)
-  {
-    for across in along.clone() {
-      let Ok(under) = transform.pixel_on_picture(panel, Point { x: across, y: down });
-      let Ok(taken) = index(
-        under
-          .y
-          .saturating_mul(drawn.width)
-          .saturating_add(under.x)
-          .saturating_mul(PIXEL),
-      );
-      let Ok(put) = index(across.saturating_mul(PIXEL));
-      let pixel = picture.get(taken..).and_then(<[u8]>::first_chunk::<4>);
-      let spot = laid.get_mut(put..).and_then(<[u8]>::first_chunk_mut::<4>);
-
-      match (pixel, spot) {
-        (Some(pixel_2), Some(spot_2)) => *spot_2 = *pixel_2,
-        (None, _) | (_, None) => {}
-      }
-    }
-  }
-
-  Ok(())
+  copy_rotated_region(onto.transform, picture, destination, area)
 }
 
-pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, Never> {
+pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, RowLayoutError> {
   let Ok(drawn) = drawn_at(panel);
   let mut laid = vec![0_u8; picture.len()];
-  let Ok(()) = laid_into(
+  laid_into(
     picture,
     panel,
     Rows {
@@ -214,7 +154,7 @@ pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, Never> {
     },
     &mut laid,
     panel.width.saturating_mul(PIXEL),
-  );
+  )?;
 
   Ok(laid)
 }
@@ -224,26 +164,28 @@ mod tests {
   use super::*;
 
   #[test]
-  fn a_wide_panel_is_drawn_on_as_it_is() {
+  fn a_wide_panel_is_drawn_on_as_it_is() -> Result<(), RowLayoutError> {
     let panel = Size {
       width: 2,
       height: 1,
     };
     let picture = vec![1, 1, 1, 1, 2, 2, 2, 2];
-    let Ok(laid) = rotate(&picture, panel);
+    let laid = rotate(&picture, panel)?;
 
     assert_eq!(laid, picture);
+
+    Ok(())
   }
 
   #[test]
-  fn a_tall_panel_gets_the_picture_a_quarter_turn_round() {
+  fn a_tall_panel_gets_the_picture_a_quarter_turn_round() -> Result<(), RowLayoutError> {
     let panel = Size {
       width: 1,
       height: 2,
     };
     let Ok(drawn) = drawn_at(panel);
     let left_then_right = vec![1, 1, 1, 1, 2, 2, 2, 2];
-    let Ok(laid) = rotate(&left_then_right, panel);
+    let laid = rotate(&left_then_right, panel)?;
 
     assert_eq!(
       drawn,
@@ -253,6 +195,8 @@ mod tests {
       }
     );
     assert_eq!(laid, vec![2, 2, 2, 2, 1, 1, 1, 1]);
+
+    Ok(())
   }
 
   #[test]
@@ -271,7 +215,7 @@ mod tests {
       *byte = 9;
     }
 
-    let Ok(laid) = rotate(&picture, panel);
+    let laid = rotate(&picture, panel).map_err(|_| "invalid picture layout")?;
     let (lit, _) = (0_u32..)
       .zip(laid.as_chunks::<4>().0)
       .find(|(_, pixel)| pixel.first() == Some(&9))
@@ -316,7 +260,8 @@ mod tests {
   }
 
   #[test]
-  fn a_band_laid_at_any_turn_is_the_picture_under_each_pixel_of_it_and_nothing_else() {
+  fn a_band_laid_at_any_turn_is_the_picture_under_each_pixel_of_it_and_nothing_else()
+  -> Result<(), RowLayoutError> {
     let panel = Size {
       width: 3,
       height: 5,
@@ -327,7 +272,7 @@ mod tests {
     for transform in console_core_screen_orientation::EVERY {
       let Ok(drawn) = transform.picture_size(panel);
       let mut laid = vec![0_u8; 60];
-      let Ok(()) = laid_at(
+      laid_at(
         &picture,
         Onto {
           transform,
@@ -336,7 +281,7 @@ mod tests {
         },
         rows,
         &mut laid,
-      );
+      )?;
 
       for ((down, across), spot) in (0_u32..5)
         .flat_map(|down| (0_u32..3).map(move |across| (down, across)))
@@ -351,13 +296,13 @@ mod tests {
           .saturating_add(1);
         let Ok(first) = console_core_number_conversion::fitted::<u32, u8>(picked);
 
-        match ::core::primitive::bool::then_some((rows.from..rows.to).contains(&under.y), ()) {
-          ::core::option::Option::Some(()) => assert_eq!(
+        match RangeMembership::from((rows.from..rows.to).contains(&under.y)) {
+          RangeMembership::Within => assert_eq!(
             spot.first(),
             Some(&first),
             "{transform:?} at {across},{down}"
           ),
-          ::core::option::Option::None => assert_eq!(
+          RangeMembership::Outside => assert_eq!(
             *spot,
             [0, 0, 0, 0],
             "{transform:?} drew outside the band at {across},{down}"
@@ -365,12 +310,14 @@ mod tests {
         }
       }
     }
+
+    Ok(())
   }
 
   #[test]
-  fn a_zero_width_panel_leaves_the_row_untouched() {
+  fn a_zero_width_panel_leaves_the_row_untouched() -> Result<(), RowLayoutError> {
     let mut target = [9_u8; 4];
-    let Ok(()) = laid_at(
+    laid_at(
       &[1, 2, 3, 4],
       Onto {
         transform: Transform::Normal,
@@ -382,21 +329,24 @@ mod tests {
       },
       Rows { from: 0, to: 1 },
       &mut target,
-    );
+    )?;
 
     assert_eq!(target, [9; 4]);
+
+    Ok(())
   }
 
   #[test]
-  fn a_band_laid_on_a_turned_panel_is_the_whole_turn_there_and_nothing_elsewhere() {
+  fn a_band_laid_on_a_turned_panel_is_the_whole_turn_there_and_nothing_elsewhere()
+  -> Result<(), RowLayoutError> {
     let panel = Size {
       width: 2,
       height: 3,
     };
     let picture: Vec<u8> = (1_u8..=24).collect();
-    let Ok(whole) = rotate(&picture, panel);
+    let whole = rotate(&picture, panel)?;
     let mut laid = vec![0_u8; 24];
-    let Ok(()) = laid_into(&picture, panel, Rows { from: 1, to: 2 }, &mut laid, 8);
+    laid_into(&picture, panel, Rows { from: 1, to: 2 }, &mut laid, 8)?;
 
     for ((whole_2, laid_2), column) in whole
       .as_chunks::<4>()
@@ -408,6 +358,22 @@ mod tests {
       match column {
         1 => assert_eq!(whole_2, laid_2),
         _ => assert_eq!(*laid_2, [0, 0, 0, 0]),
+      }
+    }
+
+    Ok(())
+  }
+
+  enum RangeMembership {
+    Within,
+    Outside,
+  }
+
+  impl ::core::convert::From<bool> for RangeMembership {
+    fn from(within: bool) -> Self {
+      match within {
+        true => Self::Within,
+        false => Self::Outside,
       }
     }
   }

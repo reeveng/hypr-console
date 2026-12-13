@@ -115,8 +115,8 @@ impl From<f64> for Time {
   }
 }
 
-impl From<std::time::Duration> for Time {
-  fn from(duration: std::time::Duration) -> Self {
+impl From<console_core_time::Duration> for Time {
+  fn from(duration: console_core_time::Duration) -> Self {
     Time {
       seconds: duration.as_secs(),
       frac: FractionalSeconds(f64::from(duration.subsec_nanos()) / NANOSECONDS_PER_SECOND),
@@ -124,12 +124,13 @@ impl From<std::time::Duration> for Time {
   }
 }
 
-impl From<Time> for std::time::Duration {
+impl From<Time> for console_core_time::Duration {
   fn from(time: Time) -> Self {
     let Ok(nanoseconds) = toward_zero_u32(NANOSECONDS_PER_SECOND * f64::from(time.frac));
 
-    std::time::Duration::from_secs(time.seconds)
-      .saturating_add(std::time::Duration::from_nanos(u64::from(nanoseconds)))
+    console_core_time::Duration::from_secs(time.seconds).saturating_add(
+      console_core_time::Duration::from_nanos(u64::from(nanoseconds)),
+    )
   }
 }
 

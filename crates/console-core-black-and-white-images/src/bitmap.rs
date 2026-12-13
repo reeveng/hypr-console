@@ -2,6 +2,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_facsimile_images::{Color, Decoder};
 use console_core_geometry::{Point, Size};
@@ -280,9 +281,9 @@ fn emit_chunk(
     (true, Some(first), Some((color, count))) => {
       let Ok(this) = color_of(*first);
 
-      match ::core::primitive::bool::then_some(this == color, ()) {
-        ::core::option::Option::Some(()) => Ok(Some((color, count.saturating_add(1)))),
-        ::core::option::Option::None => {
+      match Equality::from(this == color) {
+        Equality::Equal => Ok(Some((color, count.saturating_add(1)))),
+        Equality::Unequal => {
           decoder.push_pixel_chunk(color, count)?;
 
           Ok(Some((this, 1)))

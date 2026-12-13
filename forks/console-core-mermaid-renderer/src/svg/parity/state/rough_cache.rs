@@ -5,19 +5,19 @@ use std::rc::Rc;
 #[derive(Debug, Default, Clone)]
 pub(super) struct StateRenderDetails {
     pub(super) root_calls: u32,
-    pub(super) clusters: std::time::Duration,
-    pub(super) edge_paths: std::time::Duration,
-    pub(super) edge_labels: std::time::Duration,
-    pub(super) leaf_nodes: std::time::Duration,
-    pub(super) leaf_nodes_style_parse: std::time::Duration,
-    pub(super) leaf_nodes_roughjs: std::time::Duration,
+    pub(super) clusters: console_core_time::Duration,
+    pub(super) edge_paths: console_core_time::Duration,
+    pub(super) edge_labels: console_core_time::Duration,
+    pub(super) leaf_nodes: console_core_time::Duration,
+    pub(super) leaf_nodes_style_parse: console_core_time::Duration,
+    pub(super) leaf_nodes_roughjs: console_core_time::Duration,
     pub(super) leaf_roughjs_calls: u32,
     pub(super) leaf_roughjs_unique: std::collections::HashSet<StateRoughCacheKey>,
-    pub(super) leaf_nodes_measure: std::time::Duration,
-    pub(super) leaf_nodes_label_html: std::time::Duration,
-    pub(super) leaf_nodes_emit: std::time::Duration,
-    pub(super) nested_roots: std::time::Duration,
-    pub(super) self_loop_placeholders: std::time::Duration,
+    pub(super) leaf_nodes_measure: console_core_time::Duration,
+    pub(super) leaf_nodes_label_html: console_core_time::Duration,
+    pub(super) leaf_nodes_emit: console_core_time::Duration,
+    pub(super) nested_roots: console_core_time::Duration,
+    pub(super) self_loop_placeholders: console_core_time::Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,7 +118,7 @@ impl StateRoughCache {
 #[inline]
 pub(super) fn detail_guard<'a>(
     timing: super::timing::RenderTiming,
-    dst: &'a mut std::time::Duration,
+    dst: &'a mut console_core_time::Duration,
 ) -> Option<super::timing::TimingGuard<'a>> {
     timing.section(dst)
 }

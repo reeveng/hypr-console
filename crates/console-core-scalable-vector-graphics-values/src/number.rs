@@ -28,12 +28,12 @@ impl core::str::FromStr for Number {
     let Ok(()) = s.skip_spaces();
     let Ok(at_end) = s.at_end();
 
-    match ::core::primitive::bool::then_some(!matches!(at_end, crate::End::Reached), ()) {
-      ::core::option::Option::Some(()) => {
+    match at_end {
+      crate::End::Pending => {
         let Ok(calc_char_pos) = s.calc_char_pos();
         return Err(Error::UnexpectedData(calc_char_pos));
       }
-      ::core::option::Option::None => {}
+      crate::End::Reached => {}
     }
 
     Ok(Self(n))
@@ -97,10 +97,10 @@ impl Stream<'_> {
     let Ok(token) = self.slice_back(start);
 
     match f64::from_str(token) {
-      Ok(value) => match value.is_finite().then_some(()) {
-        Some(()) => Ok(value),
-        None => Err(Error::InvalidNumber(0)),
-      },
+      Ok(value) => value
+        .is_finite()
+        .then_some(value)
+        .ok_or(Error::InvalidNumber(0)),
       Err(_invalid_float_token) => Err(Error::InvalidNumber(0)),
     }
   }

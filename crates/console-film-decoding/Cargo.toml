@@ -10,6 +10,7 @@ hosted-compute = ["dep:console-operating-system-linux"]
 
 [dependencies]
 console-core-parallel-execution.workspace = true
+console-operating-system-files.workspace = true
 console-operating-system-linux = { workspace = true, optional = true }
 console-core-pixel-buffers.workspace = true
 console-core-video-decoding.workspace = true
@@ -20,13 +21,14 @@ console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-picture-scaling.workspace = true
+console-core-screen-orientation.workspace = true
 console-core-subtitle-files.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-video-decoding-matroska-container.workspace = true
 console-core-video-decoding-base-media-container.workspace = true
 
 [dev-dependencies]
-console-operating-system-linux.workspace = true
+console-operating-system-processor-budget-local.workspace = true
 console-core-checksums.workspace = true
 
 [lints]

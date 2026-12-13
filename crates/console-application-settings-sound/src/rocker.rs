@@ -10,6 +10,7 @@
 //! anything -- so the figure is said at the moment it changes, where someone
 //! is already looking.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::io;
 
@@ -65,28 +66,20 @@ pub fn asks(press: ButtonPress, device: &str, current: i32) -> Result<Vec<Vec<St
   let Ok(next) = apply_step(current, step);
   let mut requests = Vec::new();
 
-  match { ::core::primitive::bool::then_some(next != current, ()) } {
-    ::core::option::Option::Some(()) => {
-      requests.push(words(&[
-        "set-sink-volume",
-        device,
-        &({
-          let Ok(explicit_value) = volume_argument(VolumeStep {
-            from: current,
-            to: next,
-          });
-          explicit_value
-        }),
-      ]));
+  match next.cmp(&current) {
+    Ordering::Less | Ordering::Greater => {
+      let Ok(volume) = volume_argument(VolumeStep {
+        from: current,
+        to: next,
+      });
+      requests.push(words(&["set-sink-volume", device, &volume]));
     }
-    ::core::option::Option::None => {}
+    Ordering::Equal => {}
   }
 
-  match { ::core::primitive::bool::then_some(press == ButtonPress::Up, ()) } {
-    ::core::option::Option::Some(()) => {
-      requests.push(words(&["set-sink-mute", device, "0"]));
-    }
-    ::core::option::Option::None => {}
+  match press {
+    ButtonPress::Up => requests.push(words(&["set-sink-mute", device, "0"])),
+    ButtonPress::Down | ButtonPress::Mute | ButtonPress::MicMute => {}
   }
 
   Ok(requests)
@@ -168,9 +161,9 @@ pub fn level(said: &str) -> Result<Option<&str>, Never> {
 }
 
 pub fn muted(said: &str) -> Result<Muted, Never> {
-  match ::core::primitive::bool::then_some(said.trim().ends_with("yes"), ()) {
-    ::core::option::Option::Some(()) => Ok(Muted::Yes),
-    ::core::option::Option::None => Ok(Muted::No),
+  match SuffixMatch::from(said.trim().ends_with("yes")) {
+    SuffixMatch::Found => Ok(Muted::Yes),
+    SuffixMatch::Missing => Ok(Muted::No),
   }
 }
 
@@ -309,5 +302,19 @@ mod tests {
     assert_eq!(muted("Mute: yes"), Ok(Muted::Yes));
     assert_eq!(muted("Mute: no"), Ok(Muted::No));
     assert_eq!(muted(""), Ok(Muted::No));
+  }
+}
+
+enum SuffixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

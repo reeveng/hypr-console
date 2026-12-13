@@ -121,9 +121,11 @@ pub(crate) fn fast_bounding_box(path: &BezPath) -> Result<Rect, Never> {
   }
 
   Ok(
-    match ::core::primitive::bool::then_some(low.x > high.x, ()) {
-      ::core::option::Option::Some(()) => Rect::ZERO,
-      ::core::option::Option::None => Rect::from_points(low, high),
+    match ::core::cmp::PartialOrd::partial_cmp(&(low.x), &(high.x)) {
+      Some(::core::cmp::Ordering::Greater) => Rect::ZERO,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        Rect::from_points(low, high)
+      }
     },
   )
 }

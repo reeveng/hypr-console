@@ -34,6 +34,8 @@ pub mod drawing;
 #[cfg(feature = "map")]
 mod map;
 #[cfg(feature = "map")]
+pub mod operating_system;
+#[cfg(feature = "map")]
 pub mod units;
 
 #[cfg(feature = "map")]

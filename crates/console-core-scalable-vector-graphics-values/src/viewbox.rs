@@ -92,12 +92,9 @@ impl core::str::FromStr for ViewBox {
       .parse_list_number()
       .map_err(|_| ViewBoxError::InvalidNumber)?;
 
-    match ::core::primitive::bool::then_some(w <= 0.0 || h <= 0.0, ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(ViewBoxError::InvalidSize);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(w <= 0.0 || h <= 0.0))
+      .then_some(())
+      .ok_or_else(|| ViewBoxError::InvalidSize)?;
 
     let Ok(view_box) = Self::new(x, y, w, h);
 

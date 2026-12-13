@@ -14,6 +14,7 @@
 //! reader draws the bytes as they are, which is how they were read here too.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_checksums::crc32;
 use console_core_geometry::Size;
@@ -222,9 +223,9 @@ fn finished(found: Found<'_>) -> Result<Read, PngError> {
 
 fn signed(bytes: &[u8]) -> Result<(), PngError> {
   match bytes.first_chunk::<8>() {
-    Some(signature) => match ::core::primitive::bool::then_some(*signature == SIGNATURE, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(PngError::NotAPng),
+    Some(signature) => match Equality::from(*signature == SIGNATURE) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => Err(PngError::NotAPng),
     },
     None => Err(PngError::Truncated),
   }
@@ -407,9 +408,9 @@ fn put(bytes: &mut Vec<u8>, chunk: ([u8; 4], &[u8])) -> Result<(), PngError> {
     Err(_past_four_gigabytes) => return Err(PngError::TooLarge),
   };
 
-  match ::core::primitive::bool::then_some(long <= LONGEST_CHUNK, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(PngError::TooLarge),
+  match ::core::cmp::PartialOrd::partial_cmp(&(long), &(LONGEST_CHUNK)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => return Err(PngError::TooLarge),
   }
 
   let mut covered = Vec::with_capacity(data.len().saturating_add(4));

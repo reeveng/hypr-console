@@ -32,6 +32,7 @@ use crate::src::mem::MemPool;
 use crate::src::send_sync_non_null::{Dav1dOpaquePointer, SendSyncNonNull};
 use console_core_geometry::Size;
 use console_core_never::Never;
+use core::cmp::Ordering;
 use core::ops::{BitAndAssign, BitOr, BitOrAssign};
 use std::ffi::c_int;
 #[cfg(feature = "c-ffi")]
@@ -357,20 +358,17 @@ impl From<bool> for AllocationKind {
 impl Rav1dPicAllocator {
   #[must_use]
   pub fn allocation_kind(&self) -> Result<AllocationKind, Never> {
-    match self.default_pool {
-      Some(_) => return Ok(AllocationKind::Default),
-      None => {}
-    }
-
     let default_alloc: unsafe extern "C" fn(
       *mut Dav1dPicture,
       Option<Dav1dOpaquePointer>,
     ) -> Dav1dResult = dav1d_default_picture_alloc;
     let default_release: unsafe extern "C" fn(*mut Dav1dPicture, Option<Dav1dOpaquePointer>) =
       dav1d_default_picture_release;
-    let alloc = fn_addr_eq(self.alloc_picture_callback, default_alloc);
-    let release = fn_addr_eq(self.release_picture_callback, default_release);
-    Ok(AllocationKind::from(alloc && release))
+    Ok(AllocationKind::from(
+      self.default_pool.is_some()
+        || (fn_addr_eq(self.alloc_picture_callback, default_alloc)
+          && fn_addr_eq(self.release_picture_callback, default_release)),
+    ))
   }
 }
 
@@ -390,6 +388,11 @@ struct PictureAllocation {
   frame_progress: Option<[AtomicU32; 2]>,
 }
 
+enum PictureStorage {
+  Empty,
+  Allocated,
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -403,12 +406,17 @@ fn picture_alloc_with_edges(
   output: &mut Rav1dPicture,
   request: PictureAllocation,
 ) -> Rav1dResult {
-  match output.data {
-    Some(_) => {
+  let storage = output
+    .data
+    .as_ref()
+    .map_or(PictureStorage::Empty, |_| PictureStorage::Allocated);
+
+  match storage {
+    PictureStorage::Allocated => {
       writeln!(logger, "Picture already allocated!");
       return Err(EGeneric);
     }
-    None => {}
+    PictureStorage::Empty => {}
   }
 
   match request.bit_depth {
@@ -534,18 +542,18 @@ pub(crate) fn rav1d_thread_picture_alloc(
     first_tile.data.m.clone(),
   );
 
-  let flags_mask = match ::core::primitive::bool::then_some(
-    (frame_hdr.show_frame != 0
-      || decoder.frame_visibility == FrameVisibilityPolicy::IncludeInvisible)
-      && max_spatial_id == frame_hdr.spatial_id,
-    (),
+  let Ok(presentation) = FramePresentation::from_header(frame_hdr);
+  let flags_mask = match (
+    presentation,
+    decoder.frame_visibility,
+    max_spatial_id.cmp(&frame_hdr.spatial_id),
   ) {
-    ::core::option::Option::Some(()) => PictureFlags::EMPTY,
-    ::core::option::Option::None => PictureFlags::NEW_SEQUENCE | PictureFlags::NEW_OP_PARAMS_INFO,
+    (FramePresentation::Visible | FramePresentation::VisibleShowable, _, Ordering::Equal)
+    | (_, FrameVisibilityPolicy::IncludeInvisible, Ordering::Equal) => PictureFlags::EMPTY,
+    (_, _, _) => PictureFlags::NEW_SEQUENCE | PictureFlags::NEW_OP_PARAMS_INFO,
   };
   p.flags = *frame_flags;
   *frame_flags &= flags_mask;
-  let Ok(presentation) = FramePresentation::from_header(frame_hdr);
   p.presentation = presentation;
   Ok(())
 }

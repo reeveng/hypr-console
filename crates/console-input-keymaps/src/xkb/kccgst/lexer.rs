@@ -11,6 +11,7 @@ use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
 use crate::xkb::whitespace::Newline;
 use crate::xkb::whitespace::consume_whitespace;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;
@@ -176,9 +177,9 @@ impl Iterator for Gaps<'_> {
     }?;
     let Ok(reached) = fitted::<_, SpanUnit>(self.code.len().saturating_sub(after.len()));
 
-    match ::core::primitive::bool::then_some(reached == self.at, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => {
+    match Equality::from(reached == self.at) {
+      Equality::Equal => None,
+      Equality::Unequal => {
         self.at = reached;
         Some(reached)
       }

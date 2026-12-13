@@ -45,8 +45,6 @@ use console_core_shapes::{Covers, Edge, Panel, Round, Shape, Text, Weight};
 
 pub const EDGE: u32 = 10;
 
-const PULL: f64 = 48.0;
-
 const MARGIN: u32 = 16;
 
 const PADDING: u32 = 16;
@@ -70,26 +68,6 @@ pub const CAPTURE_TEXT: &str = "Capture Text";
 pub const CLOSE: &str = "Close";
 
 pub const TASK_MANAGER: &str = "Task Manager";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Swipe {
-  Down,
-  Up,
-  Neither,
-}
-
-pub fn classify_swipe(from: (f64, f64), at: (f64, f64)) -> Result<Swipe, Never> {
-  let down = at.1 - from.1;
-  let across = (at.0 - from.0).abs();
-
-  Ok(
-    match (down.abs() >= PULL && down.abs() > across, down > 0.0) {
-      (true, true) => Swipe::Down,
-      (true, false) => Swipe::Up,
-      (false, _) => Swipe::Neither,
-    },
-  )
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tapped {
@@ -187,11 +165,9 @@ pub fn hit_test(sheet: &Sheet, at: (f64, f64)) -> Result<Tapped, Never> {
   ] {
     let Ok(covers) = panel.covers(point);
 
-    match { ::core::primitive::bool::then_some(covers == Covers::Yes, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(target);
-      }
-      ::core::option::Option::None => {}
+    match covers {
+      Covers::Yes => return Ok(target),
+      Covers::No => {}
     }
   }
 
@@ -290,35 +266,6 @@ mod tests {
     night: ONE,
     pink: ONE,
   };
-
-  #[test]
-  fn a_finger_dragged_down_off_the_edge_is_a_swipe_down() {
-    assert_eq!(classify_swipe((500.0, 2.0), (510.0, 80.0)), Ok(Swipe::Down));
-  }
-
-  #[test]
-  fn a_finger_dragged_back_up_is_a_swipe_up() {
-    assert_eq!(
-      classify_swipe((500.0, 300.0), (490.0, 200.0)),
-      Ok(Swipe::Up)
-    );
-  }
-
-  #[test]
-  fn a_tap_is_no_swipe() {
-    assert_eq!(
-      classify_swipe((500.0, 2.0), (503.0, 6.0)),
-      Ok(Swipe::Neither)
-    );
-  }
-
-  #[test]
-  fn a_finger_dragged_along_the_edge_is_no_swipe() {
-    assert_eq!(
-      classify_swipe((100.0, 2.0), (400.0, 90.0)),
-      Ok(Swipe::Neither)
-    );
-  }
 
   #[test]
   fn the_sheet_offers_screenshots_text_capture_close_and_task_manager() {

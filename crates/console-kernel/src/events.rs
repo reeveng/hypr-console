@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_operation_slots::{InsertError, SlotEntry};
 use console_kernel_handles::{ByteCount, ProcessId};
@@ -40,9 +41,11 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     let before_wrap = N.saturating_sub(self.head);
 
     Ok(
-      match ::core::primitive::bool::then_some(offset < before_wrap, ()) {
-        ::core::option::Option::Some(()) => self.head.saturating_add(offset),
-        ::core::option::Option::None => offset.saturating_sub(before_wrap),
+      match ::core::cmp::PartialOrd::partial_cmp(&(offset), &(before_wrap)) {
+        Some(::core::cmp::Ordering::Less) => self.head.saturating_add(offset),
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+          offset.saturating_sub(before_wrap)
+        }
       },
     )
   }
@@ -186,9 +189,9 @@ impl<S: Copy, E: Copy, const N: usize> Transitions<S, E, N> {
 
     let Ok(free) = self.queue.free();
 
-    match ::core::primitive::bool::then_some(free < proposal.effects.len(), ()) {
-      ::core::option::Option::Some(()) => return Err(Backpressure::Queue),
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(free), &(proposal.effects.len())) {
+      Some(::core::cmp::Ordering::Less) => return Err(Backpressure::Queue),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     for effect in proposal.effects {
@@ -330,9 +333,9 @@ impl OperationSlot {
 
     match entry {
       SlotEntry::Occupied(pending) => {
-        match ::core::primitive::bool::then_some(pending.replies_from == event.source, ()) {
-          ::core::option::Option::Some(()) => self.settle(event.payload),
-          ::core::option::Option::None => Ok(Settlement::Ignored),
+        match Equality::from(pending.replies_from == event.source) {
+          Equality::Equal => self.settle(event.payload),
+          Equality::Unequal => Ok(Settlement::Ignored),
         }
       }
       SlotEntry::Vacant(()) => Ok(Settlement::Ignored),
@@ -349,19 +352,22 @@ impl OperationSlot {
   fn settle<T>(&mut self, completion: Completion<T>) -> Result<Settlement<T>, Never> {
     let correlation = completion.correlation;
     let Ok(occupant) = self.pending.get(correlation.generation.0);
-    let matching = occupant.filter(|pending| pending.correlation == correlation);
-
-    match matching {
-      Some(_) => {}
+    let pending = match occupant {
+      Some(pending) => pending,
       None => return Ok(Settlement::Ignored),
+    };
+
+    match Equality::from(pending.correlation == correlation) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Settlement::Ignored),
     }
 
     let Ok(removed) = self.pending.remove(correlation.generation.0, ());
 
     Ok(match removed {
-      Some(pending) => Settlement::Complete {
+      Some(settled) => Settlement::Complete {
         value: completion.value,
-        refund: pending.reserved,
+        refund: settled.reserved,
       },
       None => Settlement::Ignored,
     })

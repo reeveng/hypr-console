@@ -44,7 +44,7 @@
 //! that has a pad and a bus that never came still fails, which is the whole
 //! reason the two are told apart rather than both forgiven.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_words::Words;
@@ -274,12 +274,12 @@ fn decide(
 
     (_, _, Event::Replied(answer)) => on_exit(state, &answer.status, &answer.output),
 
-    (_, _, Event::Tick(timer, _)) => {
-      match (*timer == AGAIN && state.step == Step::RetryScheduled).then_some(()) {
-        Some(()) => tried(state),
-        None => Transition::without_effects(state.clone()),
+    (_, _, Event::Tick(AGAIN, _)) => match state.step {
+      Step::RetryScheduled => tried(state),
+      Step::Initial | Step::Waiting | Step::Loading | Step::Sender => {
+        Transition::without_effects(state.clone())
       }
-    }
+    },
 
     (
       _,
@@ -287,6 +287,7 @@ fn decide(
       Event::Modified(_)
       | Event::Written(_)
       | Event::Chosen(_)
+      | Event::Tick(_, _)
       | Event::Stopping
       | Event::Custom(_),
     ) => Transition::without_effects(state.clone()),
@@ -376,8 +377,8 @@ fn on_exit(
 fn tried(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
   let tried = state.tried.saturating_add(1);
 
-  match ::core::primitive::bool::then_some(tried < MOST, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(tried), &(MOST)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(reading) = reading();
 
       Transition::new(
@@ -389,15 +390,17 @@ fn tried(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, 
         vec![Effect::Run(reading)],
       )
     }
-    ::core::option::Option::None => Transition::new(
-      Attempt {
-        tried,
-        ..state.clone()
-      },
-      vec![Effect::Stop(Exit::Failure(
-        "InputPlumber never appeared on the bus".to_string(),
-      ))],
-    ),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+      Transition::new(
+        Attempt {
+          tried,
+          ..state.clone()
+        },
+        vec![Effect::Stop(Exit::Failure(
+          "InputPlumber never appeared on the bus".to_string(),
+        ))],
+      )
+    }
   }
 }
 

@@ -32,6 +32,7 @@
 use console_bluetooth_client::agent::PinCode;
 use console_bluetooth_client::device::{Category, Device, PairingMethod};
 use console_bluetooth_client::errors::{Error, ErrorKind};
+use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 
@@ -53,12 +54,10 @@ pub enum Answer {
 }
 
 pub fn answering(asked: Address, introducing: Address) -> Result<Answer, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(asked == introducing, ()) {
-      ::core::option::Option::Some(()) => Answer::Allow,
-      ::core::option::Option::None => Answer::Reject,
-    },
-  )
+  Ok(match Equality::from(asked == introducing) {
+    Equality::Equal => Answer::Allow,
+    Equality::Unequal => Answer::Reject,
+  })
 }
 
 pub fn reason(error: &Error) -> Result<Reason, Never> {
@@ -103,13 +102,13 @@ fn already(went: Result<(), Error>, there: ErrorKind) -> Result<Went, Never> {
   };
 
   let arrived = match &error {
-    Error::Bluez { kind, .. } => *kind == there,
-    Error::Bus { .. } => false,
+    Error::Bluez { kind, .. } => Equality::from(*kind == there),
+    Error::Bus { .. } => Equality::Unequal,
   };
 
-  match ::core::primitive::bool::then_some(arrived, ()) {
-    ::core::option::Option::Some(()) => Ok(Went::Succeeded),
-    ::core::option::Option::None => {
+  match arrived {
+    Equality::Equal => Ok(Went::Succeeded),
+    Equality::Unequal => {
       let Ok(reason) = reason(&error);
 
       Ok(Went::Failed(reason))

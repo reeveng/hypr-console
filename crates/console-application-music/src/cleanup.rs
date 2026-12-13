@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_music_service::library::{DiskPresence, disk_presence};
 use console_music_service::{
   loudness::{self, LocalLoudness},
@@ -93,7 +94,7 @@ impl<'a> Reconciliation<'a> {
 
     LocalFiles::run(review::forget(cache, &keys))?;
     suggestions::LocalMetadata::run(suggestions::forget(cache, &keys))?;
-    Selection::forget(&paths)?;
+    Selection::forget(&paths).run(&mut (LocalPlaces, LocalFiles))?;
     LocalLoudness::run(loudness::prune_old_revisions(&removed, &retained))
   }
 
@@ -121,7 +122,9 @@ impl<'a> Reconciliation<'a> {
           .all(|song| removed.contains(song.path.as_path()));
 
       match gone.then_some(album.key) {
-        Some(key) => album_art::forget(&key)?,
+        Some(key) => {
+          album_art::forget(&key).run(&mut (LocalPlaces, LocalFiles))?;
+        }
         None => {}
       }
     }

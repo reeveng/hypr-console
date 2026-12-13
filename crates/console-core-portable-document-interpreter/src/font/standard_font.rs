@@ -6,6 +6,7 @@ use crate::font::{
   Encoding, FontData, FontQuery, glyph_name_to_unicode, normalized_glyph_name,
   retained_font_data, stretch_glyph, strip_subset_prefix,
 };
+use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{standard, symbol, zapf_dings};
 use console_core_font_metrics::GlyphId;
 use console_core_font_metrics::raw::TableProvider;
@@ -89,11 +90,11 @@ impl StandardFont {
     &self,
     mut name: &str,
   ) -> core::result::Result<Option<f32>, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(name == ".notdef", ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(name == ".notdef") {
+      Equality::Equal => {
         return Ok(Some(250.0));
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     name = {
@@ -585,11 +586,11 @@ impl StandardFontBlob {
     &self,
     glyph: GlyphId,
   ) -> core::result::Result<BezPath, console_core_never::Never> {
-    match ::core::primitive::bool::then_some(glyph == GlyphId::NOTDEF, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(glyph == GlyphId::NOTDEF) {
+      Equality::Equal => {
         return Ok(BezPath::new());
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     Ok(match self {

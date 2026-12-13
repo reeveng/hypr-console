@@ -1,3 +1,5 @@
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use core::num::NonZeroU16;
 
 use console_core_fixed_capacity_vectors::FixedVec;
@@ -50,21 +52,23 @@ impl SubpixelRect {
 
 impl SubpixelSpan {
   fn bands(self) -> Result<SubpixelBands, Never> {
-    match (self.start < self.end).then_some(()) {
-      Some(()) => {}
-      None => return Ok(SubpixelBands::Empty),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.start), &(self.end)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(SubpixelBands::Empty);
+      }
     }
 
     let start = self.start.wrapping_shr(8);
 
-    match (start == self.end.wrapping_sub(1).wrapping_shr(8)).then_some(()) {
-      Some(()) => {
+    match Equality::from(start == self.end.wrapping_sub(1).wrapping_shr(8)) {
+      Equality::Equal => {
         return Ok(SubpixelBands::Single {
           pixel: start,
           coverage: self.end.wrapping_sub(self.start),
         });
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     let end = self.end.wrapping_shr(8);
@@ -473,8 +477,8 @@ fn rasterize_segments(
     let x_distance = end.x.wrapping_sub(start.x).abs();
     let y_distance = end.y.wrapping_sub(start.y).abs();
 
-    match (x_distance > limit || y_distance > limit).then_some(()) {
-      Some(()) => {
+    match (x_distance.cmp(&limit), y_distance.cmp(&limit)) {
+      (Ordering::Greater, _) | (_, Ordering::Greater) => {
         let mid = HairPoint {
           x: start.x.wrapping_shr(1).wrapping_add(end.x.wrapping_shr(1)),
           y: start.y.wrapping_shr(1).wrapping_add(end.y.wrapping_shr(1)),
@@ -482,7 +486,7 @@ fn rasterize_segments(
         waiting.push([mid, end]);
         waiting.push([start, mid]);
       }
-      None => {
+      _ => {
         let Ok(()) = rasterize_line([start, end], clip, blitter);
       }
     }
@@ -519,16 +523,21 @@ impl HairSpan {
   fn new([start, end]: [HairPoint; 2]) -> Result<Option<Self>, Never> {
     let dx = end.x.wrapping_sub(start.x).abs();
     let dy = end.y.wrapping_sub(start.y).abs();
-    let (axis, mut initial, mut final_point) = match (dx > dy).then_some(()) {
-      Some(()) => (SpanAxis::Horizontal, [start.x, start.y], [end.x, end.y]),
-      None => (SpanAxis::Vertical, [start.y, start.x], [end.y, end.x]),
-    };
+    let (axis, mut initial, mut final_point) =
+      match ::core::cmp::PartialOrd::partial_cmp(&(dx), &(dy)) {
+        Some(::core::cmp::Ordering::Greater) => {
+          (SpanAxis::Horizontal, [start.x, start.y], [end.x, end.y])
+        }
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+          (SpanAxis::Vertical, [start.y, start.x], [end.y, end.x])
+        }
+      };
     let [first, _] = initial;
     let [last, _] = final_point;
 
-    match (first > last).then_some(()) {
-      Some(()) => core::mem::swap(&mut initial, &mut final_point),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(first), &(last)) {
+      Some(::core::cmp::Ordering::Greater) => core::mem::swap(&mut initial, &mut final_point),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let [begin, near] = initial;
@@ -543,9 +552,9 @@ impl HairSpan {
     let Ok(from) = fdot6::floor(begin);
     let Ok(to) = fdot6::ceil(end_2);
     let Ok(cross) = fdot6::to_fdot16(near);
-    let (slope, style) = match (near == far).then_some(()) {
-      Some(()) => (0, SpanStyle::Orthogonal),
-      None => {
+    let (slope, style) = match Equality::from(near == far) {
+      Equality::Equal => (0, SpanStyle::Orthogonal),
+      Equality::Unequal => {
         let Ok(quotient) = fdot16::fast_div(DeltaRatio {
           numerator: far.wrapping_sub(near),
           denominator: length,
@@ -592,13 +601,15 @@ impl HairSpan {
       SpanAxis::Vertical => ([top, bottom], [left, right]),
     };
 
-    match (self.from >= high || self.to <= low).then_some(()) {
-      Some(()) => return Ok(SegmentClip::Outside),
-      None => {}
+    match (self.from.cmp(&high), self.to.cmp(&low)) {
+      (Ordering::Greater | Ordering::Equal, _) | (_, Ordering::Less | Ordering::Equal) => {
+        return Ok(SegmentClip::Outside);
+      }
+      _ => {}
     }
 
-    match (self.from < low).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.from), &(low)) {
+      Some(::core::cmp::Ordering::Less) => {
         self.cross_position = self
           .cross_position
           .wrapping_add(self.slope.wrapping_mul(low.wrapping_sub(self.from)));
@@ -613,20 +624,22 @@ impl HairSpan {
           _ => {}
         }
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match (self.to > high).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.to), &(high)) {
+      Some(::core::cmp::Ordering::Greater) => {
         self.to = high;
         self.trailing_alpha = 0;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match (self.from < self.to).then_some(()) {
-      Some(()) => {}
-      None => return Ok(SegmentClip::Outside),
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.from), &(self.to)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(SegmentClip::Outside);
+      }
     }
 
     let Ok([first, last]) = self.cross_bounds();
@@ -652,9 +665,9 @@ impl HairSpan {
         .wrapping_sub(1)
         .wrapping_mul(self.slope),
     );
-    let [near, far] = match (self.slope >= 0).then_some(()) {
-      Some(()) => [first, last],
-      None => [last, first],
+    let [near, far] = match ::core::cmp::PartialOrd::partial_cmp(&(self.slope), &(0)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => [first, last],
+      Some(::core::cmp::Ordering::Less) | None => [last, first],
     };
     let Ok(low) = fdot16::floor_to_i32(near.wrapping_sub(fdot16::HALF));
     let Ok(high) = fdot16::ceil_to_i32(far.wrapping_add(fdot16::HALF));
@@ -676,17 +689,17 @@ impl HairSpan {
     let first_full = start.saturating_add(1);
     let end_full = end.saturating_sub(u32::from(self.trailing_alpha > 0));
 
-    match (first_full < end_full).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(first_full), &(end_full)) {
+      Some(::core::cmp::Ordering::Less) => {
         let Ok(position) =
           self.paint_run(first_full..end_full, sample, CapCoverage::Full, blitter);
         sample = position;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match (self.trailing_alpha > 0).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.trailing_alpha), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let Ok(_) = self.paint_run(
           end_full..end,
           sample,
@@ -694,7 +707,7 @@ impl HairSpan {
           blitter,
         );
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     Ok(())
@@ -844,9 +857,9 @@ impl CoverageBlitter for RectClipBlitter<'_> {
     let Ok(left) = self.clip.left();
     let Ok(right) = self.clip.right();
 
-    match (at.y < top || at.y >= bottom || at.x >= right).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match (at.y.cmp(&top), at.y.cmp(&bottom), at.x.cmp(&right)) {
+      (Ordering::Equal | Ordering::Greater, Ordering::Less, Ordering::Less) => {}
+      _ => return Ok(()),
     }
 
     let Ok(width) = compute_anti_width(runs);
@@ -857,9 +870,9 @@ impl CoverageBlitter for RectClipBlitter<'_> {
     let start = at.x.max(left);
     let clipped_end = end.min(right);
 
-    match (start < clipped_end).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(clipped_end)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => return Ok(()),
     }
 
     let Ok(()) = clip_row(
@@ -887,9 +900,9 @@ impl CoverageBlitter for RectClipBlitter<'_> {
     let Ok(left) = self.clip.left();
     let Ok(right) = self.clip.right();
 
-    match (left..right).contains(&at.x).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match RangeMembership::from((left..right).contains(&at.x)) {
+      RangeMembership::Within => {}
+      RangeMembership::Outside => return Ok(()),
     }
 
     let Ok(top) = self.clip.top();
@@ -955,8 +968,8 @@ fn clip_row(
     _ => return Ok(()),
   };
 
-  match (clip.clipped_end < clip.end).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(clip.clipped_end), &(clip.end)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(()) = AlphaRuns::break_at(coverage, remaining, clip.width);
       let Ok(terminator) = index(clip.width);
 
@@ -965,14 +978,14 @@ fn clip_row(
         None => return Ok(()),
       }
     }
-    None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let Ok(width) = compute_anti_width(remaining);
 
-  match (width == Some(clip.width)).then_some(()) {
-    Some(()) => blitter.blit_anti_h(at, coverage, remaining),
-    None => Ok(()),
+  match Equality::from(width == Some(clip.width)) {
+    Equality::Equal => blitter.blit_anti_h(at, coverage, remaining),
+    Equality::Unequal => Ok(()),
   }
 }
 
@@ -990,4 +1003,18 @@ fn compute_anti_width(runs: &[AlphaRun]) -> Result<Option<u32>, Never> {
   }
 
   Ok(None)
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
 }

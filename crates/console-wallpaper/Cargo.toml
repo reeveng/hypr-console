@@ -18,6 +18,11 @@ name = "wallpaper-render"
 path = "src/bin/wallpaper-render.rs"
 
 [dependencies]
+console-waiting.workspace = true
+console-core-processes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
 console-core-geometry.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-internal-programs.workspace = true

@@ -1,16 +1,16 @@
 use alloc::vec::Vec;
 
 use super::common::TagExt;
-use super::{Language, Script, hb_tag_t, script, tag_table};
+use super::{Language, Script, Tag, script, tag_table};
 
-type ThreeTags = Vec<hb_tag_t>;
+type ThreeTags = Vec<Tag>;
 
 trait TagListExt {
   fn left(&self) -> usize;
   fn is_full(&self) -> bool;
 }
 
-impl TagListExt for Vec<hb_tag_t> {
+impl TagListExt for Vec<Tag> {
   fn left(&self) -> usize {
     3_usize.saturating_sub(self.len())
   }
@@ -150,12 +150,12 @@ fn parse_private_use_subtag(
     false => {}
   }
 
-  let mut tag = hb_tag_t::from_bytes_lossy(tag.as_slice());
+  let mut tag = Tag::from_bytes_lossy(tag.as_slice());
 
-  match tag.as_u32() & 0xDFDF_DFDF == hb_tag_t::default_script().as_u32() {
+  match tag.as_u32() & 0xDFDF_DFDF == Tag::default_script().as_u32() {
     true => {
       tag = ({
-        let Ok(value) = hb_tag_t::from_u32(tag.as_u32() ^ !0xDFDF_DFDF);
+        let Ok(value) = Tag::from_u32(tag.as_u32() ^ !0xDFDF_DFDF);
         value
       });
     }
@@ -265,24 +265,25 @@ fn tags_from_language(language: &Language, tags: &mut ThreeTags) {
     None => {}
   }
 
-  use tag_table::OPEN_TYPE_LANGUAGES as LANGUAGES;
+  use tag_table::OPEN_TYPE_LANGUAGES;
 
-  match LANGUAGES.binary_search_by(|v| lang_cmp(&v.language, sublang)) {
+  match OPEN_TYPE_LANGUAGES.binary_search_by(|v| lang_cmp(&v.language, sublang)) {
     Ok(mut idx) => {
-      while idx != 0 && LANGUAGES[idx].language == LANGUAGES[idx - 1].language {
+      while idx != 0 && OPEN_TYPE_LANGUAGES[idx].language == OPEN_TYPE_LANGUAGES[idx - 1].language
+      {
         idx -= 1;
       }
 
-      let len = core::cmp::min(tags.left(), LANGUAGES.len() - idx - 1);
+      let len = core::cmp::min(tags.left(), OPEN_TYPE_LANGUAGES.len() - idx - 1);
       for i in 0..len {
-        match LANGUAGES[idx + i].language != LANGUAGES[idx].language {
+        match OPEN_TYPE_LANGUAGES[idx + i].language != OPEN_TYPE_LANGUAGES[idx].language {
           true => {
             break;
           }
           false => {}
         }
 
-        match LANGUAGES[idx + i].tag.is_null() {
+        match OPEN_TYPE_LANGUAGES[idx + i].tag.is_null() {
           true => {
             break;
           }
@@ -296,7 +297,7 @@ fn tags_from_language(language: &Language, tags: &mut ThreeTags) {
           false => {}
         }
 
-        tags.push(LANGUAGES[idx + i].tag);
+        tags.push(OPEN_TYPE_LANGUAGES[idx + i].tag);
       }
 
       return;
@@ -306,7 +307,7 @@ fn tags_from_language(language: &Language, tags: &mut ThreeTags) {
 
   match language.len() == 3 {
     true => {
-      tags.push(hb_tag_t::from_bytes_lossy(language).to_uppercase());
+      tags.push(Tag::from_bytes_lossy(language).to_uppercase());
     }
     false => {}
   }
@@ -319,14 +320,14 @@ fn all_tags_from_script(script: Option<Script>, tags: &mut ThreeTags) {
         Some(tag) => {
           if tag
             != ({
-              let Ok(value) = hb_tag_t::new(b"mym2");
+              let Ok(value) = Tag::new(b"mym2");
               value
             })
           {
             let Ok(mut tag3) = tag.to_be_bytes();
             (tag3)[3] = b'3';
             tags.push({
-              let Ok(value) = hb_tag_t::new(&tag3);
+              let Ok(value) = Tag::new(&tag3);
               value
             });
           }
@@ -352,98 +353,98 @@ fn all_tags_from_script(script: Option<Script>, tags: &mut ThreeTags) {
   }
 }
 
-fn new_tag_from_script(script: Script) -> Option<hb_tag_t> {
+fn new_tag_from_script(script: Script) -> Option<Tag> {
   match script {
     script::BENGALI => Some({
-      let Ok(value) = hb_tag_t::new(b"bng2");
+      let Ok(value) = Tag::new(b"bng2");
       value
     }),
     script::DEVANAGARI => Some({
-      let Ok(value) = hb_tag_t::new(b"dev2");
+      let Ok(value) = Tag::new(b"dev2");
       value
     }),
     script::GUJARATI => Some({
-      let Ok(value) = hb_tag_t::new(b"gjr2");
+      let Ok(value) = Tag::new(b"gjr2");
       value
     }),
     script::GURMUKHI => Some({
-      let Ok(value) = hb_tag_t::new(b"gur2");
+      let Ok(value) = Tag::new(b"gur2");
       value
     }),
     script::KANNADA => Some({
-      let Ok(value) = hb_tag_t::new(b"knd2");
+      let Ok(value) = Tag::new(b"knd2");
       value
     }),
     script::MALAYALAM => Some({
-      let Ok(value) = hb_tag_t::new(b"mlm2");
+      let Ok(value) = Tag::new(b"mlm2");
       value
     }),
     script::ORIYA => Some({
-      let Ok(value) = hb_tag_t::new(b"ory2");
+      let Ok(value) = Tag::new(b"ory2");
       value
     }),
     script::TAMIL => Some({
-      let Ok(value) = hb_tag_t::new(b"tml2");
+      let Ok(value) = Tag::new(b"tml2");
       value
     }),
     script::TELUGU => Some({
-      let Ok(value) = hb_tag_t::new(b"tel2");
+      let Ok(value) = Tag::new(b"tel2");
       value
     }),
     script::MYANMAR => Some({
-      let Ok(value) = hb_tag_t::new(b"mym2");
+      let Ok(value) = Tag::new(b"mym2");
       value
     }),
     _ => None,
   }
 }
 
-fn old_tag_from_script(script: Script) -> hb_tag_t {
+fn old_tag_from_script(script: Script) -> Tag {
   match script {
     script::MATH => {
       ({
-        let Ok(value) = hb_tag_t::new(b"math");
+        let Ok(value) = Tag::new(b"math");
         value
       })
     }
 
     script::HIRAGANA => {
       ({
-        let Ok(value) = hb_tag_t::new(b"kana");
+        let Ok(value) = Tag::new(b"kana");
         value
       })
     }
 
     script::LAO => {
       ({
-        let Ok(value) = hb_tag_t::new(b"lao ");
+        let Ok(value) = Tag::new(b"lao ");
         value
       })
     }
     script::YI => {
       ({
-        let Ok(value) = hb_tag_t::new(b"yi  ");
+        let Ok(value) = Tag::new(b"yi  ");
         value
       })
     }
 
     script::NKO => {
       ({
-        let Ok(value) = hb_tag_t::new(b"nko ");
+        let Ok(value) = Tag::new(b"nko ");
         value
       })
     }
 
     script::VAI => {
       ({
-        let Ok(value) = hb_tag_t::new(b"vai ");
+        let Ok(value) = Tag::new(b"vai ");
         value
       })
     }
 
     _ => {
       ({
-        let Ok(value) = hb_tag_t::from_u32(script.tag().as_u32() | 0x2000_0000);
+        let Ok(value) = Tag::from_u32(script.tag().as_u32() | 0x2000_0000);
         value
       })
     }
@@ -458,7 +459,7 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
 
-    fn new_tag_to_script(tag: hb_tag_t) -> Option<Script> {
+    fn new_tag_to_script(tag: Tag) -> Option<Script> {
         let Ok(be_bytes) = tag.to_be_bytes();
 
         match &be_bytes {
@@ -476,8 +477,8 @@ mod tests {
         }
     }
 
-    fn old_tag_to_script(tag: hb_tag_t) -> Option<Script> {
-        match tag == hb_tag_t::default_script() { true => {
+    fn old_tag_to_script(tag: Tag) -> Option<Script> {
+        match tag == Tag::default_script() { true => {
             return None;
         }, false => {} }
 
@@ -497,28 +498,28 @@ mod tests {
 
         ((bytes))[0] = ((bytes))[0].to_ascii_uppercase();
 
-        Some(Script(({ let Ok(value) = hb_tag_t::new(&bytes); value })))
+        Some(Script(({ let Ok(value) = Tag::new(&bytes); value })))
     }
 
-    fn tag_to_script(tag: hb_tag_t) -> Option<Script> {
+    fn tag_to_script(tag: Tag) -> Option<Script> {
         let Ok(bytes) = tag.to_be_bytes();
         match ((bytes))[3] == b'2' || ((bytes))[3] == b'3' { true => {
             let mut tag2 = bytes;
             ((tag2))[3] = b'2';
-            return new_tag_to_script(({ let Ok(value) = hb_tag_t::new(&tag2); value }));
+            return new_tag_to_script(({ let Ok(value) = Tag::new(&tag2); value }));
         }, false => {} }
 
         old_tag_to_script(tag)
     }
 
     fn test_simple_tags(tag: &str, script: Script) {
-        let tag = hb_tag_t::from_bytes_lossy(tag.as_bytes());
+        let tag = Tag::from_bytes_lossy(tag.as_bytes());
 
         let (scripts, _) = tags_from_script_and_language(Some(script), None);
         match !scripts.is_empty() { true => {
             assert_eq!(tag, scripts[0]);
         }, false => {
-            assert_eq!(tag, hb_tag_t::default_script());
+            assert_eq!(tag, Tag::default_script());
         } }
 
         assert_eq!(tag_to_script(tag), Some(script));
@@ -526,36 +527,36 @@ mod tests {
 
     #[test]
     fn tag_to_uppercase() {
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"abcd"); value }).to_uppercase(), ({ let Ok(value) = hb_tag_t::new(b"ABCD"); value }));
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"abc "); value }).to_uppercase(), ({ let Ok(value) = hb_tag_t::new(b"ABC "); value }));
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"ABCD"); value }).to_uppercase(), ({ let Ok(value) = hb_tag_t::new(b"ABCD"); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"abcd"); value }).to_uppercase(), ({ let Ok(value) = Tag::new(b"ABCD"); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"abc "); value }).to_uppercase(), ({ let Ok(value) = Tag::new(b"ABC "); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"ABCD"); value }).to_uppercase(), ({ let Ok(value) = Tag::new(b"ABCD"); value }));
     }
 
     #[test]
     fn tag_to_lowercase() {
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"abcd"); value }).to_lowercase(), ({ let Ok(value) = hb_tag_t::new(b"abcd"); value }));
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"abc "); value }).to_lowercase(), ({ let Ok(value) = hb_tag_t::new(b"abc "); value }));
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"ABCD"); value }).to_lowercase(), ({ let Ok(value) = hb_tag_t::new(b"abcd"); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"abcd"); value }).to_lowercase(), ({ let Ok(value) = Tag::new(b"abcd"); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"abc "); value }).to_lowercase(), ({ let Ok(value) = Tag::new(b"abc "); value }));
+        assert_eq!(({ let Ok(value) = Tag::new(b"ABCD"); value }).to_lowercase(), ({ let Ok(value) = Tag::new(b"abcd"); value }));
     }
 
     #[test]
     fn script_degenerate() {
-        assert_eq!(({ let Ok(value) = hb_tag_t::new(b"DFLT"); value }), hb_tag_t::default_script());
+        assert_eq!(({ let Ok(value) = Tag::new(b"DFLT"); value }), Tag::default_script());
 
 
         test_simple_tags("kana", script::KATAKANA);
 
         let (scripts, _) = tags_from_script_and_language(Some(script::HIRAGANA), None);
-        assert_eq!(scripts.as_slice(), &[({ let Ok(value) = hb_tag_t::new(b"kana"); value })]);
+        assert_eq!(scripts.as_slice(), &[({ let Ok(value) = Tag::new(b"kana"); value })]);
 
 
-        assert_eq!(tag_to_script(({ let Ok(value) = hb_tag_t::new(b"be  "); value })), Script::from_iso15924_tag(({ let Ok(value) = hb_tag_t::new(b"Beee"); value })));
+        assert_eq!(tag_to_script(({ let Ok(value) = Tag::new(b"be  "); value })), Script::from_iso15924_tag(({ let Ok(value) = Tag::new(b"Beee"); value })));
     }
 
     #[test]
     fn script_simple() {
 
-        test_simple_tags("wwyz", Script::from_iso15924_tag(({ let Ok(value) = hb_tag_t::new(b"wWyZ"); value })).unwrap());
+        test_simple_tags("wwyz", Script::from_iso15924_tag(({ let Ok(value) = Tag::new(b"wWyZ"); value })).unwrap());
 
 
         test_simple_tags("zyyy", script::COMMON);
@@ -587,7 +588,7 @@ mod tests {
         ($name:ident, $tag:expr, $lang:expr, $script:expr) => {
             #[test]
             fn $name() {
-                let tag = hb_tag_t::from_bytes_lossy($tag.as_bytes());
+                let tag = Tag::from_bytes_lossy($tag.as_bytes());
                 let (scripts, _) =
                     tags_from_script_and_language($script, Language::new($lang).as_ref());
                 if !scripts.is_empty() {
@@ -618,9 +619,9 @@ mod tests {
     #[test]
     fn script_indic() {
         fn check(tag1: &str, tag2: &str, tag3: &str, script: Script) {
-            let tag1 = hb_tag_t::from_bytes_lossy(tag1.as_bytes());
-            let tag2 = hb_tag_t::from_bytes_lossy(tag2.as_bytes());
-            let tag3 = hb_tag_t::from_bytes_lossy(tag3.as_bytes());
+            let tag1 = Tag::from_bytes_lossy(tag1.as_bytes());
+            let tag2 = Tag::from_bytes_lossy(tag2.as_bytes());
+            let tag3 = Tag::from_bytes_lossy(tag3.as_bytes());
 
             let (scripts, _) = tags_from_script_and_language(Some(script), None);
             assert_eq!(scripts.as_slice(), &[tag1, tag2, tag3]);
@@ -645,7 +646,7 @@ mod tests {
         ($name:ident, $tag:expr, $lang:expr) => {
             #[test]
             fn $name() {
-                let tag = hb_tag_t::from_bytes_lossy($tag.as_bytes());
+                let tag = Tag::from_bytes_lossy($tag.as_bytes());
                 let (_, languages) = tags_from_script_and_language(
                     None,
                     Language::new(&$lang.to_lowercase()).as_ref(),
@@ -823,8 +824,8 @@ mod tests {
                 let (scripts, languages) =
                     tags_from_script_and_language($script, Language::new($lang).as_ref());
 
-                let exp_scripts: Vec<hb_tag_t> = $scripts.iter().map(|v| hb_tag_t::from_bytes_lossy(*v)).collect();
-                let exp_langs: Vec<hb_tag_t> = $langs.iter().map(|v| hb_tag_t::from_bytes_lossy(*v)).collect();
+                let exp_scripts: Vec<Tag> = $scripts.iter().map(|v| Tag::from_bytes_lossy(*v)).collect();
+                let exp_langs: Vec<Tag> = $langs.iter().map(|v| Tag::from_bytes_lossy(*v)).collect();
 
                 assert_eq!(exp_scripts, scripts.as_slice());
                 assert_eq!(exp_langs, languages.as_slice());

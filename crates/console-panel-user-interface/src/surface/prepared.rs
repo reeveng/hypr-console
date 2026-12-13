@@ -47,6 +47,20 @@ pub struct Preparing {
   pub connected: Option<Connected>,
 }
 
+enum DrawingMode {
+  Prepared,
+  Backdrop,
+}
+
+impl From<bool> for DrawingMode {
+  fn from(reusable: bool) -> Self {
+    match reusable {
+      true => Self::Prepared,
+      false => Self::Backdrop,
+    }
+  }
+}
+
 impl Preparing {
   pub(super) fn preview(
     &mut self,
@@ -65,9 +79,11 @@ impl Preparing {
       None => return Ok(None),
     };
 
-    match (cached.pixels.size() == Ok(device)).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    let Ok(stored_size) = cached.pixels.size();
+
+    match (stored_size.width, stored_size.height).cmp(&(device.width, device.height)) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Ok(None),
     }
 
     let frame = match self.previous.take() {
@@ -152,17 +168,21 @@ impl Preparing {
       .saturating_mul(u64::from(device.height))
       .saturating_mul(4);
 
-    match (bytes <= MAX_FRAME_BYTES
-      && panel.shapes.len() <= shape_limit
-      && panel.moving.is_none()
-      && !panel
-        .shapes
-        .iter()
-        .any(|shape| matches!(shape, Shape::Picture(_) | Shape::Cropped(_))))
-    .then_some(())
-    {
-      None => return surface.perform(Surface::draw_layer_on_backdrop(part, finished, paint)),
-      Some(()) => {}
+    let mode = DrawingMode::from(
+      bytes <= MAX_FRAME_BYTES
+        && panel.shapes.len() <= shape_limit
+        && panel.moving.is_none()
+        && !panel
+          .shapes
+          .iter()
+          .any(|shape| matches!(shape, Shape::Picture(_) | Shape::Cropped(_))),
+    );
+
+    match mode {
+      DrawingMode::Backdrop => {
+        return surface.perform(Surface::draw_layer_on_backdrop(part, finished, paint));
+      }
+      DrawingMode::Prepared => {}
     }
 
     let matching = self.previous.filter(|held| {

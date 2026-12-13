@@ -4,6 +4,7 @@ use crate::U32Set;
 use crate::hb::aat::layout_common::{
   AatApplyContext, ClassCache, START_OF_TEXT, TypedCollectGlyphs, get_class,
 };
+use crate::hb::buffer::BufferState;
 use crate::hb::ot_layout::MAX_CONTEXT_LENGTH;
 use crate::hb::{GlyphInfo, hb_font_t};
 use alloc::vec;
@@ -78,15 +79,14 @@ pub fn compile_flags(face: &hb_font_t, builder: &AatMapBuilder, map: &mut AatMap
             }) == u16::from(FEATURE_SELECTOR_SMALL_CAPS)
           {
             true => {
-              let ok = has_feature(
+              match has_feature(
                 ({
                   let Ok(migrated_value) =
                     console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LOWER_CASE);
                   migrated_value
                 }),
                 u16::from(FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS),
-              );
-              match ok {
+              ) {
                 true => {
                   flags &= ({
                     let Ok(value) = feature.disable_flags();
@@ -387,7 +387,7 @@ fn drive<T: bytemuck::AnyBitPattern + FixedSize + core::fmt::Debug, Ctx: DriverC
 
           match range_flags[range].flags & ac.subtable_flags == 0 {
             true => {
-              match ac.buffer.idx == ac.buffer.len || !ac.buffer.successful {
+              match ac.buffer.idx == ac.buffer.len || ac.buffer.state() != BufferState::Ready {
                 true => {
                   break;
                 }
@@ -460,7 +460,7 @@ fn drive<T: bytemuck::AnyBitPattern + FixedSize + core::fmt::Debug, Ctx: DriverC
 
     state = next_state;
 
-    match ac.buffer.idx >= ac.buffer.len || !ac.buffer.successful {
+    match ac.buffer.idx >= ac.buffer.len || ac.buffer.state() != BufferState::Ready {
       true => {
         break;
       }
@@ -925,16 +925,16 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
       let before = flags & Self::MARKED_INSERT_BEFORE != 0;
 
       let end = ac.buffer.out_len;
-      match !ac.buffer.move_to(
+      match ac.buffer.move_to(
         ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.mark);
           migrated_value
         }),
       ) {
-        true => {
+        Err(_limit_recorded_in_buffer) => {
           return Some(());
         }
-        false => {}
+        Ok(()) => {}
       }
 
       match ac.buffer.idx < ac.buffer.len && !before {
@@ -965,11 +965,11 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
         false => {}
       }
 
-      match !ac.buffer.move_to(end + usize::from(count)) {
-        true => {
+      match ac.buffer.move_to(end + usize::from(count)) {
+        Err(_limit_recorded_in_buffer) => {
           return Some(());
         }
-        false => {}
+        Ok(()) => {}
       }
 
       ac.buffer.unsafe_to_break_from_outbuffer(
@@ -1042,14 +1042,14 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
         false => {}
       }
 
-      match !ac.buffer.move_to(match flags & Self::DONT_ADVANCE != 0 {
+      match ac.buffer.move_to(match flags & Self::DONT_ADVANCE != 0 {
         true => end,
         false => end + usize::from(count),
       }) {
-        true => {
+        Err(_limit_recorded_in_buffer) => {
           return Some(());
         }
-        false => {}
+        Ok(()) => {}
       }
     }
 
@@ -1151,14 +1151,14 @@ impl DriverContext<BigEndian<u16>> for LigatureCtx<'_> {
           }
 
           cursor -= 1;
-          match !ac
+          match ac
             .buffer
             .move_to(self.match_positions[cursor % LIGATURE_MAX_MATCHES])
           {
-            true => {
+            Err(_limit_recorded_in_buffer) => {
               return Some(());
             }
-            false => {}
+            Ok(()) => {}
           }
 
           let action = match self
@@ -1231,23 +1231,23 @@ impl DriverContext<BigEndian<u16>> for LigatureCtx<'_> {
 
               while self.match_length - 1 > cursor {
                 self.match_length -= 1;
-                match !ac
+                match ac
                   .buffer
                   .move_to(self.match_positions[self.match_length % LIGATURE_MAX_MATCHES])
                 {
-                  true => {
+                  Err(_limit_recorded_in_buffer) => {
                     return Some(());
                   }
-                  false => {}
+                  Ok(()) => {}
                 }
                 ac.delete_glyph();
               }
 
-              match !ac.buffer.move_to(lig_end) {
-                true => {
+              match ac.buffer.move_to(lig_end) {
+                Err(_limit_recorded_in_buffer) => {
                   return Some(());
                 }
-                false => {}
+                Ok(()) => {}
               }
               ac.buffer.merge_out_clusters(
                 self.match_positions[cursor % LIGATURE_MAX_MATCHES],
@@ -1267,11 +1267,11 @@ impl DriverContext<BigEndian<u16>> for LigatureCtx<'_> {
           }
         }
 
-        match !ac.buffer.move_to(end) {
-          true => {
+        match ac.buffer.move_to(end) {
+          Err(_limit_recorded_in_buffer) => {
             return Some(());
           }
-          false => {}
+          Ok(()) => {}
         }
       }
       false => {}

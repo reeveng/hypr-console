@@ -4,7 +4,7 @@ warning: `std::io::Read::read_to_end` reads for as long as the other end goes on
 LL |     let _ = heard.read_to_end(&mut held)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
    = note: `#[warn(explicit087_no_unbounded_read)]` on by default
 
 warning: `std::io::Read::read_to_string` reads for as long as the other end goes on writing
@@ -13,7 +13,7 @@ warning: `std::io::Read::read_to_string` reads for as long as the other end goes
 LL |     let _ = heard.read_to_string(&mut said)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::read_to_string` reads for as long as the other end goes on writing
   --> $DIR/main.rs:26:5
@@ -21,7 +21,7 @@ warning: `std::io::read_to_string` reads for as long as the other end goes on wr
 LL |     std::io::read_to_string(heard)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::BufRead::read_line` reads for as long as the other end goes on writing
   --> $DIR/main.rs:48:13
@@ -29,7 +29,7 @@ warning: `std::io::BufRead::read_line` reads for as long as the other end goes o
 LL |     let _ = heard.read_line(&mut line)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::BufRead::read_until` reads for as long as the other end goes on writing
   --> $DIR/main.rs:50:13
@@ -37,7 +37,7 @@ warning: `std::io::BufRead::read_until` reads for as long as the other end goes 
 LL |     let _ = BufRead::read_until(&mut heard, 0, &mut frame)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::BufRead::skip_until` reads for as long as the other end goes on writing
   --> $DIR/main.rs:52:13
@@ -45,7 +45,7 @@ warning: `std::io::BufRead::skip_until` reads for as long as the other end goes 
 LL |     let _ = heard.skip_until(0)?;
    |             ^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::BufRead::lines` reads for as long as the other end goes on writing
   --> $DIR/main.rs:54:13
@@ -53,7 +53,7 @@ warning: `std::io::BufRead::lines` reads for as long as the other end goes on wr
 LL |     let _ = (&mut heard).lines().take(1);
    |             ^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::BufRead::split` reads for as long as the other end goes on writing
   --> $DIR/main.rs:56:13
@@ -61,7 +61,7 @@ warning: `std::io::BufRead::split` reads for as long as the other end goes on wr
 LL |     let _ = heard.split(0);
    |             ^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::io::copy` reads for as long as the other end goes on writing
   --> $DIR/main.rs:82:13
@@ -69,7 +69,7 @@ warning: `std::io::copy` reads for as long as the other end goes on writing
 LL |     let _ = std::io::copy(&mut heard, &mut sent)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: read through `take(LIMIT)`, with the limit a `const` whose name says what it is the most of, and decide what a stream that reached it means. Where the other end is this desktop's own and what it sends is already bounded, allow this rule here and let the reason say by what
+   = help: use `console_core_bounded_reads` with a byte limit, or read through `take(LIMIT)` and decide what reaching the limit means. Where the stream is already bounded, give the bound in a local lint expectation
 
 warning: `std::fs::read` reads a runtime path with no byte limit
   --> $DIR/main.rs:99:13
@@ -77,7 +77,7 @@ warning: `std::fs::read` reads a runtime path with no byte limit
 LL |     let _ = std::fs::read(file)?;
    |             ^^^^^^^^^^^^^^^^^^^
    |
-   = help: open the file and enforce a byte budget while reading it. Handle reaching the budget as a distinct outcome. A metadata size check alone leaves the read unbounded
+   = help: use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
 
 warning: `std::fs::read_to_string` reads a runtime path with no byte limit
   --> $DIR/main.rs:101:13
@@ -85,7 +85,7 @@ warning: `std::fs::read_to_string` reads a runtime path with no byte limit
 LL |     let _ = std::fs::read_to_string(file)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: open the file and enforce a byte budget while reading it. Handle reaching the budget as a distinct outcome. A metadata size check alone leaves the read unbounded
+   = help: use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
 
 warning: `std::process::Command::output` waits and captures subprocess output without limits
   --> $DIR/main.rs:106:13
@@ -93,7 +93,7 @@ warning: `std::process::Command::output` waits and captures subprocess output wi
 LL |     let _ = process.output()?;
    |             ^^^^^^^^^^^^^^^^
    |
-   = help: use a subprocess runner that drains both pipes with a shared byte budget and enforces a deadline, including cleanup when either limit is reached
+   = help: use `console_core_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
 
 warning: `std::process::Child::wait_with_output` waits and captures subprocess output without limits
   --> $DIR/main.rs:108:13
@@ -101,7 +101,7 @@ warning: `std::process::Child::wait_with_output` waits and captures subprocess o
 LL |     let _ = std::process::Child::wait_with_output(child)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use a subprocess runner that drains both pipes with a shared byte budget and enforces a deadline, including cleanup when either limit is reached
+   = help: use `console_core_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
 
 warning: 13 warnings emitted
 

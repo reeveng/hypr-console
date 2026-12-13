@@ -19,8 +19,9 @@ use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_u32};
-use console_operating_system_linux::program_lifetime::LocalPipes;
-use console_operating_system_linux::program_lifetime::{TimedPipe, alongside};
+use console_core_processes::pipe::LocalPipes;
+use console_core_processes::pipe::TimedPipe;
+use console_operating_system_process_supervision_local::alongside;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -185,8 +186,8 @@ fn each_frame<T>(
     Ok(counted) => counted?,
     Err(endless) => return Err(Unpainted::Stopped(std::io::Error::other(endless))),
   };
-  let ended = console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
-    .map_err(Unpainted::Unfinished)?;
+  let ended =
+    console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
 
   match ended.code() {
     Some(0) => {}
@@ -243,8 +244,8 @@ fn encode(pixels: &[u8], size: Size<u32>, quality: u32) -> Result<Vec<u8>, Unpai
   drop(writer);
 
   let bytes = encoded_bytes(&mut output)?;
-  let status = console_operating_system_linux::program_lifetime::LiveClock::run(child.wait())
-    .map_err(Unpainted::Unfinished)?;
+  let status =
+    console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
 
   match status.code() {
     Some(0) => Ok(bytes),

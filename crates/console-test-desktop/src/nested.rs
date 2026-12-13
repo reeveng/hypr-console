@@ -44,18 +44,18 @@ pub enum Wallpaper {
 }
 
 pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
+  use console_core_time::Duration;
   use std::collections::BTreeSet;
   use std::io::ErrorKind;
-  use std::process::{Command, Stdio};
-  use std::time::Duration;
+  use std::process::Stdio;
 
   let keyboard = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(at.with_file_name(KEYBOARD)),
   ) {
     Ok(unit) => unit,
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(()),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => return Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
     },
   };
 
@@ -73,12 +73,9 @@ pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
         Ok(monitors) => monitors.into_iter().map(|monitor| monitor.named).collect(),
         Err(_compositor_starting) => BTreeSet::new(),
       };
-      *steady_2 = match ::core::primitive::bool::then_some(
-        !screens.is_empty() && &screens == previous_2,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => steady_2.saturating_add(1),
-        ::core::option::Option::None => 0,
+      *steady_2 = match (screens.len(), &screens == previous_2) {
+        (1.., true) => steady_2.saturating_add(1),
+        _ => 0,
       };
       *previous_2 = screens;
 
@@ -87,7 +84,7 @@ pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
   ));
 
   let launch = |program: &str, arguments: &[&str]| {
-    let mut child = Command::new(program);
+    let Ok(mut child) = console_core_external_programs::command_for(program);
     child.args(arguments).stdin(Stdio::null());
 
     match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut child) {

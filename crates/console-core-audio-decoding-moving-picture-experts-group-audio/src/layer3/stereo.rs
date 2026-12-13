@@ -7,6 +7,7 @@
 //! first is shared between the two. The bound is found from the top down, as
 //! the first band whose second channel is not silent.
 
+use console_core_computer_concepts::Equality;
 use std::ops::Range;
 
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
@@ -26,6 +27,29 @@ type Spectrum = [f32; 576];
 enum Band {
   Silent,
   Sounding,
+}
+
+impl From<bool> for Band {
+  fn from(silent: bool) -> Self {
+    match silent {
+      true => Self::Silent,
+      false => Self::Sounding,
+    }
+  }
+}
+
+enum Windows {
+  AllSounding,
+  HasSilence,
+}
+
+impl From<bool> for Windows {
+  fn from(sounding: bool) -> Self {
+    match sounding {
+      true => Self::AllSounding,
+      false => Self::HasSilence,
+    }
+  }
 }
 
 struct Intensity<'a> {
@@ -67,12 +91,7 @@ fn silence(right: &Spectrum, range: &Range<u32>) -> Infallible<Band> {
   let Ok(end) = index(range.end);
 
   Ok(match right.get(start..end) {
-    Some(band) => {
-      match ::core::primitive::bool::then_some(band.iter().all(|x| x.abs().to_bits() == 0), ()) {
-        ::core::option::Option::Some(()) => Band::Silent,
-        ::core::option::Option::None => Band::Sounding,
-      }
-    }
+    Some(band) => Band::from(band.iter().all(|x| x.abs().to_bits() == 0)),
     None => Band::Silent,
   })
 }
@@ -199,7 +218,7 @@ impl Intensity<'_> {
       .step_by(3)
       .rev();
 
-    let (mut bound, mut found) = (bands.end, false);
+    let (mut bound, mut windows) = (bands.end, Windows::HasSilence);
     let (mut w0, mut w1, mut w2) = (Band::Silent, Band::Silent, Band::Silent);
 
     for (((&s0, &s1), &s2), &s3) in triples {
@@ -219,16 +238,16 @@ impl Intensity<'_> {
 
       bound = s0;
 
-      found = (w0, w1, w2) == (Band::Sounding, Band::Sounding, Band::Sounding);
+      windows = Windows::from((w0, w1, w2) == (Band::Sounding, Band::Sounding, Band::Sounding));
 
-      match ::core::primitive::bool::then_some(found, ()) {
-        ::core::option::Option::Some(()) => break,
-        ::core::option::Option::None => {}
+      match windows {
+        Windows::AllSounding => break,
+        Windows::HasSilence => {}
       }
     }
 
-    match (found, bands.long) {
-      (false, Some(long)) => {
+    match (windows, bands.long) {
+      (Windows::HasSilence, Some(long)) => {
         let edges = long.iter().zip(long.iter().skip(1)).rev();
 
         for (&start, &stop) in edges {
@@ -246,7 +265,7 @@ impl Intensity<'_> {
 
         Ok(bound)
       }
-      (_, _) => Ok(bound),
+      (Windows::AllSounding, _) | (Windows::HasSilence, None) => Ok(bound),
     }
   }
 }
@@ -273,9 +292,9 @@ pub fn stereo(
 
   let [first, second] = &mut granule.channels;
 
-  match ::core::primitive::bool::then_some(first.block_type == second.block_type, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match Equality::from(first.block_type == second.block_type) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       return decode_error("mpa: stereo channel pair block_type mismatch");
     }
   }

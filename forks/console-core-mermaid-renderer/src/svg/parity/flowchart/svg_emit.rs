@@ -130,7 +130,7 @@ pub(super) fn render_flowchart_svg_model(
                     .render_subgraph_title_y_shift();
 
             let mut detail = FlowchartRenderDetails::default();
-            let mut viewbox_edge_curve_bounds = std::time::Duration::ZERO;
+            let mut viewbox_edge_curve_bounds = console_core_time::Duration::ZERO;
             let _g_viewbox = render_timing.section(&mut timings.viewbox);
 
             let bounds = prepare_flowchart_rendered_bounds(

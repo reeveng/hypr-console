@@ -1,8 +1,5 @@
 //! Control Console's Night Light and run its session daemon.
 
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{LocalFiles, Unwritten, Writer};
-use console_core_places::LocalPlaces;
 use std::fmt;
 use std::io;
 use std::ops::RangeInclusive;
@@ -10,13 +7,20 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use console_core_arguments::{Flag, Operands, Presence, Subcommand, Takes, read_with};
+use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::{LocalFiles, Reader, Unwritten, Writer};
 use console_core_color::temperature::{MAX_KELVIN, MIN_KELVIN};
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Effect;
 use console_core_words::Words;
-use console_defaults::LocalDefaults;
+use console_defaults::{LocalDefaults, Store};
 use console_night_light::{NightShift, Standing, Switched, Temperature, at, configuration};
+use console_operating_system_linux::timer::{LocalTimers, Timers};
+use console_operating_system_wall_clock::WallClock;
+use console_readiness::{LocalServiceManager, ServiceManager};
+use console_wayland::{Connections, LocalWayland};
 
 mod clock;
 mod display;
@@ -116,12 +120,81 @@ fn main() -> ExitCode {
     }
   }
 
-  match asked {
-    Some(Report::Curve) => {
-      let Ok(printed) = curve();
+  let options = DisplayOptions {
+    temperature,
+    gamma,
+    identity,
+  };
+  let Ok(code) = run(asked, options).run(&mut Services {
+    preferences: (LocalPlaces, LocalFiles),
+    display: display::Services {
+      wayland: LocalWayland,
+      readiness: LocalServiceManager,
+      timers: LocalTimers,
+      location: (LocalDefaults, LocalFiles),
+    },
+    restart,
+  });
 
-      return printed;
-    }
+  code
+}
+
+struct DisplayOptions<'arguments> {
+  temperature: Option<&'arguments str>,
+  gamma: Option<&'arguments str>,
+  identity: Presence,
+}
+
+struct Services<Places, Files, Display, Restart> {
+  preferences: (Places, Files),
+  display: Display,
+  restart: Restart,
+}
+
+#[must_use]
+fn run<
+  Places: Locations,
+  Files: FileSystem + Reader + Writer,
+  Wayland: Connections,
+  Readiness: ServiceManager,
+  Time: Timers + WallClock,
+  Settings: Store,
+  LocationFiles: FileSystem + Reader,
+  Restart: FnMut() -> Result<(), RestartError>,
+>(
+  asked: Option<Report>,
+  options: DisplayOptions<'_>,
+) -> impl Effect<
+  ExitCode,
+  Never,
+  Services<
+    Places,
+    Files,
+    display::Services<Wayland, Readiness, Time, Settings, LocationFiles>,
+    Restart,
+  >,
+> {
+  move |services: &mut Services<Places, Files, _, Restart>| run_with(asked, &options, services)
+}
+
+fn run_with(
+  asked: Option<Report>,
+  options: &DisplayOptions<'_>,
+  services: &mut Services<
+    impl Locations,
+    impl FileSystem + Reader + Writer,
+    display::Services<
+      impl Connections,
+      impl ServiceManager,
+      impl Timers + WallClock,
+      impl Store,
+      impl FileSystem + Reader,
+    >,
+    impl FnMut() -> Result<(), RestartError>,
+  >,
+) -> Result<ExitCode, Never> {
+  match asked {
+    Some(Report::Curve) => return curve(),
     Some(
       Report::Get
       | Report::SwitchedOn
@@ -133,14 +206,14 @@ fn main() -> ExitCode {
     | None => {}
   }
 
-  let Ok(said) = console_night_light::load_for_user().run(&mut (LocalPlaces, LocalFiles));
+  let Ok(said) = console_night_light::load_for_user().run(&mut services.preferences);
 
   let (home, held) = match said {
     Some(preference) => preference,
     None => {
       eprintln!("console-warm: no HOME, so there is no one to remember for");
 
-      return ExitCode::FAILURE;
+      return Ok(ExitCode::FAILURE);
     }
   };
 
@@ -160,29 +233,31 @@ fn main() -> ExitCode {
       let Ok(written) = standing.written();
 
       println!("{}", written.trim());
-      return ExitCode::SUCCESS;
+      return Ok(ExitCode::SUCCESS);
     }
     Some(Report::SwitchedOn) => {
       let Ok(switched) = standing.switched();
 
-      return match switched {
+      return Ok(match switched {
         Switched::On => ExitCode::SUCCESS,
         Switched::Off => ExitCode::FAILURE,
-      };
+      });
     }
-    Some(Report::Curve) => {
-      let Ok(printed) = curve();
-
-      return printed;
-    }
+    Some(Report::Curve) => return curve(),
     Some(Report::Daemon) => {
-      return match daemon(standing, temperature, gamma, identity) {
+      let shown = match display_configuration(standing, options) {
+        Ok(Some((look, gamma))) => display::run(look, gamma).run(&mut services.display),
+        Ok(None) => Ok(()),
+        Err(fault) => Err(fault),
+      };
+
+      return Ok(match shown {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
           eprintln!("console-warm: {fault}");
           ExitCode::FAILURE
         }
-      };
+      });
     }
     Some(Report::On) => NightShift::On,
     Some(Report::Scheduled) => NightShift::Scheduled,
@@ -194,7 +269,13 @@ fn main() -> ExitCode {
     }
   };
 
-  match change(&home, wanted).run(&mut (LocalFiles, restart)) {
+  let changed = change(
+    &home,
+    wanted,
+    &mut services.preferences.1,
+    &mut services.restart,
+  );
+  Ok(match changed {
     Ok(()) => ExitCode::SUCCESS,
     Err(ChangeError::Save(fault)) => {
       eprintln!("console-warm: {fault}");
@@ -212,7 +293,7 @@ fn main() -> ExitCode {
 
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 #[derive(Debug)]
@@ -227,18 +308,17 @@ enum RestartError {
   Rejected,
 }
 
-#[must_use]
-fn change<Files: FileSystem + Writer, Restart: FnMut() -> Result<(), RestartError>>(
+fn change(
   home: &Path,
   wanted: NightShift,
-) -> impl Effect<(), ChangeError, (Files, Restart)> {
-  move |(files, restart): &mut (Files, Restart)| {
-    console_night_light::save(home, wanted)
-      .run(files)
-      .map_err(ChangeError::Save)?;
+  files: &mut (impl FileSystem + Writer),
+  restart: &mut impl FnMut() -> Result<(), RestartError>,
+) -> Result<(), ChangeError> {
+  console_night_light::save(home, wanted)
+    .run(files)
+    .map_err(ChangeError::Save)?;
 
-    restart().map_err(ChangeError::Restart)
-  }
+  restart().map_err(ChangeError::Restart)
 }
 
 fn restart() -> Result<(), RestartError> {
@@ -255,13 +335,11 @@ fn restart() -> Result<(), RestartError> {
   }
 }
 
-fn daemon(
+fn display_configuration(
   standing: NightShift,
-  kelvin: Option<&str>,
-  gamma: Option<&str>,
-  identity: Presence,
-) -> Result<(), Box<dyn std::error::Error>> {
-  let look = match (kelvin, identity, standing) {
+  options: &DisplayOptions<'_>,
+) -> Result<Option<(Look, GammaPercent)>, Box<dyn std::error::Error>> {
+  let look = match (options.temperature, options.identity, standing) {
     (Some(_), Presence::Present, _) => {
       return Err(Box::new(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
@@ -278,15 +356,14 @@ fn daemon(
       Look::Fixed(Temperature::Kelvin(console_night_light::WARM))
     }
     (None, Presence::Absent, NightShift::Scheduled) => Look::Scheduled,
-    (None, Presence::Absent, NightShift::Off) => return Ok(()),
+    (None, Presence::Absent, NightShift::Off) => return Ok(None),
   };
-  let percent = match gamma {
+  let percent = match options.gamma {
     Some(value) => bounded_value(value, GAMMA, 0..=200)?,
     None => 100,
   };
 
-  display::run(look, GammaPercent(percent))
-    .run(&mut (clock::LocalTimers, (LocalDefaults, LocalFiles)))
+  Ok(Some((look, GammaPercent(percent))))
 }
 
 #[derive(Debug)]
@@ -356,19 +433,28 @@ mod tests {
       "night-light-change",
     ))?;
 
-    let restart_after_save = || {
+    let mut restart_after_save = || {
       let Ok(saved) = LocalFiles::run(console_night_light::load(&home));
       assert_eq!(saved, Standing::Loaded(NightShift::On));
 
       Ok(())
     };
-    let changed = change(&home, NightShift::On).run(&mut (LocalFiles, restart_after_save));
+    let changed = change(
+      &home,
+      NightShift::On,
+      &mut LocalFiles,
+      &mut restart_after_save,
+    );
     assert!(matches!(changed, Ok(())), "{changed:?}");
 
     let Ok(preference_file) = at(&home);
-    let unexpected_restart = || Err(RestartError::Rejected);
-    let failed =
-      change(&preference_file, NightShift::Off).run(&mut (LocalFiles, unexpected_restart));
+    let mut unexpected_restart = || Err(RestartError::Rejected);
+    let failed = change(
+      &preference_file,
+      NightShift::Off,
+      &mut LocalFiles,
+      &mut unexpected_restart,
+    );
     assert!(matches!(failed, Err(ChangeError::Save(_))), "{failed:?}");
 
     Ok(())

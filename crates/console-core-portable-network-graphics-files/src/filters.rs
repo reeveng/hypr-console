@@ -231,9 +231,9 @@ fn least(row: &[u8], above: (&[u8], u32)) -> Result<(u8, Vec<u8>), Never> {
     let Ok(made) = made(row, above, *filter);
     let Ok(spent) = cost(&made);
 
-    match ::core::primitive::bool::then_some(spent < least.0, ()) {
-      ::core::option::Option::Some(()) => (spent, *byte, made),
-      ::core::option::Option::None => least,
+    match ::core::cmp::PartialOrd::partial_cmp(&(spent), &(least.0)) {
+      Some(::core::cmp::Ordering::Less) => (spent, *byte, made),
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => least,
     }
   });
 

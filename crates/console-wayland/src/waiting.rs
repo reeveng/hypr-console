@@ -1,10 +1,11 @@
 //! Wait for Wayland, a caller's file descriptors, or its next deadline.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::time::Duration;
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
@@ -50,9 +51,9 @@ impl From<WaylandError> for SocketFault {
     let nonblocking =
       matches!(&fault, WaylandError::Io(io) if io.kind() == io::ErrorKind::WouldBlock);
 
-    match bool::then_some(nonblocking, ()) {
-      Some(()) => Self::Again,
-      None => Self::Closed(fault),
+    match Equality::from(nonblocking) {
+      Equality::Equal => Self::Again,
+      Equality::Unequal => Self::Closed(fault),
     }
   }
 }
@@ -146,11 +147,11 @@ fn wait_for_events<State>(
     (None, None) => drop(read),
   }
 
-  match bool::then_some(ready.contains(PollFlags::OUT), ()) {
-    Some(()) => {
+  match Membership::from(ready.contains(PollFlags::OUT)) {
+    Membership::Included => {
       let _flush = send_pending(connection).map_err(WaitError::Wayland)?;
     }
-    None => {}
+    Membership::Excluded => {}
   }
 
   queue.dispatch_pending(state).map_err(WaitError::Wayland)?;
@@ -203,5 +204,19 @@ fn ready(
     ),
     Err(rustix::io::Errno::INTR) => Ok(PollFlags::empty()),
     Err(fault) => Err(WaitError::Poll(fault)),
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

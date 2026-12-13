@@ -14,9 +14,12 @@
 //! `crates/console-rename/src/lib.rs` argues for the rest.
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError};
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, run_shared};
+use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_operating_system_wall_clock::wall_time;
+use console_operating_system_wall_clock_local::SystemWallClock;
 use console_rename::{Moved, Renaming, installed, renamed_path, stub, through, written_at};
 use console_repository::tracked::tracked;
 use std::collections::BTreeSet;
@@ -111,7 +114,9 @@ fn main() -> ExitCode {
   match sweeping.len() {
     0 => {}
     1.. => {
-      let Ok(()) = wrote(&root, &sweeping);
+      let Ok(now) = run_shared(wall_time(), &SystemWallClock);
+      let Ok(since_epoch) = now.since_epoch_or_zero();
+      let Ok(()) = wrote(&root, &sweeping, since_epoch.as_secs());
     }
   }
 
@@ -131,9 +136,9 @@ fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
 
     let Ok(swept) = through(&said, renaming);
 
-    match ::core::primitive::bool::then_some(swept == said, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match Equality::from(swept == said) {
+      Equality::Equal => continue,
+      Equality::Unequal => {}
     }
 
     match LocalFiles::run(console_core_atomic_writes::whole(at, swept.as_bytes())) {
@@ -157,24 +162,22 @@ fn move_files(
     'over_ancestors: for held in at.ancestors() {
       let Ok(landing) = renamed_path(held, renaming);
 
-      let landing_3 = match landing {
-        Some(landing_2) => landing_2,
+      let new_path = match landing {
+        Some(path) => path,
         None => continue 'over_ancestors,
       };
-
-      match ::core::primitive::bool::then_some(done.insert(held.to_path_buf()), ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue 'over_ancestors,
-      }
-
-      let Ok(went) = git_mv(root, held, &landing_3);
+      let target = match done.insert(held.to_path_buf()).then_some(new_path) {
+        Some(path) => path,
+        None => continue 'over_ancestors,
+      };
+      let Ok(went) = git_mv(root, held, &target);
 
       match went {
-        Went::Yes => moved.push(Moved {
+        Went::Moved => moved.push(Moved {
           from: held.to_path_buf(),
-          to: landing_3,
+          to: target,
         }),
-        Went::No => {}
+        Went::Stayed => {}
       }
     }
   }
@@ -184,8 +187,17 @@ fn move_files(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Went {
-  Yes,
-  No,
+  Moved,
+  Stayed,
+}
+
+impl From<bool> for Went {
+  fn from(moved: bool) -> Self {
+    match moved {
+      true => Self::Moved,
+      false => Self::Stayed,
+    }
+  }
 }
 
 fn git_mv(root: &Path, from: &Path, to: &Path) -> Result<Went, Never> {
@@ -197,16 +209,11 @@ fn git_mv(root: &Path, from: &Path, to: &Path) -> Result<Went, Never> {
     console_program_lifetime::wait_for_exit(),
     &mut asking,
   ) {
-    Ok(done) => Ok(
-      match ::core::primitive::bool::then_some(done.success(), ()) {
-        ::core::option::Option::Some(()) => Went::Yes,
-        ::core::option::Option::None => Went::No,
-      },
-    ),
+    Ok(done) => Ok(Went::from(done.success())),
     Err(fault) => {
       eprintln!("console-rename: moving {}: {fault}", from.display());
 
-      Ok(Went::No)
+      Ok(Went::Stayed)
     }
   }
 }
@@ -226,12 +233,7 @@ fn claims(root: &Path, moved: &[Moved]) -> Result<Vec<String>, Never> {
   Ok(claims)
 }
 
-fn wrote(root: &Path, sweeping: &[String]) -> Result<(), Never> {
-  let when = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-    Ok(since) => since.as_secs(),
-    Err(_the_clock_is_before_the_epoch) => 0,
-  };
-
+fn wrote(root: &Path, sweeping: &[String], when: u64) -> Result<(), Never> {
   let Ok(at) = written_at(root, when);
   let Ok(said) = stub(sweeping, when);
 

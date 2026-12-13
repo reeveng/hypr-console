@@ -15,6 +15,8 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 
 use alloc::collections::VecDeque;
 
@@ -68,9 +70,9 @@ pub(crate) enum Movement {
 
 impl Movement {
   pub(crate) fn from_press(press: KeyPress) -> Result<Self, Never> {
-    Ok(match (press.modifiers & SHIFT != 0).then_some(()) {
-      Some(()) => Self::Extend,
-      None => Self::Place,
+    Ok(match press.modifiers & SHIFT {
+      0 => Self::Place,
+      _ => Self::Extend,
     })
   }
 }
@@ -170,13 +172,15 @@ impl TextField {
       }
       Keysym::Delete => {
         return Ok(
-          match ::core::primitive::bool::then_some(self.caret < last, ()) {
-            ::core::option::Option::Some(()) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(self.caret), &(last)) {
+            Some(::core::cmp::Ordering::Less) => {
               let Ok(edited) = self.remove(self.caret..self.caret.saturating_add(1));
 
               edited
             }
-            ::core::option::Option::None => Typed::None,
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+              Typed::None
+            }
           },
         );
       }
@@ -188,14 +192,10 @@ impl TextField {
     }
 
     let Ok(written) = key.char();
-    let letter = match written {
-      Some(letter) => letter,
-      None => return Ok(Typed::None),
-    };
 
-    match ::core::primitive::bool::then_some(letter.is_control(), ()) {
-      ::core::option::Option::Some(()) => Ok(Typed::None),
-      ::core::option::Option::None => self.insert(letter),
+    match written.filter(|letter| !letter.is_control()) {
+      Some(letter) => self.insert(letter),
+      None => Ok(Typed::None),
     }
   }
 
@@ -336,12 +336,12 @@ impl TextField {
       _ => deletion,
     };
 
-    match bool::then_some(range.is_empty() && inserted.is_empty(), ()) {
-      Some(()) => return Ok(Typed::None),
-      None => {}
+    match (range.start.cmp(&range.end), inserted.as_bytes()) {
+      (Ordering::Less, _) | (Ordering::Equal | Ordering::Greater, [_, ..]) => {
+        self.replace_bytes(range, &inserted)
+      }
+      (Ordering::Equal | Ordering::Greater, []) => Ok(Typed::None),
     }
-
-    self.replace_bytes(range, &inserted)
   }
 
   pub fn moved_to(&mut self, caret: u32) -> Result<Typed, Never> {
@@ -379,12 +379,9 @@ impl TextField {
     let selection_start = anchor.filter(|from| *from != caret);
 
     Ok(
-      match ::core::primitive::bool::then_some(
-        (caret, selection_start) == (self.caret, self.anchor),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Typed::None,
-        ::core::option::Option::None => {
+      match Equality::from((caret, selection_start) == (self.caret, self.anchor)) {
+        Equality::Equal => Typed::None,
+        Equality::Unequal => {
           self.caret = caret;
           self.anchor = selection_start;
 
@@ -463,11 +460,11 @@ impl History {
     self.redo.clear();
     let Ok(limit) = index(HISTORY_LIMIT);
 
-    match (self.undo.len() == limit).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.undo.len()), &(limit)) {
+      Some(::core::cmp::Ordering::Equal) => {
         let _discarded = self.undo.pop_front();
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     self.undo.push_back(edit);

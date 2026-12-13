@@ -4,6 +4,7 @@
 //! releases it. Accept passes the charge to the socket owner. Release withdraws
 //! a pending connection and tells the caller how much buffer space to free.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
@@ -164,16 +165,16 @@ impl<const SLOTS: usize> Admission<SLOTS> {
         SlotEntry::Vacant(_) => continue,
       };
 
-      match (candidate.phase == request.phase).then_some(()) {
-        Some(()) => total = total.saturating_add(1),
-        None => continue,
+      match Equality::from(candidate.phase == request.phase) {
+        Equality::Equal => total = total.saturating_add(1),
+        Equality::Unequal => continue,
       }
 
-      match (candidate.listener == request.listener).then_some(()) {
-        Some(()) => {
+      match Equality::from(candidate.listener == request.listener) {
+        Equality::Equal => {
           listener = listener.saturating_add(1);
         }
-        None => {}
+        Equality::Unequal => {}
       }
     }
 

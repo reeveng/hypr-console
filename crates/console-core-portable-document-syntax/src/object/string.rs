@@ -1,6 +1,7 @@
 //! Strings.
 
 use crate::ObjectReadMode;
+use crate::byte_reader::Advance;
 use crate::crypto::DecryptionTarget;
 use crate::filter::ascii_hex;
 use crate::object::Object;
@@ -155,26 +156,19 @@ impl From<Vec<u8>> for StringInner<'_> {
 }
 
 fn skip_hex(r: &mut Reader<'_>) -> core::result::Result<Option<()>, console_core_never::Never> {
-  let Ok(explicit_value) = r.forward_tag(b"<");
+  let Ok(opened) = r.advance_tag(b"<");
 
-  match explicit_value {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+  match opened {
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
+  }
 
   let Ok(()) = r.forward_while(|byte| {
     let Ok(whitespace) = is_white_space_character(byte);
     byte.is_ascii_hexdigit() || whitespace == crate::IsWhiteSpaceCharacterAnswer::Yes
   });
 
-  let Ok(explicit_value_4) = r.forward_tag(b">");
-
-  match explicit_value_4 {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-
-  Ok(Some(()))
+  r.forward_tag(b">")
 }
 
 fn read_hex(
@@ -183,12 +177,12 @@ fn read_hex(
   let Ok(start) = ::console_core_number_conversion::fixed_index(match r.offset() {
     ::core::result::Result::Ok(start) => start,
   });
-  let Ok(explicit_value) = skip_hex(r);
+  let Ok(read) = skip_hex(r);
 
-  match explicit_value {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+  match Advance::from(read) {
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
+  }
 
   let Ok(end) = ::console_core_number_conversion::fixed_index(match r.offset() {
     ::core::result::Result::Ok(end) => end,
@@ -219,12 +213,12 @@ fn read_hex(
 fn skip_literal(
   r: &mut Reader<'_>,
 ) -> core::result::Result<Option<()>, console_core_never::Never> {
-  let Ok(explicit_value) = r.forward_tag(b"(");
+  let Ok(opened) = r.advance_tag(b"(");
 
-  match explicit_value {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+  match opened {
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
+  }
 
   let Ok(tail) = r.tail();
   let remaining = match tail {
@@ -256,18 +250,32 @@ fn skip_literal(
   Ok(None)
 }
 
+enum LiteralEncoding {
+  Verbatim,
+  Encoded,
+}
+
+impl From<bool> for LiteralEncoding {
+  fn from(needs_decoding: bool) -> Self {
+    match needs_decoding {
+      true => Self::Encoded,
+      false => Self::Verbatim,
+    }
+  }
+}
+
 fn read_literal<'a>(
   r: &mut Reader<'a>,
 ) -> core::result::Result<Option<StringInner<'a>>, console_core_never::Never> {
   let Ok(start) = ::console_core_number_conversion::fixed_index(match r.offset() {
     ::core::result::Result::Ok(start) => start,
   });
-  let Ok(explicit_value) = skip_literal(r);
+  let Ok(read) = skip_literal(r);
 
-  match explicit_value {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+  match Advance::from(read) {
+    Advance::Complete => {}
+    Advance::Incomplete => return Ok(None),
+  }
 
   let Ok(end) = ::console_core_number_conversion::fixed_index(match r.offset() {
     ::core::result::Result::Ok(end) => end,
@@ -287,14 +295,13 @@ fn read_literal<'a>(
     None => return Ok(None),
   };
 
-  match ::core::primitive::bool::then_some(
-    !data.iter().any(|b| matches!(b, b'\\' | b'\n' | b'\r')),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => {
-      return Ok(Some(StringInner::Borrowed(data)));
-    }
-    ::core::option::Option::None => {}
+  let has_escapes = data
+    .iter()
+    .any(|byte| matches!(byte, b'\\' | b'\n' | b'\r'));
+
+  match LiteralEncoding::from(has_escapes) {
+    LiteralEncoding::Verbatim => return Ok(Some(StringInner::Borrowed(data))),
+    LiteralEncoding::Encoded => {}
   }
 
   let mut result = Vec::new();

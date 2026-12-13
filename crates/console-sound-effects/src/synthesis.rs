@@ -16,8 +16,8 @@
 //! repeat wants each tick gone before the next, so there is no reverb and the
 //! decay is short enough that a cue fits in a pipe's buffer.
 
+use console_core_time::Duration;
 use std::f64::consts::{FRAC_2_PI, TAU};
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u32, whole_i32};

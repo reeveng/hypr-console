@@ -1,0 +1,13 @@
+[package]
+name = "console-operating-system-fonts"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-never.workspace = true
+unicode-script = { package = "console-core-writing-scripts", path = "../console-core-writing-scripts", version = "0.5.8" }
+
+[lints]
+workspace = true

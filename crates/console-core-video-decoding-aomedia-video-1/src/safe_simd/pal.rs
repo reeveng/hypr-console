@@ -47,10 +47,9 @@ fn pack_palette(
 ) -> Rav1dResult {
   let PaletteBlock { block, visible } = shape;
 
-  match (visible.height <= block.height && visible.width <= block.width).then_some(()) {
-    Some(()) => {}
-    None => return Err(Rav1dError::EINVAL),
-  }
+  (visible.height <= block.height && visible.width <= block.width)
+    .then_some(())
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   let packed_layout = contiguous_layout(Size {
     width: block.width.wrapping_div(2),

@@ -4,29 +4,33 @@
 //! The user manager starts `passwd --status` and PAM verification separately
 //! so the confined lock screen never needs access to the shadow file.
 
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::fs::File;
-use std::io::{self, Seek, Write};
+use std::io;
+#[cfg(test)]
+use std::io::Write;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::Program;
+use console_core_interprocess_communication::shared_memory::sealed_bytes;
 use console_core_never::Never;
 use console_core_number_conversion::{const_u16_index, fitted, index};
+#[cfg(test)]
+use console_core_processes::pipe::LocalPipes;
+use console_core_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_text_boundaries::previous_word_start;
 use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{Request, Rules, authenticate};
-#[cfg(test)]
-use console_operating_system_linux::program_lifetime::LocalPipes;
-use console_operating_system_linux::program_lifetime::{PipeService, TimedReadPipe};
+use console_operating_system_files::transactions;
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
-use rustix::fs::{
-  AtFlags, FileType, MemfdFlags, Mode, OFlags, SealFlags, fcntl_add_seals, memfd_create, open,
-  statat,
-};
+use console_operating_system_linux::shared_memory::LocalMemory;
+use rustix::fs::FileType;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
 use crate::authentication::{LocalAuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
@@ -77,11 +81,11 @@ impl Password {
   }
 
   pub fn push(&mut self, key: char) -> Result<(), Never> {
-    match { ::core::primitive::bool::then_some(key.is_control(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match Key::from(key.is_control()) {
+      Key::Control => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Key::Text => {}
     }
 
     let mut encoded = [0; 4];
@@ -89,16 +93,12 @@ impl Password {
     let Ok(incoming) = fitted::<_, u32>(text.len());
     let Ok(entered) = fitted::<_, u32>(self.bytes.len());
 
-    match {
-      ::core::primitive::bool::then_some(
-        self.overflow == 0 && incoming <= u32::from(LIMIT).saturating_sub(entered),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match Length::from(self.overflow == 0 && incoming <= u32::from(LIMIT).saturating_sub(entered))
+    {
+      Length::Accepted => {
         self.bytes.extend_from_slice(text.as_bytes());
       }
-      ::core::option::Option::None => {
+      Length::OutsideLimit => {
         self.overflow = self.overflow.saturating_add(1);
       }
     }
@@ -199,11 +199,11 @@ impl Password {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
-    match { ::core::primitive::bool::then_some(length > limit, ()) } {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(length), &(limit)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return Err(CheckError::SystemLimit);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     Ok(())
@@ -218,6 +218,34 @@ impl Drop for Password {
 
 pub struct Check(Worker);
 
+enum Key {
+  Control,
+  Text,
+}
+
+impl From<bool> for Key {
+  fn from(control: bool) -> Self {
+    match control {
+      true => Self::Control,
+      false => Self::Text,
+    }
+  }
+}
+
+enum Length {
+  Accepted,
+  OutsideLimit,
+}
+
+impl From<bool> for Length {
+  fn from(within_limit: bool) -> Self {
+    match within_limit {
+      true => Self::Accepted,
+      false => Self::OutsideLimit,
+    }
+  }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckError {
   InputTooLong,
@@ -228,7 +256,10 @@ pub enum CheckError {
 impl Check {
   pub fn start(password: Password) -> Result<Self, CheckError> {
     let Ok(configured) = rules();
-    let (service, limit) = configured.ok_or(CheckError::Unavailable)?;
+    let (service, limit) = match configured {
+      PasswordConfiguration::Configured { service, limit } => (service, limit),
+      PasswordConfiguration::Unavailable => return Err(CheckError::Unavailable),
+    };
     password.check_length(limit)?;
     let Ok(service_name) = service.name();
 
@@ -283,21 +314,17 @@ fn launcher() -> io::Result<Command> {
   };
 
   for directory in ["/usr/bin", "/run/current-system/sw/bin"] {
-    let found = open(
-      directory,
-      OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-      Mode::empty(),
-    )
-    .and_then(|parent| statat(parent, LAUNCHER, AtFlags::empty()));
+    let found = transactions::open_path_directory(Path::new(directory))
+      .and_then(|parent| transactions::metadata_at(parent, Path::new(LAUNCHER)));
 
     match found {
       Ok(metadata) => {
-        match (FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile).then_some(()) {
-          Some(()) => {
+        match Equality::from(FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile) {
+          Equality::Equal => {
             let Ok(command) = Program::SystemdRun.command_from(Path::new(directory));
             return Ok(command);
           }
-          None => {}
+          Equality::Unequal => {}
         }
       }
       Err(_not_available) => continue,
@@ -308,14 +335,10 @@ fn launcher() -> io::Result<Command> {
 }
 
 fn sealed_input(password: &Password) -> io::Result<File> {
-  let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-  let handle = memfd_create("console-lock-input", flags)?;
-  let mut input = File::from(handle);
-  input.write_all(&password.bytes)?;
-  input.rewind()?;
-  let seals = SealFlags::SEAL | SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW;
-  fcntl_add_seals(&input, seals)?;
-  Ok(input)
+  let chunks = [password.bytes.as_slice()];
+  let sealed = LocalMemory::run(sealed_bytes("console-lock-input", &chunks))?;
+
+  Ok(sealed.file)
 }
 
 #[cfg(test)]
@@ -400,7 +423,10 @@ mod tests {
     let Ok(()) = password.push('😀');
     let mut input = sealed_input(&password)?;
 
-    let truncate = input.set_len(0);
+    let truncate = console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::set_file_length(0),
+      &input,
+    );
     let overwrite = input.write_all(b"?");
     assert!(matches!(truncate, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
     assert!(matches!(overwrite, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
@@ -428,7 +454,7 @@ pub fn enable_for_lock() -> Result<Availability, Never> {
   let Ok(configured) = rules();
 
   Ok(match configured {
-    Some(_) => {
+    PasswordConfiguration::Configured { .. } => {
       let Ok(protection) = protect_process();
 
       match protection {
@@ -436,7 +462,7 @@ pub fn enable_for_lock() -> Result<Availability, Never> {
         Protection::Unavailable => Availability::Unavailable,
       }
     }
-    None => Availability::Unavailable,
+    PasswordConfiguration::Unavailable => Availability::Unavailable,
   })
 }
 
@@ -444,15 +470,25 @@ pub fn configured_for_session() -> Result<Availability, Never> {
   let Ok(configured) = rules();
 
   Ok(match configured {
-    Some((PamService::LongPassword, _)) => Availability::Available,
-    Some((PamService::Password, _)) => match account_password_status() {
+    PasswordConfiguration::Configured {
+      service: PamService::LongPassword,
+      ..
+    } => Availability::Available,
+    PasswordConfiguration::Configured {
+      service: PamService::Password,
+      ..
+    } => match account_password_status() {
       Ok(availability) => availability,
       Err(fault) => {
         console_core_logging::warn!("cannot check account password status: {fault}");
         Availability::Unavailable
       }
     },
-    Some((PamService::Fingerprint, _)) | None => Availability::Unavailable,
+    PasswordConfiguration::Configured {
+      service: PamService::Fingerprint,
+      ..
+    }
+    | PasswordConfiguration::Unavailable => Availability::Unavailable,
   })
 }
 
@@ -492,9 +528,9 @@ fn account_password_status() -> io::Result<Availability> {
     &mut command,
   )?;
 
-  match output.status.success().then_some(()) {
-    Some(()) => {}
-    None => {
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       let reason = match std::str::from_utf8(&output.stderr) {
         Ok(message) => format!("{}: {}", output.status, message.trim()),
         Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
@@ -520,18 +556,26 @@ fn password_status(output: &[u8]) -> Result<Availability, Never> {
   })
 }
 
-fn rules() -> Result<Option<(PamService, u32)>, Never> {
-  Ok(
-    [
-      (PamService::LongPassword, u32::from(LIMIT)),
-      (PamService::Password, UNIX_LIMIT),
-    ]
-    .into_iter()
-    .find(|(service, _)| {
-      let Ok(availability) = LocalAuthenticationFiles::run(service.availability());
-      availability == Availability::Available
-    }),
-  )
+enum PasswordConfiguration {
+  Configured { service: PamService, limit: u32 },
+  Unavailable,
+}
+
+fn rules() -> Result<PasswordConfiguration, Never> {
+  let configured = [
+    (PamService::LongPassword, u32::from(LIMIT)),
+    (PamService::Password, UNIX_LIMIT),
+  ]
+  .into_iter()
+  .find(|(service, _)| {
+    let Ok(availability) = LocalAuthenticationFiles::run(service.availability());
+    availability == Availability::Available
+  });
+
+  Ok(match configured {
+    Some((service, limit)) => PasswordConfiguration::Configured { service, limit },
+    None => PasswordConfiguration::Unavailable,
+  })
 }
 
 enum Protection {
@@ -573,21 +617,21 @@ fn work_with(
     Protection::Unavailable => return Ok(ExitCode::FAILURE),
   }
 
-  let (configured, limit) = {
-    let Ok(optional_configured) = rules();
-
-    match optional_configured {
-      Some((matched_configured, matched_limit)) => (matched_configured, matched_limit),
-      ::core::option::Option::None => return Ok(ExitCode::FAILURE),
-    }
+  let Ok(configuration) = rules();
+  let (configured, limit) = match configuration {
+    PasswordConfiguration::Configured {
+      service: backend,
+      limit,
+    } => (backend, limit),
+    PasswordConfiguration::Unavailable => return Ok(ExitCode::FAILURE),
   };
   let Ok(service_name) = configured.name();
 
-  match { ::core::primitive::bool::then_some(service != service_name, ()) } {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(service == service_name) {
+    Equality::Unequal => {
       return Ok(ExitCode::FAILURE);
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   let person = {
@@ -622,11 +666,11 @@ fn work_with(
   let Ok(cutoff) = index(entered);
   password.bytes.truncate(cutoff);
 
-  match { ::core::primitive::bool::then_some(!(1..=limit).contains(&entered), ()) } {
-    ::core::option::Option::Some(()) => {
+  match Length::from((1..=limit).contains(&entered)) {
+    Length::OutsideLimit => {
       return Ok(ExitCode::FAILURE);
     }
-    ::core::option::Option::None => {}
+    Length::Accepted => {}
   }
 
   let null = match crate::system::LocalLoginResources::run(crate::system::null_input()) {

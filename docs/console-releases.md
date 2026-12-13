@@ -42,6 +42,16 @@ baseline x86-64. The `console-x86_64.tar.gz` archive contains the built binaries
 and their source commit. GitHub publishes its SHA-256 digest with the immutable
 release metadata.
 
+## Switch the desktop compositor
+
+After updating, sign out and select **Console** at the login screen. With a DRM
+card available, **Settings → General → About Console → Desktop compositor
+(advanced)** shows the active compositor. Save your work before confirming
+**Restart Desktop**. The switch closes open windows and starts the other
+compositor in the same login. If the Console compositor fails, the login
+returns to Hyprland. The standard Console login starts with Hyprland each time.
+On NixOS, enable `services.consoleDesktop.rustCompositor.enable` to use the switch.
+
 ## Set up update checks
 
 Console starts the update timer at boot. It checks hourly and shows a

@@ -1,4 +1,7 @@
+use console_core_computer_concepts::Equality;
+use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
+use core::num::FpCategory;
 use core::ops::Range;
 
 use crate::{CacheKeyFlags, Metrics};
@@ -229,13 +232,7 @@ pub struct LetterSpacing(pub f32);
 
 impl PartialEq for LetterSpacing {
   fn eq(&self, other: &Self) -> bool {
-    match ::core::primitive::bool::then_some(self.0.is_nan(), ()) {
-      ::core::option::Option::Some(()) => other.0.is_nan(),
-      ::core::option::Option::None => {
-        <::core::primitive::f32 as ::core::cmp::PartialOrd>::partial_cmp(&self.0, &other.0)
-          == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-      }
-    }
+    self.0.partial_cmp(&other.0) == Some(Ordering::Equal) || (self.0.is_nan() && other.0.is_nan())
   }
 }
 
@@ -245,9 +242,11 @@ impl Hash for LetterSpacing {
   fn hash<H: Hasher>(&self, hasher: &mut H) {
     const CANONICAL_NAN_BITS: u32 = 0x7fc0_0000;
 
-    let bits = match ::core::primitive::bool::then_some(self.0.is_nan(), ()) {
-      ::core::option::Option::Some(()) => CANONICAL_NAN_BITS,
-      ::core::option::Option::None => (self.0 + 0.0).to_bits(),
+    let bits = match self.0.classify() {
+      FpCategory::Nan => CANONICAL_NAN_BITS,
+      FpCategory::Infinite | FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
+        (self.0 + 0.0).to_bits()
+      }
     };
 
     bits.hash(hasher);
@@ -518,18 +517,12 @@ impl<'a> Attrs<'a> {
     other: &Self,
   ) -> Result<crate::Compatibility, console_core_never::Never> {
     {
-      Ok(
-        match ::core::primitive::bool::then_some(
-          self.family == other.family
-            && self.stretch == other.stretch
-            && self.style == other.style
-            && self.weight == other.weight,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => crate::Compatibility::Compatible,
-          ::core::option::Option::None => crate::Compatibility::Incompatible,
-        },
-      )
+      Ok(crate::Compatibility::from(
+        self.family == other.family
+          && self.stretch == other.stretch
+          && self.style == other.style
+          && self.weight == other.weight,
+      ))
     }
   }
 }
@@ -679,29 +672,29 @@ impl AttrsList {
       let mut spans = Vec::with_capacity(self.spans.len().saturating_add(2));
 
       'text_items_19: for (old_range, old_attrs) in self.spans.drain(..) {
-        match ::core::primitive::bool::then_some(
-          old_range.end <= range.start || old_range.start >= range.end,
-          (),
+        match (
+          old_range.end.cmp(&range.start),
+          old_range.start.cmp(&range.end),
         ) {
-          ::core::option::Option::Some(()) => {
+          (Ordering::Less | Ordering::Equal, _) | (_, Ordering::Equal | Ordering::Greater) => {
             spans.push((old_range, old_attrs));
             continue 'text_items_19;
           }
-          ::core::option::Option::None => {}
+          (Ordering::Greater, Ordering::Less) => {}
         }
 
-        match ::core::primitive::bool::then_some(old_range.start < range.start, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(old_range.start), &(range.start)) {
+          Some(::core::cmp::Ordering::Less) => {
             spans.push((old_range.start..range.start, old_attrs.clone()));
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
         }
 
-        match ::core::primitive::bool::then_some(old_range.end > range.end, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(old_range.end), &(range.end)) {
+          Some(::core::cmp::Ordering::Greater) => {
             spans.push((range.end..old_range.end, old_attrs));
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
       }
 
@@ -731,14 +724,12 @@ impl AttrsList {
   ) -> Result<(), console_core_never::Never> {
     match self.spans.last_mut() {
       Some((previous, previous_attrs)) => {
-        let adjacent = previous.end == range.start;
-
-        match (adjacent && *previous_attrs == attrs).then_some(()) {
-          Some(()) => {
+        match Equality::from(previous.end == range.start && *previous_attrs == attrs) {
+          Equality::Equal => {
             previous.end = range.end;
             return Ok(());
           }
-          None => {}
+          Equality::Unequal => {}
         }
       }
       None => {}
@@ -779,14 +770,15 @@ impl AttrsList {
         });
 
       match new.spans.first_mut() {
-        Some((range, attrs)) => match ::core::primitive::bool::then_some(range.start < index, ())
-        {
-          ::core::option::Option::Some(()) => {
-            self.spans.push((range.start..index, attrs.clone()));
-            range.start = index;
+        Some((range, attrs)) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(range.start), &(index)) {
+            Some(::core::cmp::Ordering::Less) => {
+              self.spans.push((range.start..index, attrs.clone()));
+              range.start = index;
+            }
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
           }
-          ::core::option::Option::None => {}
-        },
+        }
         None => {}
       }
 

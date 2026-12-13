@@ -455,12 +455,14 @@ fn parse_opentype(bytes: &[u8], index: u32) -> Result<OTFYoke<'_>, FontDataFault
   };
   let size = Size::new(UNITS_PER_EM);
   let location = LocationRef::default();
-  let hinting_instance = match outline_glyphs.require_interpreter().then_some(()) {
-    Some(()) => match HintingInstance::new(&outline_glyphs, size, location, options) {
-      Ok(hinting) => Some(hinting),
-      Err(_unsupported_hinting) => None,
-    },
-    None => None,
+  let hinting_instance = match HintingRequirement::from(outline_glyphs.require_interpreter()) {
+    HintingRequirement::Required => {
+      match HintingInstance::new(&outline_glyphs, size, location, options) {
+        Ok(hinting) => Some(hinting),
+        Err(_unsupported_hinting) => None,
+      }
+    }
+    HintingRequirement::Optional => None,
   };
   let glyph_metrics = font_ref.glyph_metrics(size, location);
 
@@ -470,6 +472,20 @@ fn parse_opentype(bytes: &[u8], index: u32) -> Result<OTFYoke<'_>, FontDataFault
     hinting_instance,
     glyph_metrics,
   })
+}
+
+enum HintingRequirement {
+  Required,
+  Optional,
+}
+
+impl From<bool> for HintingRequirement {
+  fn from(required: bool) -> Self {
+    match required {
+      true => Self::Required,
+      false => Self::Optional,
+    }
+  }
 }
 
 #[derive(Yokeable, Clone)]

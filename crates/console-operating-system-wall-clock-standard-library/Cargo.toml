@@ -1,0 +1,14 @@
+[package]
+name = "console-operating-system-wall-clock-standard-library"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Wall-clock provider for hosted targets supported by the Rust standard library."
+
+[target.'cfg(any(unix, windows))'.dependencies]
+console-core-never.workspace = true
+console-operating-system-wall-clock.workspace = true
+
+[lints]
+workspace = true

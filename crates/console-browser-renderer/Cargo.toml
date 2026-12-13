@@ -9,6 +9,7 @@ license.workspace = true
 console-core-geometry.workspace = true
 console-core-state-machine.workspace = true
 console-core-web-engine.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]

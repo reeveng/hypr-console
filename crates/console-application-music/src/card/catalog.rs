@@ -31,7 +31,11 @@ pub(super) fn manage_effect(
       return json_task(held, showing, "--suggest", query, *id, Job::Search);
     }
     Work::Select { id, changes } => {
-      let Ok(reply) = saved(*id, Selection::apply(changes));
+      let stored = console_core_atomic_writes::Effect::run(
+        Selection::apply(changes),
+        &mut (LocalPlaces, LocalFiles),
+      );
+      let Ok(reply) = saved(*id, stored);
 
       return Ok(Some(reply));
     }
@@ -125,7 +129,7 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
 fn play_album(start: &AlbumStart, showing: &dyn Showing) -> Result<(), Never> {
   use console_music_service::library::AlbumQueue;
 
-  let folder = folder()?;
+  let folder = music_folder()?;
   let songs = visible_songs(&folder)?;
   let albums = albums::groups(&songs)?;
   let album = match albums.iter().find(|album| album.key == start.album) {
@@ -289,7 +293,7 @@ pub(super) fn albums_page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn album_rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let folder = folder()?;
+  let folder = music_folder()?;
   let songs = visible_songs(&folder)?;
   let albums = albums::groups(&songs)?;
   let state = panel_state(held)?;
@@ -346,7 +350,10 @@ fn album_list(held: &Panel, albums: &[albums::Album<'_>]) -> Result<Vec<Row>, Ne
 
     let does = action(held, Request::Browse(Some(album.key.clone())))?;
     let aside = format!("{} tracks", album.tracks.len());
-    let cover = album_art::cached(&album.key)?;
+    let cover = console_core_atomic_writes::Effect::run(
+      album_art::cached(&album.key),
+      &mut (LocalPlaces, LocalFiles),
+    )?;
     let Ok(row) = Row::stacked_action(Picture::Sleeve(cover), album.title, Aside(&aside), does);
     let Ok(opening) = row.opening();
     rows.push(opening);
@@ -364,7 +371,10 @@ fn album_tracks(
   let Ok(back_2) = Row::back("Albums", move |showing| {
     let Ok(()) = manage(&back, Request::Browse(None), showing);
   });
-  let cover = album_art::cached(&album.key)?;
+  let cover = console_core_atomic_writes::Effect::run(
+    album_art::cached(&album.key),
+    &mut (LocalPlaces, LocalFiles),
+  )?;
   let Ok(head) = Row::stacked(
     Picture::Sleeve(cover.clone()),
     album.title,
@@ -450,7 +460,7 @@ fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
     Some(findings) => findings,
     None => return Ok(rows),
   };
-  let folder = folder()?;
+  let folder = music_folder()?;
   let songs = songs(&folder)?;
   let by_path: BTreeMap<_, _> = songs
     .iter()

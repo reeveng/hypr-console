@@ -11,6 +11,7 @@ name = "console-warm"
 path = "src/bin/console-warm.rs"
 
 [dependencies]
+console-operating-system-wall-clock.workspace = true
 console-program-lifetime.workspace = true
 console-compositor = { workspace = true, features = ["color-transform"] }
 console-core-arguments.workspace = true
@@ -29,12 +30,13 @@ console-location.workspace = true
 console-operating-system-linux.workspace = true
 console-readiness.workspace = true
 console-wayland = { path = "../console-wayland" }
-rustix.workspace = true
 
 [dev-dependencies]
+console-operating-system-processor-budget-local.workspace = true
 console-concurrency.workspace = true
 console-core-temporary-directories.workspace = true
 console-waiting.workspace = true
+rustix.workspace = true
 
 [lints]
 workspace = true

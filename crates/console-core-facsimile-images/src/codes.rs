@@ -142,9 +142,9 @@ fn read_down(forks: &[Fork], reader: &mut BitReader<'_>) -> Result<u32, DecodeEr
           None => return Err(DecodeError::Overflow),
         };
 
-        match ::core::primitive::bool::then_some(length < MAKE_UP_FROM, ()) {
-          ::core::option::Option::Some(()) => return Ok(total),
-          ::core::option::Option::None => at = 0,
+        match ::core::cmp::PartialOrd::partial_cmp(&(length), &(MAKE_UP_FROM)) {
+          Some(::core::cmp::Ordering::Less) => return Ok(total),
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => at = 0,
         }
       }
     }

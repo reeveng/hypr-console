@@ -23,7 +23,8 @@ use console_core_audio_decoding_interfaces::codecs::{
 use console_core_audio_decoding_interfaces::errors::Error;
 use console_core_audio_decoding_interfaces::formats::Packet;
 use console_core_audio_decoding_interfaces::support_codec;
-use console_core_byte_streams::{BitReaderLtr, BufReader, FlagBit, ReadBitsLtr};
+use console_core_byte_streams::{BitReaderLtr, BufReader, ReadBitsLtr};
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -75,10 +76,10 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<Step, DecodeError> {
   };
 
   match align {
-    FlagBit::One => {
+    Bit::One => {
       let Ok(()) = bs.realign();
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   bs.ignore_bits(count.wrapping_mul(8))?;

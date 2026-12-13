@@ -446,9 +446,9 @@ pub fn repeat<Player: Playback>(wanted: Over) -> impl Effect<(), Never, Player> 
   }
 }
 
-const COMES_UP: std::time::Duration = std::time::Duration::from_secs(6);
+const COMES_UP: console_core_time::Duration = console_core_time::Duration::from_secs(6);
 
-const BREATH: std::time::Duration = std::time::Duration::from_millis(150);
+const BREATH: console_core_time::Duration = console_core_time::Duration::from_millis(150);
 
 #[must_use]
 pub fn onward<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, Player> {
@@ -886,7 +886,7 @@ mod tests {
 
     let Ok(words) = seeking("/org/kew/tracklist/track0", 1);
     let budget = CaptureBudget {
-      time: std::time::Duration::from_secs(5),
+      time: console_core_time::Duration::from_secs(5),
       stdout_bytes: STREAM_LIMIT,
       stderr_bytes: STREAM_LIMIT,
     };

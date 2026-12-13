@@ -15,14 +15,18 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
     let Ok(adapted) = fontdb::Database::new();
     adapted
   });
-  let font = match std::fs::read("fonts/FiraMono-Medium.ttf") {
+  let font = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read("fonts/FiraMono-Medium.ttf"),
+  ) {
     Ok(value) => value,
     Err(error) => return Err(Box::new(error)),
   };
   let Ok(db_mut) = font_system.db_mut();
   let Ok(()) = db_mut.load_font_data(font);
 
-  let hello_sample = match std::fs::read_to_string("sample/hello.txt") {
+  let hello_sample = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text("sample/hello.txt"),
+  ) {
     Ok(value) => value,
     Err(error) => return Err(Box::new(error)),
   };

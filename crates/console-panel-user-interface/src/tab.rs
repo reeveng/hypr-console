@@ -58,12 +58,10 @@ fn keep_with(
 ) -> Result<(), Never> {
   let Ok(last) = last(program).run(storage);
 
-  match ::core::primitive::bool::then_some(
-    title.0.is_empty() || last.as_deref() == Some(title.0),
-    (),
-  ) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
+  match (title.0, last.as_deref().cmp(&Some(title.0))) {
+    ("", _) => return Ok(()),
+    (_, std::cmp::Ordering::Equal) => return Ok(()),
+    (_, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {}
   }
 
   let Ok(()) = notes::write(

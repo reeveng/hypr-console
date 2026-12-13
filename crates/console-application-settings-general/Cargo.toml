@@ -30,6 +30,7 @@ console-notifications.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 console-repository.workspace = true
+console-session.workspace = true
 
 [lints]
 workspace = true

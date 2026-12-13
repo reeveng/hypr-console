@@ -133,6 +133,15 @@ pub enum Strictness {
   Strict,
 }
 
+impl From<bool> for Strictness {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Strict,
+      false => Self::Lenient,
+    }
+  }
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 #[cfg_attr(
@@ -178,10 +187,7 @@ impl Settings {
     &self,
   ) -> core::result::Result<Strictness, console_core_never::Never> {
     Ok({
-      let legacy = match ::core::primitive::bool::then_some(self.strict_std_compliance, ()) {
-        ::core::option::Option::Some(()) => Strictness::Strict,
-        ::core::option::Option::None => Strictness::Lenient,
-      };
+      let legacy = Strictness::from(self.strict_std_compliance);
       self.strictness.max(legacy)
     })
   }

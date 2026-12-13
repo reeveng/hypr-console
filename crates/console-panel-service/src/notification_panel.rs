@@ -65,7 +65,7 @@ fn press(
   let effects = match held.send(Event::Custom(heard)) {
     Ok(effects) => effects,
     Err(_the_actor_has_gone) => {
-      eprintln!(
+      console_core_logging::warn!(
         "notifications-panel: the panel's own state is missing, so the press did nothing"
       );
 

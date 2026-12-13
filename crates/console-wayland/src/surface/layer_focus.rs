@@ -1,7 +1,8 @@
 //! A temporary keyboard selection for a layer that normally declines focus.
 
+use console_core_time::Duration;
 use std::ops::ControlFlow;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
 
@@ -40,13 +41,15 @@ impl<A: Copy + Eq> Selection<A> {
 
   pub fn keep(&mut self, actions: &[A]) -> Result<(), Never> {
     let Ok(target) = self.target();
+    let wanted = match target {
+      Some(wanted) => wanted,
+      None => return Ok(()),
+    };
 
-    match target.filter(|wanted| !actions.contains(wanted)) {
-      Some(_) => match actions.first() {
-        Some(&first) => return self.move_to(first),
-        None => *self = Self::Idle,
-      },
-      None => {}
+    match (actions.contains(&wanted), actions.first()) {
+      (true, _) => {}
+      (false, Some(&first)) => return self.move_to(first),
+      (false, None) => *self = Self::Idle,
     }
 
     Ok(())
@@ -140,11 +143,12 @@ fn acquisition_timeout(started: Instant, now: Instant) -> Result<Duration, Never
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_waiting::clock::SystemMonotonicClock;
 
   #[test]
   fn selection_requires_compositor_focus_and_leaves_on_escape_or_blur()
   -> Result<(), std::io::ErrorKind> {
-    let now = Instant::now();
+    let Ok(now) = SystemMonotonicClock::observe();
     let mut selection = Selection::Idle;
     let actions = [10, 20, 30];
     let Ok(()) = selection.enter(&actions, now);
@@ -181,7 +185,7 @@ mod tests {
 
   #[test]
   fn an_empty_layer_does_not_take_or_hold_focus() {
-    let now = Instant::now();
+    let Ok(now) = SystemMonotonicClock::observe();
     let mut selection: Selection<u32> = Selection::Idle;
     let Ok(()) = selection.enter(&[], now);
     assert_eq!(selection, Selection::Idle);

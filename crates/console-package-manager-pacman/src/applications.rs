@@ -48,9 +48,9 @@ fn regular_file(path: &Path, programs: &mut impl Programs) -> Result<Installed, 
     Err(_unavailable) => return Ok(Installed::No),
   };
 
-  Ok(match metadata.is_file().then_some(()) {
-    Some(()) => Installed::Yes,
-    None => Installed::No,
+  Ok(match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => Installed::Yes,
+    RegularFile::Other => Installed::No,
   })
 }
 
@@ -139,18 +139,15 @@ pub fn desktop_entries<Packages: PacmanService>()
         .lines()
         .filter_map(|line| {
           let (package, filename) = line.split_once(' ')?;
-          let path = Path::new(filename);
-
-          match (path.starts_with("/usr/share/applications")
+          Some((package, Path::new(filename)))
+        })
+        .filter(|(_, path)| {
+          path.starts_with("/usr/share/applications")
             && path
               .extension()
-              .is_some_and(|extension| extension == "desktop"))
-          .then_some(())
-          {
-            Some(()) => Some((package.to_owned(), path.to_owned())),
-            None => None,
-          }
+              .is_some_and(|extension| extension == "desktop")
         })
+        .map(|(package, path)| (package.to_owned(), path.to_owned()))
         .collect(),
     )
   }
@@ -235,10 +232,9 @@ pub fn aur_search<Packages: PacmanService>(
     )?;
     let problem = std::str::from_utf8(&response.stderr).map_err(io::Error::other)?;
 
-    match problem.contains("Error during AUR search").then_some(()) {
-      Some(()) => return Err(io::Error::other(problem.trim().to_owned())),
-      None => {}
-    }
+    (!(problem.contains("Error during AUR search")))
+      .then_some(())
+      .ok_or_else(|| io::Error::other(problem.trim().to_owned()))?;
 
     match (
       response.status.code(),
@@ -299,9 +295,9 @@ pub fn aur_install<Packages: PacmanService>(
     let _diagnostics = checked(output)?;
     let installed = installed_versions().run(manager)?;
 
-    match installed.contains_key(package).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(io::Error::other(
+    match Membership::from(installed.contains_key(package)) {
+      Membership::Included => Ok(()),
+      Membership::Excluded => Err(io::Error::other(
         "The AUR install ended without installing the package.",
       )),
     }
@@ -309,9 +305,9 @@ pub fn aur_install<Packages: PacmanService>(
 }
 
 fn checked(output: Output) -> io::Result<String> {
-  match output.status.success().then_some(()) {
-    Some(()) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    None => {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
+    Some(_) | None => {
       let detail = match std::str::from_utf8(&output.stderr) {
         Ok(message) => message.trim().to_owned(),
         Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
@@ -321,6 +317,34 @@ fn checked(output: Output) -> io::Result<String> {
         "Package command exited with {}. {detail}",
         output.status
       )))
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
     }
   }
 }

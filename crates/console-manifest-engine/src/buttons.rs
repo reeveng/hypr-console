@@ -26,18 +26,46 @@ use console_input_gamepad::vocabulary::button_name;
 use crate::machine;
 use crate::up_to_date::UpToDate;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`asked` is whether the pad answered, `touchscreen` is what it said about a screen it may not have, and `told` is whether the router file is on disk; a device that never answered can still have a router written for it"
-  )
-)]
+enum ProfileLocation {
+  Shared,
+  DeviceSpecific,
+}
+
+impl From<bool> for ProfileLocation {
+  fn from(shared: bool) -> Self {
+    match shared {
+      true => Self::Shared,
+      false => Self::DeviceSpecific,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum CapabilitiesReport {
+  Answered,
+  Unavailable,
+}
+
+impl From<bool> for CapabilitiesReport {
+  fn from(answered: bool) -> Self {
+    match answered {
+      true => Self::Answered,
+      false => Self::Unavailable,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum RouterFile {
+  Present,
+  Missing,
+}
+
 pub struct Standing {
   pub missing: Vec<String>,
-  pub asked: bool,
+  pub capabilities: CapabilitiesReport,
   pub touchscreen: Option<Has>,
-  pub told: bool,
+  pub router: RouterFile,
   pub moved: u32,
 }
 
@@ -83,11 +111,11 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
     devices: &devices,
   });
   let Ok(at) = path_in(Path::new(home));
-  let told = match console_core_atomic_writes::LocalFiles::run(
+  let router = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(&at),
   ) {
-    Ok(_router_file) => true,
-    Err(_router_unavailable) => false,
+    Ok(_router_file) => RouterFile::Present,
+    Err(_router_unavailable) => RouterFile::Missing,
   };
   let Ok(said) = read(home);
   let Ok(table) = Table::of(&said);
@@ -112,9 +140,9 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
       here == Has::Yes
     });
 
-    match ::core::primitive::bool::then_some(played.is_empty() || anywhere, ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match ProfileLocation::from(played.is_empty() || anywhere) {
+      ProfileLocation::Shared => continue,
+      ProfileLocation::DeviceSpecific => {}
     }
 
     let where_ = played
@@ -135,9 +163,9 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
 
   Ok(Standing {
     missing,
-    asked: front.capabilities.is_some(),
+    capabilities: CapabilitiesReport::from(front.capabilities.is_some()),
     touchscreen: front.touchscreen,
-    told,
+    router,
     moved,
   })
 }
@@ -172,9 +200,9 @@ fn here(front: &Front, binding: &Binding) -> Result<Has, Never> {
       Err(_not_a_button_name) => false,
     };
 
-    match ::core::primitive::bool::then_some(sends, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(Has::No),
+    match Has::from(sends) {
+      Has::Yes => {}
+      Has::No => return Ok(Has::No),
     }
   }
 
@@ -225,11 +253,8 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
 }
 
 pub fn again(worn: Option<String>, still_here: impl Fn(&str) -> bool) -> Result<String, Never> {
-  Ok(match worn {
-    Some(path) => match ::core::primitive::bool::then_some(still_here(&path), ()) {
-      ::core::option::Option::Some(()) => path,
-      ::core::option::Option::None => format!("{PROFILES}{FILE}"),
-    },
+  Ok(match worn.filter(|path| still_here(path)) {
+    Some(path) => path,
     None => format!("{PROFILES}{FILE}"),
   })
 }

@@ -30,6 +30,8 @@
 #[cfg(test)]
 extern crate std;
 
+mod constant;
+
 use console_core_never::Never;
 use core::fmt;
 use core::ops::ControlFlow;

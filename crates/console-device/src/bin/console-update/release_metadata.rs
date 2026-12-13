@@ -32,9 +32,11 @@ pub(super) struct ReleaseAsset {
 pub(super) fn decode(response: &[u8]) -> Result<GitHubRelease, UpdateError> {
   let bytes = u64::try_from(response.len())?;
 
-  match (bytes <= u64::from(MAX_METADATA)).then_some(()) {
-    Some(()) => {}
-    None => return Err(UpdateError::from("GitHub release metadata exceeds 1 MiB")),
+  match ::core::cmp::PartialOrd::partial_cmp(&(bytes), &(u64::from(MAX_METADATA))) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
+      return Err(UpdateError::from("GitHub release metadata exceeds 1 MiB"));
+    }
   }
 
   serde_json::from_slice(response)

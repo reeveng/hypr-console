@@ -16,7 +16,9 @@ use std::env;
 use std::ffi::OsString;
 use std::io;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixDatagram};
+use std::os::unix::net::SocketAddr;
+
+use console_operating_system_unix::unix_datagram;
 
 pub use console_core_state_machine::portable::Effect;
 
@@ -49,7 +51,7 @@ impl ServiceManager for LocalServiceManager {
   }
 
   fn send_ready(&mut self, to: &SocketAddr) -> io::Result<()> {
-    let sender = UnixDatagram::unbound()?;
+    let sender = unix_datagram::unbound()?;
     let _sent = sender.send_to_addr(READY, to)?;
     Ok(())
   }

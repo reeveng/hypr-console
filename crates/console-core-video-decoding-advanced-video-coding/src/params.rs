@@ -2,12 +2,13 @@
 
 use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::tables::*;
+use console_core_computer_concepts::Bit;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_video_decoding_bitstream::video_usability_information::{
   VideoSignal, read_aspect_ratio, read_video_signal,
 };
-use console_core_video_decoding_bitstream::{BitReader, FlagBit, Remaining};
+use console_core_video_decoding_bitstream::{BitReader, Remaining};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntropyCoding {
@@ -15,11 +16,11 @@ pub enum EntropyCoding {
   Cabac,
 }
 
-impl From<FlagBit> for EntropyCoding {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for EntropyCoding {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Cavlc,
-      FlagBit::One => Self::Cabac,
+      Bit::Zero => Self::Cavlc,
+      Bit::One => Self::Cabac,
     }
   }
 }
@@ -30,11 +31,11 @@ pub enum FrameCoding {
   FrameOnly,
 }
 
-impl From<FlagBit> for FrameCoding {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for FrameCoding {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::FrameOrField,
-      FlagBit::One => Self::FrameOnly,
+      Bit::Zero => Self::FrameOrField,
+      Bit::One => Self::FrameOnly,
     }
   }
 }
@@ -45,11 +46,11 @@ pub enum DirectInference {
   Block8x8,
 }
 
-impl From<FlagBit> for DirectInference {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for DirectInference {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Subblock4x4,
-      FlagBit::One => Self::Block8x8,
+      Bit::Zero => Self::Subblock4x4,
+      Bit::One => Self::Block8x8,
     }
   }
 }
@@ -60,11 +61,11 @@ pub enum PredictionWeighting {
   Weighted,
 }
 
-impl From<FlagBit> for PredictionWeighting {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for PredictionWeighting {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Unweighted,
-      FlagBit::One => Self::Weighted,
+      Bit::Zero => Self::Unweighted,
+      Bit::One => Self::Weighted,
     }
   }
 }
@@ -75,11 +76,11 @@ pub enum IntraPrediction {
   IntraNeighbors,
 }
 
-impl From<FlagBit> for IntraPrediction {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for IntraPrediction {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::AnyNeighbor,
-      FlagBit::One => Self::IntraNeighbors,
+      Bit::Zero => Self::AnyNeighbor,
+      Bit::One => Self::IntraNeighbors,
     }
   }
 }
@@ -90,11 +91,20 @@ pub enum SyntaxField {
   Present,
 }
 
-impl From<FlagBit> for SyntaxField {
-  fn from(bit: FlagBit) -> Self {
+impl From<Bit> for SyntaxField {
+  fn from(bit: Bit) -> Self {
     match bit {
-      FlagBit::Zero => Self::Absent,
-      FlagBit::One => Self::Present,
+      Bit::Zero => Self::Absent,
+      Bit::One => Self::Present,
+    }
+  }
+}
+
+impl From<bool> for SyntaxField {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
     }
   }
 }
@@ -103,6 +113,15 @@ impl From<FlagBit> for SyntaxField {
 pub enum ScalingWeights {
   Flat,
   NonFlat,
+}
+
+impl From<bool> for ScalingWeights {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Flat,
+      false => Self::NonFlat,
+    }
+  }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,10 +151,7 @@ impl ScalingMatrices {
     let flat = self.m4.iter().flatten().all(|&weight| weight == 16)
       && self.m8.iter().flatten().all(|&weight| weight == 16);
 
-    match flat.then_some(()) {
-      Some(()) => ScalingWeights::Flat,
-      None => ScalingWeights::NonFlat,
-    }
+    ScalingWeights::from(flat)
   }
 }
 
@@ -194,8 +210,9 @@ fn parse_scaling_list<const N: usize>(r: &mut BitReader) -> Result<Option<[u8; N
   let mut next = 8i32;
 
   for (j, item) in list.iter_mut().enumerate() {
-    match ::core::primitive::bool::then_some(next != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match next {
+      0 => {}
+      _nonzero => {
         let delta = r.read_se()?;
         ensure((-128..=127).contains(&delta), || "delta_scale out of range")?;
         next = ::core::primitive::i32::wrapping_rem(
@@ -203,14 +220,11 @@ fn parse_scaling_list<const N: usize>(r: &mut BitReader) -> Result<Option<[u8; N
           256,
         );
 
-        match ::core::primitive::bool::then_some(j == 0 && next == 0, ()) {
-          ::core::option::Option::Some(()) => {
-            return Ok(None);
-          }
-          ::core::option::Option::None => {}
+        match (j, next) {
+          (0, 0) => return Ok(None),
+          (_position, _scale) => {}
         }
       }
-      ::core::option::Option::None => {}
     }
 
     *item = match next {
@@ -233,10 +247,10 @@ fn parse_scaling_list<const N: usize>(r: &mut BitReader) -> Result<Option<[u8; N
   Ok(Some(list))
 }
 
-fn scaling_flag(reader: &mut BitReader, [slot, count]: [u8; 2]) -> Result<FlagBit> {
+fn scaling_flag(reader: &mut BitReader, [slot, count]: [u8; 2]) -> Result<Bit> {
   match slot.cmp(&count) {
     core::cmp::Ordering::Less => reader.read_flag().map_err(Error::from),
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(FlagBit::Zero),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Ok(Bit::Zero),
   }
 }
 
@@ -274,11 +288,11 @@ fn parse_scaling_lists(
     };
     let flag = scaling_flag(reader, [slot, count])?;
     let values = match flag {
-      FlagBit::One => match { parse_scaling_list::<16>(reader)? } {
+      Bit::One => match { parse_scaling_list::<16>(reader)? } {
         Some(list) => list,
         None => default,
       },
-      FlagBit::Zero => match (slot, fallback) {
+      Bit::Zero => match (slot, fallback) {
         (0 | 3, Some(layout)) => list_value(&layout.l4, slot)?,
         (0 | 3, None) => default,
         _ => list_value(&out.l4, slot.wrapping_sub(1))?,
@@ -290,11 +304,11 @@ fn parse_scaling_lists(
   for slot in 0_u8..6 {
     let position = slot.wrapping_add(6);
 
-    match ::core::primitive::bool::then_some(position >= count.max(8), ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(position), &(count.max(8))) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         break;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let default = match slot.wrapping_rem(2) {
@@ -303,11 +317,11 @@ fn parse_scaling_lists(
     };
     let flag = scaling_flag(reader, [position, count])?;
     let values = match flag {
-      FlagBit::One => match { parse_scaling_list::<64>(reader)? } {
+      Bit::One => match { parse_scaling_list::<64>(reader)? } {
         Some(list) => list,
         None => default,
       },
-      FlagBit::Zero => match (slot, fallback) {
+      Bit::Zero => match (slot, fallback) {
         (0 | 1, Some(layout)) => list_value(&layout.l8, slot)?,
         (0 | 1, None) => default,
         _ => list_value(&out.l8, slot.wrapping_sub(2))?,
@@ -316,15 +330,15 @@ fn parse_scaling_lists(
     set_list(&mut out.l8, slot, values)?;
   }
 
-  match ::core::primitive::bool::then_some(count <= 8, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(count), &(8)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
       let [intra, inter, intra_u, inter_u, intra_v, inter_v] = &mut out.l8;
       *intra_u = *intra;
       *intra_v = *intra;
       *inter_u = *inter;
       *inter_v = *inter;
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
   Ok(out)
@@ -368,7 +382,7 @@ fn parse_hrd(r: &mut BitReader) -> Result<HrdParameters> {
     h.bit_rate_value_minus1.push(r_ue);
     let size = r.read_ue()?;
     h.cpb_size_value_minus1.push(size);
-    let flag = matches!({ r.read_flag()? }, FlagBit::One);
+    let flag = matches!({ r.read_flag()? }, Bit::One);
     h.cbr_flag.push(flag);
   }
 
@@ -467,7 +481,7 @@ pub struct BitstreamRestriction {
 
 fn parse_bitstream_restriction(reader: &mut BitReader) -> Result<BitstreamRestriction> {
   let flag = reader.read_flag()?;
-  let motion_vectors_over_pic_boundaries = matches!(flag, FlagBit::One);
+  let motion_vectors_over_pic_boundaries = matches!(flag, Bit::One);
   let max_bytes_per_pic_denom = reader.read_ue()?;
   let max_bits_per_mb_denom = reader.read_ue()?;
   let log2_max_mv_length_horizontal = reader.read_ue()?;
@@ -489,11 +503,11 @@ fn optional_hrd(reader: &mut BitReader) -> Result<Option<HrdParameters>> {
   let checked_value = reader.read_flag()?;
 
   match checked_value {
-    FlagBit::One => {
+    Bit::One => {
       let parameters = parse_hrd(reader)?;
       Ok(Some(parameters))
     }
-    FlagBit::Zero => Ok(None),
+    Bit::Zero => Ok(None),
   }
 }
 
@@ -506,16 +520,16 @@ fn parse_video_usability_information(reader: &mut BitReader) -> Result<Vui> {
   let checked_value = reader.read_flag()?;
 
   match checked_value {
-    FlagBit::One => {
+    Bit::One => {
       let overscan = reader.read_flag()?;
-      information.overscan_appropriate = Some(overscan == FlagBit::One);
+      information.overscan_appropriate = Some(overscan == Bit::One);
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let signal = read_video_signal(reader)?;
   information.video_format = signal.format;
-  information.full_range = signal.range == FlagBit::One;
+  information.full_range = signal.range == Bit::One;
   information.colour_primaries = signal.colour_primaries;
   information.transfer_characteristics = signal.transfer_characteristics;
   information.matrix_coefficients = signal.matrix_coefficients;
@@ -523,24 +537,24 @@ fn parse_video_usability_information(reader: &mut BitReader) -> Result<Vui> {
   let checked_value_2 = reader.read_flag()?;
 
   match checked_value_2 {
-    FlagBit::One => {
+    Bit::One => {
       let top = reader.read_ue()?;
       let bottom = reader.read_ue()?;
       information.chroma_loc = Some((top, bottom));
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let checked_value_3 = reader.read_flag()?;
 
   match checked_value_3 {
-    FlagBit::One => {
+    Bit::One => {
       let units = reader.read_bits(32)?;
       let scale = reader.read_bits(32)?;
       let fixed = reader.read_flag()?;
-      information.timing = Some((units, scale, fixed == FlagBit::One));
+      information.timing = Some((units, scale, fixed == Bit::One));
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   let nal_hrd = optional_hrd(reader)?;
@@ -552,12 +566,12 @@ fn parse_video_usability_information(reader: &mut BitReader) -> Result<Vui> {
     (false, false) => {}
     _ => {
       let low_delay = reader.read_flag()?;
-      information.low_delay_hrd = low_delay == FlagBit::One;
+      information.low_delay_hrd = low_delay == Bit::One;
     }
   }
 
   let picture_structure = reader.read_flag()?;
-  information.pic_struct_present = picture_structure == FlagBit::One;
+  information.pic_struct_present = picture_structure == Bit::One;
 
   let Ok(remaining_bits) = reader.bits_left();
 
@@ -571,13 +585,13 @@ fn parse_video_usability_information(reader: &mut BitReader) -> Result<Vui> {
   let checked_value_11 = reader.read_flag()?;
 
   match checked_value_11 {
-    FlagBit::One => {
+    Bit::One => {
       information.bitstream_restriction = match parse_bitstream_restriction(reader) {
         Ok(restriction) => Some(restriction),
         Err(_incomplete_optional_restriction) => None,
       };
     }
-    FlagBit::Zero => {}
+    Bit::Zero => {}
   }
 
   Ok(information)
@@ -625,11 +639,11 @@ pub struct Sps {
 
 struct SequenceFormat {
   chroma_format_idc: u32,
-  separate_colour_plane: FlagBit,
+  separate_colour_plane: Bit,
   bit_depth_luma: u32,
   bit_depth_chroma: u32,
-  bypass: FlagBit,
-  seq_scaling_matrix_present: FlagBit,
+  bypass: Bit,
+  seq_scaling_matrix_present: Bit,
   scaling_lists: ZzLists,
 }
 
@@ -641,11 +655,11 @@ fn parse_sequence_format(reader: &mut BitReader, profile: u8) -> Result<Sequence
     _ => {
       return Ok(SequenceFormat {
         chroma_format_idc: 1,
-        separate_colour_plane: FlagBit::Zero,
+        separate_colour_plane: Bit::Zero,
         bit_depth_luma: 8,
         bit_depth_chroma: 8,
-        bypass: FlagBit::Zero,
-        seq_scaling_matrix_present: FlagBit::Zero,
+        bypass: Bit::Zero,
+        seq_scaling_matrix_present: Bit::Zero,
         scaling_lists: flat,
       });
     }
@@ -655,7 +669,7 @@ fn parse_sequence_format(reader: &mut BitReader, profile: u8) -> Result<Sequence
   ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
   let separate_colour_plane = match chroma_format_idc {
     3 => reader.read_flag()?,
-    _ => FlagBit::Zero,
+    _ => Bit::Zero,
   };
   let luma_depth_encoded = reader.read_ue()?;
   let chroma_depth_encoded = reader.read_ue()?;
@@ -668,14 +682,14 @@ fn parse_sequence_format(reader: &mut BitReader, profile: u8) -> Result<Sequence
   let bypass = reader.read_flag()?;
   let matrices = reader.read_flag()?;
   let scaling_lists = match matrices {
-    FlagBit::One => {
+    Bit::One => {
       let count = match chroma_format_idc {
         3 => 12,
         _ => 8,
       };
       parse_scaling_lists(reader, count, None)?
     }
-    FlagBit::Zero => flat,
+    Bit::Zero => flat,
   };
   Ok(SequenceFormat {
     chroma_format_idc,
@@ -716,7 +730,7 @@ fn read_poc_syntax(reader: &mut BitReader) -> Result<PocSyntax> {
     }
     1 => {
       let always_zero = reader.read_flag()?;
-      poc.always_zero = always_zero == FlagBit::One;
+      poc.always_zero = always_zero == Bit::One;
       let checked_value = reader.read_se()?;
       poc.non_reference = checked_value;
       let checked_value_2 = reader.read_se()?;
@@ -743,7 +757,7 @@ struct SequenceGeometry {
   columns: u32,
   rows: u32,
   coding: FrameCoding,
-  adaptive: FlagBit,
+  adaptive: Bit,
   inference: DirectInference,
   crop: Option<(u32, u32, u32, u32)>,
 }
@@ -758,20 +772,20 @@ fn read_sequence_geometry(reader: &mut BitReader) -> Result<SequenceGeometry> {
   let coding = FrameCoding::from(frame_mode);
   let adaptive = match coding {
     FrameCoding::FrameOrField => reader.read_flag()?,
-    FrameCoding::FrameOnly => FlagBit::Zero,
+    FrameCoding::FrameOnly => Bit::Zero,
   };
   let direct = reader.read_flag()?;
   let inference = DirectInference::from(direct);
   let checked_value = reader.read_flag()?;
   let crop = match checked_value {
-    FlagBit::One => {
+    Bit::One => {
       let left = reader.read_ue()?;
       let right = reader.read_ue()?;
       let top = reader.read_ue()?;
       let bottom = reader.read_ue()?;
       Some((left, right, top, bottom))
     }
-    FlagBit::Zero => None,
+    Bit::Zero => None,
   };
   Ok(SequenceGeometry {
     columns,
@@ -828,18 +842,18 @@ impl Sps {
     let geometry = read_sequence_geometry(&mut reader)?;
     let checked_value = reader.read_flag()?;
     let vui = match checked_value {
-      FlagBit::One => {
+      Bit::One => {
         let parsed = parse_video_usability_information(&mut reader)?;
         Some(parsed)
       }
-      FlagBit::Zero => None,
+      Bit::Zero => None,
     };
     let scaling = match format.seq_scaling_matrix_present {
-      FlagBit::One => {
+      Bit::One => {
         let Ok(matrices) = format.scaling_lists.to_matrices();
         matrices
       }
-      FlagBit::Zero => {
+      Bit::Zero => {
         let Ok(flat) = ScalingMatrices::flat();
         flat
       }
@@ -854,11 +868,11 @@ impl Sps {
       vui,
       scaling,
       chroma_format_idc: format.chroma_format_idc,
-      separate_colour_plane: format.separate_colour_plane == FlagBit::One,
+      separate_colour_plane: format.separate_colour_plane == Bit::One,
       bit_depth_luma: format.bit_depth_luma,
       bit_depth_chroma: format.bit_depth_chroma,
-      qpprime_y_zero_transform_bypass: format.bypass == FlagBit::One,
-      seq_scaling_matrix_present: format.seq_scaling_matrix_present == FlagBit::One,
+      qpprime_y_zero_transform_bypass: format.bypass == Bit::One,
+      seq_scaling_matrix_present: format.seq_scaling_matrix_present == Bit::One,
       scaling_lists: format.scaling_lists,
       pic_order_cnt_type: poc.mode,
       log2_max_poc_lsb: poc.log2_lsb,
@@ -866,11 +880,11 @@ impl Sps {
       offset_for_non_ref_pic: poc.non_reference,
       offset_for_top_to_bottom_field: poc.top_to_bottom,
       offset_for_ref_frame: poc.reference_offsets,
-      gaps_in_frame_num_allowed: gaps == FlagBit::One,
+      gaps_in_frame_num_allowed: gaps == Bit::One,
       pic_width_in_mbs: geometry.columns,
       pic_height_in_map_units: geometry.rows,
       frame_mbs_only: geometry.coding,
-      mb_adaptive_frame_field: geometry.adaptive == FlagBit::One,
+      mb_adaptive_frame_field: geometry.adaptive == Bit::One,
       direct_8x8_inference: geometry.inference,
       frame_crop: geometry.crop,
     };
@@ -879,12 +893,10 @@ impl Sps {
   }
 
   pub fn chroma_array_type(&self) -> core::result::Result<u32, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.separate_colour_plane, ()) {
-        ::core::option::Option::Some(()) => 0,
-        ::core::option::Option::None => self.chroma_format_idc,
-      },
-    )
+    Ok(match SyntaxField::from(self.separate_colour_plane) {
+      SyntaxField::Present => 0,
+      SyntaxField::Absent => self.chroma_format_idc,
+    })
   }
 
   pub fn frame_height_in_mbs(&self) -> core::result::Result<u32, console_core_never::Never> {
@@ -985,16 +997,10 @@ impl Sps {
     let max_dpb_mbs: u32 = match self.level_idc {
       9 => 396,
       10 => 396,
-      11 => {
-        match ::core::primitive::bool::then_some(
-          self.constraint_flags & 0x10 != 0
-            && !matches!(self.profile_idc, 100 | 110 | 122 | 244 | 44),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => 396,
-          ::core::option::Option::None => 900,
-        }
-      }
+      11 => match (self.constraint_flags & 0x10, self.profile_idc) {
+        (0, _) | (_, 100 | 110 | 122 | 244 | 44) => 900,
+        (_, _) => 396,
+      },
       12 | 13 | 20 => 2376,
       21 => 4752,
       22 | 30 => 8100,
@@ -1053,15 +1059,9 @@ impl Sps {
       None => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      matches!(self.profile_idc, 44 | 86 | 100 | 110 | 122 | 244)
-        && self.constraint_flags & 0x10 != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(0);
-      }
-      ::core::option::Option::None => {}
+    match (self.profile_idc, self.constraint_flags & 0x10) {
+      (44 | 86 | 100 | 110 | 122 | 244, 0x10) => return Ok(0),
+      (_, _) => {}
     }
 
     self.max_dpb_frames()
@@ -1077,34 +1077,31 @@ impl Sps {
 
     let Ok(chroma_array_type) = self.chroma_array_type();
 
-    match ::core::primitive::bool::then_some(chroma_array_type != 1, ()) {
-      ::core::option::Option::Some(()) => {
+    match chroma_array_type {
+      1 => {}
+      _ => {
         return unsupported(format!(
           "chroma_format_idc {} (only 4:2:0 is implemented)",
           self.chroma_format_idc
         ));
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      self.bit_depth_luma != 8 || self.bit_depth_chroma != 8,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (self.bit_depth_luma, self.bit_depth_chroma) {
+      (8, 8) => {}
+      (_, _) => {
         return unsupported(format!(
           "bit depth luma {} chroma {} (only 8-bit is implemented)",
           self.bit_depth_luma, self.bit_depth_chroma
         ));
       }
-      ::core::option::Option::None => {}
     }
 
-    match ::core::primitive::bool::then_some(self.qpprime_y_zero_transform_bypass, ()) {
-      ::core::option::Option::Some(()) => {
+    match SyntaxField::from(self.qpprime_y_zero_transform_bypass) {
+      SyntaxField::Present => {
         return unsupported("qpprime_y_zero_transform_bypass (lossless)");
       }
-      ::core::option::Option::None => {}
+      SyntaxField::Absent => {}
     }
 
     Ok(())
@@ -1182,8 +1179,8 @@ fn read_slice_group_map(reader: &mut BitReader, groups: u32) -> Result<u32> {
 }
 
 struct PictureExtensions {
-  transform_8x8_mode: FlagBit,
-  pic_scaling_matrix_present: FlagBit,
+  transform_8x8_mode: Bit,
+  pic_scaling_matrix_present: Bit,
   second_chroma_qp_index_offset: i32,
   scaling: ScalingMatrices,
 }
@@ -1198,8 +1195,8 @@ fn read_picture_extensions(
   match remaining {
     Remaining::TrailingBits => {
       return Ok(PictureExtensions {
-        transform_8x8_mode: FlagBit::Zero,
-        pic_scaling_matrix_present: FlagBit::Zero,
+        transform_8x8_mode: Bit::Zero,
+        pic_scaling_matrix_present: Bit::Zero,
         second_chroma_qp_index_offset: chroma_offset,
         scaling: sps.scaling.clone(),
       });
@@ -1210,12 +1207,12 @@ fn read_picture_extensions(
   let mode = reader.read_flag()?;
   let matrix_flag = reader.read_flag()?;
   let scaling = match matrix_flag {
-    FlagBit::Zero => sps.scaling.clone(),
-    FlagBit::One => {
+    Bit::Zero => sps.scaling.clone(),
+    Bit::One => {
       let count = match (mode, sps.chroma_format_idc) {
-        (FlagBit::Zero, _) => 6,
-        (FlagBit::One, 3) => 12,
-        (FlagBit::One, _) => 8,
+        (Bit::Zero, _) => 6,
+        (Bit::One, 3) => 12,
+        (Bit::One, _) => 8,
       };
       let fallback = sps
         .seq_scaling_matrix_present
@@ -1336,8 +1333,8 @@ impl Pps {
       deblocking_filter_control_present,
       constrained_intra_pred,
       redundant_pic_cnt_present,
-      transform_8x8_mode: transform_8x8_mode == FlagBit::One,
-      pic_scaling_matrix_present: pic_scaling_matrix_present == FlagBit::One,
+      transform_8x8_mode: transform_8x8_mode == Bit::One,
+      pic_scaling_matrix_present: pic_scaling_matrix_present == Bit::One,
       second_chroma_qp_index_offset,
       scaling,
     })

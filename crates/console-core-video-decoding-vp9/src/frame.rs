@@ -5,6 +5,7 @@
 //! once nothing can change it any more, and a frame decoded behind this one waits for the bands
 //! it reads rather than for the whole frame.
 
+use console_core_computer_concepts::Equality;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use console_core_geometry::Size;
@@ -44,10 +45,17 @@ impl Mv {
   }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ResidualCoding {
+  #[default]
+  Coded,
+  Skipped,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MiInfo {
   pub sb_size: u8,
-  pub skip: bool,
+  pub(crate) residual_coding: ResidualCoding,
   pub tx_size: u8,
   pub y_mode: u8,
   pub sub_modes: [u8; 4],
@@ -60,7 +68,7 @@ pub struct MiInfo {
 impl MiInfo {
   pub const BLANK: MiInfo = MiInfo {
     sb_size: 0,
-    skip: false,
+    residual_coding: ResidualCoding::Coded,
     tx_size: 0,
     y_mode: 0,
     sub_modes: [0; 4],
@@ -217,6 +225,15 @@ pub enum Completeness {
   Incomplete,
 }
 
+impl From<bool> for Completeness {
+  fn from(complete: bool) -> Self {
+    match complete {
+      true => Self::Complete,
+      false => Self::Incomplete,
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -305,15 +322,9 @@ impl Frame {
   }
 
   pub fn completeness(&self) -> Result<Completeness, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.bands.iter().all(|band| band.get().is_some()),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Completeness::Complete,
-        ::core::option::Option::None => Completeness::Incomplete,
-      },
-    )
+    Ok(Completeness::from(
+      self.bands.iter().all(|band| band.get().is_some()),
+    ))
   }
 
   #[inline]
@@ -354,8 +365,8 @@ impl Frame {
     let last = rows.end.wrapping_sub(1).wrapping_shr(layout.band_log2);
     let within = rows.start & 1_u64.wrapping_shl(layout.band_log2).wrapping_sub(1);
 
-    match ::core::primitive::bool::then_some(first == last, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(first == last) {
+      Equality::Equal => {
         let Ok(band) = self.band(first);
 
         match band {
@@ -370,7 +381,7 @@ impl Frame {
           None => Ok(None),
         }
       }
-      ::core::option::Option::None => Ok(None),
+      Equality::Unequal => Ok(None),
     }
   }
 
@@ -523,9 +534,9 @@ impl<T, const LIMIT: usize> Pool<T, LIMIT> {
       Some(mut kept_2) => {
         let Ok(count) = length(&kept_2);
 
-        match (count < self.max).then_some(()) {
-          Some(()) => kept_2.push(buffer),
-          None => {}
+        match ::core::cmp::PartialOrd::partial_cmp(&(count), &(self.max)) {
+          Some(::core::cmp::Ordering::Less) => kept_2.push(buffer),
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
         }
       }
       None => {}

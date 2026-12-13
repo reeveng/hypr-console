@@ -61,12 +61,12 @@ impl Iterator for LineIter<'_> {
       ::console_core_number_conversion::fixed_index(match remaining.find(['\r', '\n']) {
         Some(found) => found,
         None => {
-          return match (start < self.end).then_some(()) {
-            Some(()) => {
+          return match ::core::cmp::PartialOrd::partial_cmp(&(start), &(self.end)) {
+            Some(::core::cmp::Ordering::Less) => {
               self.start = self.end;
               Some((start..self.end, LineEnding::None))
             }
-            None => None,
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
           };
         }
       });

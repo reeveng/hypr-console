@@ -1,6 +1,7 @@
 use console_application_books::appearance::{
   self, Appearance, ColorRole, Paint, TYPEFACES, Typeface,
 };
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Active, Aside, ButtonPress, Handler, NOW, Row};
 
@@ -21,9 +22,9 @@ where
 
   Row::new(
     says,
-    Aside(match ::core::primitive::bool::then_some(it == now, ()) {
-      ::core::option::Option::Some(()) => NOW,
-      ::core::option::Option::None => "",
+    Aside(match Equality::from(it == now) {
+      Equality::Equal => NOW,
+      Equality::Unequal => "",
     }),
     choosing,
   )
@@ -52,13 +53,13 @@ fn swatches(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
 
     for (column, color) in (0_u32..).zip(colors) {
       let chosen = Paint::Chosen(color);
-      let in_effect = match ::core::primitive::bool::then_some(chosen == now, ()) {
-        ::core::option::Option::Some(()) => {
+      let in_effect = match Equality::from(chosen == now) {
+        Equality::Equal => {
           at = column;
 
           Active::Yes
         }
-        ::core::option::Option::None => Active::No,
+        Equality::Unequal => Active::No,
       };
       let Ok(press) = ButtonPress::swatch(color, in_effect, move |showing| {
         let Ok(()) = painted.choose(chosen);

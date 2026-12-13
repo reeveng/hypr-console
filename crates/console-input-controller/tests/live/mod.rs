@@ -14,16 +14,17 @@
 //! grabbed the moment it appears, and a grabbed device delivers to the one that
 //! grabbed it and to nothing else.
 
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Stdio;
+use std::thread::Builder;
 
+use console_core_external_programs::{LocalPrograms, path_entries};
 use console_core_never::Never;
 use console_input_event_devices::{EventType, InputEvent};
 use console_input_gamepad::capture::load_capture;
@@ -33,7 +34,8 @@ use console_input_gamepad::router::every_profile;
 use console_input_gamepad::uinput::Uinput;
 use console_operating_system_linux::input::Device;
 use console_operating_system_linux::input::{LocalInput, run_shared};
-use console_operating_system_linux::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_process_supervision_local::{BoundToParent, alongside};
+use console_program_lifetime::threads;
 use console_waiting::clock::TestClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};
 
@@ -68,7 +70,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 fn root() -> Result<PathBuf, Never> {
   let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
 
-  match from.canonicalize() {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(&from)) {
     Ok(found) => Ok(found),
     Err(_not_there) => Ok(from),
   }
@@ -115,7 +117,9 @@ fn instead_of_the_desktop(here: &Path) -> Result<PathBuf, Failure> {
   ))?;
 
   for name in INSTEAD {
-    std::os::unix::fs::symlink(&recorder, bin.join(name))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(&recorder, bin.join(name)),
+    )?;
   }
 
   Ok(bin)
@@ -140,7 +144,9 @@ struct Recording {
 impl Recording {
   fn stop(&mut self) -> Result<(), Never> {
     match self.socket.take() {
-      Some(socket) => match UnixStream::connect(&socket) {
+      Some(socket) => match console_operating_system_linux::unix_stream::LocalSocket::run(
+        console_operating_system_linux::unix_stream::connect((&socket).as_ref()),
+      ) {
         Ok(wake) => drop(wake),
         Err(fault) => eprintln!("the test compositor did not receive its stop signal: {fault}"),
       },
@@ -166,17 +172,15 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
     &instance,
   ))?;
   LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    expect(
-      explicit040_no_torn_write,
-      reason = "the test compositor writes one stream of dispatches to this temporary log"
-    )
-  )]
-  let mut recording = std::fs::OpenOptions::new().append(true).open(&at)?;
-  let listener = UnixListener::bind(&socket)?;
+  let mut recording = LocalFiles::run(filesystem::open_append(
+    &at,
+    filesystem::AppendFile::Existing,
+  ))?;
+  let listener = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::bind(&socket),
+  )?;
 
-  let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
+  let compositor = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
     for asking in listener.incoming() {
       let mut stream = match asking {
         Ok(stream) => stream,
@@ -223,7 +227,8 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
         Err(fault) => eprintln!("the test compositor could not answer a request: {fault}"),
       }
     }
-  }));
+  }))?;
+  let Ok(()) = threads::let_go(compositor);
 
   Ok(Recording {
     socket: Some(socket),
@@ -252,14 +257,10 @@ impl Running {
 
     LocalFiles::run(console_core_atomic_writes::whole(&ran_at, b""))?;
     LocalFiles::run(console_core_atomic_writes::whole(&said_at, b""))?;
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      expect(
-        explicit040_no_torn_write,
-        reason = "the daemon appends stderr to a temporary test log that is read while the daemon runs"
-      )
-    )]
-    let voice = std::fs::OpenOptions::new().append(true).open(&said_at)?;
+    let voice = LocalFiles::run(filesystem::open_append(
+      &said_at,
+      filesystem::AppendFile::Existing,
+    ))?;
     let seen = load_capture()?;
     let world = load_capture()?;
     let uinput = Uinput::of(&seen)?;
@@ -274,29 +275,28 @@ impl Running {
     )?;
     let asked = a_compositor_that_writes_down(&here)?;
     let Ok(was) = every_device();
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      allow(
-        explicit026_env_read_once,
-        reason = "the daemon under test is handed the PATH this test was run with, with the recorder in front of it"
-      )
-    )]
-    let path = std::env::var("PATH")?;
+    let Ok(search) = LocalPrograms::run(path_entries());
+    let entries = search.ok_or("PATH is missing")?;
     let instead = instead_of_the_desktop(&here)?;
+    let path = std::env::join_paths(std::iter::once(instead).chain(entries))?;
     let pad = path_for(&paths, "pad")?;
     let keys = path_for(&paths, "keyboard")?;
     let touchpad = path_for(&paths, "touchpad")?;
     let process = console_operating_system_linux::Effect::run(
       alongside(),
-      Command::new(env!("CARGO_BIN_EXE_controller-desktop"))
-        .env("PATH", format!("{}:{path}", instead.display()))
-        .env("CONSOLE_RAN", &ran_at)
-        .env("XDG_RUNTIME_DIR", &here)
-        .env(console_compositor::session::SIGNATURE, INSTANCE)
-        .env("CONSOLE_PAD", pad)
-        .env("CONSOLE_KEYS", keys)
-        .env("CONSOLE_TOUCHPAD", touchpad)
-        .stderr(Stdio::from(voice)),
+      {
+        let Ok(prepared_command) =
+          console_core_external_programs::command_for(env!("CARGO_BIN_EXE_controller-desktop"));
+        prepared_command
+      }
+      .env("PATH", path)
+      .env("CONSOLE_RAN", &ran_at)
+      .env("XDG_RUNTIME_DIR", &here)
+      .env(console_compositor::session::SIGNATURE, INSTANCE)
+      .env("CONSOLE_PAD", pad)
+      .env("CONSOLE_KEYS", keys)
+      .env("CONSOLE_TOUCHPAD", touchpad)
+      .stderr(Stdio::from(voice)),
     )?;
     let Ok(out) = wait_for(PUBLISHED, &was);
 
@@ -325,17 +325,11 @@ impl Running {
     console_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(said) = self.said();
 
-      Ok(
-        match ::core::primitive::bool::then_some(
-          READS
-            .iter()
-            .all(|name| said.contains(&format!("reading the {name}"))),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
-        },
-      )
+      Ok(Ready::from(
+        READS
+          .iter()
+          .all(|name| said.contains(&format!("reading the {name}"))),
+      ))
     }))
   }
 
@@ -349,10 +343,7 @@ impl Running {
         .is_ok_and(|held| held.contains('\n'))
       });
 
-      Ok(match ::core::primitive::bool::then_some(answered, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      })
+      Ok(Ready::from(answered))
     }));
 
     self.commands()

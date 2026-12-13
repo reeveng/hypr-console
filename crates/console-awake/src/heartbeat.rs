@@ -1,9 +1,10 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_time::{Effect, MonotonicClock};
@@ -120,8 +121,8 @@ impl Heartbeats<'_, '_> {
   fn wait(&mut self) -> io::Result<Option<Pulse>> {
     let Ok(now) = self.clock.now();
     let elapsed = now.saturating_duration_since(self.last);
-    let timeout =
-      Timespec::try_from(self.every.saturating_sub(elapsed)).map_err(io::Error::other)?;
+    let remaining = self.every.saturating_sub(elapsed);
+    let timeout = Timespec::try_from(remaining).map_err(io::Error::other)?;
     let mut readiness = [PollFd::new(&self.from, PollFlags::IN)];
     let mut received = [0; 4096];
 

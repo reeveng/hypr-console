@@ -1,4 +1,5 @@
 use crate::bit_reader::{BitChunk, BitChunks, BitReader, BitWriter, bit_mask};
+use crate::byte_reader::Advance;
 use crate::object::Dict;
 use crate::object::dict::keys::{BITS_PER_COMPONENT, COLORS, COLUMNS, EARLY_CHANGE, PREDICTOR};
 use alloc::vec::Vec;
@@ -103,8 +104,24 @@ pub(crate) mod flate {
   }
 
   mod fallback {
+    use core::cmp::Ordering;
+
     use super::{MAX_DECODED_BYTES, Never, fixed_index, index};
     use alloc::vec::Vec;
+
+    enum Framing {
+      Zlib,
+      Raw,
+    }
+
+    impl From<bool> for Framing {
+      fn from(zlib: bool) -> Self {
+        match zlib {
+          true => Self::Zlib,
+          false => Self::Raw,
+        }
+      }
+    }
 
     pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, Never> {
       let input = match data {
@@ -112,9 +129,9 @@ pub(crate) mod flate {
           let header = u16::from_be_bytes([*cmf, *flags]);
           let zlib = cmf & 0x0f == 8 && header.is_multiple_of(31) && flags & 0x20 == 0;
 
-          match zlib.then_some(()) {
-            Some(()) => body,
-            None => data,
+          match Framing::from(zlib) {
+            Framing::Zlib => body,
+            Framing::Raw => data,
           }
         }
         [] | [_] => data,
@@ -320,9 +337,9 @@ pub(crate) mod flate {
           }
         };
 
-        match (check != !block_len && (block_len != 0 || check != 0)).then_some(()) {
-          Some(()) => warn!("bad uncompressed block length in flate stream"),
-          None => {}
+        match (check.cmp(&!block_len), block_len, check) {
+          (Ordering::Equal, _, _) | (_, 0, 0) => {}
+          (_, _, _) => warn!("bad uncompressed block length in flate stream"),
         }
 
         let Ok(block) = self.get_bytes(u64::from(block_len));
@@ -1000,9 +1017,9 @@ fn decode_predicted_rows(
     };
     let Ok(status) = decode_prediction_row(row, kind, layout, prev_row, &zero_col, &mut writer);
 
-    match status {
-      Some(()) => {}
-      None => return Ok(None),
+    match Advance::from(status) {
+      Advance::Complete => {}
+      Advance::Incomplete => return Ok(None),
     }
 
     let Ok((decoded, next_writer)) = writer.split_off();
@@ -1095,9 +1112,9 @@ fn filter_row<'a>(
       });
       let Ok(written) = writer.write(u32::from(predicted) & mask);
 
-      match written {
-        Some(()) => {}
-        None => return Ok(None),
+      match Advance::from(written) {
+        Advance::Complete => {}
+        Advance::Incomplete => return Ok(None),
       }
     }
 

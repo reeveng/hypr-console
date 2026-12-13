@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-rustix = { workspace = true, features = ["rand"] }
+console-operating-system-randomness.workspace = true
 
 [lints]
 workspace = true

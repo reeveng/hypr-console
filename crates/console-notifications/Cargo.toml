@@ -36,9 +36,12 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-fonts.workspace = true
 console-bus.workspace = true
 console-operating-system-linux.workspace = true
+console-operating-system-error-upload.workspace = true
 console-events.workspace = true
 console-core-number-conversion.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-geometry.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true

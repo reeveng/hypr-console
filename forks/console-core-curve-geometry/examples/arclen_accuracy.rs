@@ -8,7 +8,8 @@
 // TODO: make more functionality accessible from command line rather than uncommenting.
 
 use std::env;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+use console_core_time::Duration;
 
 use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv, QuadBez};
 

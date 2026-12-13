@@ -2133,7 +2133,7 @@ mod tests {
 
     #[test]
     fn operation_work_meter_checks_deadline_before_charging() {
-        let control = OperationControl::new().with_deadline(std::time::Duration::ZERO);
+        let control = OperationControl::new().with_deadline(console_core_time::Duration::ZERO);
         let meter = OperationWorkMeter::new_with_control(
             RenderResourcePolicy::unbounded_for_trusted_input(),
             control,

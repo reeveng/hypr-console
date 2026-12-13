@@ -7,12 +7,13 @@ license.workspace = true
 
 [features]
 default = ["std"]
-std = ["dep:console-core-state-machine"]
+std = ["dep:console-core-state-machine", "dep:console-operating-system-files"]
 
 [dependencies]
 console-core-arguments = { path = "../console-core-arguments", default-features = false }
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", optional = true, default-features = false }
+console-operating-system-files = { workspace = true, optional = true }
 
 [lints]
 workspace = true

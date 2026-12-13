@@ -37,6 +37,7 @@
 //! does the part that is mechanical and refuses to pretend it did the part that
 //! is not.
 
+use console_core_computer_concepts::Equality;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_manifest_migrations::history::{CRATE, DIRECTORY, PREFIX};
@@ -56,16 +57,19 @@ pub enum Continues {
   No,
 }
 
+impl From<bool> for Continues {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 pub fn continues(after: Option<char>) -> Result<Continues, Never> {
   Ok(match after {
     None => Continues::No,
-    Some(held) => match ::core::primitive::bool::then_some(
-      held.is_alphanumeric() || held == '-' || held == '_',
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Continues::Yes,
-      ::core::option::Option::None => Continues::No,
-    },
+    Some(held) => Continues::from(held.is_alphanumeric() || held == '-' || held == '_'),
   })
 }
 
@@ -110,9 +114,9 @@ pub fn spellings(renaming: Renaming<'_>) -> Result<Vec<(String, String)>, Never>
   let under = old.replace('-', "_");
   let mut held = vec![(old.to_string(), new.to_string())];
 
-  match ::core::primitive::bool::then_some(under == old, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => held.push((under, new.replace('-', "_"))),
+  match Equality::from(under == old) {
+    Equality::Equal => {}
+    Equality::Unequal => held.push((under, new.replace('-', "_"))),
   }
 
   Ok(held)
@@ -145,12 +149,10 @@ pub fn renamed_path(at: &Path, renaming: Renaming<'_>) -> Result<Option<PathBuf>
 
   let Ok(swept) = through(name, renaming);
 
-  Ok(
-    match ::core::primitive::bool::then_some(swept == name, ()) {
-      ::core::option::Option::Some(()) => None,
-      ::core::option::Option::None => Some(at.with_file_name(swept)),
-    },
-  )
+  Ok(match Equality::from(swept == name) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(at.with_file_name(swept)),
+  })
 }
 
 pub fn installed(root: &Path, at: &Path) -> Result<Option<String>, Never> {

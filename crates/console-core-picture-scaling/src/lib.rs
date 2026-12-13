@@ -39,12 +39,14 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32, toward_zero_u32};
 
 mod chroma;
+mod composite;
 #[cfg(feature = "std")]
 mod cubic;
 mod opaque;
 pub use chroma::{
   ChromaRounding, MismatchedChromaRows, chroma_2x_rows, upsample_chroma_2x_bilinear,
 };
+pub use composite::{CompositeSource, SamplingAxis, SourceAlpha, composite_nearest};
 #[cfg(feature = "std")]
 pub use cubic::{Channels, ResizeError, catmull_rom};
 pub use opaque::{ChannelOrder, OpaqueResizeError, resize_opaque};

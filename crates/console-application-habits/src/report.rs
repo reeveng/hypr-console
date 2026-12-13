@@ -7,8 +7,8 @@ use std::ops::Range;
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::whole;
-use console_operating_system_linux::calendar::LinuxClock;
 use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system_wall_clock_local::SystemWallClock;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{Span, read_history};
@@ -74,11 +74,11 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
     let start = span.start.max(range.start);
     let end = span.end.min(range.end);
 
-    match bool::then_some(start >= end, ()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(end)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         continue;
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     'over_name_2: for name in [
@@ -110,12 +110,12 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
   let mut document =
     String::from("# Habits\n\nSampled foreground activity. Blank time is unmeasured.\n\n");
 
-  match bool::then_some(lanes.is_empty(), ()) {
-    Some(()) => {
+  match Emptiness::from(lanes.is_empty()) {
+    Emptiness::Empty => {
       document.push_str("No foreground activity in this range.\n");
       return Ok(document);
     }
-    None => {}
+    Emptiness::Nonempty => {}
   }
 
   document.push_str("```mermaid\ngantt\n    title Foreground activity\n    dateFormat X\n    axisFormat %b %d %H:%M\n    todayMarker off\n");
@@ -136,30 +136,58 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
 
   document.push_str("```\n");
 
-  match bool::then_some(document.len() > 45_000, ()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(document.len()), &(45_000)) {
+    Some(::core::cmp::Ordering::Greater) => {
       return Err(Box::from(
         "the diagram is too large for Notes. Export a shorter range",
       ));
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(document)
 }
 
 pub fn export(paths: &Paths, hours: u64) -> Result<()> {
-  match bool::then_some(!(1..=u64::wrapping_mul(24, 30)).contains(&hours), ()) {
-    Some(()) => {
+  match RangeMembership::from((1..=u64::wrapping_mul(24, 30)).contains(&hours)) {
+    RangeMembership::Outside => {
       return Err(Box::from("choose between 1 and 720 hours"));
     }
-    None => {}
+    RangeMembership::Within => {}
   }
 
-  let Ok(to) = run_shared(now(), &LinuxClock);
+  let Ok(to) = run_shared(now(), &SystemWallClock);
   let from = to.saturating_sub(u64::wrapping_mul(hours, 3600));
   let history = LocalFiles::run(read_history(paths, to))?;
   let document = mermaid(&history, from..to)?;
   print!("{document}");
   Ok(())
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
 }

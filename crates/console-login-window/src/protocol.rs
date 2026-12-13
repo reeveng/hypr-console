@@ -41,9 +41,9 @@ impl<R: Read + AsFd> Reader<R> {
   }
 
   pub fn buffered(&self) -> Result<Buffered, Never> {
-    Ok(match self.input.buffer().is_empty().then_some(()) {
-      Some(()) => Buffered::Empty,
-      None => Buffered::Ready,
+    Ok(match Emptiness::from(self.input.buffer().is_empty()) {
+      Emptiness::Empty => Buffered::Empty,
+      Emptiness::Nonempty => Buffered::Ready,
     })
   }
 
@@ -59,16 +59,30 @@ impl<R: Read + AsFd> Reader<R> {
       }
       Ok(LinePart::Partial) => Ok(None),
       Ok(LinePart::End) => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-      Err(ReadError::Io(fault)) => match (fault.kind() == io::ErrorKind::WouldBlock
-        || fault.kind() == io::ErrorKind::Interrupted)
-        .then_some(())
-      {
-        Some(()) => Ok(None),
-        None => Err(fault),
+      Err(ReadError::Io(fault)) => match ReadRetry::from(matches!(
+        fault.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+      )) {
+        ReadRetry::Pending => Ok(None),
+        ReadRetry::Failed => Err(fault),
       },
       Err(fault @ (ReadError::TooLong { .. } | ReadError::NotUtf8(_))) => {
         Err(io::Error::from(fault))
       }
+    }
+  }
+}
+
+enum ReadRetry {
+  Pending,
+  Failed,
+}
+
+impl From<bool> for ReadRetry {
+  fn from(can_retry: bool) -> Self {
+    match can_retry {
+      true => Self::Pending,
+      false => Self::Failed,
     }
   }
 }
@@ -124,6 +138,20 @@ const FAILED: &str = "failed";
 const MESSAGE: &str = "message";
 const WELCOME: &str = "welcome";
 
+enum LoginText {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for LoginText {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 pub fn from_greeter(line: &str) -> Result<Option<FromGreeter>, Never> {
   let line_2 = line.trim_end_matches('\n');
   let (word, rest) = match line_2.split_once(' ') {
@@ -136,9 +164,9 @@ pub fn from_greeter(line: &str) -> Result<Option<FromGreeter>, Never> {
       let letters =
         !secret.is_empty() && secret.chars().all(|letter| letter.is_ascii_alphanumeric());
 
-      match ::core::primitive::bool::then_some(letters, ()) {
-        ::core::option::Option::Some(()) => Some(FromGreeter::Login(secret.to_string())),
-        ::core::option::Option::None => None,
+      match LoginText::from(letters) {
+        LoginText::Valid => Some(FromGreeter::Login(secret.to_string())),
+        LoginText::Invalid => None,
       }
     }
     (FINGERPRINT, None) => Some(FromGreeter::Fingerprint),
@@ -270,5 +298,19 @@ mod tests {
       format!("{:?}", FromGreeter::Login("tat".to_string())),
       "Login(..)"
     );
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

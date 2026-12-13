@@ -14,6 +14,7 @@ console-core-application-programming-interface-compatibility.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-screen-orientation.workspace = true
 
 [lints]
 workspace = true

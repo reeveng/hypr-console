@@ -1,11 +1,11 @@
 //! Offers the shared Documents and Pictures to the devices paired with Syncthing.
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::collections::HashSet;
 use std::io::{self, Error};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::time::Duration;
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
@@ -20,6 +20,11 @@ type Failure = Box<dyn std::error::Error>;
 enum SharedFolder {
   Documents,
   Pictures,
+}
+
+enum Configuration {
+  Applied,
+  Incomplete,
 }
 
 trait SyncthingServices {
@@ -66,9 +71,9 @@ fn cli(arguments: &[&str]) -> Result<Command, Never> {
 fn apply(command: &mut Command, services: &mut impl SyncthingServices) -> io::Result<()> {
   let status = services.wait(command)?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(Error::other(format!("Syncthing exited with {status}"))),
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(Error::other(format!("Syncthing exited with {status}"))),
   }
 }
 
@@ -79,15 +84,15 @@ fn list(
   let Ok(mut command) = cli(arguments);
   let output = services.capture(command.stderr(Stdio::inherit()))?;
 
-  match (!output.status.success()).then_some(()) {
-    Some(()) => {
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
       return Err(Failure::from(format!(
         "Syncthing could not list {} ({})",
         arguments.join(" "),
         output.status
       )));
     }
-    None => {}
   }
 
   let printed = String::from_utf8(output.stdout)?;
@@ -114,6 +119,20 @@ fn wait_for_syncthing(services: &mut impl SyncthingServices) -> Result<(), Failu
   ready.ok_or_else(|| Failure::from("Syncthing did not become ready"))
 }
 
+enum Sharing {
+  Configured,
+  Needed,
+}
+
+impl From<bool> for Sharing {
+  fn from(configured: bool) -> Self {
+    match configured {
+      true => Self::Configured,
+      false => Self::Needed,
+    }
+  }
+}
+
 fn offer_folder(
   shared: &Path,
   choice: SharedFolder,
@@ -127,9 +146,9 @@ fn offer_folder(
   services.create_folders(&folder)?;
   let folders = list(&["folders", "list"], services)?;
 
-  match folders.iter().find(|existing| existing.as_str() == id) {
-    Some(_) => {}
-    None => {
+  match Sharing::from(folders.iter().any(|existing| existing.as_str() == id)) {
+    Sharing::Configured => {}
+    Sharing::Needed => {
       let Ok(mut add) = cli(&["folders", "add", "--id", id, "--label", label, "--path"]);
       apply(add.arg(&folder), services)?;
     }
@@ -140,9 +159,9 @@ fn offer_folder(
   let mut failures = 0u32;
 
   for device in devices {
-    match paired_devices.get(device) {
-      Some(_) => {}
-      None => {
+    match Sharing::from(paired_devices.contains(device)) {
+      Sharing::Configured => {}
+      Sharing::Needed => {
         let Ok(mut share) = cli(&["folders", id, "devices", "add", "--device-id", device]);
 
         match apply(&mut share, services) {
@@ -174,14 +193,14 @@ fn configure<Dependency: SyncthingServices>(
 fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failure> {
   wait_for_syncthing(services)?;
   let devices = list(&["devices", "list"], services)?;
-  let mut failed = false;
+  let mut configured = Configuration::Applied;
 
   let Ok(mut default_path) = cli(&["defaults", "folder", "path", "set"]);
 
   match apply(default_path.arg(shared), services) {
     Err(fault) => {
       eprintln!("Could not set the default folder path: {fault}");
-      failed = true;
+      configured = Configuration::Incomplete;
     }
     Ok(()) => {}
   }
@@ -192,7 +211,7 @@ fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failu
     match apply(&mut accept, services) {
       Err(fault) => {
         eprintln!("Could not accept folders from {device}: {fault}");
-        failed = true;
+        configured = Configuration::Incomplete;
       }
       Ok(()) => {}
     }
@@ -202,17 +221,17 @@ fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failu
     match offer_folder(shared, folder, &devices, services) {
       Err(fault) => {
         eprintln!("Could not configure {folder:?}: {fault}");
-        failed = true;
+        configured = Configuration::Incomplete;
       }
       Ok(()) => {}
     }
   }
 
-  match failed.then_some(()) {
-    Some(()) => Err(Failure::from(
+  match configured {
+    Configuration::Applied => Ok(()),
+    Configuration::Incomplete => Err(Failure::from(
       "some shared-folder settings could not be applied",
     )),
-    None => Ok(()),
   }
 }
 

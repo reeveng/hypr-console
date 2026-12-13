@@ -1,7 +1,7 @@
-
 #[cfg(target_arch = "x86_64")]
 mod packed6 {
     use super::*;
+    use crate::src::loopfilter::HV;
 
     #[cfg(test)]
     std::thread_local! {
@@ -141,37 +141,36 @@ mod packed6 {
         Ok([final_p1, final_p0, final_q0, final_q1])
     }
 
-
-
-
-    #[arcane]
-    pub(super) fn apply<const H: bool>(
-        token: Desktop64,
-        pixels: &mut [u8],
-        window: PackedWindow,
-        levels: [u8; 3],
-    ) -> Rav1dResult {
-        #[cfg(test)]
+  #[arcane]
+  pub(super) fn apply<const H: bool>(
+    token: Desktop64,
+    pixels: &mut [u8],
+    window: PackedWindow,
+    levels: [u8; 3],
+  ) -> Rav1dResult {
+    let direction = HV::from(H);
+    #[cfg(test)]
         CALLS.with(|counter| {
             let [vertical, horizontal] = counter.get();
-            counter.set(match H.then_some(()) {
-                Some(()) => [vertical, horizontal.wrapping_add(1)],
-                None => [vertical.wrapping_add(1), horizontal],
+            counter.set(match direction {
+                HV::H => [vertical, horizontal.wrapping_add(1)],
+                HV::V => [vertical.wrapping_add(1), horizontal],
             });
         });
-        let minimum_stride = match H.then_some(()) {
-            Some(()) => 6,
-            None => 8,
+        let minimum_stride = match direction {
+            HV::H => 6,
+            HV::V => 8,
         };
 
-        match (window.stride.unsigned_abs() >= minimum_stride).then_some(()) {
-            Some(()) => {}
-            None => return Err(Rav1dError::EINVAL),
-        }
+    match ::core::cmp::PartialOrd::partial_cmp(&(window.stride.unsigned_abs()), &(minimum_stride))
+    {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Less) | None => return Err(Rav1dError::EINVAL),
+    }
 
-        match H.then_some(()) {
-            Some(()) => apply_horizontal(token, pixels, window, levels),
-            None => apply_vertical(token, pixels, window, levels),
+    match direction {
+            HV::H => apply_horizontal(token, pixels, window, levels),
+            HV::V => apply_vertical(token, pixels, window, levels),
         }
     }
 

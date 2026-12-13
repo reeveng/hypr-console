@@ -1,0 +1,504 @@
+//! Decode evdev reports and apply their completed changes to the Wayland seat.
+
+use crate::desktop::Desktop;
+use console_compositor_core::input::{Input, KeyUse, Press, RelativeMotion, Scroll};
+use console_core_geometry::Point;
+use console_core_never::Never;
+use console_core_number_conversion::fitted;
+use console_core_time::Duration;
+use console_input_event_devices::codes::{EventType, RelativeAxisCode, SynchronizationCode};
+use console_input_event_devices::event::InputEvent;
+use console_input_event_devices::keys::KeyCode;
+use console_operating_system_linux::input::Device;
+use console_operating_system_linux::input::Effect;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::path::Path;
+
+mod touch;
+
+pub struct EventNode {
+  device: Device,
+  reports: Option<Reports>,
+  touch: Option<touch::TouchInput>,
+  #[cfg(feature = "kms")]
+  lease: Option<console_operating_system_linux::kms::DeviceLease>,
+}
+
+pub enum TouchSupport {
+  Available,
+  Unavailable,
+}
+
+enum ReadFailure {
+  Defer,
+  Fatal,
+}
+
+impl From<bool> for ReadFailure {
+  fn from(retryable: bool) -> Self {
+    match retryable {
+      true => Self::Defer,
+      false => Self::Fatal,
+    }
+  }
+}
+
+impl EventNode {
+  pub fn from_device(device: Device, id: u64) -> io::Result<Option<Self>> {
+    let Ok(capabilities) = Capabilities::from_device(&device);
+    let touch = match touch::TouchInput::open(id, &device) {
+      Ok(touch) => touch,
+      Err(fault) => {
+        console_core_logging::debug!(
+          "could not initialize touch axes on {}: {fault}",
+          device.path.display()
+        );
+        None
+      }
+    };
+
+    match (&capabilities, &touch) {
+      (None, None) => return Ok(None),
+      (Some(_), _) | (_, Some(_)) => {}
+    }
+
+    Device::nonblocking().run(&mut &device)?;
+    let reports = capabilities.map(|supported| {
+      let Ok(reader) = Reports::new(supported);
+      reader
+    });
+
+    Ok(Some(Self {
+      device,
+      reports,
+      touch,
+      #[cfg(feature = "kms")]
+      lease: None,
+    }))
+  }
+
+  #[cfg(feature = "kms")]
+  pub fn from_session(
+    device: Device,
+    grant: console_operating_system_linux::kms::DeviceLease,
+    id: u64,
+  ) -> io::Result<Option<Self>> {
+    let node = Self::from_device(device, id)?;
+
+    Ok(node.map(|mut node_2| {
+      node_2.lease = Some(grant);
+      node_2
+    }))
+  }
+
+  #[must_use]
+  pub fn path(&self) -> core::result::Result<&Path, console_core_never::Never> {
+    Ok(&self.device.path)
+  }
+
+  #[must_use]
+  pub fn capabilities(
+    &self,
+  ) -> core::result::Result<Option<Capabilities>, console_core_never::Never> {
+    Ok(self.reports.as_ref().map(|reports| reports.capabilities))
+  }
+
+  pub fn touch_support(&self) -> Result<TouchSupport, Never> {
+    Ok(
+      self
+        .touch
+        .as_ref()
+        .map_or(TouchSupport::Unavailable, |_| TouchSupport::Available),
+    )
+  }
+
+  pub fn read(
+    &mut self,
+    elapsed: Duration,
+    seat: &mut PhysicalSeat,
+    desktop: &mut Desktop,
+  ) -> io::Result<()> {
+    let events = match Device::read_events().run(&mut self.device) {
+      Ok(events) => events,
+      Err(fault) => {
+        let recovery = ReadFailure::from(matches!(
+          fault.kind(),
+          io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        ));
+
+        return match recovery {
+          ReadFailure::Defer => Ok(()),
+          ReadFailure::Fatal => Err(fault),
+        };
+      }
+    };
+
+    let Ok(time) = crate::time(elapsed);
+
+    for event in events {
+      match self.touch.as_mut() {
+        Some(touch) => {
+          let Ok(()) = touch.advance(&self.device, event, time, desktop);
+        }
+        None => {}
+      }
+
+      let reports = match self.reports.as_mut() {
+        Some(reports) => reports,
+        None => continue,
+      };
+      let Ok(advance) = reports.advance(event);
+
+      match advance {
+        Some(report) => {
+          let Ok(()) = seat.deliver(report, elapsed, desktop);
+          let Ok(()) = desktop.refresh_focus(time);
+        }
+        None => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  pub fn release(
+    &mut self,
+    elapsed: Duration,
+    seat: &mut PhysicalSeat,
+    desktop: &mut Desktop,
+  ) -> Result<(), Never> {
+    match self.touch.as_ref() {
+      Some(touch) => {
+        let Ok(time) = crate::time(elapsed);
+        let Ok(()) = touch.cancel(time, desktop);
+      }
+      None => {}
+    }
+
+    match self.reports.as_mut() {
+      Some(reports) => {
+        let Ok(release) = reports.release();
+        let Ok(()) = seat.deliver(release, elapsed, desktop);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+}
+
+impl AsFd for EventNode {
+  fn as_fd(&self) -> BorrowedFd<'_> {
+    self.device.as_fd()
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum Capabilities {
+  Keyboard,
+  Pointer,
+  KeyboardAndPointer,
+}
+
+impl Capabilities {
+  #[must_use]
+  fn from_device(device: &Device) -> Result<Option<Self>, Never> {
+    let keyboard =
+      device.keys.contains(&KeyCode::KEY_A) && device.keys.contains(&KeyCode::KEY_ENTER);
+    let pointer = device.relative_axes.contains(&RelativeAxisCode::REL_X)
+      && device.relative_axes.contains(&RelativeAxisCode::REL_Y)
+      && device.keys.contains(&KeyCode::BTN_LEFT);
+
+    Ok(match (keyboard, pointer) {
+      (true, false) => Some(Self::Keyboard),
+      (false, true) => Some(Self::Pointer),
+      (true, true) => Some(Self::KeyboardAndPointer),
+      (false, false) => None,
+    })
+  }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Control {
+  Key(u16),
+  Button(u16),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+  control: Control,
+  press: Press,
+}
+
+pub struct Report {
+  motion: Point<i32>,
+  scroll: Point<i32>,
+  changes: Vec<Change>,
+}
+
+impl Default for Report {
+  fn default() -> Self {
+    Self {
+      motion: Point { x: 0, y: 0 },
+      scroll: Point { x: 0, y: 0 },
+      changes: Vec::new(),
+    }
+  }
+}
+
+enum Phase {
+  Reading(Report),
+  Discarding,
+}
+
+pub struct Reports {
+  capabilities: Capabilities,
+  phase: Phase,
+  held: BTreeSet<Control>,
+}
+
+impl Reports {
+  #[must_use]
+  pub fn new(
+    capabilities: Capabilities,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self {
+      capabilities,
+      phase: Phase::Reading(Report::default()),
+      held: BTreeSet::new(),
+    })
+  }
+
+  pub fn advance(
+    &mut self,
+    event: InputEvent,
+  ) -> core::result::Result<Option<Report>, console_core_never::Never> {
+    match (event.kind, SynchronizationCode(event.code)) {
+      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_DROPPED) => {
+        self.phase = Phase::Discarding;
+
+        let Ok(release) = self.release();
+        return Ok(Some(release));
+      }
+      (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT) => {
+        return Ok(
+          match std::mem::replace(&mut self.phase, Phase::Reading(Report::default())) {
+            Phase::Reading(mut report) => {
+              let held = &mut self.held;
+              report.changes.retain(move |change| match change.press {
+                Press::Down => held.insert(change.control),
+                Press::Up => held.remove(&change.control),
+              });
+
+              Some(report)
+            }
+            Phase::Discarding => None,
+          },
+        );
+      }
+      _ => {}
+    }
+
+    let report = match &mut self.phase {
+      Phase::Reading(matched_report) => matched_report,
+      crate::input::Phase::Discarding => return Ok(None),
+    };
+
+    match (event.kind, self.capabilities) {
+      (EventType::RELATIVE, Capabilities::Pointer | Capabilities::KeyboardAndPointer) => {
+        match RelativeAxisCode(event.code) {
+          RelativeAxisCode::REL_X => {
+            report.motion.x = report.motion.x.saturating_add(event.value)
+          }
+          RelativeAxisCode::REL_Y => {
+            report.motion.y = report.motion.y.saturating_add(event.value)
+          }
+          RelativeAxisCode::REL_HWHEEL => {
+            report.scroll.x = report.scroll.x.saturating_add(event.value)
+          }
+          RelativeAxisCode::REL_WHEEL => {
+            report.scroll.y = report.scroll.y.saturating_sub(event.value)
+          }
+          _ => {}
+        }
+      }
+      (EventType::KEY, capabilities) => {
+        let control = match (KeyCode(event.code), capabilities) {
+          (
+            KeyCode::BTN_LEFT
+            | KeyCode::BTN_RIGHT
+            | KeyCode::BTN_MIDDLE
+            | KeyCode::BTN_SIDE
+            | KeyCode::BTN_EXTRA
+            | KeyCode::BTN_FORWARD
+            | KeyCode::BTN_BACK
+            | KeyCode::BTN_TASK,
+            Capabilities::Pointer | Capabilities::KeyboardAndPointer,
+          ) => Some(Control::Button(event.code)),
+          (
+            KeyCode(0..=0xff | 0x160..=0x1ff),
+            Capabilities::Keyboard | Capabilities::KeyboardAndPointer,
+          ) => Some(Control::Key(event.code)),
+          _ => None,
+        };
+
+        match (control, event.value) {
+          (Some(control_2), value @ (0 | 1)) => report.changes.push(Change {
+            control: control_2,
+            press: Press::from(value == 1),
+          }),
+          _ => {}
+        }
+      }
+      _ => {}
+    }
+
+    Ok(None)
+  }
+
+  pub fn release(&mut self) -> core::result::Result<Report, console_core_never::Never> {
+    Ok(Report {
+      changes: std::mem::take(&mut self.held)
+        .into_iter()
+        .map(|control| Change {
+          control,
+          press: Press::Up,
+        })
+        .collect(),
+      ..Report::default()
+    })
+  }
+}
+
+#[derive(Default)]
+pub struct PhysicalSeat {
+  held: BTreeMap<Control, u64>,
+}
+
+impl PhysicalSeat {
+  pub fn deliver(
+    &mut self,
+    report: Report,
+    elapsed: Duration,
+    desktop: &mut Desktop,
+  ) -> Result<(), Never> {
+    let Ok(time) = crate::time(elapsed);
+
+    match report.motion {
+      Point { x: 0, y: 0 } => {}
+      relative => {
+        let Ok(()) = desktop.input(Input::PointerBy(relative), time);
+        let Ok(microseconds) = fitted(elapsed.as_micros());
+        let delta = Point {
+          x: f64::from(relative.x),
+          y: f64::from(relative.y),
+        };
+        let motion = RelativeMotion {
+          microseconds,
+          delta,
+          unaccelerated: delta,
+        };
+        let Ok(()) = desktop.input(Input::RelativeMotion(motion), time);
+      }
+    }
+
+    for change in report.changes {
+      let total = self.held.entry(change.control).or_default();
+      let previous = *total;
+      *total = match change.press {
+        Press::Down => total.saturating_add(1),
+        Press::Up => total.saturating_sub(1),
+      };
+
+      match (previous, *total) {
+        (0, 0) | (1.., 1..) => continue,
+        (0, 1..) => {}
+        (1.., 0) => {
+          let _removed = self.held.remove(&change.control);
+        }
+      }
+
+      let press = change.press;
+      let input = match change.control {
+        Control::Key(code) => {
+          let Ok(input) = evdev_key(code, press);
+          input
+        }
+        Control::Button(code) => Input::Button { code, press },
+      };
+      let Ok(()) = desktop.input(input, time);
+    }
+
+    match report.scroll {
+      Point { x: 0, y: 0 } => {}
+      scroll => {
+        let Ok(()) = desktop.input(Input::Scroll(Scroll::Steps(scroll)), time);
+      }
+    }
+
+    Ok(())
+  }
+}
+
+#[must_use]
+pub fn evdev_key(
+  code: u16,
+  press: Press,
+) -> core::result::Result<Input<u16, u16>, console_core_never::Never> {
+  let action = match KeyCode(code) {
+    KeyCode::KEY_ESC => KeyUse::DismissPopup,
+    _ => KeyUse::Client,
+  };
+
+  Ok(Input::Key {
+    code,
+    press,
+    action,
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_lost_report_releases_held_keys_and_discards_partial_input() {
+    let Ok(mut reports) = Reports::new(Capabilities::KeyboardAndPointer);
+    let press = InputEvent {
+      kind: EventType::KEY,
+      code: KeyCode::KEY_A.0,
+      value: 1,
+    };
+    let boundary = InputEvent {
+      kind: EventType::SYNCHRONIZATION,
+      code: SynchronizationCode::SYN_REPORT.0,
+      value: 0,
+    };
+    let lost = InputEvent {
+      code: SynchronizationCode::SYN_DROPPED.0,
+      ..boundary
+    };
+
+    for (event, expected) in [
+      (press, None),
+      (boundary, Some(Press::Down)),
+      (press, None),
+      (lost, Some(Press::Up)),
+      (press, None),
+      (boundary, None),
+      (press, None),
+      (boundary, Some(Press::Down)),
+    ] {
+      let Ok(observed) = reports.advance(event);
+      let changes = expected.map(|state| {
+        vec![Change {
+          control: Control::Key(KeyCode::KEY_A.0),
+          press: state,
+        }]
+      });
+      assert_eq!(observed.map(|report| report.changes), changes);
+    }
+  }
+}

@@ -1,5 +1,6 @@
 //! Support Layout Closure
 
+use console_core_integer_sets::{Membership, Overlap};
 use font_types::{BigEndian, GlyphId16, Offset16};
 
 use super::{
@@ -154,12 +155,10 @@ impl ScriptList<'_> {
       CollectFeaturesContext::new(features, layout_table_head, feature_list, value_8);
     let Ok(script_records) = self.script_records();
     let Ok(font_data) = self.offset_data();
-    let Ok(value_9) = scripts
-      .membership()
-      .map(|membership| membership == console_core_integer_sets::Membership::Exclusive);
+    let Ok(membership) = scripts.membership();
 
-    match ::core::primitive::bool::then_some(value_9, ()) {
-      ::core::option::Option::Some(()) => {
+    match membership {
+      Membership::Exclusive => {
         for record in script_records {
           let Ok(tag) = record.script_tag();
 
@@ -179,7 +178,7 @@ impl ScriptList<'_> {
           script.collect_features(&mut c, languages)?;
         }
       }
-      ::core::option::Option::None => {
+      Membership::Inclusive => {
         let Ok(value_12) = scripts.iter();
 
         for idx in value_12.filter_map(|tag| self.index_for_tag(tag)) {
@@ -195,14 +194,13 @@ impl ScriptList<'_> {
             }
           };
           let Ok(script_offset) = record.script_offset();
-          let Ok(value_13) = script_offset.nullness();
-          let value_13_2 = matches!(value_13, font_types::Nullness::Null);
+          let Ok(script_nullness) = script_offset.nullness();
 
-          match ::core::primitive::bool::then_some(value_13_2, ()) {
-            ::core::option::Option::Some(()) => {
+          match script_nullness {
+            font_types::Nullness::Null => {
               continue;
             }
-            ::core::option::Option::None => {}
+            font_types::Nullness::NonNull => {}
           }
 
           let script = record.script(font_data)?;
@@ -221,14 +219,11 @@ impl Script<'_> {
     c: &mut CollectFeaturesContext,
     languages: &IntSet<Tag>,
   ) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(
-      matches!(c.visit_script(self), Ok(VisitDecision::Skip)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match c.visit_script(self) {
+      Ok(VisitDecision::Skip) => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Ok(VisitDecision::Visit) => {}
     }
 
     let Ok(lang_sys_records) = self.lang_sys_records();
@@ -243,12 +238,10 @@ impl Script<'_> {
       None => {}
     }
 
-    let Ok(value_14) = languages
-      .membership()
-      .map(|membership| membership == console_core_integer_sets::Membership::Exclusive);
+    let Ok(membership) = languages.membership();
 
-    match ::core::primitive::bool::then_some(value_14, ()) {
-      ::core::option::Option::Some(()) => {
+    match membership {
+      Membership::Exclusive => {
         for record in lang_sys_records {
           let Ok(tag) = record.lang_sys_tag();
 
@@ -268,7 +261,7 @@ impl Script<'_> {
           let Ok(()) = lang_sys.collect_features(c);
         }
       }
-      ::core::option::Option::None => {
+      Membership::Inclusive => {
         let Ok(value_17) = languages.iter();
 
         for idx in value_17.filter_map(|tag| self.lang_sys_index_for_tag(tag)) {
@@ -284,14 +277,13 @@ impl Script<'_> {
             }
           };
           let Ok(lang_sys_offset) = record.lang_sys_offset();
-          let Ok(value_18) = lang_sys_offset.nullness();
-          let value_18_2 = matches!(value_18, font_types::Nullness::Null);
+          let Ok(lang_sys_nullness) = lang_sys_offset.nullness();
 
-          match ::core::primitive::bool::then_some(value_18_2, ()) {
-            ::core::option::Option::Some(()) => {
+          match lang_sys_nullness {
+            font_types::Nullness::Null => {
               continue;
             }
-            ::core::option::Option::None => {}
+            font_types::Nullness::NonNull => {}
           }
 
           let lang_sys = record.lang_sys(font_data)?;
@@ -310,61 +302,53 @@ impl LangSys<'_> {
     c: &mut CollectFeaturesContext,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(
-        matches!(c.visit_langsys(self), Ok(VisitDecision::Skip)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match c.visit_langsys(self) {
+        Ok(VisitDecision::Skip) => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(VisitDecision::Visit) => {}
       }
 
       let Ok(value_19) = c.feature_indices_filter.is_empty();
 
-      match ::core::primitive::bool::then_some(
-        value_19 == console_core_integer_sets::Emptiness::Empty,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match value_19 {
+        console_core_integer_sets::Emptiness::Empty => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        console_core_integer_sets::Emptiness::NonEmpty => {}
       }
 
       let Ok(required_feature_idx) = self.required_feature_index();
 
-      match ::core::primitive::bool::then_some(
-        {
-          required_feature_idx != 0xFFFF
-            && matches!(c.charge_feature_indices(1), Ok(TraversalBudget::Available))
-            && {
-              let Ok(value_63) = c.feature_indices_filter.contains(required_feature_idx);
-
-              value_63 == console_core_integer_sets::Presence::Present
-            }
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let Ok(_presence_changed) = c.feature_indices.insert(required_feature_idx);
+      let required_budget = match required_feature_idx {
+        0xFFFF => None,
+        _ => {
+          let Ok(budget) = c.charge_feature_indices(1);
+          Some(budget)
         }
-        ::core::option::Option::None => {}
+      };
+
+      match required_budget {
+        Some(TraversalBudget::Available) => {
+          let Ok(selected) = c.feature_indices_filter.contains(required_feature_idx);
+
+          match selected {
+            console_core_integer_sets::Presence::Present => {
+              let Ok(_presence_changed) = c.feature_indices.insert(required_feature_idx);
+            }
+            console_core_integer_sets::Presence::Absent => {}
+          }
+        }
+        Some(TraversalBudget::Exhausted) | None => {}
       }
 
       let Ok(feature_index_count) = self.feature_index_count();
 
-      match ::core::primitive::bool::then_some(
-        matches!(
-          c.charge_feature_indices(feature_index_count),
-          Ok(TraversalBudget::Exhausted)
-        ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match c.charge_feature_indices(feature_index_count) {
+        Ok(TraversalBudget::Exhausted) => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(TraversalBudget::Available) => {}
       }
 
       let Ok(feature_indices) = self.feature_indices();
@@ -377,14 +361,11 @@ impl LangSys<'_> {
 
         let Ok(value_64) = c.feature_indices_filter.contains(value_21);
 
-        match ::core::primitive::bool::then_some(
-          value_64 == console_core_integer_sets::Presence::Absent,
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match value_64 {
+          console_core_integer_sets::Presence::Absent => {
             continue;
           }
-          ::core::option::Option::None => {}
+          console_core_integer_sets::Presence::Present => {}
         }
 
         let value_22 = idx;
@@ -430,12 +411,10 @@ impl FeatureList<'_> {
     let Ok(font_data) = self.offset_data();
     let Ok(mut lookup_idxes) = IntSet::empty();
 
-    let Ok(value_24) = feature_indices
-      .membership()
-      .map(|membership| membership == console_core_integer_sets::Membership::Exclusive);
+    let Ok(membership) = feature_indices.membership();
 
-    match ::core::primitive::bool::then_some(value_24, ()) {
-      ::core::option::Option::Some(()) => {
+    match membership {
+      Membership::Exclusive => {
         for feature_rec in (0..num_features).filter_map(|i| {
           let Ok(value_41) = feature_indices.contains(i);
 
@@ -451,14 +430,13 @@ impl FeatureList<'_> {
             .flatten()
         }) {
           let Ok(feature_offset) = feature_rec.feature_offset();
-          let Ok(value_25) = feature_offset.nullness();
-          let value_25_2 = matches!(value_25, font_types::Nullness::Null);
+          let Ok(feature_nullness) = feature_offset.nullness();
 
-          match ::core::primitive::bool::then_some(value_25_2, ()) {
-            ::core::option::Option::Some(()) => {
+          match feature_nullness {
+            font_types::Nullness::Null => {
               continue;
             }
-            ::core::option::Option::None => {}
+            font_types::Nullness::NonNull => {}
           }
 
           let feature = feature_rec.feature(font_data)?;
@@ -466,7 +444,7 @@ impl FeatureList<'_> {
           let Ok(()) = lookup_idxes.extend_unsorted(collect_lookups);
         }
       }
-      ::core::option::Option::None => {
+      Membership::Inclusive => {
         let Ok(value_26) = feature_indices.iter();
 
         for feature_rec in value_26.filter_map(|i| {
@@ -478,14 +456,13 @@ impl FeatureList<'_> {
           features_records.get(value_75)
         }) {
           let Ok(feature_offset) = feature_rec.feature_offset();
-          let Ok(value_27) = feature_offset.nullness();
-          let value_27_2 = matches!(value_27, font_types::Nullness::Null);
+          let Ok(feature_nullness) = feature_offset.nullness();
 
-          match ::core::primitive::bool::then_some(value_27_2, ()) {
-            ::core::option::Option::Some(()) => {
+          match feature_nullness {
+            font_types::Nullness::Null => {
               continue;
             }
-            ::core::option::Option::None => {}
+            font_types::Nullness::NonNull => {}
           }
 
           let feature = feature_rec.feature(font_data)?;
@@ -528,14 +505,13 @@ impl FeatureVariations<'_> {
         value_66 == console_core_integer_sets::Presence::Present
       }) {
         let Ok(alternate_feature_offset) = sub_record.alternate_feature_offset();
-        let Ok(value_30) = alternate_feature_offset.nullness();
-        let value_30_2 = matches!(value_30, font_types::Nullness::Null);
+        let Ok(alternate_feature_nullness) = alternate_feature_offset.nullness();
 
-        match ::core::primitive::bool::then_some(value_30_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match alternate_feature_nullness {
+          font_types::Nullness::Null => {
             continue 'over_sub_record_2;
           }
-          ::core::option::Option::None => {}
+          font_types::Nullness::NonNull => {}
         }
 
         let Ok(value_31) = subs.offset_data();
@@ -653,20 +629,18 @@ impl<'a> LookupClosureCtx<'a> {
       _ => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      {
-        matches!(self.lookup_budget(), Ok(TraversalBudget::Exhausted)) || {
-          let Ok(value_73) = self.visited_lookups.contains(lookup_index);
+    let Ok(budget) = self.lookup_budget();
 
-          value_73 == console_core_integer_sets::Presence::Present
-        }
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    match budget {
+      TraversalBudget::Exhausted => return Ok(()),
+      TraversalBudget::Available => {}
+    }
+
+    let Ok(visited) = self.visited_lookups.contains(lookup_index);
+
+    match visited {
+      console_core_integer_sets::Presence::Present => return Ok(()),
+      console_core_integer_sets::Presence::Absent => {}
     }
 
     match (1, &mut self.nesting_level_left) {
@@ -762,22 +736,19 @@ impl Intersect for ClassDefFormat1<'_> {
 
     let start_glyph = GlyphId::from(start);
     let Ok(class_values) = self.class_value_array();
-    let Ok(value_36) = glyph_set.contains(start_glyph);
+    let Ok(start_covered) = glyph_set.contains(start_glyph);
 
-    match ::core::primitive::bool::then_some(
-      (value_36 == console_core_integer_sets::Presence::Present)
-        && *match <[_]>::get(&*class_values, 0) {
-          ::core::option::Option::Some(indexed_value) => indexed_value,
-          ::core::option::Option::None => {
-            return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
-          }
-        } != 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(true);
+    match start_covered {
+      console_core_integer_sets::Presence::Present => {
+        let initial = class_values.first().ok_or(ReadError::OutOfBounds)?;
+        let Ok(class) = initial.get();
+
+        match class {
+          0 => {}
+          1.. => return Ok(true),
+        }
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Presence::Absent => {}
     }
 
     let Ok(following_glyphs) = glyph_set.iter_after(start_glyph);
@@ -868,20 +839,12 @@ impl Intersect for ClassDefFormat2<'_> {
           let first = GlyphId::from(start_glyph_id);
           let Ok(end_glyph_id) = record.end_glyph_id();
           let last = GlyphId::from(end_glyph_id);
-          let Ok(value_39) = glyph_set.intersects_range(first..=last);
+          let Ok(overlap) = glyph_set.intersects_range(first..=last);
+          let Ok(class) = record.class();
 
-          match ::core::primitive::bool::then_some(
-            (value_39 == console_core_integer_sets::Overlap::Intersecting)
-              && ({
-                let Ok(explicit_value) = record.class();
-                explicit_value
-              }) != 0,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
-              return Ok(true);
-            }
-            ::core::option::Option::None => {}
+          match (overlap, class) {
+            (console_core_integer_sets::Overlap::Intersecting, 1..) => return Ok(true),
+            _ => {}
           }
         }
       }
@@ -925,11 +888,11 @@ where
       let positioning_subtable = t?;
       let intersects = positioning_subtable.intersects(glyph_set)?;
 
-      match ::core::primitive::bool::then_some(intersects, ()) {
-        ::core::option::Option::Some(()) => {
+      match Overlap::from(intersects) {
+        Overlap::Intersecting => {
           return Ok(true);
         }
-        ::core::option::Option::None => {}
+        Overlap::Disjoint => {}
       }
     }
 
@@ -1139,21 +1102,19 @@ impl Intersect for Format1Rule<'_> {
 
 impl LookupClosure for Format1Rule<'_> {
   fn closure_lookups(&self, c: &mut LookupClosureCtx, _arg: u16) -> Result<(), ReadError> {
-    match ::core::primitive::bool::then_some(
-      matches!(c.lookup_budget(), Ok(TraversalBudget::Exhausted))
-        || !{
-          let glyph_overlap = self.intersects({
-            let Ok(explicit_value) = c.glyphs();
-            explicit_value
-          })?;
-          glyph_overlap
-        },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(());
-      }
-      ::core::option::Option::None => {}
+    let Ok(budget) = c.lookup_budget();
+
+    match budget {
+      TraversalBudget::Exhausted => return Ok(()),
+      TraversalBudget::Available => {}
+    }
+
+    let Ok(glyphs) = c.glyphs();
+    let overlaps = self.intersects(glyphs)?;
+
+    match console_core_integer_sets::Overlap::from(overlaps) {
+      console_core_integer_sets::Overlap::Intersecting => {}
+      console_core_integer_sets::Overlap::Disjoint => return Ok(()),
     }
 
     let Ok(lookup_records) = self.lookup_records();
@@ -1502,11 +1463,11 @@ impl ContextFormat3<'_> {
         }
       };
 
-      match ::core::primitive::bool::then_some(!coverage_3.intersects(glyphs), ()) {
-        ::core::option::Option::Some(()) => {
+      match Overlap::from(coverage_3.intersects(glyphs)) {
+        Overlap::Disjoint => {
           return Ok(crate::Overlap::Disjoint);
         }
-        ::core::option::Option::None => {}
+        Overlap::Intersecting => {}
       }
     }
 
@@ -1552,11 +1513,11 @@ impl Intersect for ContextFormat1<'_> {
 
         let intersects = rule_3.intersects(glyph_set)?;
 
-        match ::core::primitive::bool::then_some(intersects, ()) {
-          ::core::option::Option::Some(()) => {
+        match Overlap::from(intersects) {
+          Overlap::Intersecting => {
             return Ok(true);
           }
-          ::core::option::Option::None => {}
+          Overlap::Disjoint => {}
         }
       }
     }
@@ -1602,14 +1563,11 @@ impl LookupClosure for ContextFormat1<'_> {
         value_92 == console_core_integer_sets::Presence::Present
       })
     }) {
-      match ::core::primitive::bool::then_some(
-        matches!(c.lookup_budget(), Ok(TraversalBudget::Exhausted)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match c.lookup_budget() {
+        Ok(TraversalBudget::Exhausted) => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(TraversalBudget::Available) => {}
       }
 
       let rule_set_2 = rule_set?;
@@ -1643,14 +1601,11 @@ impl Intersect for ContextFormat2<'_> {
     let retained_coverage_glyphs = coverage.intersect_set(glyph_set);
     let Ok(value_50) = retained_coverage_glyphs.is_empty();
 
-    match ::core::primitive::bool::then_some(
-      value_50 == console_core_integer_sets::Emptiness::Empty,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_50 {
+      console_core_integer_sets::Emptiness::Empty => {
         return Ok(false);
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Emptiness::NonEmpty => {}
     }
 
     let own_input_class_def = self.input_class_def()?;
@@ -1671,16 +1626,15 @@ impl Intersect for ContextFormat2<'_> {
       }
       Self::Chain(table) => {
         let Ok(backtrack_class_def_offset) = table.backtrack_class_def_offset();
-        let Ok(value_51) = backtrack_class_def_offset.nullness();
-        let value_51_2 = matches!(value_51, font_types::Nullness::Null);
+        let Ok(backtrack_class_def_nullness) = backtrack_class_def_offset.nullness();
 
-        match ::core::primitive::bool::then_some(value_51_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match backtrack_class_def_nullness {
+          font_types::Nullness::Null => {
             let Ok(value_100) = IntSet::empty();
 
             value_100
           }
-          ::core::option::Option::None => {
+          font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
             backtrack_class_def.intersect_classes(glyph_set)
@@ -1696,16 +1650,15 @@ impl Intersect for ContextFormat2<'_> {
       }
       Self::Chain(table) => {
         let Ok(lookahead_class_def_offset) = table.lookahead_class_def_offset();
-        let Ok(value_52) = lookahead_class_def_offset.nullness();
-        let value_52_2 = matches!(value_52, font_types::Nullness::Null);
+        let Ok(lookahead_class_def_nullness) = lookahead_class_def_offset.nullness();
 
-        match ::core::primitive::bool::then_some(value_52_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match lookahead_class_def_nullness {
+          font_types::Nullness::Null => {
             let Ok(value_102) = IntSet::empty();
 
             value_102
           }
-          ::core::option::Option::None => {
+          font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
             lookahead_class_def.intersect_classes(glyph_set)
@@ -1738,17 +1691,11 @@ impl Intersect for ContextFormat2<'_> {
           }
         };
 
-        match ::core::primitive::bool::then_some(
-          matches!(
-            rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes),
-            Ok(crate::Overlap::Intersecting)
-          ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes) {
+          Ok(Overlap::Intersecting) => {
             return Ok(true);
           }
-          ::core::option::Option::None => {}
+          Ok(Overlap::Disjoint) => {}
         }
       }
     }
@@ -1770,14 +1717,11 @@ impl LookupClosure for ContextFormat2<'_> {
     let retained_coverage_glyphs = coverage.intersect_set(glyph_set);
     let Ok(value_54) = retained_coverage_glyphs.is_empty();
 
-    match ::core::primitive::bool::then_some(
-      value_54 == console_core_integer_sets::Emptiness::Empty,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match value_54 {
+      console_core_integer_sets::Emptiness::Empty => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      console_core_integer_sets::Emptiness::NonEmpty => {}
     }
 
     let own_input_class_def = self.input_class_def()?;
@@ -1798,16 +1742,15 @@ impl LookupClosure for ContextFormat2<'_> {
       }
       Self::Chain(table) => {
         let Ok(backtrack_class_def_offset) = table.backtrack_class_def_offset();
-        let Ok(value_55) = backtrack_class_def_offset.nullness();
-        let value_55_2 = matches!(value_55, font_types::Nullness::Null);
+        let Ok(backtrack_class_def_nullness) = backtrack_class_def_offset.nullness();
 
-        match ::core::primitive::bool::then_some(value_55_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match backtrack_class_def_nullness {
+          font_types::Nullness::Null => {
             let Ok(value_104) = IntSet::empty();
 
             value_104
           }
-          ::core::option::Option::None => {
+          font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
             backtrack_class_def.intersect_classes(glyph_set)
@@ -1823,16 +1766,15 @@ impl LookupClosure for ContextFormat2<'_> {
       }
       Self::Chain(table) => {
         let Ok(lookahead_class_def_offset) = table.lookahead_class_def_offset();
-        let Ok(value_56) = lookahead_class_def_offset.nullness();
-        let value_56_2 = matches!(value_56, font_types::Nullness::Null);
+        let Ok(lookahead_class_def_nullness) = lookahead_class_def_offset.nullness();
 
-        match ::core::primitive::bool::then_some(value_56_2, ()) {
-          ::core::option::Option::Some(()) => {
+        match lookahead_class_def_nullness {
+          font_types::Nullness::Null => {
             let Ok(value_106) = IntSet::empty();
 
             value_106
           }
-          ::core::option::Option::None => {
+          font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
             lookahead_class_def.intersect_classes(glyph_set)
@@ -1853,28 +1795,22 @@ impl LookupClosure for ContextFormat2<'_> {
         .then_some(rule_set.transpose())
         .flatten()
     }) {
-      match ::core::primitive::bool::then_some(
-        matches!(c.lookup_budget(), Ok(TraversalBudget::Exhausted)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match c.lookup_budget() {
+        Ok(TraversalBudget::Exhausted) => {
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Ok(TraversalBudget::Available) => {}
       }
 
       let rule_set_2 = rule_set?;
       let Ok(rules) = rule_set_2.rules();
 
       'over_rule_2: for rule in rules {
-        match ::core::primitive::bool::then_some(
-          matches!(c.lookup_budget(), Ok(TraversalBudget::Exhausted)),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match c.lookup_budget() {
+          Ok(TraversalBudget::Exhausted) => {
             return Ok(());
           }
-          ::core::option::Option::None => {}
+          Ok(TraversalBudget::Available) => {}
         }
 
         let chained_class_rule = rule?;
@@ -1885,17 +1821,11 @@ impl LookupClosure for ContextFormat2<'_> {
           }
         };
 
-        match ::core::primitive::bool::then_some(
-          !matches!(
-            rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes),
-            Ok(crate::Overlap::Intersecting)
-          ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        match rule_3.intersects(&input_glyph_classes, &backtrack_classes, &lookahead_classes) {
+          Ok(Overlap::Disjoint) => {
             continue 'over_rule_2;
           }
-          ::core::option::Option::None => {}
+          Ok(Overlap::Intersecting) => {}
         }
 
         let Ok(lookup_records) = rule_3.lookup_records();
@@ -1924,11 +1854,11 @@ impl LookupClosure for ContextFormat3<'_> {
     let Ok(glyphs) = c.glyphs();
     let intersects = self.intersects(glyphs)?;
 
-    match ::core::primitive::bool::then_some(!intersects, ()) {
-      ::core::option::Option::Some(()) => {
+    match Overlap::from(intersects) {
+      Overlap::Disjoint => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Overlap::Intersecting => {}
     }
 
     let Ok(lookup_records) = self.lookup_records();

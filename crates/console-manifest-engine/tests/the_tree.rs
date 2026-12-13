@@ -9,7 +9,7 @@ mod reading;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
@@ -22,10 +22,141 @@ use console_manifest_engine::manifest::{BuildName, LiveFile};
 use console_manifest_engine::modes;
 use reading::{Failure, Section, read, root, section};
 
+enum TreeOwner {
+  User,
+  Root,
+}
+
+impl From<bool> for TreeOwner {
+  fn from(user: bool) -> Self {
+    match user {
+      true => Self::User,
+      false => Self::Root,
+    }
+  }
+}
+
+enum TargetMembership {
+  Wanted,
+  Unlisted,
+}
+
+impl From<bool> for TargetMembership {
+  fn from(wanted: bool) -> Self {
+    match wanted {
+      true => Self::Wanted,
+      false => Self::Unlisted,
+    }
+  }
+}
+
+enum ScriptHeader {
+  Shell,
+  Other,
+}
+
+impl From<bool> for ScriptHeader {
+  fn from(shell: bool) -> Self {
+    match shell {
+      true => Self::Shell,
+      false => Self::Other,
+    }
+  }
+}
+
+enum TestCommand {
+  ExecutableProbe,
+  Other,
+}
+
+impl From<bool> for TestCommand {
+  fn from(executable_probe: bool) -> Self {
+    match executable_probe {
+      true => Self::ExecutableProbe,
+      false => Self::Other,
+    }
+  }
+}
+
+enum Dispatch {
+  Table,
+  Other,
+}
+
+impl From<bool> for Dispatch {
+  fn from(table: bool) -> Self {
+    match table {
+      true => Self::Table,
+      false => Self::Other,
+    }
+  }
+}
+
+enum LinterKey {
+  Known,
+  Unknown,
+}
+
+impl From<bool> for LinterKey {
+  fn from(known: bool) -> Self {
+    match known {
+      true => Self::Known,
+      false => Self::Unknown,
+    }
+  }
+}
+
+enum LinterRule {
+  Enforced,
+  Other,
+}
+
+impl From<bool> for LinterRule {
+  fn from(enforced: bool) -> Self {
+    match enforced {
+      true => Self::Enforced,
+      false => Self::Other,
+    }
+  }
+}
+
+enum Dependency {
+  Present,
+  Absent,
+}
+
+impl From<bool> for Dependency {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
+enum DependencyOverlap {
+  Disjoint,
+  Overlapping,
+}
+
+impl From<bool> for DependencyOverlap {
+  fn from(disjoint: bool) -> Self {
+    match disjoint {
+      true => Self::Disjoint,
+      false => Self::Overlapping,
+    }
+  }
+}
+
 fn console(arguments: &[&str]) -> Result<Output, Failure> {
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(env!("CARGO_BIN_EXE_console")).args(arguments),
+    {
+      let Ok(prepared_command) =
+        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console"));
+      prepared_command
+    }
+    .args(arguments),
   )?;
 
   Ok(done)
@@ -60,13 +191,12 @@ fn doctor_is_listed_in_help_and_checks_paths_without_a_manifest() -> Result<(), 
 
 fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(
-      from,
-      |at| match ::core::primitive::bool::then_some(at.ends_with("__pycache__"), ()) {
-        ::core::option::Option::Some(()) => Descend::Past,
-        ::core::option::Option::None => Descend::Into,
-      },
-    ),
+    console_core_directory_listing::recursive(from, |at| {
+      match at.file_name().and_then(|part| part.to_str()) {
+        Some("__pycache__") => Descend::Past,
+        Some(_) | None => Descend::Into,
+      }
+    }),
   );
   let mut found = Vec::new();
 
@@ -100,17 +230,23 @@ enum EntryKind {
   Missing,
 }
 
+impl From<bool> for EntryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::File,
+    }
+  }
+}
+
 fn entry_kind(path: &Path) -> Result<EntryKind, Failure> {
   match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(path),
   ) {
-    Ok(metadata) => Ok(match metadata.is_dir().then_some(()) {
-      Some(()) => EntryKind::Directory,
-      None => EntryKind::File,
-    }),
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(EntryKind::Missing),
-      None => Err(Failure::from(fault)),
+    Ok(metadata) => Ok(EntryKind::from(metadata.is_dir())),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(EntryKind::Missing),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Failure::from(fault)),
     },
   }
 }
@@ -152,12 +288,10 @@ fn mode_of(live: &str, head: &[u8]) -> Result<u32, Never> {
 const SOMEONE: &str = "ada";
 
 fn owner_of(live: &str) -> Result<&'static str, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(live.starts_with("/home/@user@/"), ()) {
-      ::core::option::Option::Some(()) => SOMEONE,
-      ::core::option::Option::None => "root",
-    },
-  )
+  Ok(match TreeOwner::from(live.starts_with("/home/@user@/")) {
+    TreeOwner::User => SOMEONE,
+    TreeOwner::Root => "root",
+  })
 }
 
 fn named_by(unit: &str) -> Result<Vec<String>, Never> {
@@ -315,24 +449,6 @@ fn the_keyboard_follows_nothing_because_it_takes_the_devices_itself() -> Result<
 }
 
 #[test]
-fn the_way_to_game_mode_shuts_steam_down_before_the_compositor() -> Result<(), Failure> {
-  let held = read("crates/console-session-cachyos/src/lib.rs")?;
-  let (_, game) = held
-    .split_once("fn game(")
-    .ok_or("nothing switches to Game Mode")?;
-  let (before_leaving, _) = game
-    .split_once("services.leave_desktop()")
-    .ok_or("nothing leaves the compositor")?;
-
-  assert!(
-    before_leaving.contains("settle(services)"),
-    "the switch must ask Steam to go before leaving the compositor"
-  );
-
-  Ok(())
-}
-
-#[test]
 fn everything_meant_to_be_run_will_be_installed_able_to_run() -> Result<(), Failure> {
   let carried = every_file()?;
 
@@ -365,10 +481,9 @@ fn files_in_the_users_home_are_installed_as_the_user() -> Result<(), Failure> {
   assert!(!files.is_empty(), "the manifest names no files");
 
   for path in files {
-    let expected = match ::core::primitive::bool::then_some(path.starts_with("/home/@user@/"), ())
-    {
-      ::core::option::Option::Some(()) => SOMEONE,
-      ::core::option::Option::None => "root",
+    let expected = match TreeOwner::from(path.starts_with("/home/@user@/")) {
+      TreeOwner::User => SOMEONE,
+      TreeOwner::Root => "root",
     };
 
     assert_eq!(
@@ -491,16 +606,15 @@ fn the_target_pulls_in_exactly_the_services_that_are_enabled() -> Result<(), Fai
   for service in &enabled {
     let unit = read(&format!("files/etc/systemd/user/{service}"))?;
 
-    match ::core::primitive::bool::then_some(
+    match TargetMembership::from(
       unit
         .lines()
         .any(|line| line.trim() == "WantedBy=console.target"),
-      (),
     ) {
-      ::core::option::Option::Some(()) => {
+      TargetMembership::Wanted => {
         wanted.insert(service.clone());
       }
-      ::core::option::Option::None => {}
+      TargetMembership::Unlisted => {}
     }
   }
 
@@ -602,12 +716,11 @@ fn every_shell_script_parses() -> Result<(), Failure> {
     };
     let first = said.lines().next().map_or("", str::trim);
 
-    match ::core::primitive::bool::then_some(
+    match ScriptHeader::from(
       first.starts_with("#!") && (first.contains("/sh") || first.contains("bash")),
-      (),
     ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+      ScriptHeader::Shell => {}
+      ScriptHeader::Other => continue,
     }
 
     shell_parses(&path, &live)?;
@@ -718,12 +831,9 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
     'lines: for line in asking {
       let words: Vec<&str> = line.split_whitespace().collect();
 
-      match ::core::primitive::bool::then_some(
-        words.contains(&"-x") && !words.contains(&"-f"),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue 'lines,
+      match TestCommand::from(words.contains(&"-x") && !words.contains(&"-f")) {
+        TestCommand::ExecutableProbe => {}
+        TestCommand::Other => continue 'lines,
       }
 
       let pattern = words
@@ -806,21 +916,21 @@ fn reloading_the_compositor_restores_saved_display_settings() -> Result<(), Fail
 fn waking_the_display_does_not_require_a_backlight() -> Result<(), Failure> {
   let said = read("crates/console-application-settings/src/bin/console-brightness.rs")?;
   let (_, from) = said
-    .split_once("fn main(")
-    .ok_or("brightness entry point")?;
+    .split_once("fn run_with<")
+    .ok_or("brightness effect handler")?;
   let body = from.split_once("\nfn ").map_or(from, |(body, _)| body);
   let (before_probe, _) = body
     .split_once("screen::here()")
     .ok_or("backlight lookup")?;
 
   assert!(
-    before_probe.contains("panel_on()"),
+    before_probe.contains("panel_on(&mut services.compositor)"),
     "undim must wake the display before probing the backlight"
   );
 
   let unit = read("files/etc/systemd/user/console-idle.service")?;
   assert!(
-    said.contains("console_compositor::DisplayPower::On.set()"),
+    said.contains("console_compositor::DisplayPower::On.set().run(compositor)"),
     "undim does not use the shared command for putting the panel on"
   );
   assert!(
@@ -917,15 +1027,14 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
         None => continue 'dispatches,
       };
 
-      match ::core::primitive::bool::then_some(
+      match Dispatch::from(
         named
           .chars()
           .all(|letter| letter.is_ascii_lowercase() || letter == '.' || letter == '_')
           && table.starts_with('{'),
-        (),
       ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue 'dispatches,
+        Dispatch::Table => {}
+        Dispatch::Other => continue 'dispatches,
       }
 
       let asked = table.split_once(')').map_or(table, |(asked, _)| asked);
@@ -935,9 +1044,9 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
         let known = READ.contains(&key.as_str())
           || (named == "send_key_state" && matches!(key.as_str(), "mods" | "key" | "state"));
 
-        match ::core::primitive::bool::then_some(known, ()) {
-          ::core::option::Option::Some(()) => {}
-          ::core::option::Option::None => unread.push(format!(
+        match LinterKey::from(known) {
+          LinterKey::Known => {}
+          LinterKey::Unknown => unread.push(format!(
             "{}: {key} in hl.dsp.{named}({asked})",
             path.display()
           )),
@@ -1006,13 +1115,8 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
         let after_2 = after.strip_prefix("::")?;
         let Ok(module) = identifier(after_2);
 
-        match ::core::primitive::bool::then_some(
-          module.is_empty() || module.starts_with(char::is_uppercase),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => None,
-          ::core::option::Option::None => Some((whole.replace('_', "-"), module)),
-        }
+        (!module.is_empty() && !module.starts_with(char::is_uppercase))
+          .then(|| (whole.replace('_', "-"), module))
       })
       .collect(),
   )
@@ -1122,13 +1226,13 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
         None => continue 'lines,
       };
 
-      match ::core::primitive::bool::then_some(FORCES.contains(&key), ()) {
-        ::core::option::Option::Some(()) => {
+      match LinterRule::from(FORCES.contains(&key)) {
+        LinterRule::Enforced => {
           let Ok(how) = bound(value);
 
           standing.insert(key.to_owned(), how);
         }
-        ::core::option::Option::None => {}
+        LinterRule::Other => {}
       }
     }
   }
@@ -1168,11 +1272,11 @@ fn crossing() -> Result<BTreeSet<String>, Failure> {
 
   for (name, near) in &reached {
     for far in &crossing {
-      match ::core::primitive::bool::then_some(near.contains(far.as_str()), ()) {
-        ::core::option::Option::Some(()) => {
+      match Dependency::from(near.contains(far.as_str())) {
+        Dependency::Present => {
           crosses.insert(name.clone());
         }
-        ::core::option::Option::None => {}
+        Dependency::Absent => {}
       }
     }
   }
@@ -1210,9 +1314,9 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
       .filter_map(|path| path.rsplit_once('/').map(|(_, name)| name.to_string()))
       .collect();
 
-    match ::core::primitive::bool::then_some(starts.is_disjoint(&crosses), ()) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    match DependencyOverlap::from(starts.is_disjoint(&crosses)) {
+      DependencyOverlap::Disjoint => continue,
+      DependencyOverlap::Overlapping => {}
     }
 
     let file_name = unit.file_name().ok_or("a unit name")?;

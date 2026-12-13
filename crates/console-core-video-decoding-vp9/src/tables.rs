@@ -117,8 +117,18 @@ pub const IDX_N_COLUMN_TO_SUBBLOCK: [[u8; 2]; 4] = [[1, 2], [1, 3], [3, 2], [3, 
 
 pub const LITERAL_TO_TYPE: [u8; 4] = [1, 0, 2, 3];
 
-pub const SEGMENTATION_FEATURE_BITS: [u32; 4] = [8, 6, 2, 0];
-pub const SEGMENTATION_FEATURE_SIGNED: [bool; 4] = [true, true, false, false];
+#[derive(Clone, Copy)]
+pub enum FeatureSign {
+  Signed,
+  Unsigned,
+}
+
+pub const SEGMENTATION_FEATURE_SYNTAX: [(u32, FeatureSign); 4] = [
+  (8, FeatureSign::Signed),
+  (6, FeatureSign::Signed),
+  (2, FeatureSign::Unsigned),
+  (0, FeatureSign::Unsigned),
+];
 
 pub const EXTRA_BITS: [(u8, u8, u16); 11] = [
   (0, 0, 0),

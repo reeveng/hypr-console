@@ -1,5 +1,6 @@
 //! The session socket accepts one bounded JSON or raw PNG request per connection.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
@@ -7,7 +8,7 @@ use std::net::Shutdown;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_atomic_writes::{
   LocalFiles,
@@ -49,12 +50,18 @@ impl LocalClipboard {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self {
+    effect.run(&mut Self::default())
+  }
+}
+
+impl Default for LocalClipboard {
+  fn default() -> Self {
+    Self {
       places: LocalPlaces,
       files: LocalFiles,
       sockets: LocalSocket,
       clock: SystemMonotonicClock,
-    })
+    }
   }
 }
 

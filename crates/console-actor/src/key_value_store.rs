@@ -13,13 +13,14 @@
 //! means the machine starts fresh; a key that is there and cannot be read is a
 //! fault, because starting fresh over it would overwrite what somebody saved.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Ungone, Unwritten, gone, whole_with_folders};
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Ungone, Unwritten, Writer, gone, whole_with_folders};
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 
@@ -50,12 +51,14 @@ struct Key<'a>(&'a OsStr);
 
 impl<'a> Key<'a> {
   fn parse(key: &'a str) -> Result<Self, PlatformError> {
-    match ::core::primitive::bool::then_some(
-      Path::new(key).file_name() == Some(OsStr::new(key)),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Key(OsStr::new(key))),
-      ::core::option::Option::None => Err(PlatformError::BadArgument(key.to_string())),
+    let basename = Path::new(key).file_name();
+    let supplied = OsStr::new(key);
+
+    match basename.map(|name| name.cmp(supplied)) {
+      Some(Ordering::Equal) => Ok(Key(supplied)),
+      Some(Ordering::Less | Ordering::Greater) | None => {
+        Err(PlatformError::BadArgument(key.to_string()))
+      }
     }
   }
 }
@@ -76,32 +79,46 @@ impl KeyValueStore {
     Ok(KeyValueStore { directory })
   }
 
-  pub fn get(&self, key: &str) -> Result<Option<Bytes>, PlatformError> {
-    let at = self.at(key)?;
+  #[must_use]
+  pub fn get<Files: FileSystem>(
+    &self,
+    key: &str,
+  ) -> impl Effect<Option<Bytes>, PlatformError, Files> {
+    move |files: &mut Files| {
+      let at = self.at(key)?;
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&at),
-    ) {
-      Ok(bytes) => Ok(Some(Bytes::from(bytes))),
-      Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Ok(None),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          Err(PlatformError::Get(at, fault.kind()))
-        }
-      },
+      match filesystem::read(&at).run(files) {
+        Ok(bytes) => Ok(Some(Bytes::from(bytes))),
+        Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+          Ordering::Equal => Ok(None),
+          Ordering::Less | Ordering::Greater => Err(PlatformError::Get(at, fault.kind())),
+        },
+      }
     }
   }
 
-  pub fn set(&self, key: &str, bytes: &[u8]) -> Result<(), PlatformError> {
-    let at = self.at(key)?;
+  #[must_use]
+  pub fn set<Files: Writer>(
+    &self,
+    key: &str,
+    bytes: &[u8],
+  ) -> impl Effect<(), PlatformError, Files> {
+    move |files: &mut Files| {
+      let at = self.at(key)?;
 
-    LocalFiles::run(whole_with_folders(&at, bytes)).map_err(PlatformError::Set)
+      whole_with_folders(&at, bytes)
+        .run(files)
+        .map_err(PlatformError::Set)
+    }
   }
 
-  pub fn remove(&self, key: &str) -> Result<(), PlatformError> {
-    let at = self.at(key)?;
+  #[must_use]
+  pub fn remove<Files: Writer>(&self, key: &str) -> impl Effect<(), PlatformError, Files> {
+    move |files: &mut Files| {
+      let at = self.at(key)?;
 
-    LocalFiles::run(gone(&at)).map_err(PlatformError::Remove)
+      gone(&at).run(files).map_err(PlatformError::Remove)
+    }
   }
 
   fn at(&self, key: &str) -> Result<PathBuf, PlatformError> {

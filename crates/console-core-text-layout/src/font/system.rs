@@ -190,20 +190,22 @@ impl FontCachedCodepointSupportInfo {
       (false, false) => {}
     }
 
-    Ok(match font_codepoints.contains(&codepoint).then_some(()) {
-      Some(()) => {
-        let Ok(()) =
-          remember_codepoint::<{ Self::SUPPORTED_MAX_SZ }>(&mut self.supported, codepoint);
-        crate::Presence::Present
-      }
-      None => {
-        let Ok(()) = remember_codepoint::<{ Self::NOT_SUPPORTED_MAX_SZ }>(
-          &mut self.not_supported,
-          codepoint,
-        );
-        crate::Presence::Absent
-      }
-    })
+    Ok(
+      match Membership::from(font_codepoints.contains(&codepoint)) {
+        Membership::Included => {
+          let Ok(()) =
+            remember_codepoint::<{ Self::SUPPORTED_MAX_SZ }>(&mut self.supported, codepoint);
+          crate::Presence::Present
+        }
+        Membership::Excluded => {
+          let Ok(()) = remember_codepoint::<{ Self::NOT_SUPPORTED_MAX_SZ }>(
+            &mut self.not_supported,
+            codepoint,
+          );
+          crate::Presence::Absent
+        }
+      },
+    )
   }
 }
 
@@ -214,11 +216,11 @@ fn remember_codepoint<const LIMIT: u32>(
   remembered.insert(codepoint);
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(remembered.len());
 
-  match (length > LIMIT).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(LIMIT)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let _largest = remembered.pop_last();
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(())
@@ -544,12 +546,12 @@ impl FontSystem {
     let Ok(cache_limit) =
       console_core_number_conversion::index(Self::FONT_MATCHES_CACHE_SIZE_LIMIT);
 
-    match (self.font_matches_cache.len() >= cache_limit).then_some(()) {
-      Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.font_matches_cache.len()), &(cache_limit)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         console_core_logging::trace!("clear font match cache");
         self.font_matches_cache.clear();
       }
-      None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let matches = self
@@ -604,17 +606,14 @@ fn load_shaper(
   weight: fontdb::Weight,
 ) -> Result<Option<Font>, console_core_never::Never> {
   let Ok(backing) = fontdb::LocalFontSources::run(db.make_shared_face_data(id));
-  let candidate = match backing {
-    Some(_) => {
-      let Ok(found) = Font::new(db, id, weight);
-      found
-    }
-    None => None,
-  };
+  let candidate = backing.and_then(|_| {
+    let Ok(found) = Font::new(db, id, weight);
+    found
+  });
 
-  match candidate.as_ref() {
-    Some(_) => {}
-    None => {
+  match crate::Presence::from(candidate.is_some()) {
+    crate::Presence::Present => {}
+    crate::Presence::Absent => {
       let Ok(face) = db.face(id);
 
       match face {
@@ -649,17 +648,34 @@ impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
   }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
   use super::*;
   use crate::{Buffer, Family, LineHeight, Metrics, Pruning, Shaping};
+
+  struct TestFallback;
+
+  impl Fallback for TestFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+      &["Noto Sans"]
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+      &[]
+    }
+
+    fn script_fallback(&self, _script: unicode_script::Script, _locale: &str) -> &[&'static str] {
+      &[]
+    }
+  }
 
   #[test]
   fn complete_run_does_not_load_a_fallback_shaper() -> Result<(), console_core_never::Never> {
     let Ok(mut db) = fontdb::Database::new();
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/Inter-Regular.ttf").to_vec());
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/NotoSans-Regular.ttf").to_vec());
-    let Ok(mut fonts) = FontSystem::new_with_locale_and_db(String::from("en-US"), db);
+    let Ok(mut fonts) =
+      FontSystem::new_with_locale_and_db_and_fallback(String::from("en-US"), db, TestFallback);
     let Ok(metrics) = Metrics::new(16.0, LineHeight(20.0));
     let Ok(mut text) = Buffer::new_empty(metrics);
     let Ok(default) = Attrs::new();
@@ -670,5 +686,19 @@ mod tests {
     assert_eq!(fonts.font_cache.len(), 1);
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

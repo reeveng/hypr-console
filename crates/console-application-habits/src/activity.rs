@@ -1,28 +1,31 @@
 //! Sample one focused, visible window and account for elapsed time between samples.
 
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_applications::entry::{self, DesktopEntry, Worth};
 use console_compositor::socket;
 use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::whole;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{open_lock_file, whole};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_operating_system_linux::calendar::LinuxClock;
-use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
 use console_operating_system_linux::unix_datagram::LocalDatagrams;
 use console_operating_system_linux::{Effect, run_shared};
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use console_operating_system_wall_clock_local::SystemWallClock;
+use console_waiting::clock::SystemMonotonicClock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::idle::{Idle, LocalMonitor, SeatState};
-use crate::{APP_ID, DAY, Failure, LocalPrivateDirectories, Paths, PrivateDirectories, Result};
+use crate::{APP_ID, DAY, Failure, Paths, PrivateDirectories, Result};
 use crate::{
   browser::{LocalInputWait, Sites},
   now, private_directory, report, stored,
@@ -180,20 +183,17 @@ fn window(
     ::core::option::Option::None => "",
   };
 
-  match {
-    bool::then_some(
-      class_name.is_empty()
-        || class_name.eq_ignore_ascii_case(APP_ID)
-        || class_name.eq_ignore_ascii_case("habits")
-        || class_name.eq_ignore_ascii_case("console-lock-screen")
-        || title.starts_with("Habits · Foreground activity"),
-      (),
-    )
-  } {
-    Some(()) => {
-      return Ok(None);
-    }
-    None => {}
+  let excluded = [APP_ID, "habits", "console-lock-screen"]
+    .iter()
+    .any(|app| class_name.eq_ignore_ascii_case(app));
+
+  match (
+    class_name,
+    Equality::from(excluded),
+    title.strip_prefix("Habits · Foreground activity"),
+  ) {
+    ("", _, _) | (_, Equality::Equal, _) | (_, _, Some(_)) => return Ok(None),
+    (_, Equality::Unequal, None) => {}
   }
 
   let pid = reply.pid.and_then(|pid| match u32::try_from(pid) {
@@ -271,6 +271,7 @@ fn observe(
   sites: &Sites,
   idle: &Idle,
   names: &BTreeMap<String, String>,
+  at: u64,
 ) -> Result<(Option<Activity>, &'static str)> {
   let mut compositor = console_compositor::LocalCompositor::default();
   let mut lock = body::<Properties>("j/locked", &mut compositor)?;
@@ -308,19 +309,31 @@ fn observe(
     .iter()
     .any(|monitor| monitor.id == Some(window.monitor) && monitor.enabled == Some(true));
 
-  match bool::then_some(!on_screen, ()) {
-    Some(()) => {
-      return Ok((None, "Display off"));
-    }
-    None => {}
+  match DisplayPower::from(on_screen) {
+    DisplayPower::On => {}
+    DisplayPower::Off => return Ok((None, "Display off")),
   }
 
-  let Ok(site) = sites.domain(&window);
+  let Ok(site) = sites.domain(&window, at);
   let app = match names.get(&window.class.to_lowercase()) {
     Some(name) => name.clone(),
     None => window.class,
   };
   Ok((Some(Activity { app, site }), "Recording"))
+}
+
+enum DisplayPower {
+  On,
+  Off,
+}
+
+impl From<bool> for DisplayPower {
+  fn from(enabled: bool) -> Self {
+    match enabled {
+      true => Self::On,
+      false => Self::Off,
+    }
+  }
 }
 
 struct DayFile(String);
@@ -401,11 +414,11 @@ impl History {
     for day in last.saturating_sub(HISTORY_DAYS)..=last {
       let spans = read_day(paths, day, &mut LocalFiles)?;
 
-      match bool::then_some(!spans.is_empty(), ()) {
-        Some(()) => {
+      match Emptiness::from(spans.is_empty()) {
+        Emptiness::Nonempty => {
           days.insert(day, spans);
         }
-        None => {}
+        Emptiness::Empty => {}
       }
     }
 
@@ -426,8 +439,8 @@ impl History {
         None => start,
       };
 
-      match bool::then_some(from < end, ()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(from), &(end)) {
+        Some(::core::cmp::Ordering::Less) => {
           let Ok(()) = append(
             values,
             Span {
@@ -445,7 +458,7 @@ impl History {
             &data,
           ))?;
         }
-        None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
     }
 
@@ -480,36 +493,26 @@ fn between(
   })
   .as_secs();
 
-  match bool::then_some(
-    elapsed == 0 || elapsed > u64::wrapping_add(interval, 5) || elapsed.abs_diff(monotonic) > 2,
-    (),
-  ) {
-    Some(()) => {
-      return Ok(None);
-    }
-    None => {}
+  let gap = elapsed.cmp(&interval.saturating_add(5));
+  let drift = elapsed.abs_diff(monotonic).cmp(&2);
+
+  match (elapsed, gap, drift) {
+    (0, _, _) | (_, Ordering::Greater, _) | (_, _, Ordering::Greater) => return Ok(None),
+    (_, Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {}
   }
 
-  (match current.activity.as_ref() {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  });
-
-  Ok(Some(Span {
-    start: previous.wall,
-    end: current.wall,
-    activity: {
-      let checked_value = match previous.activity {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      };
-      checked_value
-    },
-  }))
+  Ok(match (previous.activity, current.activity.as_ref()) {
+    (Some(activity), Some(_)) => Some(Span {
+      start: previous.wall,
+      end: current.wall,
+      activity,
+    }),
+    (None, _) | (_, None) => None,
+  })
 }
 
 pub trait RecorderServices: PrivateDirectories {
-  fn claim(&mut self, path: &Path) -> Result<Option<rustix::fd::OwnedFd>>;
+  fn claim(&mut self, path: &Path) -> Result<Option<File>>;
 
   fn monitor(&mut self, record: impl FnOnce(&Idle) -> Result<()>) -> Result<()>;
 }
@@ -518,22 +521,18 @@ pub struct LocalRecorder;
 
 impl PrivateDirectories for LocalRecorder {
   fn create_private(&mut self, path: &Path) -> std::io::Result<()> {
-    private_directory(path).run(&mut LocalPrivateDirectories)
+    LocalFiles::run(filesystem::create_private_folders(path))
   }
 }
 
 impl RecorderServices for LocalRecorder {
-  fn claim(&mut self, path: &Path) -> Result<Option<rustix::fd::OwnedFd>> {
-    let lock = open(
-      path,
-      OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC,
-      Mode::RUSR | Mode::WUSR,
-    )?;
+  fn claim(&mut self, path: &Path) -> Result<Option<File>> {
+    let lock = LocalFiles::run(open_lock_file(path))?;
 
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+    match filesystem::try_lock().run(&mut &lock) {
       Ok(()) => Ok(Some(lock)),
-      Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-      Err(fault) => Err(Box::new(fault)),
+      Err(TryLockError::WouldBlock) => Ok(None),
+      Err(TryLockError::Error(fault)) => Err(Box::new(fault)),
     }
   }
 
@@ -570,7 +569,7 @@ struct Recording {
 fn record_samples(paths: &Paths, idle: &Idle) -> Result<()> {
   let sites = Sites::bind(paths).run(&mut (LocalFiles, LocalDatagrams))?;
   let Ok(names) = app_names();
-  let Ok(wall) = run_shared(now(), &LinuxClock);
+  let Ok(wall) = run_shared(now(), &SystemWallClock);
   let history = History::load(paths, wall)?;
   let recording = Recording {
     sites,
@@ -592,19 +591,19 @@ fn record_samples(paths: &Paths, idle: &Idle) -> Result<()> {
 impl Recording {
   fn tick(&mut self, paths: &Paths, idle: &Idle) -> Result<()> {
     let interval = LocalFiles::run(paths.interval())?;
-    let Ok(wall) = run_shared(now(), &LinuxClock);
+    let Ok(wall) = run_shared(now(), &SystemWallClock);
     let day = wall.saturating_div(DAY);
 
-    match bool::then_some(day != self.day, ()) {
-      Some(()) => {
+    match Equality::from(day == self.day) {
+      Equality::Unequal => {
         let Ok(names) = app_names();
         self.names = names;
         self.day = day;
       }
-      None => {}
+      Equality::Equal => {}
     }
 
-    let (activity, status) = match observe(&self.sites, idle, &self.names) {
+    let (activity, status) = match observe(&self.sites, idle, &self.names, wall) {
       Ok(observation) => {
         self.last_fault = None;
         observation
@@ -612,11 +611,11 @@ impl Recording {
       Err(fault) => {
         let message = fault.to_string();
 
-        match bool::then_some(self.last_fault.as_ref() != Some(&message), ()) {
-          Some(()) => {
+        match Equality::from(self.last_fault.as_ref() == Some(&message)) {
+          Equality::Unequal => {
             console_core_logging::warn!("Foreground monitor: {message}");
           }
-          None => {}
+          Equality::Equal => {}
         }
 
         self.last_fault = Some(message);
@@ -686,7 +685,9 @@ mod tests {
       app: String::from("Browser"),
       site: Some(String::from("example.org")),
     };
-    let instant = Instant::now();
+    let Ok(instant) = console_operating_system_linux::unix_stream::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let before = Sample {
       wall: 100,
       monotonic: instant,
@@ -771,6 +772,20 @@ mod tests {
         assert!(fault.is_data());
         Ok(())
       }
+    }
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
     }
   }
 }

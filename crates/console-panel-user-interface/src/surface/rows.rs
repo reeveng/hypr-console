@@ -37,9 +37,9 @@ impl LayoutCache {
     marks: MeasuredMarks,
   ) -> Result<(), Never> {
     match self {
-      Self::Measured { width, .. } => match (*width == card.width).then_some(()) {
-        Some(()) => return Ok(()),
-        None => {}
+      Self::Measured { width, .. } => match (*width).cmp(&card.width) {
+        std::cmp::Ordering::Equal => return Ok(()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
       },
       Self::Unmeasured => {}
     }
@@ -68,11 +68,11 @@ impl RowLayout {
   pub(super) fn measure(rows: &[Row], card: &Card, marks: MeasuredMarks) -> Result<Self, Never> {
     match rows
       .iter()
-      .any(|row| row.stacked || row.space_above)
-      .then_some(())
+      .all(|row| !row.stacked && !row.space_above)
+      .then_some(Self::Uniform)
     {
-      Some(()) => {}
-      None => return Ok(Self::Uniform),
+      Some(layout) => return Ok(layout),
+      None => {}
     }
 
     let Ok(left) = inside_left(card);
@@ -81,19 +81,16 @@ impl RowLayout {
     let mut measured = Vec::with_capacity(rows.len());
 
     for row in rows {
-      match row.space_above.then_some(()) {
-        Some(()) => top = top.saturating_add(strip::GAP.saturating_mul(2)),
+      match row.space_above.then_some(strip::GAP.saturating_mul(2)) {
+        Some(gap) => top = top.saturating_add(gap),
         None => {}
       }
 
-      let stacked = match row.stacked.then_some(()) {
-        Some(()) => {
-          let Ok(wide) = label_width(row, right.saturating_sub(left), marks);
-          let Ok(text) = StackedText::measure(row, wide);
-          Some(text)
-        }
-        None => None,
-      };
+      let stacked = row.stacked.then(|| {
+        let Ok(wide) = label_width(row, right.saturating_sub(left), marks);
+        let Ok(text) = StackedText::measure(row, wide);
+        text
+      });
       let height = match stacked {
         Some(text) => text
           .height
@@ -154,9 +151,9 @@ impl RowLayout {
       Self::Wrapped(rows) => rows,
     };
 
-    match (viewport.height <= 0).then_some(()) {
-      Some(()) => return Ok(0..0),
-      None => {}
+    match viewport.height {
+      ..=0 => return Ok(0..0),
+      1.. => {}
     }
 
     let bottom = |row: &WrappedRow| {
@@ -182,17 +179,16 @@ fn label_width(row: &Row, inside: i32, marks: MeasuredMarks) -> Result<u32, Neve
     Wears::WhatElse => FINGER.saturating_add(strip::GAP.saturating_mul(3)),
     Wears::None => INSIDE_A_ROW,
   };
-  let arrow = match row.opens.then_some(()) {
-    Some(()) => {
-      let Ok(into) = fitted::<u32, i32>(marks.into.width);
+  let arrow = match row.opens.then_some(marks.into.width) {
+    Some(mark_width) => {
+      let Ok(into) = fitted::<u32, i32>(mark_width);
       into.saturating_add(strip::GAP.saturating_mul(3))
     }
     None => 0,
   };
-  let selected = match row.key.as_ref() {
-    Some(_) => SELECTED_MARK.saturating_add(strip::GAP.saturating_mul(3)),
-    None => 0,
-  };
+  let selected = row.key.as_ref().map_or(0, |_| {
+    SELECTED_MARK.saturating_add(strip::GAP.saturating_mul(3))
+  });
 
   width(
     inside
@@ -225,13 +221,13 @@ impl StackedText {
     );
     let Ok(title_height) = fitted::<u32, i32>(title.height);
     let detail_at = title_height.saturating_add(strip::GAP);
-    let height = match row.aside.is_empty().then_some(()) {
-      Some(()) => title_height,
-      None => {
+    let height = match row.aside.as_str() {
+      "" => title_height,
+      aside => {
         let Ok(callout) = font(TextStyle::Callout);
         let Ok(detail) = measure_text(
           Run {
-            said: &row.aside,
+            said: aside,
             weight: Weight::Plain,
             width,
           },
@@ -275,9 +271,9 @@ impl StackedText {
       ink: text.ink,
     }));
 
-    match row.aside.is_empty().then_some(()) {
-      Some(()) => {}
-      None => {
+    match row.aside.as_str() {
+      "" => {}
+      aside => {
         let Ok(callout) = font(TextStyle::Callout);
         shapes.push(Shape::Text(Text {
           at: Point {
@@ -285,7 +281,7 @@ impl StackedText {
             y: top.saturating_add(self.detail_at),
           },
           width: self.width,
-          said: row.aside.clone(),
+          said: aside.to_owned(),
           weight: Weight::Plain,
           font: callout,
           ink: text.quiet,

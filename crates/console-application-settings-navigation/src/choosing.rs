@@ -411,10 +411,10 @@ mod tests {
   fn hiding_a_shared_network_keeps_the_current_tab_destination() {
     let network = crate::wifi::Network {
       name: "Home".to_string(),
-      here: true,
+      association: crate::wifi::Association::Connected,
       signal: 80,
       band: crate::wifi::Band::FiveGigahertz,
-      locked: true,
+      security: crate::wifi::Security::Secured,
     };
     let events = [
       Event::Custom(SettingsEvent::ShowNetwork(network.clone())),

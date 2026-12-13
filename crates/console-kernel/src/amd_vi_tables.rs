@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 
 pub const PAGE_BYTES: u64 = 4096;
@@ -32,6 +33,20 @@ pub struct DmaWindow {
   pages: u64,
 }
 
+enum WindowValidity {
+  Usable,
+  Invalid,
+}
+
+impl From<bool> for WindowValidity {
+  fn from(usable: bool) -> Self {
+    match usable {
+      true => Self::Usable,
+      false => Self::Invalid,
+    }
+  }
+}
+
 pub struct PageEntry {
   pub table_offset: u64,
   pub word: u64,
@@ -41,7 +56,7 @@ impl DmaWindow {
   pub fn new(PhysicalPages { base, bytes }: PhysicalPages) -> Result<Self, InvalidWindow> {
     let last = base.saturating_add(bytes.saturating_sub(PAGE_BYTES));
 
-    match ::core::primitive::bool::then_some(
+    match WindowValidity::from(
       bytes != 0
         && bytes.is_multiple_of(PAGE_BYTES)
         && bytes <= WINDOW_END.saturating_sub(WINDOW_START)
@@ -49,13 +64,12 @@ impl DmaWindow {
         && base != WINDOW_START
         && base & PHYSICAL_PAGE_MASK == base
         && last & PHYSICAL_PAGE_MASK == last,
-      (),
     ) {
-      ::core::option::Option::Some(()) => Ok(Self {
+      WindowValidity::Usable => Ok(Self {
         base,
         pages: bytes.div_euclid(PAGE_BYTES),
       }),
-      ::core::option::Option::None => Err(InvalidWindow),
+      WindowValidity::Invalid => Err(InvalidWindow),
     }
   }
 
@@ -112,12 +126,10 @@ impl Completion {
   }
 
   pub fn observe(&self, stored: u64) -> Result<CompletionStatus, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(stored == self.0, ()) {
-        ::core::option::Option::Some(()) => CompletionStatus::Complete,
-        ::core::option::Option::None => CompletionStatus::Pending,
-      },
-    )
+    Ok(match Equality::from(stored == self.0) {
+      Equality::Equal => CompletionStatus::Complete,
+      Equality::Unequal => CompletionStatus::Pending,
+    })
   }
 }
 

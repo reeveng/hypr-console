@@ -144,6 +144,7 @@ mod waiting_messages;
 #[cfg(test)]
 mod tests;
 
+use console_core_computer_concepts::Equality;
 pub use message_handles::MessageHandles;
 pub use policy::{Condition, Policy, PolicyAction};
 pub use rights::{Contains, Right, Rights};
@@ -161,7 +162,7 @@ use accounting::{
   message_cost, refund_charge, waiting_room,
 };
 use backing::{Backing, BackingLimits, Span};
-use waiting_messages::WaitingMessages;
+use waiting_messages::{QueueStatus, WaitingMessages};
 
 pub const MESSAGE_BYTES_LIMIT: u32 = 65_536;
 
@@ -633,9 +634,9 @@ fn authorize_frame_access(held: Rights, requested: MappingAccess) -> Result<(), 
 }
 
 fn check_revocation_target(expected: HandleId, located: HandleId) -> Result<(), HandleError> {
-  match ::core::primitive::bool::then_some(expected == located, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => Err(HandleError::BadState),
+  match Equality::from(expected == located) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(HandleError::BadState),
   }
 }
 
@@ -869,13 +870,13 @@ impl Kernel {
       HANDLE_COST,
     ])?;
 
-    match ::core::primitive::bool::then_some(paying == into, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(paying == into) {
+      Equality::Equal => {
         let both = total(&[ByteCount(made), HANDLE_COST])?;
 
         self.afford(paying, both)?;
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         self.afford(paying, made)?;
         self.afford(into, HANDLE_COST.0)?;
       }
@@ -1040,17 +1041,16 @@ impl Kernel {
     let reading_handle = receiving.get(reader.handle)?;
     require(reading_handle, Right::Read)?;
 
-    match (reading_handle.object == peer).then_some(()) {
-      Some(()) => {}
-      None => return Err(HandleError::BadHandle),
-    }
+    (reading_handle.object == peer)
+      .then_some(())
+      .ok_or_else(|| HandleError::BadHandle)?;
 
     let endpoint = self.endpoint(peer)?;
-    let Ok(front) = endpoint.waiting.front();
+    let Ok(status) = endpoint.waiting.status();
 
-    match front {
-      Some(_) => return Ok(DirectPacket::QueueRequired),
-      None => {}
+    match status {
+      QueueStatus::Occupied => return Ok(DirectPacket::QueueRequired),
+      QueueStatus::Empty => {}
     }
 
     let Ok(length) = fixed_index(core::mem::size_of::<ChannelPacket>());
@@ -1060,9 +1060,9 @@ impl Kernel {
     })?;
     self.afford(writer_job, cost)?;
 
-    match (writer_job == reader_job).then_some(()) {
-      Some(()) => {}
-      None => self.afford(reader_job, 0)?,
+    match Equality::from(writer_job == reader_job) {
+      Equality::Equal => {}
+      Equality::Unequal => self.afford(reader_job, 0)?,
     }
 
     Ok(DirectPacket::Admitted)
@@ -1107,9 +1107,9 @@ impl Kernel {
 
     let sender_job = self.job(paid_by)?;
     let Ok(sender) = sender_job.budget();
-    let jobs = match bool::then_some(paid_by == receiving, ()) {
-      Some(()) => DeliveryJobs::SameJob,
-      None => {
+    let jobs = match Equality::from(paid_by == receiving) {
+      Equality::Equal => DeliveryJobs::SameJob,
+      Equality::Unequal => {
         let receiver_job = self.job(receiving)?;
         let Ok(receiver) = receiver_job.budget();
 
@@ -1264,22 +1264,17 @@ impl Kernel {
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewMemoryObject)?;
 
-    match ::core::primitive::bool::then_some(
-      address != 0 && address & 0x000f_ffff_ffff_f000 == address,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(HandleError::BadState),
-    }
+    (address != 0 && address & 0x000f_ffff_ffff_f000 == address)
+      .then_some(())
+      .ok_or_else(|| HandleError::BadState)?;
 
     let already_recorded = self.objects.values().any(
       |entry| matches!(entry.object, Object::PhysicalFrame(recorded) if recorded == address),
     );
 
-    match ::core::primitive::bool::then_some(already_recorded, ()) {
-      ::core::option::Option::Some(()) => return Err(HandleError::BadState),
-      ::core::option::Option::None => {}
-    }
+    (!(already_recorded))
+      .then_some(())
+      .ok_or_else(|| HandleError::BadState)?;
 
     let owner = self.process(by)?;
     let paying = owner.job;
@@ -1567,20 +1562,17 @@ impl Kernel {
       current = next;
     }
 
-    match current {
-      Some(_) => return Err(HandleError::BadState),
-      None => {}
-    }
+    let path_finished = current.map_or(Ok(()), |_| Err(HandleError::BadState));
+    path_finished?;
 
     let sending = self.process(by)?;
 
     for value in moving {
       let named = sending.get(*value)?;
 
-      match ::core::primitive::bool::then_some(above.contains(&named.object), ()) {
-        ::core::option::Option::Some(()) => return Err(HandleError::SelfTransfer),
-        ::core::option::Option::None => {}
-      }
+      (!(above.contains(&named.object)))
+        .then_some(())
+        .ok_or_else(|| HandleError::SelfTransfer)?;
     }
 
     Ok(())
@@ -1707,9 +1699,9 @@ impl Kernel {
       | Object::Process(_) => {}
     }
 
-    match ::core::primitive::bool::then_some(gone.paid_by == object, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match Equality::from(gone.paid_by == object) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         self.uncharge(gone.paid_by, gone.cost)?;
       }
     }
@@ -2214,9 +2206,9 @@ impl Kernel {
       Object::Process(_) => ObjectType::Process,
     };
 
-    match ::core::primitive::bool::then_some(found == wanted, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(HandleError::WrongType(wanted)),
+    match Equality::from(found == wanted) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => Err(HandleError::WrongType(wanted)),
     }
   }
 }
@@ -2229,15 +2221,13 @@ fn check_transfer(
   let mut named = BTreeSet::new();
 
   for value in moving {
-    match ::core::primitive::bool::then_some(*value == through, ()) {
-      ::core::option::Option::Some(()) => return Err(HandleError::SelfTransfer),
-      ::core::option::Option::None => {}
-    }
+    (!(*value == through))
+      .then_some(())
+      .ok_or_else(|| HandleError::SelfTransfer)?;
 
-    match ::core::primitive::bool::then_some(named.insert(*value), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Err(HandleError::RepeatedHandle),
-    }
+    (named.insert(*value))
+      .then_some(())
+      .ok_or_else(|| HandleError::RepeatedHandle)?;
 
     let handle = writer.get(*value)?;
 

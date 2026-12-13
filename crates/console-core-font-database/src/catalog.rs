@@ -8,7 +8,6 @@ use console_core_atomic_writes::{Effect, Reader, Writer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::ops::RangeInclusive;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -30,17 +29,18 @@ struct Stamp {
 }
 
 impl Stamp {
-  fn read(path: &Path, files: &mut impl FileSystem) -> io::Result<Self> {
+  fn read(path: &Path, files: &mut impl FileSystem) -> io::Result<Option<Self>> {
     let metadata = filesystem::metadata(path).run(files)?;
+    let Ok(observed) = console_operating_system_files::metadata_stamp(&metadata);
 
-    Ok(Self {
+    Ok(observed.map(|stamp| Self {
       path: path.to_path_buf(),
-      device: metadata.dev(),
-      inode: metadata.ino(),
-      bytes: metadata.len(),
-      modified: (metadata.mtime(), metadata.mtime_nsec()),
-      changed: (metadata.ctime(), metadata.ctime_nsec()),
-    })
+      device: stamp.device,
+      inode: stamp.inode,
+      bytes: stamp.bytes,
+      modified: stamp.modified,
+      changed: stamp.changed,
+    }))
   }
 }
 
@@ -146,8 +146,12 @@ fn load_with(
   let mut stamps = Vec::with_capacity(files.len());
 
   for file in files {
-    let stamp = Stamp::read(file, sources.files())?;
-    stamps.push(stamp);
+    let observed = Stamp::read(file, sources.files())?;
+
+    match observed {
+      Some(stamp) => stamps.push(stamp),
+      None => return Ok(None),
+    }
   }
 
   let Ok(previous) = read(&record, &stamps, sources.files());

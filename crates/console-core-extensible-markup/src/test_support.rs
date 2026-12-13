@@ -82,10 +82,7 @@ impl<T> Extract for Option<T> {
   }
 
   fn error(self, line: u32) -> Result<(), Failure> {
-    match self {
-      Some(_) => Err(Failure::UnexpectedValue { line }),
-      None => Ok(()),
-    }
+    self.map_or(Ok(()), |_unexpected| Err(Failure::UnexpectedValue { line }))
   }
 }
 

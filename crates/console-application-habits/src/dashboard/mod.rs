@@ -3,17 +3,18 @@
 mod calendar;
 mod model;
 
+use console_core_computer_concepts::Equality;
+use console_core_time::Duration;
 use std::cmp::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_operating_system_linux::calendar::LinuxClock;
-use console_operating_system_linux::program_lifetime::SystemMonotonicClock;
 use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system_wall_clock_local::SystemWallClock;
 use console_panel_user_interface::activity::{
   self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
   Refresh, Scope, Source, Theme, View, duration,
@@ -21,8 +22,9 @@ use console_panel_user_interface::activity::{
 use console_panel_user_interface::canvas::Area;
 use console_panel_user_interface::ui::list::scrollbar::Grab;
 use console_panel_user_interface::ui::surface::{
-  Closed, Hover, Keysym, PointerEvent, RepaintHover, Scale, Surface, Window,
+  Closed, Hover, PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Window,
 };
+use console_waiting::clock::SystemMonotonicClock;
 
 use crate::activity::{Span, read_history};
 use crate::history::{Bounds, RefreshHistory};
@@ -36,6 +38,15 @@ const WINDOW_TITLE: &str = "Habits";
 enum RecorderState {
   Current,
   Stale,
+}
+
+impl From<bool> for RecorderState {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Stale,
+      false => Self::Current,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +71,11 @@ struct Dashboard {
   hover: Hover<(Area, Action)>,
   details: Option<(Period, String)>,
   problem: Option<&'static str>,
+}
+
+enum CalendarDay {
+  Current,
+  Changed,
 }
 
 impl Dashboard {
@@ -112,7 +128,7 @@ impl Dashboard {
   }
 
   fn new(paths: &Paths) -> Result<Self> {
-    let Ok(at) = run_shared(now(), &LinuxClock);
+    let Ok(at) = run_shared(now(), &SystemWallClock);
     let calendar = local_days(at)?;
     let day = CURRENT_DAY;
     let today = calendar.last().ok_or("calendar has no current day")?;
@@ -144,69 +160,79 @@ impl Dashboard {
   }
 
   fn refresh(&mut self, paths: &Paths) -> Result<Refresh> {
-    let Ok(at) = run_shared(now(), &LinuxClock);
+    let Ok(at) = run_shared(now(), &SystemWallClock);
     let recorder = LocalFiles::run(Recorder::read(paths))?;
     let today = self.calendar.last().ok_or("calendar has no current day")?;
-    let new_day = !(today.start..today.end).contains(&at);
+    let calendar_day = match (at.cmp(&today.start), at.cmp(&today.end)) {
+      (Ordering::Equal | Ordering::Greater, Ordering::Less) => CalendarDay::Current,
+      (Ordering::Less, _) | (_, Ordering::Equal | Ordering::Greater) => CalendarDay::Changed,
+    };
     let Ok(state) = recorder_state(recorder.as_ref(), at);
-    let changed = match bool::then_some(self.recorder_state != state, ()) {
-      Some(()) => Refresh::Changed,
-      None => Refresh::Unchanged,
+    let changed = match Equality::from(self.recorder_state == state) {
+      Equality::Unequal => Refresh::Changed,
+      Equality::Equal => Refresh::Unchanged,
     };
     self.recorder_state = state;
 
-    match bool::then_some(
-      !new_day && self.recorder == recorder && self.problem.is_none(),
-      (),
+    match (
+      &calendar_day,
+      Equality::from(self.recorder == recorder),
+      self.problem.as_ref(),
     ) {
-      Some(()) => {
-        return Ok(changed);
-      }
-      None => {}
+      (CalendarDay::Current, Equality::Equal, None) => return Ok(changed),
+      (CalendarDay::Changed, _, _) | (_, Equality::Unequal, _) | (_, _, Some(_)) => {}
     }
 
     let history = LocalFiles::run(read_history(paths, at))?;
 
-    match bool::then_some(new_day, ()) {
-      Some(()) => {
-        let live_day = self.day == CURRENT_DAY;
-        let Ok(previous) = index(self.day);
-        let previous_day = self
-          .calendar
-          .get(previous)
-          .ok_or("selected calendar day is unavailable")?;
-        let iso = &previous_day.iso;
-        let calendar = local_days(at)?;
-        let selected = match bool::then_some(live_day, ()) {
-          Some(()) => CURRENT_DAY,
-          None => match calendar.iter().position(|day| &day.iso == iso) {
-            Some(present) => {
-              let Ok(day) = fitted::<_, u32>(present);
-              day
-            }
-            None => 0,
-          },
-        };
-        let today_2 = calendar.last().ok_or("calendar has no current day")?;
-        let today_ticks = today_2.ticks((0..24).step_by(3))?;
-        let Ok(position) = index(selected);
-        let day = calendar
-          .get(position)
-          .ok_or("selected calendar day is unavailable")?;
-        let ticks = timeline_ticks(day)?;
-        self.calendar = calendar;
-        self.day = selected;
-        self.today_ticks = today_ticks;
-        self.ticks = ticks;
-        self.details = None;
-      }
-      None => {}
+    match calendar_day {
+      CalendarDay::Changed => self.roll_calendar(at)?,
+      CalendarDay::Current => {}
     }
 
     self.history = history;
     self.recorder = recorder;
     self.problem = None;
     Ok(Refresh::Changed)
+  }
+
+  fn roll_calendar(&mut self, at: u64) -> Result<()> {
+    let calendar = local_days(at)?;
+    let selected = match self.day.cmp(&CURRENT_DAY) {
+      Ordering::Equal => CURRENT_DAY,
+      Ordering::Less | Ordering::Greater => {
+        let Ok(previous) = index(self.day);
+        let day = self
+          .calendar
+          .get(previous)
+          .ok_or("selected calendar day is unavailable")?;
+
+        match calendar
+          .iter()
+          .position(|candidate| candidate.iso == day.iso)
+        {
+          Some(position) => {
+            let Ok(selected_day) = fitted::<_, u32>(position);
+            selected_day
+          }
+          None => 0,
+        }
+      }
+    };
+    let today = calendar.last().ok_or("calendar has no current day")?;
+    let today_ticks = today.ticks((0..24).step_by(3))?;
+    let Ok(position) = index(selected);
+    let day = calendar
+      .get(position)
+      .ok_or("selected calendar day is unavailable")?;
+    let ticks = timeline_ticks(day)?;
+    self.calendar = calendar;
+    self.day = selected;
+    self.today_ticks = today_ticks;
+    self.ticks = ticks;
+    self.details = None;
+
+    Ok(())
   }
 
   fn select_day(&mut self, number: u32) -> Result<()> {
@@ -229,6 +255,11 @@ impl Dashboard {
   fn activate(&mut self, action: Action) -> Result<WindowChange> {
     match action {
       Action::Page(page) | Action::PageArrow(page) => {
+        match Equality::from(self.page == page) {
+          Equality::Unequal => self.focus = None,
+          Equality::Equal => {}
+        }
+
         self.page = page;
         self.scroll = 0;
       }
@@ -245,11 +276,11 @@ impl Dashboard {
       Action::Step(by) => {
         let day = self.day.saturating_add_signed(by).min(CURRENT_DAY);
 
-        match bool::then_some(day != self.day, ()) {
-          Some(()) => {
+        match Equality::from(day == self.day) {
+          Equality::Unequal => {
             self.select_day(day)?;
           }
-          None => {}
+          Equality::Equal => {}
         }
       }
       Action::Segment { period, .. } => {
@@ -265,8 +296,8 @@ impl Dashboard {
     Ok(WindowChange::StayOpen)
   }
 
-  fn keyboard(&mut self, key: Keysym, frame: &Frame) -> Result<Option<WindowChange>> {
-    let Ok(command) = activity::keyboard(key, self.page, self.focus);
+  fn keyboard(&mut self, press: PhysicalKeyPress, frame: &Frame) -> Result<Option<WindowChange>> {
+    let Ok(command) = activity::keyboard(press, self.page, self.focus);
 
     match command {
       KeyAction::Activate(action) => self.activate(action).map(Some),
@@ -320,10 +351,7 @@ fn recorder_state(
   let stale = recorder.is_some_and(|value| {
     at.saturating_sub(value.updated) > value.interval.wrapping_mul(2).wrapping_add(10)
   });
-  Ok(match bool::then_some(stale, ()) {
-    Some(()) => RecorderState::Stale,
-    None => RecorderState::Current,
-  })
+  Ok(RecorderState::from(stale))
 }
 
 fn timeline_ticks(day: &Day) -> Result<Vec<(u64, String)>> {
@@ -433,10 +461,10 @@ impl WindowSession {
       Closed::No => {}
     }
 
-    let presses = self.surface.key_presses()?;
+    let Ok(presses) = self.surface.physical_key_presses();
 
     for press in presses {
-      let action = self.app.keyboard(press.key, &self.frame)?;
+      let action = self.app.keyboard(press, &self.frame)?;
 
       match action {
         Some(WindowChange::Close) => return Ok(WindowChange::Close),
@@ -480,9 +508,9 @@ impl WindowSession {
     let Ok(scale) = self.surface.scale();
     let current = Drawing::Shown { room, scale };
 
-    match (current == self.drawing).then_some(()) {
-      Some(()) => return Ok(()),
-      None => {}
+    match Equality::from(current == self.drawing) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     let Ok(frame) = self.layout(room);
@@ -556,9 +584,9 @@ impl WindowSession {
           (f64::from(self.app.scroll) + by).clamp(0.0, f64::from(self.frame.max_scroll));
         let Ok(scroll) = toward_zero_i32(position);
 
-        match (scroll != self.app.scroll).then_some(()) {
-          Some(()) => self.drawing = Drawing::Needed,
-          None => {}
+        match Equality::from(scroll == self.app.scroll) {
+          Equality::Unequal => self.drawing = Drawing::Needed,
+          Equality::Equal => {}
         }
 
         self.app.scroll = scroll;
@@ -572,7 +600,10 @@ impl WindowSession {
         (_, None) => {}
         (None, Some(_)) => self.scrollbar_grab = None,
       },
-      PointerEvent::Up | PointerEvent::Left | PointerEvent::Pinched { .. } => {
+      PointerEvent::Up
+      | PointerEvent::Cancelled
+      | PointerEvent::Left
+      | PointerEvent::Pinched { .. } => {
         self.scrollbar_grab = None;
       }
     }
@@ -624,10 +655,9 @@ impl WindowSession {
   }
 
   fn refresh(&mut self, paths: &Paths, at: Instant) -> core::result::Result<(), Never> {
-    match at
-      .saturating_duration_since(self.last_refresh)
-      .cmp(&Duration::from_secs(1))
-    {
+    let since_refresh = at.saturating_duration_since(self.last_refresh);
+
+    match since_refresh.cmp(&Duration::from_secs(1)) {
       Ordering::Less => return Ok(()),
       Ordering::Equal | Ordering::Greater => self.last_refresh = at,
     }
@@ -644,14 +674,14 @@ impl WindowSession {
       Err(fault) => {
         let message = fault.to_string();
 
-        match (self.last_problem.as_ref() != Some(&message)).then_some(()) {
-          Some(()) => {
+        match Equality::from(self.last_problem.as_ref() == Some(&message)) {
+          Equality::Unequal => {
             console_core_logging::warn!("Habits history: {message}");
             self.last_problem = Some(message);
             self.app.problem = Some("Could not refresh activity");
             self.drawing = Drawing::Needed;
           }
-          None => {}
+          Equality::Equal => {}
         }
       }
     }

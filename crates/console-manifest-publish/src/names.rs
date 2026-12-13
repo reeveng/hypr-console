@@ -14,15 +14,29 @@ pub struct Watched {
   pub what: &'static str,
 }
 
+enum Candidate {
+  Watch,
+  Skip,
+}
+
+impl From<bool> for Candidate {
+  fn from(worth: bool) -> Self {
+    match worth {
+      true => Self::Watch,
+      false => Self::Skip,
+    }
+  }
+}
+
 fn push(names: &mut Vec<Watched>, found: Watched) -> Result<(), Never> {
   let Watched { name, what } = found;
   let name_2 = name.trim().to_ascii_lowercase();
 
   let worth = name_2.len() > 2 && !names.iter().any(|held: &Watched| held.name == name_2);
 
-  match ::core::primitive::bool::then_some(worth, ()) {
-    ::core::option::Option::Some(()) => names.push(Watched { name: name_2, what }),
-    ::core::option::Option::None => {}
+  match Candidate::from(worth) {
+    Candidate::Watch => names.push(Watched { name: name_2, what }),
+    Candidate::Skip => {}
   }
 
   Ok(())
@@ -62,16 +76,22 @@ fn says(text: &[u8], name: Name<'_>) -> Result<Spelling, Never> {
       }),
   };
 
-  Ok(match ::core::primitive::bool::then_some(said, ()) {
-    ::core::option::Option::Some(()) => Spelling::TheName,
-    ::core::option::Option::None => Spelling::JustLetters,
-  })
+  Ok(Spelling::from(said))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Spelling {
   TheName,
   JustLetters,
+}
+
+impl From<bool> for Spelling {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::TheName,
+      false => Self::JustLetters,
+    }
+  }
 }
 
 #[cfg(test)]

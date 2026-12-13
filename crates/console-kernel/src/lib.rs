@@ -48,7 +48,6 @@ mod fusion;
 #[path = "../proofs/protocols.rs"]
 mod protocols;
 
-#[cfg(not(target_os = "uefi"))]
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
@@ -65,7 +64,6 @@ pub enum Exit {
   Failure(HandleError),
 }
 
-#[cfg(not(target_os = "uefi"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
   pub log: Vec<String>,
@@ -76,7 +74,6 @@ pub const BROWSER_SHARE: ByteCount = ByteCount(1_048_576);
 
 pub const HOSTED_MEMORY: ByteCount = ByteCount(268_435_456);
 
-#[cfg(not(target_os = "uefi"))]
 #[cfg_attr(
   dylint_lib = "explicit066_no_heap_after_init",
   expect(

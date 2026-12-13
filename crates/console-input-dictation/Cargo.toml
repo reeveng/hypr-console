@@ -18,6 +18,9 @@ name = "voice-compare"
 path = "src/bin/voice-compare.rs"
 
 [dependencies]
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
+console-waiting.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-notifications.workspace = true
 console-audio-streams.workspace = true
@@ -33,6 +36,7 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-response-times.workspace = true
 console-program-contract.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux.workspace = true
 rustix.workspace = true
 console-core-state-machine.workspace = true

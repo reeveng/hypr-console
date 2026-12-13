@@ -35,6 +35,7 @@
 //! `console_core_subtitle_files`.
 
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -42,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{
   Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_concurrency::{Cores, Effect, HostWorkers, Worker, Workers};
 use console_core_atomic_writes::LocalFiles;
@@ -1057,20 +1058,18 @@ mod tests {
         let Ok(current) = console_panel_user_interface::frames::current(&at, room);
 
         match current {
-          Some(frame) => {
-            match (!seen.contains(&frame.bytes)).then_some(frame) {
-              Some(new_frame) => {
-                assert_eq!(
-                  (new_frame.width, new_frame.height),
-                  (32, 21),
-                  "a frame is the film's shape inside the room"
-                );
+          Some(frame) => match (!seen.contains(&frame.bytes)).then_some(frame) {
+            Some(new_frame) => {
+              assert_eq!(
+                (new_frame.width, new_frame.height),
+                (32, 21),
+                "a frame is the film's shape inside the room"
+              );
 
-                seen.push(new_frame.bytes);
-              }
-              None => {}
+              seen.push(new_frame.bytes);
             }
-          }
+            None => {}
+          },
           None => {}
         }
 

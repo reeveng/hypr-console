@@ -14,9 +14,15 @@ name = "console-overview"
 path = "src/bin/console-overview.rs"
 
 [dependencies]
+console-core-atomic-writes.workspace = true
+console-core-pointer.workspace = true
+console-core-time.workspace = true
+console-core-computer-concepts.workspace = true
 console-compositor = { workspace = true, features = ["toplevel-mapping"] }
 console-events.workspace = true
 console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-palette.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true

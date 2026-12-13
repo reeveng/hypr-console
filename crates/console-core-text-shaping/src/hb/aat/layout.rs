@@ -5,8 +5,7 @@ use super::{layout_kerx_table, layout_morx_table, layout_trak_table};
 use crate::Feature;
 use crate::hb::aat::layout_common::{AatApplyContext, HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED};
 use crate::hb::{
-  GlyphInfo, buffer::hb_buffer_t, face::Scale, hb_font_t, hb_tag_t,
-  ot_shape_plan::hb_ot_shape_plan_t,
+  GlyphInfo, Tag, buffer::hb_buffer_t, face::Scale, hb_font_t, ot_shape_plan::ShapePlan,
 };
 
 pub type FeatureType = u8;
@@ -348,7 +347,7 @@ pub const FEATURE_SELECTOR_FULL_WIDTH_CJK_ROMAN: u8 = 3;
 ///
 /// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout.hh#L38>
 pub struct FeatureMapping {
-  pub ot_feature_tag: hb_tag_t,
+  pub ot_feature_tag: Tag,
   pub aat_feature_type: FeatureType,
   pub selector_to_enable: u8,
   pub selector_to_disable: u8,
@@ -363,7 +362,7 @@ impl FeatureMapping {
   ) -> Self {
     FeatureMapping {
       ot_feature_tag: ({
-        let Ok(value) = hb_tag_t::new(ot_feature_tag);
+        let Ok(value) = Tag::new(ot_feature_tag);
         value
       }),
       aat_feature_type,
@@ -466,7 +465,7 @@ pub const DELETED_GLYPH: u32 = 0xFFFF;
 /// See <https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-aat-layout.cc#L285>
 #[doc(alias = "hb_aat_layout_substitute")]
 pub fn substitute(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &hb_font_t,
   buffer: &mut hb_buffer_t,
   features: &[Feature],
@@ -514,12 +513,7 @@ pub fn remove_deleted_glyphs(buffer: &mut hb_buffer_t) {
 ///
 /// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout.cc#L363>
 #[doc(alias = "hb_aat_layout_position")]
-pub fn position(
-  plan: &hb_ot_shape_plan_t,
-  face: &hb_font_t,
-  scale: Scale,
-  buffer: &mut hb_buffer_t,
-) {
+pub fn position(plan: &ShapePlan, face: &hb_font_t, scale: Scale, buffer: &mut hb_buffer_t) {
   let mut c = AatApplyContext::new(plan, face, scale, buffer);
   layout_kerx_table::apply(&mut c);
 }
@@ -529,7 +523,7 @@ pub fn position(
 /// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout.cc#L398>
 #[doc(alias = "hb_aat_layout_track")]
 pub fn track(
-  plan: &hb_ot_shape_plan_t,
+  plan: &ShapePlan,
   face: &hb_font_t,
   scale: Scale,
   point_size: Option<f32>,

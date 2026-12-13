@@ -1,0 +1,80 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer Scene { uint words[]; } scene;
+layout(set = 0, binding = 1, std430) writeonly buffer Image { uint pixels[]; } image;
+layout(push_constant) uniform Target {
+    uint width;
+    uint height;
+    uint left;
+    uint top;
+    uint layers;
+} target;
+
+// Every layer has fifteen words. The first four describe its visible rectangle.
+// The remaining words hold the fill or blend operation, source dimensions,
+// source pixel and axis-map offsets, orientation, and the uploaded source area.
+const uint layer_words = 15;
+const uint solid = 0;
+const uint opaque = 1;
+
+uint source_over(uint front, uint back) {
+    uint inverse = 255 - (front >> 24);
+    uvec3 fg = (uvec3(front) >> uvec3(0, 8, 16)) & 255;
+    uvec3 bg = (uvec3(back) >> uvec3(0, 8, 16)) & 255;
+    uvec3 mixed = min(uvec3(255), fg + (bg * inverse + 127) / 255);
+    return mixed.x | (mixed.y << 8) | (mixed.z << 16) | 0xff000000;
+}
+
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (at.x >= target.width || at.y >= target.height) {
+        return;
+    }
+
+    uvec2 point = at + uvec2(target.left, target.top);
+    uint color = 0xff000000;
+    for (uint layer = 0; layer < target.layers; layer++) {
+        uint start = layer * layer_words;
+        uvec2 origin = uvec2(scene.words[start], scene.words[start + 1]);
+        uvec2 end = uvec2(scene.words[start + 2], scene.words[start + 3]);
+        if (any(lessThan(point, origin)) || any(greaterThanEqual(point, end))) {
+            continue;
+        }
+
+        uint operation = scene.words[start + 4];
+        uint first_pixel = scene.words[start + 5];
+        if (operation == solid) {
+            color = first_pixel;
+            continue;
+        }
+
+        uint width = scene.words[start + 6];
+        uint height = scene.words[start + 7];
+        uint columns = scene.words[start + 8];
+        uint rows = scene.words[start + 9];
+        uint rotation = scene.words[start + 10];
+        uvec2 offset = point - origin;
+        uint x = scene.words[columns + offset.x];
+        uint y = scene.words[rows + offset.y];
+        if (scene.words[start + 11] != 0) {
+            uint upright_width = (rotation & 1) != 0 ? height : width;
+            x = upright_width - 1 - x;
+        }
+
+        uvec2 stored;
+        switch (rotation) {
+        case 1: stored = uvec2(y, height - 1 - x); break;
+        case 2: stored = uvec2(width - 1 - x, height - 1 - y); break;
+        case 3: stored = uvec2(width - 1 - y, x); break;
+        default: stored = uvec2(x, y); break;
+        }
+        uvec2 uploaded = uvec2(scene.words[start + 12], scene.words[start + 13]);
+        uint pitch = scene.words[start + 14];
+        uvec2 sample_position = stored - uploaded;
+        uint front = scene.words[first_pixel + sample_position.y * pitch + sample_position.x];
+        color = operation == opaque ? front | 0xff000000 : source_over(front, color);
+    }
+
+    image.pixels[at.y * target.width + at.x] = color;
+}

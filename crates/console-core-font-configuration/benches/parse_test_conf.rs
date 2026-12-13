@@ -1,20 +1,23 @@
 use console_core_font_configuration::{Bases, Error, FontConfig, parse_config_parts};
-use std::time::{Duration, Instant};
+use console_core_time::Duration;
+use std::time::Instant;
 
 const RUNS: u32 = 100;
 const CONFIGURATION: &str = "test-conf/fonts.conf";
 
 fn main() -> Result<(), Error> {
-  let began = Instant::now();
+  let Ok(began) = console_waiting::clock::SystemMonotonicClock::observe();
 
   for _run in 0..RUNS {
-    let text = std::fs::read_to_string(CONFIGURATION)?;
+    let text = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(CONFIGURATION),
+    )?;
     let parts = parse_config_parts(&text)?;
     let _measured = std::hint::black_box(parts);
   }
 
-  let parsing = began.elapsed();
-  let began_2 = Instant::now();
+  let Ok(parsing) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
+  let Ok(began_2) = console_waiting::clock::SystemMonotonicClock::observe();
 
   for _run in 0..RUNS {
     let mut config = FontConfig::default();
@@ -24,7 +27,7 @@ fn main() -> Result<(), Error> {
     let _measured = std::hint::black_box(config);
   }
 
-  let merging = began_2.elapsed();
+  let Ok(merging) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began_2);
 
   let each_parse = match parsing.checked_div(RUNS) {
     Some(each) => each,

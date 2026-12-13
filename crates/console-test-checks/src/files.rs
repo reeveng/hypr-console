@@ -22,7 +22,6 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_internal_programs::LocalInternalPrograms;
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::Command;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -102,13 +101,17 @@ fn unzip_fixture(at: &Path) -> CheckResult {
 
   let status = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(&unzipping).arg(&archive),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(&unzipping);
+      prepared_command
+    }
+    .arg(&archive),
   )
   .map_err(|fault| Why::Failed(format!("{}: {fault}", unzipping.display())))?;
 
-  match bool::then_some(status.success(), ()) {
-    Some(()) => {}
-    None => return failed(format!("{} ended with {status}", unzipping.display())),
+  match status.code() {
+    Some(0) => {}
+    Some(_) | None => return failed(format!("{} ended with {status}", unzipping.display())),
   }
 
   let Ok(landed) = list_names(&at.join(WRAPPED));
@@ -129,9 +132,11 @@ fn there(stage: &mut Device) -> CheckResult {
          && rm -rf {AT}/holding && echo made"
   ));
 
-  match ::core::primitive::bool::then_some(made.lines().any(|line| line.trim() == "made"), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  let archive = made.lines().map(str::trim).find(|line| *line == "made");
+
+  match archive {
+    Some("made") => {}
+    Some(_) | None => {
       return failed(format!("nothing made an archive to unzip: {made}"));
     }
   }

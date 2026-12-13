@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 
 pub const RECORD_BYTES: u64 = 16;
@@ -75,9 +76,9 @@ impl Store {
         self.published = Some(request);
         Commit::Published
       }
-      Some(published) => match (request == published).then_some(()) {
-        Some(()) => Commit::Recovered,
-        None => Commit::Conflict,
+      Some(published) => match Equality::from(request == published) {
+        Equality::Equal => Commit::Recovered,
+        Equality::Unequal => Commit::Conflict,
       },
     })
   }

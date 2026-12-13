@@ -37,12 +37,27 @@ pub fn installed_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Ne
   |files: &mut Dependency| {
     let release = Path::new(RELEASE_ROOT);
     let observed = filesystem::metadata(release.join(MARK)).run(files);
+
     Ok(
-      match observed.is_ok_and(|marker| marker.is_file()).then_some(()) {
-        Some(()) => release,
-        None => Path::new(DEVICE_ROOT),
+      match RegularFile::from(observed.is_ok_and(|marker| marker.is_file())) {
+        RegularFile::Regular => release,
+        RegularFile::Other => Path::new(DEVICE_ROOT),
       },
     )
+  }
+}
+
+enum CheckoutMarker {
+  Present,
+  Missing,
+}
+
+impl From<bool> for CheckoutMarker {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Present,
+      false => Self::Missing,
+    }
   }
 }
 
@@ -51,13 +66,11 @@ pub fn release_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Neve
   |files: &mut Dependency| {
     let Ok(installed) = installed_root().run(files);
     let observed = filesystem::metadata(installed.join(".git")).run(files);
+
     Ok(
-      match observed
-        .is_ok_and(|entry| entry.is_dir() || entry.is_file())
-        .then_some(())
-      {
-        Some(()) => installed,
-        None => Path::new(RELEASE_ROOT),
+      match CheckoutMarker::from(observed.is_ok_and(|entry| entry.is_dir() || entry.is_file())) {
+        CheckoutMarker::Present => installed,
+        CheckoutMarker::Missing => Path::new(RELEASE_ROOT),
       },
     )
   }
@@ -78,13 +91,19 @@ impl std::error::Error for InvalidRelativePath {}
 
 impl<'a> RelativePath<'a> {
   pub fn new(path: &'a Path) -> Result<Self, InvalidRelativePath> {
-    let normal = path
-      .components()
-      .all(|component| matches!(component, Component::Normal(_)));
+    let mut parts = path.components();
 
-    match ::core::primitive::bool::then_some(normal && !path.as_os_str().is_empty(), ()) {
-      ::core::option::Option::Some(()) => Ok(Self(path)),
-      ::core::option::Option::None => Err(InvalidRelativePath(path.to_path_buf())),
+    match parts.next() {
+      Some(Component::Normal(_)) => {}
+      Some(
+        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir,
+      )
+      | None => return Err(InvalidRelativePath(path.to_path_buf())),
+    }
+
+    match parts.find(|component| !matches!(component, Component::Normal(_))) {
+      Some(_unsupported_component) => Err(InvalidRelativePath(path.to_path_buf())),
+      None => Ok(Self(path)),
     }
   }
 }
@@ -102,9 +121,9 @@ pub fn above<Dependency: FileSystem>(
   move |files: &mut Dependency| {
     for at in here.ancestors() {
       match filesystem::metadata(at.join(MARK)).run(files) {
-        Ok(entry) => match entry.is_file().then_some(()) {
-          Some(()) => return Ok(Some(at.to_path_buf())),
-          None => {}
+        Ok(entry) => match RegularFile::from(entry.is_file()) {
+          RegularFile::Regular => return Ok(Some(at.to_path_buf())),
+          RegularFile::Other => {}
         },
         Err(_marker_unavailable) => continue,
       }
@@ -191,7 +210,7 @@ mod tests {
       .nth(2)
       .ok_or_else(|| std::io::Error::other("crate directory has no workspace parent"))?;
 
-    workspace.canonicalize()
+    LocalFiles::run(filesystem::canonicalize(workspace))
   }
 
   #[test]
@@ -220,5 +239,19 @@ mod tests {
     let Ok(above) = LocalFiles::run(above(Path::new("/")));
 
     assert_eq!(above, None);
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
   }
 }

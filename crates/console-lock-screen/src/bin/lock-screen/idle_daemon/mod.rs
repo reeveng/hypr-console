@@ -1,73 +1,168 @@
 use std::io;
 use std::os::fd::AsFd;
-
-use console_bus::connection::Deferred;
 use std::os::unix::net::UnixDatagram;
 
+use console_bus::connection::{Deferred, LocalBus};
+use console_compositor::{LocalCompositor, socket::Connection};
 use console_concurrency::HostWorkers;
-use console_core_iteration::{Step, iterate};
-use console_core_logging::{LogDestination, Severity};
 use console_core_never::Never;
 use console_core_parallel_execution::{Worker, Workers};
-use console_core_state_machine::{Machine, Transition};
 use console_events::subscription::{self, Subscriptions};
-use console_lock_screen::LockScreen;
-use console_lock_screen::idle::policy::{
-  Effect, Idle, Input, Request, Session, Sleep, State, Timer,
-};
+use console_lock_screen::idle::policy::{Input, Request, Session, Timer};
+use console_lock_screen::idle::service::{self, Host, Work};
 use console_lock_screen::idle::{self, Action, Profile};
-use console_operating_system_linux::battery::{LocalBattery, power_source};
-use console_operating_system_linux::{run_shared, unix_datagram};
+use console_lock_screen::{LocalPreferences, LockScreen, Preferences};
+use console_operating_system_battery::{Battery, power_source};
+use console_operating_system_battery_local::LocalBattery;
+use console_operating_system_linux::{Effect, run_shared, unix_datagram};
 use console_program_contract::EventGroup;
+use console_readiness::LocalServiceManager;
+use console_wayland::LocalWayland;
 
 mod actions;
 mod bus;
 mod seat;
 
-use actions::{Actions, SleepDelay};
+use actions::{Actions, LocalCommands, SleepDelay};
 use bus::{Login, ScreenSaver};
 use seat::Seat;
 
 type Failure = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Failure>;
 
-static JOURNAL: LogDestination = LogDestination {
-  minimum: Severity::Info,
-  write: |record| eprintln!("{}", record.message),
-};
+pub(super) trait Services {
+  type Preferences: Preferences;
+  type Battery: Battery;
+  type Delay;
 
-pub fn run() -> Result<()> {
-  console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL))
-    .map_err(|_installed| io::Error::other("a log destination is already installed"))?;
+  fn seat(&mut self) -> Result<Seat>;
 
-  let mut seat = Seat::connect()?;
-  let (login, logind_idle) = Login::connect()?;
-  let screen_saver = ScreenSaver::connect()?;
-  let power = PowerWatch::start()?;
-  let Ok(source) = LocalBattery::run(power_source());
-  let Ok(config) = Configuration::read();
+  fn login(&mut self) -> Result<(Login, console_lock_screen::idle::policy::Inhibition)>;
+
+  fn screen_saver(&mut self) -> Result<Option<ScreenSaver>>;
+
+  fn power_watch(&mut self) -> io::Result<PowerWatch>;
+
+  fn battery(&mut self) -> &mut Self::Battery;
+
+  fn preferences(&mut self) -> &mut Self::Preferences;
+
+  fn actions(&mut self) -> io::Result<Actions>;
+
+  fn delay_sleep(&mut self) -> io::Result<Self::Delay>;
+
+  fn ready(&mut self) -> io::Result<()>;
+}
+
+pub(super) struct LocalServices {
+  wayland: LocalWayland,
+  bus: LocalBus,
+  power: (
+    unix_datagram::LocalDatagrams,
+    subscription::LocalSubscriptions,
+    HostWorkers,
+  ),
+  battery: LocalBattery,
+  preferences: LocalPreferences,
+  actions: (HostWorkers, LocalCommands),
+  manager: LocalServiceManager,
+}
+
+impl Default for LocalServices {
+  fn default() -> Self {
+    Self {
+      wayland: LocalWayland,
+      bus: LocalBus,
+      power: (
+        unix_datagram::LocalDatagrams,
+        subscription::LocalSubscriptions,
+        HostWorkers,
+      ),
+      battery: LocalBattery,
+      preferences: LocalPreferences::default(),
+      actions: (HostWorkers, LocalCommands),
+      manager: LocalServiceManager,
+    }
+  }
+}
+
+impl Services for LocalServices {
+  type Preferences = LocalPreferences;
+  type Battery = LocalBattery;
+  type Delay = SleepDelay;
+
+  fn seat(&mut self) -> Result<Seat> {
+    let Ok(control) = LocalCompositor::default().native_control();
+
+    Seat::connect(control).run(&mut self.wayland)
+  }
+
+  fn login(&mut self) -> Result<(Login, console_lock_screen::idle::policy::Inhibition)> {
+    Login::connect().run(&mut self.bus)
+  }
+
+  fn screen_saver(&mut self) -> Result<Option<ScreenSaver>> {
+    ScreenSaver::connect().run(&mut self.bus)
+  }
+
+  fn power_watch(&mut self) -> io::Result<PowerWatch> {
+    PowerWatch::start().run(&mut self.power)
+  }
+
+  fn battery(&mut self) -> &mut Self::Battery {
+    &mut self.battery
+  }
+
+  fn preferences(&mut self) -> &mut Self::Preferences {
+    &mut self.preferences
+  }
+
+  fn actions(&mut self) -> io::Result<Actions> {
+    Actions::start().run(&mut self.actions)
+  }
+
+  fn delay_sleep(&mut self) -> io::Result<Self::Delay> {
+    SleepDelay::hold()
+  }
+
+  fn ready(&mut self) -> io::Result<()> {
+    console_readiness::ready().run(&mut self.manager)
+  }
+}
+
+#[must_use]
+pub(super) fn run<Dependency: Services>() -> impl Effect<(), Failure, Dependency> {
+  |services: &mut Dependency| run_with(services)
+}
+
+fn run_with(services: &mut impl Services) -> Result<()> {
+  let mut seat = services.seat()?;
+  let (login, logind_idle) = services.login()?;
+  let screen_saver = services.screen_saver()?;
+  let power = services.power_watch()?;
+  let Ok(source) = power_source().run(services.battery());
+  let Ok(config) = Configuration::read().run(services.preferences());
   seat.reset(&config.timers)?;
-  let Ok(initial) = Idle::initial_transition(
-    &Input {
-      power: Profile::from(source),
-      lock_before_sleep: config.suspend_lock,
-      logind_idle,
-    },
-    None,
-  );
-  let actions = Actions::start()?;
-  let mut driver = Driver {
+  let input = Input {
+    power: Profile::from(source),
+    lock_before_sleep: config.suspend_lock,
+    logind_idle,
+  };
+  let actions = services.actions()?;
+  let mut host = Serving {
     seat,
     login,
     screen_saver,
     delay: None,
     actions,
     config,
+    services,
+    power,
   };
-  let done = driver.run(initial, &power);
-  let Ok(()) = driver.actions.close();
+  let done = service::serve(input).run(&mut host);
+  let Ok(()) = host.actions.close();
 
-  done
+  done.map_err(Failure::from)
 }
 
 struct Configuration {
@@ -76,10 +171,15 @@ struct Configuration {
 }
 
 impl Configuration {
-  fn read() -> core::result::Result<Self, Never> {
+  #[must_use]
+  fn read<Dependency: Preferences>() -> impl Effect<Self, Never, Dependency> {
+    |preferences: &mut Dependency| Self::read_with(preferences)
+  }
+
+  fn read_with(preferences: &mut impl Preferences) -> core::result::Result<Self, Never> {
     let mut timers = Vec::new();
 
-    let Ok(available) = console_lock_screen::current();
+    let Ok(available) = console_lock_screen::current().run(preferences);
 
     for profile in Profile::ALL {
       'action: for action in Action::ALL {
@@ -89,7 +189,7 @@ impl Configuration {
           }
         }
 
-        let Ok(delay) = action.delay(profile);
+        let Ok(delay) = action.delay(profile).run(preferences);
         let Ok(millis) = delay.milliseconds();
         timers.extend(millis.map(|ms| (Timer { action, profile }, ms)));
       }
@@ -97,7 +197,7 @@ impl Configuration {
 
     let suspend_lock = match available {
       LockScreen::On => {
-        let Ok(choice) = idle::on_suspend();
+        let Ok(choice) = idle::on_suspend().run(preferences);
         choice
       }
       LockScreen::Off => LockScreen::Off,
@@ -110,38 +210,25 @@ impl Configuration {
   }
 }
 
-struct Driver {
+struct Serving<'a, Dependency: Services> {
   seat: Seat,
   login: Login,
   screen_saver: Option<ScreenSaver>,
   actions: Actions,
-  delay: Option<SleepDelay>,
+  delay: Option<Dependency::Delay>,
   config: Configuration,
+  services: &'a mut Dependency,
+  power: PowerWatch,
 }
 
-impl Driver {
-  fn run(&mut self, initial: Transition<State, Effect>, power: &PowerWatch) -> Result<()> {
-    let initialized = self.perform(initial)?;
-    let state = self.seat_events(initialized)?;
-    let Ok(session) = state.session();
+impl<Dependency: Services> Host for Serving<'_, Dependency> {
+  type Fault = Failure;
 
-    match session {
-      Session::Locked => {}
-      Session::Unlocked => self.login.report(session)?,
-    }
-
-    console_readiness::LocalServiceManager::run(console_readiness::ready())?;
-    let finished = iterate((self, state), |(driver, current)| {
-      Ok(match driver.next(current, power) {
-        Ok(next) => Step::Again((driver, next)),
-        Err(fault) => Step::Halt(Err(fault)),
-      })
-    })?;
-
-    finished
+  fn ready(&mut self) -> Result<()> {
+    self.services.ready().map_err(Failure::from)
   }
 
-  fn next(&mut self, state: State, power: &PowerWatch) -> Result<State> {
+  fn wait(&mut self) -> Result<()> {
     let Ok(login) = self.login.incoming.deferred();
     let screen_saver = self.screen_saver.as_ref().map(|bus| {
       let Ok(deferred) = bus.incoming.deferred();
@@ -150,102 +237,100 @@ impl Driver {
     });
 
     match (login, screen_saver) {
-      (Deferred::Ready, _) | (Deferred::Empty, Some(Deferred::Ready)) => {}
-      (Deferred::Empty, Some(Deferred::Empty) | None) => self.wait(power)?,
-    }
+      (Deferred::Ready, _) | (Deferred::Empty, Some(Deferred::Ready)) => Ok(()),
+      (Deferred::Empty, Some(Deferred::Empty) | None) => {
+        let mut descriptors = vec![self.login.incoming.as_fd(), self.power.reader.as_fd()];
+        descriptors.extend(self.screen_saver.as_ref().map(|bus| bus.incoming.as_fd()));
 
-    let lock_or_sleep = self.login.next()?;
-    let after_login = self.observed(state, lock_or_sleep)?;
-    let Ok(session) = after_login.session();
-    let inhibition = self
-      .screen_saver
-      .as_mut()
-      .map(|bus| bus.next(session))
-      .transpose()?;
-    let after_inhibitors = self.observed(after_login, inhibition.flatten())?;
-    let power_change = power.next()?;
-    let after_power = self.observed(after_inhibitors, power_change)?;
-
-    self.seat_events(after_power)
-  }
-
-  fn wait(&mut self, power: &PowerWatch) -> Result<()> {
-    let mut descriptors = vec![self.login.incoming.as_fd(), power.reader.as_fd()];
-    descriptors.extend(self.screen_saver.as_ref().map(|bus| bus.incoming.as_fd()));
-
-    self.seat.wait(&descriptors)
-  }
-
-  fn seat_events(&mut self, mut state: State) -> Result<State> {
-    let Ok(requests) = self.seat.take();
-
-    for request in requests {
-      let next = self.observed(state, Some(request))?;
-      state = next;
-    }
-
-    Ok(state)
-  }
-
-  fn observed(&mut self, state: State, request: Option<Request>) -> Result<State> {
-    match request {
-      Some(event) => {
-        let Ok(next) = Idle::transition(state, event);
-        self.perform(next)
-      }
-      None => Ok(state),
-    }
-  }
-
-  fn perform(&mut self, turn: Transition<State, Effect>) -> Result<State> {
-    for effect in turn.effects {
-      match effect {
-        Effect::Display(next) => self.actions.display(next)?,
-        Effect::StartLock => self.actions.lock()?,
-        Effect::Suspend => self.actions.suspend()?,
-        Effect::HoldSleepDelay => match self.delay.as_ref() {
-          Some(_held) => {}
-          None => match SleepDelay::hold() {
-            Ok(delay) => self.delay = Some(delay),
-            Err(fault) => console_core_logging::warn!(
-              "Could not delay suspend until the session locks: {fault}"
-            ),
-          },
-        },
-        Effect::ReleaseSleepDelay => self.delay = None,
-        Effect::ResetTimers => self.seat.reset(&self.config.timers)?,
-        Effect::ReportSession(session) => {
-          match session {
-            Session::Locked => console_core_logging::info!("Session locked"),
-            Session::Unlocked => console_core_logging::info!("Session unlocked"),
-          }
-
-          self.login.report(session)?;
-          let _sent = self
-            .screen_saver
-            .as_ref()
-            .map(|bus| bus.report(session))
-            .transpose()?;
-        }
-        Effect::ReportSleep(Sleep::Preparing | Sleep::AwaitingLock) => {
-          console_core_logging::info!("System preparing to sleep");
-        }
-        Effect::ReportSleep(Sleep::Awake) => {
-          console_core_logging::info!("System resumed from sleep");
-        }
+        self.seat.wait(&descriptors)
       }
     }
+  }
 
-    Ok(turn.state)
+  fn next_login(&mut self) -> Result<Option<Request>> {
+    self.login.next()
+  }
+
+  fn next_screen_saver(&mut self, session: Session) -> Result<Option<Request>> {
+    match self.screen_saver.as_mut() {
+      Some(bus) => bus.next(session),
+      None => Ok(None),
+    }
+  }
+
+  fn next_power(&mut self) -> Result<Option<Request>> {
+    self
+      .power
+      .next()
+      .run(self.services.battery())
+      .map_err(Failure::from)
+  }
+
+  fn seat_requests(&mut self) -> core::result::Result<Vec<Request>, Never> {
+    self.seat.take()
+  }
+
+  fn schedule(&mut self, work: Work) -> Result<()> {
+    let scheduled = match work {
+      Work::Display(next) => self.actions.display(next),
+      Work::StartLock => self.actions.lock(),
+      Work::Suspend => self.actions.suspend(),
+    };
+
+    scheduled.map_err(Failure::from)
+  }
+
+  fn hold_sleep_delay(&mut self) -> Result<()> {
+    match self.delay.as_ref() {
+      Some(_held) => Ok(()),
+      None => {
+        let delay = self.services.delay_sleep()?;
+        self.delay = Some(delay);
+
+        Ok(())
+      }
+    }
+  }
+
+  fn release_sleep_delay(&mut self) -> core::result::Result<(), Never> {
+    self.delay = None;
+
+    Ok(())
+  }
+
+  fn reset_timers(&mut self) -> Result<()> {
+    self.seat.reset(&self.config.timers)
+  }
+
+  fn report_login(&mut self, session: Session) -> Result<()> {
+    self.login.report(session)
+  }
+
+  fn report_screen_saver(&mut self, session: Session) -> Result<()> {
+    match self.screen_saver.as_ref() {
+      Some(bus) => bus.report(session),
+      None => Ok(()),
+    }
   }
 }
 
-struct PowerWatch {
+pub(super) struct PowerWatch {
   reader: UnixDatagram,
   worker: Option<(Subscriptions, Worker)>,
 }
 
 impl PowerWatch {
+  #[must_use]
+  pub fn start<
+    Sockets: unix_datagram::Datagrams,
+    Events: subscription::Service,
+    Threads: Workers<StartError = io::Error>,
+  >() -> impl Effect<Self, io::Error, (Sockets, Events, Threads)> {
+    |(sockets, subscriptions, workers): &mut (Sockets, Events, Threads)| {
+      Self::start_with(sockets, subscriptions, workers)
+    }
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit055_no_unbounded_loop",
     expect(
@@ -253,25 +338,26 @@ impl PowerWatch {
       reason = "dropping the subscriptions owner closes the battery receiver and ends this worker"
     )
   )]
-  pub fn start() -> io::Result<Self> {
-    use console_operating_system_linux::unix_datagram::{
-      DatagramPair, LocalDatagrams, PairMode, pair,
-    };
+  fn start_with(
+    sockets: &mut impl unix_datagram::Datagrams,
+    broker: &mut impl subscription::Service,
+    workers: &mut impl Workers<StartError = io::Error>,
+  ) -> io::Result<Self> {
+    use unix_datagram::{DatagramPair, PairMode, pair};
 
     let DatagramPair {
       receiver: reader,
       sender: writer,
-    } = LocalDatagrams::run(pair(PairMode::Nonblocking))?;
-    let Ok(subscription) =
-      subscription::LocalSubscriptions::run(subscription::connect(&[EventGroup::Battery]));
+    } = pair(PairMode::Nonblocking).run(sockets)?;
+    let Ok(subscription) = subscription::connect(&[EventGroup::Battery]).run(broker);
     let Ok((subscriptions, events)) = subscription.split();
-    let worker = HostWorkers.start("idle-power".to_owned(), move || {
+    let worker = workers.start("idle-power".to_owned(), move || {
       for _event in events {
         match run_shared(unix_datagram::send(b"p"), &writer) {
           Ok(()) => {}
-          Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-            Some(()) => continue,
-            None => {
+          Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+            ::core::cmp::Ordering::Equal => continue,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
               console_core_logging::warn!("Could not forward a power-source change: {fault}");
               break;
             }
@@ -286,15 +372,20 @@ impl PowerWatch {
     })
   }
 
-  pub fn next(&self) -> io::Result<Option<Request>> {
-    match run_shared(unix_datagram::receive(&mut [0]), &self.reader) {
+  #[must_use]
+  pub fn next<Dependency: Battery>(&self) -> impl Effect<Option<Request>, io::Error, Dependency> {
+    move |battery: &mut Dependency| match run_shared(
+      unix_datagram::receive(&mut [0]),
+      &self.reader,
+    ) {
       Ok(_size) => {
-        let Ok(source) = LocalBattery::run(power_source());
+        let Ok(source) = power_source().run(battery);
+
         Ok(Some(Request::Power(Profile::from(source))))
       }
-      Err(fault) => match (fault.kind() == io::ErrorKind::WouldBlock).then_some(()) {
-        Some(()) => Ok(None),
-        None => Err(fault),
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+        ::core::cmp::Ordering::Equal => Ok(None),
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
       },
     }
   }

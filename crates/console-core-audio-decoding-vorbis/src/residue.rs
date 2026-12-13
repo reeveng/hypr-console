@@ -12,7 +12,8 @@
 use std::cmp::Ordering;
 
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error};
-use console_core_byte_streams::{BitReaderRtl, FlagBit, ReadBitsRtl};
+use console_core_byte_streams::{BitReaderRtl, ReadBitsRtl};
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::{fitted, index};
 
 use crate::codebook::{VorbisCodebook, book};
@@ -96,8 +97,8 @@ fn read_classes(
     let low_bits = bs.bits_u8(3)?;
     let flagged = bs.read_flag()?;
     let high_bits = match flagged {
-      FlagBit::One => bs.bits_u8(5)?,
-      FlagBit::Zero => 0,
+      Bit::One => bs.bits_u8(5)?,
+      Bit::Zero => 0,
     };
 
     used.push(high_bits.wrapping_shl(3) | low_bits);
@@ -357,12 +358,13 @@ impl Residue {
     self.joined.clear();
     self.joined.extend((0..full_length).map(|_| 0.0));
 
-    match members
-      .iter()
-      .find(|member| member.decoding == Decoding::Needed)
-    {
-      None => return Ok(()),
-      Some(_) => {}
+    match Decoding::from(
+      members
+        .iter()
+        .any(|member| member.decoding == Decoding::Needed),
+    ) {
+      Decoding::Skipped => return Ok(()),
+      Decoding::Needed => {}
     }
 
     for number in 0..=self.last_pass {
@@ -442,12 +444,13 @@ impl Residue {
         .for_each(|sample| *sample = 0.0);
     }
 
-    match members
-      .iter()
-      .find(|member| member.decoding == Decoding::Needed)
-    {
-      None => return Ok(()),
-      Some(_) => {}
+    match Decoding::from(
+      members
+        .iter()
+        .any(|member| member.decoding == Decoding::Needed),
+    ) {
+      Decoding::Skipped => return Ok(()),
+      Decoding::Needed => {}
     }
 
     for number in 0..=self.last_pass {

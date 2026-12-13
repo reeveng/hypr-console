@@ -3,34 +3,37 @@
 //! While GitHub lists the migration release as latest, fetch its canonical counterpart.
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ffi::{OsStr, OsString};
-use std::fs::DirBuilder;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_internal_programs::{InternalProgram, UpdateAuthentication};
 use console_core_never::Never;
+use console_core_processes::pipe::LocalPipes;
 use console_core_state_machine::SingleEffectMachine;
-use console_core_time::{Effect, UnixTime, WallClock, wall_time};
+use console_core_time::Effect;
 use console_device::update_menu::{
   self, Hex, LocalUpdates, PreviousRelease, ReleaseSlot, UndoFault, UpdateError, checked, hex,
   output, undo_target,
 };
-use console_operating_system_linux::calendar::LinuxClock;
-use console_operating_system_linux::program_lifetime::{LocalPipes, forked};
 use console_operating_system_linux::program_runtime::commands::finished;
 use console_operating_system_linux::program_runtime::for_each;
 use console_operating_system_linux::unix_stream::{LocalSocket, bind_address};
+use console_operating_system_process_supervision_local::forked;
+use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
+use console_operating_system_wall_clock_local::SystemWallClock;
 use console_program_contract::ExitStatus;
 use console_waiting::clock::SystemMonotonicClock;
 
@@ -87,6 +90,34 @@ enum Request {
   ConfigureApproval(approval::Configuration),
   DesktopApproval(approval::Input),
   VerifyApproval(approval::Input),
+}
+
+enum Validation {
+  Accepted,
+  Rejected,
+}
+
+impl From<bool> for Validation {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Accepted,
+      false => Self::Rejected,
+    }
+  }
+}
+
+enum Presence {
+  Present,
+  Absent,
+}
+
+impl From<bool> for Presence {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
 }
 
 struct Release {
@@ -268,7 +299,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 
   match &order {
     Some(requested) => {
-      approval::verify(releases, requested).run(&mut &LinuxClock)?;
+      approval::verify(releases, requested).run(&mut &SystemWallClock)?;
 
       match &requested.action {
         approval::Action::Install(_) => {}
@@ -301,9 +332,9 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 
   match pending {
     Some(saved_switch) => {
-      match matches!(request, Request::Undo(_)).then_some(()) {
-        Some(()) => return Err(UpdateError::from(UndoFault::Pending)),
-        None => {}
+      match Validation::from(!matches!(request, Request::Undo(_))) {
+        Validation::Accepted => {}
+        Validation::Rejected => return Err(UpdateError::from(UndoFault::Pending)),
       }
 
       let change = Switch::read(&saved_switch)?;
@@ -322,9 +353,9 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 }
 
 fn require_root() -> Result<(), UpdateError> {
-  match bool::then_some(rustix::process::geteuid().is_root(), ()) {
-    Some(()) => Ok(()),
-    None => Err(UpdateError::from("run console-update as root")),
+  match Validation::from(rustix::process::geteuid().is_root()) {
+    Validation::Accepted => Ok(()),
+    Validation::Rejected => Err(UpdateError::from("run console-update as root")),
   }
 }
 
@@ -337,7 +368,7 @@ fn from_desktop(caller: Option<&OsStr>, input: approval::Input) -> Result<(), Up
   }
 
   let Ok(updater) = InternalProgram::Update.path();
-  let mut command = Command::new(updater);
+  let Ok(mut command) = console_core_external_programs::command_for(updater);
   command
     .arg(match input {
       approval::Input::Pattern => "--verify-pattern-request",
@@ -356,20 +387,22 @@ fn from_desktop(caller: Option<&OsStr>, input: approval::Input) -> Result<(), Up
 }
 
 fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
-  match DirBuilder::new().mode(0o700).create(releases) {
+  match LocalFiles::run(filesystem::create_private_directory(releases)) {
     Ok(()) => {}
-    Err(fault) => match bool::then_some(fault.kind() == ErrorKind::AlreadyExists, ()) {
-      Some(()) => {}
-      None => return Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(UpdateError::from(fault));
+      }
     },
   }
 
   let metadata = LocalFiles::run(filesystem::link_metadata(releases))?;
   let private = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0;
 
-  match bool::then_some(private, ()) {
-    Some(()) => Ok(()),
-    None => Err(UpdateError::from(
+  match Validation::from(private) {
+    Validation::Accepted => Ok(()),
+    Validation::Rejected => Err(UpdateError::from(
       "the release state directory is not private to root",
     )),
   }
@@ -382,9 +415,9 @@ fn authenticate_resume(
   order: &approval::Order,
 ) -> Result<(), UpdateError> {
   let head = checkout_revision(live)?;
-  let target = match bool::then_some(head.as_deref() == Some(change.after.as_str()), ()) {
-    Some(()) => live.to_owned(),
-    None => slot_path(releases, &change.slot)?,
+  let target = match Equality::from(head.as_deref() == Some(change.after.as_str())) {
+    Equality::Equal => live.to_owned(),
+    Equality::Unequal => slot_path(releases, &change.slot)?,
   };
   let state = match change.direction {
     Direction::Apply => marker(&target)?,
@@ -396,9 +429,9 @@ fn authenticate_resume(
     (approval::Action::Install(_), None) | (approval::Action::Undo(_), _) => false,
   };
 
-  match matches_order.then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(UpdateError::from(
+  match Validation::from(matches_order) {
+    Validation::Accepted => Ok(()),
+    Validation::Rejected => Err(UpdateError::from(
       "an administrator must resume the pending release",
     )),
   }
@@ -447,9 +480,9 @@ fn request_release(
     Some((installed_tag, installed_commit)) => {
       let head = git(live, &["rev-parse", "HEAD"])?;
 
-      match bool::then_some(head == installed_commit, ()) {
-        Some(()) => {}
-        None => {
+      match Equality::from(head == installed_commit) {
+        Equality::Equal => {}
+        Equality::Unequal => {
           return Err(UpdateError::from(
             "the current checkout has diverged from its installed release",
           ));
@@ -459,18 +492,18 @@ fn request_release(
       let installed_version =
         recorded_version(&installed_tag).map_err(|_| "invalid installed release record")?;
 
-      match bool::then_some(version(&release.tag) == Ok(installed_version), ()) {
-        Some(()) => {
+      match Equality::from(version(&release.tag) == Ok(installed_version)) {
+        Equality::Equal => {
           println!("Console is on {installed_tag}.");
           return Ok(());
         }
-        None => {}
+        Equality::Unequal => {}
       }
     }
     None => {}
   }
 
-  let stamp = release_time().run(&mut &LinuxClock)?;
+  let stamp = release_time().run(&mut &SystemWallClock)?;
   let slot = format!("release-{}-{}", std::process::id(), stamp.as_nanos());
   install_release(live, releases, &slot, &release)
 }
@@ -493,9 +526,9 @@ fn release_time<'clock, Dependency: WallClock>()
 fn check_checkout(live: &Path) -> Result<(), UpdateError> {
   let current = checkout_revision(live)?;
 
-  match current {
-    None => Ok(()),
-    Some(_) => {
+  match Presence::from(current.is_some()) {
+    Presence::Absent => Ok(()),
+    Presence::Present => {
       let status = git(live, &["status", "--porcelain"])?;
 
       match status.as_str() {
@@ -520,9 +553,9 @@ fn validate_order(
     approval::Action::Undo(_) => false,
   };
 
-  match matches_order.then_some(()) {
-    Some(()) => {}
-    None => return Err(UpdateError::from(CHANGED)),
+  match Validation::from(matches_order) {
+    Validation::Accepted => {}
+    Validation::Rejected => return Err(UpdateError::from(CHANGED)),
   }
 
   let age = newer(live, &release.tag)?;
@@ -554,9 +587,9 @@ fn check_release_layout(
   release: &Release,
   installed: Option<&(String, String)>,
 ) -> Result<(), UpdateError> {
-  match cfg!(target_arch = "x86_64").then_some(()) {
-    Some(()) => {}
-    None => {
+  match Validation::from(cfg!(target_arch = "x86_64")) {
+    Validation::Accepted => {}
+    Validation::Rejected => {
       return Err(UpdateError::from(
         "the published Console bundle requires x86-64 Linux",
       ));
@@ -567,9 +600,9 @@ fn check_release_layout(
   let compatible = offered >= FIRST_SHARED_RELEASE
     || (live == Path::new(console_repository::DEVICE_ROOT) && installed.is_some());
 
-  match compatible.then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(UpdateError::from(format!(
+  match Validation::from(compatible) {
+    Validation::Accepted => Ok(()),
+    Validation::Rejected => Err(UpdateError::from(format!(
       "{} predates shared Console updates. This installation requires console-v0.1.13 or later.",
       release.tag
     ))),
@@ -599,23 +632,24 @@ fn parse_version(numbers: &str) -> Result<Version, InvalidVersion> {
   let minor = parse(parts.next())?;
   let patch = parse(parts.next())?;
 
-  match (parts.next().is_none() && numbers == format!("{major}.{minor}.{patch}")).then_some(()) {
-    Some(()) => Ok(Version {
+  match Validation::from(parts.next().is_none() && numbers == format!("{major}.{minor}.{patch}"))
+  {
+    Validation::Accepted => Ok(Version {
       major,
       minor,
       patch,
     }),
-    None => Err(InvalidVersion),
+    Validation::Rejected => Err(InvalidVersion),
   }
 }
 
 fn check(live: &Path, releases: &Path, pending: Option<&str>) -> Result<(), UpdateError> {
-  match pending {
-    Some(_) => {
+  match Presence::from(pending.is_some()) {
+    Presence::Present => {
       println!("A release is pending. Run console-update as root to resume it.");
       return Ok(());
     }
-    None => {}
+    Presence::Absent => {}
   }
 
   let latest = latest_update(live)?;
@@ -664,23 +698,15 @@ fn notice_eligibility(releases: &Path, tag: &str) -> Result<notices::Eligibility
     None => false,
   };
 
-  match ::core::primitive::bool::then_some(held_back, ()) {
-    Some(()) => return Ok(Eligibility::Suppressed),
-    None => {}
+  match Eligibility::from(held_back) {
+    Eligibility::Suppressed => return Ok(Eligibility::Suppressed),
+    Eligibility::Offer => {}
   }
 
   let seen = optional(&releases.join(NOTICED))?;
-  Ok(
-    match ::core::primitive::bool::then_some(
-      seen
-        .as_deref()
-        .is_some_and(|seen_tag| recorded_version(seen_tag.trim()) == Ok(available)),
-      (),
-    ) {
-      Some(()) => Eligibility::Suppressed,
-      None => Eligibility::Offer,
-    },
-  )
+  Ok(Eligibility::from(seen.as_deref().is_some_and(|seen_tag| {
+    recorded_version(seen_tag.trim()) == Ok(available)
+  })))
 }
 
 fn notify_update(tag: &str) -> Result<Delivery, UpdateError> {
@@ -720,6 +746,15 @@ enum ReleaseAge {
   Current,
 }
 
+impl From<bool> for ReleaseAge {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Available,
+      false => Self::Current,
+    }
+  }
+}
+
 fn newer(live: &Path, tag: &str) -> Result<ReleaseAge, UpdateError> {
   let installed = marker(live)?;
   let available = version(tag).map_err(|_| "invalid offered release tag")?;
@@ -732,10 +767,7 @@ fn newer(live: &Path, tag: &str) -> Result<ReleaseAge, UpdateError> {
     None => true,
   };
 
-  Ok(match bool::then_some(offered, ()) {
-    Some(()) => ReleaseAge::Available,
-    None => ReleaseAge::Current,
-  })
+  Ok(ReleaseAge::from(offered))
 }
 
 fn latest_update(live: &Path) -> Result<Option<Release>, UpdateError> {
@@ -827,13 +859,13 @@ fn parse_release(
     .filter(|asset| asset.name == CONSOLE_BUNDLE && asset.state == "uploaded");
   let asset = uploaded.next().ok_or(unsuitable)?;
 
-  match { ::core::primitive::bool::then_some(uploaded.next().is_some(), ()) } {
-    ::core::option::Option::Some(()) => {
+  match Presence::from(uploaded.next().is_some()) {
+    Presence::Present => {
       return Err(UpdateError::from(
         "GitHub did not report exactly one release bundle",
       ));
     }
-    ::core::option::Option::None => {}
+    Presence::Absent => {}
   }
 
   let digest = asset
@@ -843,21 +875,18 @@ fn parse_release(
     .ok_or("the release has no SHA-256 digest")?;
   let bytes = asset.size.ok_or("the release has no asset size")?;
 
-  match {
-    ::core::primitive::bool::then_some(
-      requested.is_some_and(|tag| tag != published.tag_name)
-        || !matches!(hex::<64>(digest), Ok(Hex::Valid))
-        || bytes == 0
-        || bytes >= 2_147_483_648,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  let valid = !requested.is_some_and(|tag| tag != published.tag_name)
+    && matches!(hex::<64>(digest), Ok(Hex::Valid))
+    && bytes != 0
+    && bytes < 2_147_483_648;
+
+  match Validation::from(valid) {
+    Validation::Rejected => {
       return Err(UpdateError::from(
         "GitHub returned invalid Console release metadata",
       ));
     }
-    ::core::option::Option::None => {}
+    Validation::Accepted => {}
   }
 
   Ok(Release {
@@ -961,18 +990,20 @@ fn discard_failed_stage(releases: &Path, stage: &Path, slot: &str) -> Result<(),
   let in_use = pending.as_deref().and_then(|record| record.lines().next()) == Some(slot)
     || previous.as_deref().map(str::trim) == Some(slot);
 
-  match in_use.then_some(()) {
-    Some(()) => Ok(()),
-    None => remove_release_slot(stage),
+  match Presence::from(in_use) {
+    Presence::Present => Ok(()),
+    Presence::Absent => remove_release_slot(stage),
   }
 }
 
 fn remove_release_slot(stage: &Path) -> Result<(), UpdateError> {
   match LocalFiles::run(filesystem::remove_folder_tree(stage)) {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(UpdateError::from(fault))
+      }
     },
   }
 }
@@ -1043,10 +1074,7 @@ enum ReleaseDownload {
 }
 
 fn download_release(stage: &Path, release: &Release) -> Result<(), UpdateError> {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let transfers = [ReleaseDownload::Bundle, ReleaseDownload::Checkout];
   let completed = for_each(cores, &transfers, |transfer| {
     let result = match transfer {
@@ -1097,9 +1125,9 @@ fn verify_bundle(stage: &Path, release: &Release) -> Result<(), UpdateError> {
   let same = file.len() == release.bytes
     && digest.split_whitespace().next() == Some(release.digest.as_str());
 
-  match bool::then_some(same, ()) {
-    Some(()) => {}
-    None => {
+  match Equality::from(same) {
+    Equality::Equal => {}
+    Equality::Unequal => {
       return Err(UpdateError::from(
         "the download does not match GitHub's published asset digest",
       ));
@@ -1109,18 +1137,15 @@ fn verify_bundle(stage: &Path, release: &Release) -> Result<(), UpdateError> {
   let unpacked = unpack_bundle(stage)?;
   let checkout = stage.join("tree");
   let commit = git(&checkout, &["rev-parse", "HEAD"])?;
+  let unpacked_revision = LocalFiles::run(filesystem::read_text(unpacked.join("revision")))?;
 
-  match {
-    let unpacked_revision = LocalFiles::run(filesystem::read_text(unpacked.join("revision")))?;
-
-    ::core::primitive::bool::then_some(unpacked_revision.trim() != commit, ())
-  } {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(unpacked_revision.trim() == commit) {
+    Equality::Unequal => {
       return Err(UpdateError::from(
         "the bundle was built from a different commit than the published tag",
       ));
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   LocalFiles::run(filesystem::create_directory(checkout.join("target")))?;
@@ -1154,9 +1179,9 @@ fn unpack_bundle(stage: &Path) -> Result<PathBuf, UpdateError> {
     && members.contains_key(&BundleMember(format!("bin/{console}").as_str()))
     && members.contains_key(&BundleMember(format!("bin/{updater}").as_str()));
 
-  match bool::then_some(required, ()) {
-    Some(()) => {}
-    None => {
+  match Validation::from(required) {
+    Validation::Accepted => {}
+    Validation::Rejected => {
       return Err(UpdateError::from(
         "the bundle is missing its revision or one of its installers",
       ));
@@ -1322,9 +1347,9 @@ impl<'a> BundleMember<'a> {
           .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     });
 
-    match bool::then_some(path == "revision" || program, ()) {
-      Some(()) => Ok(Self(path)),
-      None => Err(UpdateError::from(format!(
+    match Validation::from(path == "revision" || program) {
+      Validation::Accepted => Ok(Self(path)),
+      Validation::Rejected => Err(UpdateError::from(format!(
         "unexpected bundle member {path:?}"
       ))),
     }
@@ -1345,20 +1370,22 @@ fn slot_path(releases: &Path, slot: &str) -> Result<PathBuf, UpdateError> {
 
 fn checkout_revision(root: &Path) -> Result<Option<String>, UpdateError> {
   match LocalFiles::run(filesystem::link_metadata(root)) {
-    Ok(metadata) => match metadata.is_dir().then_some(()) {
-      Some(()) => {
+    Ok(metadata) => match DirectoryKind::from(metadata.is_dir()) {
+      DirectoryKind::Directory => {
         let _repository = LocalFiles::run(filesystem::metadata(root.join(".git")))
           .map_err(|fault| format!("{} is not a Console checkout: {fault}", root.display()))?;
         git(root, &["rev-parse", "--verify", "HEAD"]).map(Some)
       }
-      None => Err(UpdateError::from(format!(
+      DirectoryKind::Other => Err(UpdateError::from(format!(
         "{} is not a Console checkout",
         root.display()
       ))),
     },
-    Err(fault) => match (fault.kind() == ErrorKind::NotFound).then_some(()) {
-      Some(()) => Ok(None),
-      None => Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(None),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(UpdateError::from(fault))
+      }
     },
   }
 }
@@ -1376,9 +1403,9 @@ fn previous_release(
   let revision = git(&checkout, &["rev-parse", "HEAD"])?;
   let current = git(live, &["rev-parse", "HEAD"])?;
 
-  match bool::then_some(current == revision, ()) {
-    Some(()) => return Ok(None),
-    None => {}
+  match Equality::from(current == revision) {
+    Equality::Equal => return Ok(None),
+    Equality::Unequal => {}
   }
 
   let installed = marker(&checkout)?;
@@ -1397,9 +1424,9 @@ fn report_previous(
   releases: &Path,
   pending: Option<&str>,
 ) -> Result<(), UpdateError> {
-  match pending {
-    Some(_) => println!("pending"),
-    None => {
+  match Presence::from(pending.is_some()) {
+    Presence::Present => println!("pending"),
+    Presence::Absent => {
       let previous = previous_release(live, releases)?;
 
       match previous {
@@ -1417,11 +1444,10 @@ fn report_previous(
 fn undo(live: &Path, releases: &Path, expected: &str) -> Result<(), UpdateError> {
   let previous = previous_release(live, releases)?;
   let saved = previous.ok_or(UndoFault::Absent)?;
-  let changed = expected != saved.target;
 
-  match changed.then_some(()) {
-    Some(()) => return Err(UpdateError::from(UndoFault::Changed)),
-    None => {}
+  match Equality::from(expected == saved.target) {
+    Equality::Unequal => return Err(UpdateError::from(UndoFault::Changed)),
+    Equality::Equal => {}
   }
 
   let slot = undo_target(&saved.target)?;
@@ -1450,16 +1476,11 @@ impl Switch {
       },
     };
 
-    match {
-      ::core::primitive::bool::then_some(
-        !matches!(hex::<40>(after), Ok(Hex::Valid)) || before == Some(after),
-        (),
-      )
-    } {
-      ::core::option::Option::Some(()) => {
+    match Validation::from(matches!(hex::<40>(after), Ok(Hex::Valid)) && before != Some(after)) {
+      Validation::Rejected => {
         return Err(UpdateError::from("invalid pending release record"));
       }
-      ::core::option::Option::None => {}
+      Validation::Accepted => {}
     }
 
     let direction = match (action, before) {
@@ -1495,12 +1516,12 @@ fn begin(live: &Path, releases: &Path, slot: &str) -> Result<(), UpdateError> {
   let before = checkout_revision(live)?;
   let after = git(&other, &["rev-parse", "HEAD"])?;
 
-  match { ::core::primitive::bool::then_some(before.as_deref() == Some(after.as_str()), ()) } {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(before.as_deref() == Some(after.as_str())) {
+    Equality::Equal => {
       println!("The checkout already has this release's revision.");
       return Ok(());
     }
-    ::core::option::Option::None => {}
+    Equality::Unequal => {}
   }
 
   match (&before, live == Path::new(RELEASE_ROOT)) {
@@ -1522,18 +1543,20 @@ fn begin(live: &Path, releases: &Path, slot: &str) -> Result<(), UpdateError> {
 fn prepare_configuration_directory(path: &Path) -> Result<(), UpdateError> {
   match LocalFiles::run(filesystem::create_directory(path)) {
     Ok(()) => {}
-    Err(fault) => match (fault.kind() == ErrorKind::AlreadyExists).then_some(()) {
-      Some(()) => {}
-      None => return Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
+      ::core::cmp::Ordering::Equal => {}
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        return Err(UpdateError::from(fault));
+      }
     },
   }
 
   let metadata = LocalFiles::run(filesystem::link_metadata(path))?;
   let writable_by_root = metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
 
-  match writable_by_root.then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(UpdateError::from(
+  match Validation::from(writable_by_root) {
+    Validation::Accepted => Ok(()),
+    Validation::Rejected => Err(UpdateError::from(
       "the Console configuration directory must be controlled by root",
     )),
   }
@@ -1642,13 +1665,13 @@ fn finalize_switch(
 ) -> Result<(), UpdateError> {
   match outcome {
     Finalize::Activated => {
-      let retire = match &change.before {
-        Some(_) => {
+      let retire = match Presence::from(change.before.is_some()) {
+        Presence::Present => {
           let previous = optional(&releases.join(PREVIOUS))?;
           write(&releases.join(PREVIOUS), &change.slot)?;
           previous
         }
-        None => {
+        Presence::Absent => {
           let stage = other.parent().ok_or("invalid release path")?;
           remove_release_slot(stage)?;
           None
@@ -1670,17 +1693,16 @@ fn finalize_switch(
       LocalFiles::run(filesystem::remove_file(releases.join(PENDING)))?;
       let previous = optional(&releases.join(PREVIOUS))?;
 
-      match ::core::primitive::bool::then_some(
+      match Equality::from(
         previous
           .as_deref()
-          .is_none_or(|slot| slot.trim() != change.slot),
-        (),
+          .is_some_and(|slot| slot.trim() == change.slot),
       ) {
-        Some(()) => {
+        Equality::Unequal => {
           let tree = other.parent().ok_or("invalid release path")?;
           LocalFiles::run(filesystem::remove_folder_tree(tree))?;
         }
-        None => {}
+        Equality::Equal => {}
       }
     }
   }
@@ -1692,12 +1714,12 @@ fn retire_release(releases: &Path, slot: &str) -> Result<(), UpdateError> {
   let retired = slot_path(releases, slot)?;
   let known = marker(&retired)?;
 
-  match known {
-    Some(_) => {
+  match Presence::from(known.is_some()) {
+    Presence::Present => {
       let tree = retired.parent().ok_or("invalid retired release path")?;
       LocalFiles::run(filesystem::remove_folder_tree(tree))?;
     }
-    None => {}
+    Presence::Absent => {}
   }
 
   Ok(())
@@ -1759,23 +1781,23 @@ fn activate(live: &Path, other: &Path, revisions: Revisions<'_>) -> Result<(), U
     Activation::Resume => (live, other),
   };
   let record = marker(target)?;
-  let checkout = match record {
-    Some(_) => target,
-    None => old,
+  let checkout = match Presence::from(record.is_some()) {
+    Presence::Present => target,
+    Presence::Absent => old,
   };
   const CONSOLE: &str = {
     let Ok(name) = InternalProgram::Console.name();
     name
   };
   let engine = checkout.join("target/release").join(CONSOLE);
-  let mut apply = Command::new(engine);
+  let Ok(mut apply) = console_core_external_programs::command_for(engine);
   apply.args(["apply", "--prebuilt"]);
 
-  match (live == Path::new(RELEASE_ROOT)).then_some(()) {
-    Some(()) => {
+  match Equality::from(live == Path::new(RELEASE_ROOT)) {
+    Equality::Equal => {
       apply.arg("--root").arg(live);
     }
-    None => {}
+    Equality::Unequal => {}
   }
 
   match activation {
@@ -1788,13 +1810,13 @@ fn activate(live: &Path, other: &Path, revisions: Revisions<'_>) -> Result<(), U
   LocalUpdates::run(checked(&mut apply))?;
   let activated = git(live, &["rev-parse", "HEAD"])?;
 
-  match ::core::primitive::bool::then_some(activated != revisions.wanted, ()) {
-    ::core::option::Option::Some(()) => {
+  match Equality::from(activated == revisions.wanted) {
+    Equality::Unequal => {
       return Err(UpdateError::from(
         "the manifest engine did not activate the requested checkout",
       ));
     }
-    ::core::option::Option::None => {}
+    Equality::Equal => {}
   }
 
   Ok(())
@@ -1836,13 +1858,11 @@ fn marker(root: &Path) -> Result<Option<(String, String)>, UpdateError> {
         .map_err(|_| "invalid installed release record")?;
       let _tag_version = recorded_version(tag).map_err(|_| "invalid installed release record")?;
 
-      match {
-        ::core::primitive::bool::then_some(!matches!(hex::<40>(commit), Ok(Hex::Valid)), ())
-      } {
-        ::core::option::Option::Some(()) => {
+      match hex::<40>(commit) {
+        Ok(Hex::Invalid) => {
           return Err(UpdateError::from("invalid installed release record"));
         }
-        ::core::option::Option::None => {}
+        Ok(Hex::Valid) => {}
       }
 
       Ok((tag.to_owned(), commit.to_owned()))
@@ -1853,9 +1873,11 @@ fn marker(root: &Path) -> Result<Option<(String, String)>, UpdateError> {
 fn optional(path: &Path) -> Result<Option<String>, UpdateError> {
   match LocalFiles::run(filesystem::read_text(path)) {
     Ok(text) => Ok(Some(text)),
-    Err(fault) => match bool::then_some(fault.kind() == ErrorKind::NotFound, ()) {
-      Some(()) => Ok(None),
-      None => Err(UpdateError::from(fault)),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Ok(None),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(UpdateError::from(fault))
+      }
     },
   }
 }
@@ -1878,7 +1900,6 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String, UpdateError> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::fs;
 
   const TAG: &str = "console-v0.2.0";
   const DIGEST: &str = "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeeeffffffff0000000011111111";
@@ -2098,7 +2119,9 @@ mod tests {
     let checkout = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("console-update-record"),
     )?;
-    fs::create_dir(checkout.join(".git"))?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(checkout.join(".git")),
+    )?;
     let tag = "legion-go-v0.1.7";
     let commit = "0123456789abcdef0123456789abcdef01234567";
     write(&checkout.join(MARK), &format!("{tag}\n{commit}\n"))?;
@@ -2112,7 +2135,9 @@ mod tests {
     assert!(matches!(same, ReleaseAge::Current));
     assert!(matches!(next, ReleaseAge::Available));
 
-    fs::remove_dir_all(checkout)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(checkout),
+    )?;
     Ok(())
   }
 
@@ -2197,7 +2222,23 @@ mod tests {
     let after_hold = optional(&noticed)?;
     assert_eq!(after_hold.as_deref(), Some(saved));
 
-    fs::remove_dir_all(releases)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(releases),
+    )?;
     Ok(())
+  }
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
   }
 }

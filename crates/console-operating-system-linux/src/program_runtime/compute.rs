@@ -50,12 +50,12 @@
 //! driver. Callers must also wait for consumer release before pooling any
 //! exported buffer, and scrub it before reassignment across trust boundaries.
 
+use console_core_time::Duration;
 use std::io::{self, Write};
 use std::ops::Range;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::Duration;
 
 use console_core_never::Never;
 use console_waiting::{Schedule, until_some_handed};
@@ -66,12 +66,12 @@ pub mod machine;
 mod partition;
 mod portable;
 mod routing;
-mod shader;
 mod worker;
-pub use partition::Partition;
-pub use portable::{
-  Invocation, Kernel, KernelSource, Program, Target, WordAt, dispatch, dispatch_partitioned,
+pub use console_operating_system_compute::{
+  Invocation, Kernel, KernelSource, MapItem, MapKernel, WordAt,
 };
+pub use partition::Partition;
+pub use portable::{Program, Target, dispatch, dispatch_partitioned};
 pub use routing::{Backend, ComputeId, History, Routed, Router, RoutingPolicy, Workload};
 
 const MAX_WORDS: u32 = 16 * 1024 * 1024;
@@ -336,6 +336,6 @@ mod tests {
 }
 
 pub use iteration::{
-  Map, MapItem, MapKernel, MapProgram, MapStage, Reduction, Scan, WRAPPING_PREFIX_SUM,
-  WRAPPING_SUM, map, map_export, map_pipeline, map_reduce, reduce, reject, scan,
+  Map, MapProgram, MapStage, Reduction, Scan, WRAPPING_PREFIX_SUM, WRAPPING_SUM, map, map_export,
+  map_pipeline, map_reduce, reduce, reject, scan,
 };

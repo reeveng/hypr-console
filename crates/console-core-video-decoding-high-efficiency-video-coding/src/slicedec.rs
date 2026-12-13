@@ -9,12 +9,15 @@ use crate::error::{Result, ensure, invalid};
 use crate::inter;
 use crate::intra::{self, Refs};
 use crate::mvpred::{MotionList, PredictionArea, ReferenceTarget};
-use crate::params::{IntraPrediction, Layout, PictureTool, Pps, PredictionWeighting, Sps};
+use crate::params::{
+  IntraPrediction, Layout, PictureTool, Pps, PredictionWeighting, Sps, SyntaxField,
+};
 use crate::picture::{Component, Frame, FrameRef, RefPic};
 use crate::places::{read, tail, window_mut, write};
-use crate::slice::{PredWeightTable, SliceHeader, SliceType};
+use crate::slice::{PredWeightTable, SliceHeader, SliceSegment, SliceType};
 use crate::spec_tables::*;
 use crate::tables::qpc_420;
+use console_core_computer_concepts::Equality;
 
 mod residual;
 use console_core_computer_concepts::{BitCount, ByteCount, BytePosition};
@@ -328,23 +331,24 @@ impl PicState {
     let Ok(width) = wrapped::<_, i32>(self.width);
     let Ok(height) = wrapped::<_, i32>(self.height);
 
-    match (candidate.x >= 0 && candidate.y >= 0 && candidate.x < width && candidate.y < height)
-      .then_some(())
-    {
-      Some(()) => {}
-      None => return Ok(NeighborAvailability::Unavailable),
+    let lies_in_picture =
+      candidate.x >= 0 && candidate.y >= 0 && candidate.x < width && candidate.y < height;
+
+    match NeighborAvailability::from(lies_in_picture) {
+      NeighborAvailability::Available => {}
+      NeighborAvailability::Unavailable => return Ok(NeighborAvailability::Unavailable),
     }
 
     let Ok(neighbor) = self.raster_address(candidate);
     let Ok(center) = self.raster_address(current);
-    let available = match (neighbor == center).then_some(()) {
-      Some(()) => {
+    let available = match Equality::from(neighbor == center) {
+      Equality::Equal => {
         let mask = 1i32.wrapping_shl(self.log2_ctb).wrapping_sub(1);
         let Ok(a) = morton(candidate, mask);
         let Ok(b) = morton(current, mask);
         a <= b
       }
-      None => {
+      Equality::Unequal => {
         let Ok(a) = read(&self.layout.rs_to_ts, neighbor);
         let Ok(b) = read(&self.layout.rs_to_ts, center);
         let Ok(address) = read(&self.ctb_addr, neighbor);
@@ -405,6 +409,12 @@ pub enum PartMode {
 }
 
 #[derive(Clone, Copy)]
+enum PartitionDirection {
+  Horizontal,
+  Vertical,
+}
+
+#[derive(Clone, Copy)]
 struct PcmRegion {
   origin: Point<i32>,
   side: u64,
@@ -447,9 +457,9 @@ fn intra_block_mode(
     NeighborAvailability::Unavailable => Ok(1),
     NeighborAvailability::Available => {
       let Ok(block) = picture.blk_at(candidate);
-      Ok(match (block.flags & F_INTRA != 0).then_some(()) {
-        Some(()) => u32::from(block.ipm),
-        None => 1,
+      Ok(match block.flags & F_INTRA {
+        0 => 1,
+        _ => u32::from(block.ipm),
       })
     }
   }
@@ -730,6 +740,15 @@ enum Difference {
   Zero,
 }
 
+impl From<bool> for Difference {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Zero,
+      false => Self::Read,
+    }
+  }
+}
+
 struct ReferenceRequest {
   count: u32,
   difference: Difference,
@@ -744,6 +763,15 @@ struct ExplicitMotion {
 pub enum ReferenceDirections {
   PastOnly,
   IncludesFuture,
+}
+
+impl From<bool> for ReferenceDirections {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::PastOnly,
+      false => Self::IncludesFuture,
+    }
+  }
 }
 
 pub struct SliceDecoder<'a> {
@@ -855,13 +883,13 @@ fn push_coding_children(
   let Ok(children) = quadtree_positions(parent.origin, child_log2);
 
   for origin in children.into_iter().rev() {
-    match (origin.x < bounds.width && origin.y < bounds.height).then_some(()) {
-      Some(()) => nodes.push(CodingNode {
+    match (origin.x.cmp(&bounds.width), origin.y.cmp(&bounds.height)) {
+      (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => nodes.push(CodingNode {
         origin,
         log2: child_log2,
         depth,
       })?,
-      None => {}
+      (_, _) => {}
     }
   }
 
@@ -990,12 +1018,10 @@ impl CtbAddress {
     let Ok(scan) = read(&layout.rs_to_ts, u64::from(raster));
     let Ok(tile) = read(&layout.tile_id, self.scan);
     let Ok(previous) = read(&layout.tile_id, u64::from(scan));
-    Ok(
-      match ::core::primitive::bool::then_some(tile == previous, ()) {
-        ::core::option::Option::Some(()) => TileRelation::Within,
-        ::core::option::Option::None => TileRelation::Across,
-      },
-    )
+    Ok(match Equality::from(tile == previous) {
+      Equality::Equal => TileRelation::Within,
+      Equality::Unequal => TileRelation::Across,
+    })
   }
 }
 
@@ -1116,17 +1142,18 @@ impl<'a> SliceDecoder<'a> {
     )?;
     let Ok(context_init) = Self::cabac_initialization(sh, pps);
     let slice_qp = context_init.qp;
+    let Ok(segment) = sh.segment_kind();
 
-    let slice_addr = match ::core::primitive::bool::then_some(sh.dependent, ()) {
-      ::core::option::Option::Some(()) => match pic.slices.last() {
+    let slice_addr = match segment {
+      SliceSegment::Dependent => match pic.slices.last() {
         Some(s) => s.addr_rs,
         None => return invalid("dependent slice segment without a preceding slice"),
       },
-      ::core::option::Option::None => sh.segment_address,
+      SliceSegment::Independent => sh.segment_address,
     };
 
-    match ::core::primitive::bool::then_some(!sh.dependent, ()) {
-      ::core::option::Option::Some(()) => {
+    match segment {
+      SliceSegment::Independent => {
         let ids = |list: &[RefPic]| {
           list
             .iter()
@@ -1146,9 +1173,10 @@ impl<'a> SliceDecoder<'a> {
             .collect::<Vec<_>>()
         };
         let [front, back] = &job.refs;
+        let deblocking = PictureTool::from(!sh.deblocking_disabled);
         pic.slices.push(SliceInfo {
           addr_rs: slice_addr,
-          deblocking: PictureTool::from(!sh.deblocking_disabled),
+          deblocking,
           beta_offset: i32::wrapping_mul(sh.beta_offset_div2, 2),
           tc_offset: i32::wrapping_mul(sh.tc_offset_div2, 2),
           lf_across: PictureTool::from(sh.loop_filter_across_slices),
@@ -1159,14 +1187,12 @@ impl<'a> SliceDecoder<'a> {
           ref_lt: [lts(front), lts(back)],
         });
 
-        match ::core::primitive::bool::then_some(!sh.deblocking_disabled, ()) {
-          ::core::option::Option::Some(()) => {
-            pic.deblocking = PictureTool::Enabled;
-          }
-          ::core::option::Option::None => {}
+        match deblocking {
+          PictureTool::Enabled => pic.deblocking = PictureTool::Enabled,
+          PictureTool::Disabled => {}
         }
       }
-      ::core::option::Option::None => {}
+      SliceSegment::Dependent => {}
     }
 
     let slice_idx = {
@@ -1175,17 +1201,13 @@ impl<'a> SliceDecoder<'a> {
       numeric_value
     };
     let Ok(col) = collocated_reference(job);
-    let reference_directions = match ::core::primitive::bool::then_some(
+    let reference_directions = ReferenceDirections::from(
       job
         .refs
         .iter()
         .flatten()
         .all(|reference| reference.poc <= pic.poc),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => ReferenceDirections::PastOnly,
-      ::core::option::Option::None => ReferenceDirections::IncludesFuture,
-    };
+    );
     let log2_min_cu_qp_delta = u32::wrapping_sub(sps.log2_ctb, pps.diff_cu_qp_delta_depth);
     let Ok(offset) = console_core_number_conversion::fixed_index(sh.data_offset);
     let c = Cabac::new(&job.rbsp, BytePosition(offset), context_init)?;
@@ -1300,9 +1322,9 @@ impl<'a> SliceDecoder<'a> {
     let Ok(()) = write(&mut self.pic.ctb_addr, address, self.slice_addr);
     self.restore_ctb_context(layout, ctb, geometry, span)?;
 
-    match (self.sh.sao_luma || self.sh.sao_chroma).then_some(()) {
-      Some(()) => self.parse_sao(ctb, position)?,
-      None => {}
+    match (self.sh.sao_luma, self.sh.sao_chroma) {
+      (true, _) | (_, true) => self.parse_sao(ctb, position)?,
+      (false, false) => {}
     }
 
     self.coding_quadtree(
@@ -1412,14 +1434,13 @@ impl<'a> SliceDecoder<'a> {
     match self.pps.entropy_coding_sync {
       PictureTool::Enabled => {
         let Ok(prior_tile) = ctb.prior_tile(layout, 2);
-        let save = ctb.raster % geometry.columns == 1 || prior_tile == TileRelation::Across;
 
-        match save.then_some(()) {
-          Some(()) => {
+        match (ctb.raster % geometry.columns, prior_tile) {
+          (1, _) | (_, TileRelation::Across) => {
             let Ok(contexts) = self.c.contexts();
             self.pic.wpp_ctx = Some(Box::new(contexts));
           }
-          None => {}
+          (_, _) => {}
         }
       }
       PictureTool::Disabled => {}
@@ -1464,8 +1485,11 @@ impl<'a> SliceDecoder<'a> {
       let next = layout_value(&layout.rs_to_ts, neighbor)?;
       let other_tile = layout_value(&layout.tile_id, u64::from(next))?;
 
-      match (slice == self.slice_addr && tile == other_tile).then_some(()) {
-        Some(()) => {
+      let same_slice = Equality::from(slice == self.slice_addr);
+      let same_tile = Equality::from(tile == other_tile);
+
+      match (same_slice, same_tile) {
+        (Equality::Equal, Equality::Equal) => {
           let Ok(merge) = self.dd(SAO_MERGE);
 
           match merge {
@@ -1477,7 +1501,7 @@ impl<'a> SliceDecoder<'a> {
             _ => {}
           }
         }
-        None => {}
+        (Equality::Unequal, _) | (_, Equality::Unequal) => {}
       }
     }
 
@@ -1602,10 +1626,14 @@ impl<'a> SliceDecoder<'a> {
       let Ok(split) = self.split_coding_node(node, bounds);
 
       match self.pps.cu_qp_delta_enabled {
-        PictureTool::Enabled => match (node.log2 >= self.log2_min_cu_qp_delta).then_some(()) {
-          Some(()) => self.cu_qp_delta = QpDelta::Pending,
-          None => {}
-        },
+        PictureTool::Enabled => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(node.log2), &(self.log2_min_cu_qp_delta)) {
+            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+              self.cu_qp_delta = QpDelta::Pending
+            }
+            Some(::core::cmp::Ordering::Less) | None => {}
+          }
+        }
         PictureTool::Disabled => {}
       }
 
@@ -1921,23 +1949,23 @@ impl<'a> SliceDecoder<'a> {
     let can_pcm = part == PartMode::P2Nx2N
       && self.sps.pcm == PictureTool::Enabled
       && (self.sps.log2_min_pcm..=self.sps.log2_max_pcm).contains(&node.log2);
-    let pcm = match can_pcm.then_some(()) {
-      Some(()) => {
+    let pcm = match SyntaxField::from(can_pcm) {
+      SyntaxField::Present => {
         let Ok(terminal) = self.c.decode_terminate();
         terminal
       }
-      None => 0,
+      SyntaxField::Absent => 0,
     };
 
     match pcm {
       1 => {
         self.pcm_sample(node)?;
 
-        match self.sps.pcm_loop_filter_disabled.then_some(()) {
-          Some(()) => {
+        match PictureTool::from(!self.sps.pcm_loop_filter_disabled) {
+          PictureTool::Disabled => {
             let Ok(()) = self.fill_blk(region, |block| block.flags |= F_NOFILTER);
           }
-          None => {}
+          PictureTool::Enabled => {}
         }
 
         Ok(())
@@ -1996,9 +2024,15 @@ impl<'a> SliceDecoder<'a> {
       };
       let merge = self.prediction_unit(area, PredictionUnitSyntax::Coded)?;
 
-      match ::core::primitive::bool::then_some(part == PartMode::P2Nx2N, ()) {
-        ::core::option::Option::Some(()) => merged_whole = merge,
-        ::core::option::Option::None => {}
+      match part {
+        PartMode::P2Nx2N => merged_whole = merge,
+        PartMode::P2NxN
+        | PartMode::PNx2N
+        | PartMode::PNxN
+        | PartMode::P2NxnU
+        | PartMode::P2NxnD
+        | PartMode::PnLx2N
+        | PartMode::PnRx2N => {}
       };
 
       let vertical = E_PU_V.wrapping_mul(u8::from(left != 0));
@@ -2095,10 +2129,8 @@ impl<'a> SliceDecoder<'a> {
       _ => {}
     }
 
-    let min = log2 == self.sps.log2_min_cb;
-
-    match ::core::primitive::bool::then_some(min, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(log2 == self.sps.log2_min_cb) {
+      Equality::Equal => {
         match {
           let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
           explicit_value
@@ -2126,49 +2158,41 @@ impl<'a> SliceDecoder<'a> {
           },
         );
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     let amp = self.sps.amp;
-    let hor = ({
-      let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
-      explicit_value
-    }) == 1;
+    let Ok(direction_bit) = self.dd(PART_MODE.wrapping_add(1));
+    let direction = match direction_bit {
+      1 => PartitionDirection::Horizontal,
+      _ => PartitionDirection::Vertical,
+    };
+    let symmetric = match direction {
+      PartitionDirection::Horizontal => PartMode::P2NxN,
+      PartitionDirection::Vertical => PartMode::PNx2N,
+    };
 
     match amp {
-      PictureTool::Disabled => {
-        return Ok(match ::core::primitive::bool::then_some(hor, ()) {
-          ::core::option::Option::Some(()) => PartMode::P2NxN,
-          ::core::option::Option::None => PartMode::PNx2N,
-        });
-      }
+      PictureTool::Disabled => return Ok(symmetric),
       PictureTool::Enabled => {}
     }
 
-    let no_amp = ({
-      let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(3));
-      explicit_value
-    }) == 1;
+    let Ok(symmetry) = self.dd(PART_MODE.wrapping_add(3));
 
-    match ::core::primitive::bool::then_some(no_amp, ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(match ::core::primitive::bool::then_some(hor, ()) {
-          ::core::option::Option::Some(()) => PartMode::P2NxN,
-          ::core::option::Option::None => PartMode::PNx2N,
-        });
-      }
-      ::core::option::Option::None => {}
+    match symmetry {
+      1 => return Ok(symmetric),
+      _ => {}
     }
 
     let b = {
       let Ok(explicit_value) = self.bypass();
       explicit_value
     };
-    Ok(match (hor, b) {
-      (true, 0) => PartMode::P2NxnU,
-      (true, _) => PartMode::P2NxnD,
-      (false, 0) => PartMode::PnLx2N,
-      (false, _) => PartMode::PnRx2N,
+    Ok(match (direction, b) {
+      (PartitionDirection::Horizontal, 0) => PartMode::P2NxnU,
+      (PartitionDirection::Horizontal, _) => PartMode::P2NxnD,
+      (PartitionDirection::Vertical, 0) => PartMode::PnLx2N,
+      (PartitionDirection::Vertical, _) => PartMode::PnRx2N,
     })
   }
 
@@ -2237,9 +2261,9 @@ impl<'a> SliceDecoder<'a> {
     let side = 1i32.wrapping_shl(log2);
     let Ok(positions) = quadtree_positions(node.origin, log2);
     let mut previous = [0; 4];
-    let count: u32 = match ::core::primitive::bool::then_some(split, ()) {
-      ::core::option::Option::Some(()) => 4,
-      ::core::option::Option::None => 1,
+    let count: u32 = match TreeSplit::from(split) {
+      TreeSplit::Divide => 4,
+      TreeSplit::Leaf => 1,
     };
 
     for (present, _) in previous.iter_mut().zip(0..count) {
@@ -2287,9 +2311,9 @@ impl<'a> SliceDecoder<'a> {
         let Ok(ordinal) = self.bypass_bits(2);
         let Ok(mode) = read(&[0, 26, 10, 1], u64::from(ordinal));
 
-        match ::core::primitive::bool::then_some(mode == luma, ()) {
-          ::core::option::Option::Some(()) => 34,
-          ::core::option::Option::None => mode,
+        match Equality::from(mode == luma) {
+          Equality::Equal => 34,
+          Equality::Unequal => mode,
         }
       }
     };
@@ -2311,8 +2335,8 @@ impl<'a> SliceDecoder<'a> {
       .y
       .wrapping_shr(self.sps.log2_ctb)
       .wrapping_shl(self.sps.log2_ctb);
-    let above = match (origin.y > top).then_some(()) {
-      Some(()) => {
+    let above = match ::core::cmp::PartialOrd::partial_cmp(&(origin.y), &(top)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let query = NeighborQuery {
           current: origin,
           candidate: Point {
@@ -2324,7 +2348,7 @@ impl<'a> SliceDecoder<'a> {
         let Ok(mode) = intra_block_mode(self.pic, query);
         mode
       }
-      None => 1,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 1,
     };
 
     Ok(match (left_2 == above, left_2 < 2) {
@@ -2427,12 +2451,12 @@ impl<'a> SliceDecoder<'a> {
       && log2 > self.sps.log2_min_tb
       && depth < self.max_trafo_depth
       && !root_split;
-    let split = match signal.then_some(()) {
-      Some(()) => {
+    let split = match SyntaxField::from(signal) {
+      SyntaxField::Present => {
         let Ok(flag) = self.dd(SPLIT_TRANSFORM.wrapping_add(5u64.wrapping_sub(u64::from(log2))));
         flag == 1
       }
-      None => {
+      SyntaxField::Absent => {
         let inter_split = self.sps.max_th_depth_inter == 0
           && self.cu_prediction == BlockPrediction::Inter
           && self.cu_part != PartMode::P2Nx2N
@@ -2476,16 +2500,13 @@ impl<'a> SliceDecoder<'a> {
       depth,
     } = node.block;
     let chroma_present = node.chroma.contains(&CodedBlock::Coefficients);
-    let luma =
-      match (self.cu_prediction == BlockPrediction::Intra || depth != 0 || chroma_present)
-        .then_some(())
-      {
-        Some(()) => {
-          let Ok(flag) = self.dd(CBF_LUMA.wrapping_add(u64::from(depth == 0)));
-          CodedBlock::from(flag == 1)
-        }
-        None => CodedBlock::Coefficients,
-      };
+    let luma = match (self.cu_prediction, depth, chroma_present) {
+      (BlockPrediction::Intra, _, _) | (_, 1.., _) | (_, _, true) => {
+        let Ok(flag) = self.dd(CBF_LUMA.wrapping_add(u64::from(depth == 0)));
+        CodedBlock::from(flag == 1)
+      }
+      (BlockPrediction::Inter, 0, false) => CodedBlock::Coefficients,
+    };
     let side = 1i32.wrapping_shl(log2);
     let region = SampleRegion {
       origin,
@@ -2508,9 +2529,9 @@ impl<'a> SliceDecoder<'a> {
       }
     }
 
-    match (luma == CodedBlock::Coefficients || chroma_present).then_some(()) {
-      Some(()) => self.parse_qp_delta()?,
-      None => {}
+    match (luma, chroma_present) {
+      (CodedBlock::Coefficients, _) | (_, true) => self.parse_qp_delta()?,
+      (CodedBlock::Empty, false) => {}
     }
 
     match self.cu_prediction {
@@ -2814,10 +2835,7 @@ impl<'a> SliceDecoder<'a> {
         }),
         Some(ReferenceRequest {
           count: back,
-          difference: match ::core::primitive::bool::then_some(self.sh.mvd_l1_zero, ()) {
-            ::core::option::Option::Some(()) => Difference::Zero,
-            ::core::option::Option::None => Difference::Read,
-          },
+          difference: Difference::from(self.sh.mvd_l1_zero),
         }),
       ],
     };

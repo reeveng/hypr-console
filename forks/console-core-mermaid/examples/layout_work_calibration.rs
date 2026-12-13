@@ -145,23 +145,23 @@ struct SourceSnapshot {
 }
 
 #[derive(Debug, Serialize)]
-struct Provenance {
-    git_revision: String,
-    tracked_worktree_clean: bool,
-    owned_inputs_tracked: bool,
-    postflight_identical: bool,
-    cargo_lock_sha256: String,
-    cargo_manifest_sha256: String,
-    corpus_manifest_sha256: String,
-    calibration_source_sha256: String,
-    executable_path: String,
-    executable_sha256: String,
-    build_profile: &'static str,
-    target_os: &'static str,
-    target_arch: &'static str,
-    enabled_features: Vec<&'static str>,
-    rustc: String,
-    cargo: String,
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Provenance {
+    Verified {
+        git_revision: String,
+        cargo_lock_sha256: String,
+        cargo_manifest_sha256: String,
+        corpus_manifest_sha256: String,
+        calibration_source_sha256: String,
+        executable_path: String,
+        executable_sha256: String,
+        build_profile: &'static str,
+        target_os: &'static str,
+        target_arch: &'static str,
+        enabled_features: Vec<&'static str>,
+        rustc: String,
+        cargo: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -212,7 +212,13 @@ struct FixtureReport {
     svg_sha256: String,
     svg_bytes: usize,
     svg_elements: usize,
-    profile_accepted: bool,
+    profile_admission: ProfileAdmission,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProfileAdmission {
+    Accepted,
 }
 
 #[derive(Debug, Serialize)]
@@ -283,11 +289,47 @@ struct CardinalityBoundaryReport {
     accepted_prefix_count: usize,
     accepted_prefix_digest_encoding: &'static str,
     accepted_prefix_observations_sha256: String,
-    accepted_prefix_work_units_non_decreasing: bool,
+    accepted_prefix_work_unit_trend: WorkUnitTrend,
     first_rejected_nodes: usize,
     accepted: CardinalityBoundaryAccepted,
     rejected: CardinalityBoundaryRejected,
     next_rejected: CardinalityBoundaryRejected,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum WorkUnitTrend {
+    #[default]
+    Unobserved,
+    NonDecreasing {
+        #[serde(skip_serializing)]
+        latest_work_units: usize,
+    },
+    Decreased {
+        nodes: usize,
+        previous_work_units: usize,
+        work_units: usize,
+    },
+}
+
+impl WorkUnitTrend {
+    fn observe(&mut self, observation: &CardinalityScanAccepted) {
+        *self = match *self {
+            Self::NonDecreasing { latest_work_units }
+                if observation.layout_work_units < latest_work_units =>
+            {
+                Self::Decreased {
+                    nodes: observation.nodes,
+                    previous_work_units: latest_work_units,
+                    work_units: observation.layout_work_units,
+                }
+            }
+            Self::Decreased { .. } => return,
+            Self::Unobserved | Self::NonDecreasing { .. } => Self::NonDecreasing {
+                latest_work_units: observation.layout_work_units,
+            },
+        };
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -486,7 +528,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let report = CalibrationReport {
-        schema_version: 2,
+        schema_version: 3,
         authoritative_date: args.authoritative_date,
         theme: args.theme,
         provenance: provenance(&workspace_root, preflight)?,
@@ -584,10 +626,7 @@ fn run_single_probe(
                         layout_work_units: rendered.evidence().layout_work_units(),
                         svg_sha256: sha256_hex(svg.as_bytes()),
                         svg_bytes: svg.len(),
-                        svg_elements: document
-                            .descendants()
-                            .filter(|node| node.is_element())
-                            .count(),
+                        svg_elements: svg_element_count(&document),
                     }
                 }
                 Ok(None) => return Err("SVG probe returned no diagram".into()),
@@ -611,10 +650,7 @@ fn run_single_probe(
                         layout_work_units: rendered.evidence().layout_work_units(),
                         svg_sha256: sha256_hex(svg.as_bytes()),
                         svg_bytes: svg.len(),
-                        svg_elements: document
-                            .descendants()
-                            .filter(|node| node.is_element())
-                            .count(),
+                        svg_elements: svg_element_count(&document),
                     }
                 }
                 Ok(None) => return Err("probe source was not recognized".into()),
@@ -637,7 +673,7 @@ fn run_single_probe(
     }
 
     Ok(SingleProbeReport {
-        schema_version: 2,
+        schema_version: 3,
         report_kind: "single_probe",
         authoritative_date: context.authoritative_date,
         theme: context.theme,
@@ -1077,11 +1113,8 @@ fn calibrate_fixture_corpus(
             layout_work_units: bounded_render.evidence().layout_work_units(),
             svg_sha256: sha256_hex(svg.as_bytes()),
             svg_bytes: svg.len(),
-            svg_elements: document
-                .descendants()
-                .filter(|node| node.is_element())
-                .count(),
-            profile_accepted: true,
+            svg_elements: svg_element_count(&document),
+            profile_admission: ProfileAdmission::Accepted,
         });
     }
 
@@ -1301,8 +1334,7 @@ fn find_flowchart_cardinality_boundary(
     let mut accepted_nodes = 0usize;
     let mut accepted_prefix_count = 0usize;
     let mut accepted_prefix_digest = Sha256::default();
-    let mut previous_work_units = None;
-    let mut accepted_prefix_work_units_non_decreasing = true;
+    let mut accepted_prefix_work_unit_trend = WorkUnitTrend::default();
     let first_rejected = 'scan: {
         for nodes in 1..=boundary_max_nodes {
             match scan_linear_flowchart_admission(&renderer, nodes)? {
@@ -1317,12 +1349,7 @@ fn find_flowchart_cardinality_boundary(
                         .map_err(|_| "Flowchart work does not fit the scan encoding")?;
                     let Ok(()) = accepted_prefix_digest.update(&nodes_u64.to_le_bytes());
                     let Ok(()) = accepted_prefix_digest.update(&work_u64.to_le_bytes());
-                    if previous_work_units
-                        .is_some_and(|previous| observation.layout_work_units < previous)
-                    {
-                        accepted_prefix_work_units_non_decreasing = false;
-                    }
-                    previous_work_units = Some(observation.layout_work_units);
+                    accepted_prefix_work_unit_trend.observe(&observation);
                 }
                 CardinalityScanProbe::Rejected(rejected) => break 'scan rejected,
             }
@@ -1368,7 +1395,7 @@ fn find_flowchart_cardinality_boundary(
         accepted_prefix_count,
         accepted_prefix_digest_encoding: "repeated u64-le(nodes) || u64-le(layout_work_units)",
         accepted_prefix_observations_sha256: encode_lower_hex(&observations_digest),
-        accepted_prefix_work_units_non_decreasing,
+        accepted_prefix_work_unit_trend,
         first_rejected_nodes: rejected_nodes,
         accepted,
         rejected,
@@ -1424,10 +1451,7 @@ fn probe_linear_flowchart(
                     layout_work_units: rendered.evidence().layout_work_units(),
                     svg_sha256: sha256_hex(svg.as_bytes()),
                     svg_bytes: svg.len(),
-                    svg_elements: document
-                        .descendants()
-                        .filter(|node| node.is_element())
-                        .count(),
+                    svg_elements: svg_element_count(&document),
                 },
             ))
         }
@@ -1558,10 +1582,7 @@ fn probe_architecture_iterations(
                     layout_work_units: rendered.evidence().layout_work_units(),
                     svg_sha256: sha256_hex(svg.as_bytes()),
                     svg_bytes: svg.len(),
-                    svg_elements: document
-                        .descendants()
-                        .filter(|node| node.is_element())
-                        .count(),
+                    svg_elements: svg_element_count(&document),
                 },
             ))
         }
@@ -1600,16 +1621,23 @@ fn architecture_iteration_source(configured_iterations: usize) -> String {
     source
 }
 
+fn svg_element_count(document: &roxmltree::Document<'_>) -> usize {
+    let Ok(descendants) = document.descendants();
+    descendants
+        .filter(|node| {
+            let Ok(kind) = node.is_element();
+            kind == roxmltree::NodeMatch::Matches
+        })
+        .count()
+}
+
 fn provenance(
     workspace_root: &Path,
     snapshot: SourceSnapshot,
 ) -> Result<Provenance, Box<dyn Error>> {
     let executable = env::current_exe()?.canonicalize()?;
-    Ok(Provenance {
+    Ok(Provenance::Verified {
         git_revision: snapshot.git_revision,
-        tracked_worktree_clean: true,
-        owned_inputs_tracked: true,
-        postflight_identical: true,
         cargo_lock_sha256: snapshot.cargo_lock_sha256,
         cargo_manifest_sha256: snapshot.cargo_manifest_sha256,
         corpus_manifest_sha256: snapshot.corpus_manifest_sha256,
@@ -1743,6 +1771,25 @@ fn sha256_file(path: &Path) -> Result<String, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_unit_trend_records_the_first_decrease() {
+        let mut trend = WorkUnitTrend::default();
+        for (nodes, layout_work_units) in [(1, 10), (2, 20), (3, 20), (4, 15), (5, 5)] {
+            trend.observe(&CardinalityScanAccepted {
+                nodes,
+                layout_work_units,
+            });
+        }
+        assert_eq!(
+            trend,
+            WorkUnitTrend::Decreased {
+                nodes: 4,
+                previous_work_units: 20,
+                work_units: 15,
+            }
+        );
+    }
 
     #[test]
     fn authoritative_date_requires_iso_shape() {

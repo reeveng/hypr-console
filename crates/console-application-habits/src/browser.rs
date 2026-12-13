@@ -1,8 +1,9 @@
 //! A WebExtension reports a hostname over the browser's native messaging API.
 //! The recorder accepts it only for the compositor window owned by that browser.
 
-use console_operating_system_linux::calendar::LinuxClock;
+use console_core_computer_concepts::Equality;
 use console_operating_system_linux::{Effect, run_shared, unix_datagram};
+use console_operating_system_wall_clock_local::SystemWallClock;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,10 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::activity::{Window, focused};
-use crate::{
-  Failure, LocalPrivateDirectories, Paths, Result, now, private_directory, setup::shell_word,
-  stored, xdg,
-};
+use crate::{Failure, Paths, Result, now, setup::shell_word, stored, xdg};
 
 const HOST: &str = "org.console.habits";
 const GECKO_ID: &str = "habits@console.local";
@@ -106,9 +104,11 @@ impl Sites {
 
       match filesystem::remove_file(&path).run(files) {
         Ok(()) => {}
-        Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-          Some(()) => {}
-          None => return Err(Failure::from(fault)),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          ::core::cmp::Ordering::Equal => {}
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+            return Err(Failure::from(fault));
+          }
         },
       }
 
@@ -133,7 +133,7 @@ impl Sites {
   }
 
   fn receive(&mut self) -> Result<()> {
-    let Ok(at) = run_shared(now(), &LinuxClock);
+    let Ok(at) = run_shared(now(), &SystemWallClock);
     self
       .signals
       .retain(|_, signal| signal.at.abs_diff(at) <= FRESH_SECONDS);
@@ -165,11 +165,11 @@ impl Sites {
         Err(_invalid_signal) => continue,
       };
 
-      match bool::then_some(signal.at.abs_diff(at) <= FRESH_SECONDS, ()) {
-        Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(signal.at.abs_diff(at)), &(FRESH_SECONDS)) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
           self.signals.insert(signal.pid, signal);
         }
-        None => {}
+        Some(::core::cmp::Ordering::Greater) | None => {}
       }
     }
 
@@ -177,7 +177,7 @@ impl Sites {
   }
 
   #[must_use]
-  pub fn domain(&self, window: &Window) -> core::result::Result<Option<String>, Never> {
+  pub fn domain(&self, window: &Window, at: u64) -> core::result::Result<Option<String>, Never> {
     let pid = match window.pid {
       Some(pid) => pid,
       None => return Ok(None),
@@ -187,34 +187,24 @@ impl Sites {
       None => return Ok(None),
     };
 
-    match bool::then_some(
-      signal.address != window.address
-        || signal.at.abs_diff({
-          let Ok(explicit_value) = run_shared(now(), &LinuxClock);
-          explicit_value
-        }) > FRESH_SECONDS,
-      (),
-    ) {
-      Some(()) => {
-        return Ok(None);
-      }
-      None => {}
-    }
+    let age = signal.at.abs_diff(at).cmp(&FRESH_SECONDS);
 
-    Ok(signal.domain.clone())
+    Ok(
+      match (Equality::from(signal.address == window.address), age) {
+        (Equality::Equal, Ordering::Less | Ordering::Equal) => signal.domain.clone(),
+        (Equality::Unequal, _) | (_, Ordering::Greater) => None,
+      },
+    )
   }
 }
 
 #[must_use]
 fn normalized_domain(text: &str) -> core::result::Result<Option<String>, Never> {
-  match bool::then_some(
-    text.len() > 253 || text.bytes().any(|byte| byte.is_ascii_whitespace()),
-    (),
-  ) {
-    Some(()) => {
-      return Ok(None);
-    }
-    None => {}
+  let whitespace = text.bytes().take(253).find(u8::is_ascii_whitespace);
+
+  match (text.len().cmp(&253), whitespace) {
+    (Ordering::Less | Ordering::Equal, None) => {}
+    (Ordering::Greater, _) | (_, Some(_)) => return Ok(None),
   }
 
   let host = match url::Host::parse(text) {
@@ -223,11 +213,11 @@ fn normalized_domain(text: &str) -> core::result::Result<Option<String>, Never> 
   };
   let normalized = host.to_string();
 
-  match bool::then_some(normalized != text.to_ascii_lowercase(), ()) {
-    Some(()) => {
+  match Equality::from(normalized == text.to_ascii_lowercase()) {
+    Equality::Unequal => {
       return Ok(None);
     }
-    None => {}
+    Equality::Equal => {}
   }
 
   let normalized_2 = normalized.trim_end_matches('.');
@@ -305,14 +295,12 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
 
   match run_shared(unix_datagram::connect(&path), &socket) {
     Ok(()) => {}
-    Err(fault) => match matches!(
+    Err(fault) => match Equality::from(matches!(
       fault.kind(),
       io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )
-    .then_some(())
-    {
-      Some(()) => return Ok(()),
-      None => return Err(Box::new(fault)),
+    )) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => return Err(Box::new(fault)),
     },
   }
 
@@ -346,7 +334,7 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
     }
     None => None,
   };
-  let Ok(at) = run_shared(now(), &LinuxClock);
+  let Ok(at) = run_shared(now(), &SystemWallClock);
   let signal = Site {
     pid,
     address: window.address,
@@ -358,14 +346,12 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
 
   match run_shared(unix_datagram::send(&vec), &socket) {
     Ok(()) => Ok(()),
-    Err(fault) => match matches!(
+    Err(fault) => match Equality::from(matches!(
       fault.kind(),
       io::ErrorKind::WouldBlock | io::ErrorKind::ConnectionRefused
-    )
-    .then_some(())
-    {
-      Some(()) => Ok(()),
-      None => Err(Box::new(fault)),
+    )) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => Err(Box::new(fault)),
     },
   }
 }
@@ -438,9 +424,9 @@ enum NativeRead {
 
 fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
   let outcome = iterate(bytes, |remaining| {
-    match remaining.is_empty().then_some(()) {
-      Some(()) => return Ok(Step::Halt(Ok(NativeRead::Complete))),
-      None => {}
+    match Emptiness::from(remaining.is_empty()) {
+      Emptiness::Empty => return Ok(Step::Halt(Ok(NativeRead::Complete))),
+      Emptiness::Nonempty => {}
     }
 
     let received = rustix::io::read(fd, &mut *remaining).map(|length| {
@@ -553,18 +539,18 @@ pub(crate) fn update_installed_launcher(
     local.join(env!("CARGO_BIN_NAME")),
     source.with_file_name("habits"),
   ] {
-    match (previous == installed).then_some(()) {
-      Some(()) => continue,
-      None => {}
+    match Equality::from(previous == installed) {
+      Equality::Equal => continue,
+      Equality::Unequal => {}
     }
 
     let script = launcher_script(&previous)?;
 
-    match bool::then_some(contents == script.as_bytes(), ()) {
-      Some(()) => {
+    match Equality::from(contents == script.as_bytes()) {
+      Equality::Equal => {
         return write_launcher(&launcher, installed);
       }
-      None => {}
+      Equality::Unequal => {}
     }
   }
 
@@ -577,7 +563,7 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
     BrowserFamily::Gecko => paths.state.join("firefox-extension"),
     BrowserFamily::Chromium => paths.state.join("chromium-extension"),
   };
-  private_directory(&extension).run(&mut LocalPrivateDirectories)?;
+  LocalFiles::run(filesystem::create_private_folders(&extension))?;
   let launcher = paths.state.join("native-messaging");
   let current_exe = crate::setup::executable().run(&mut crate::setup::LocalLauncher)?;
   write_launcher(&launcher, &current_exe)?;
@@ -683,6 +669,20 @@ mod tests {
       "a b",
     ] {
       assert_eq!(normalized_domain(invalid), Ok(None));
+    }
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
     }
   }
 }

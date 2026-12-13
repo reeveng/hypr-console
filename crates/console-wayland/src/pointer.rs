@@ -188,12 +188,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Found {
         found.sizes = Some(registry.bind(name, version.min(3), handle, ()));
       }
       "wl_seat" => found.seat = Some(registry.bind(name, version.min(5), handle, ())),
-      "wl_output" => match &found.screen {
-        None => {
-          found.screen = Some(registry.bind(name, version.min(3), handle, ()));
-        }
-        Some(_) => {}
-      },
+      "wl_output" => {
+        let _screen = found
+          .screen
+          .get_or_insert_with(|| registry.bind(name, version.min(3), handle, ()));
+      }
       _ => {}
     }
   }

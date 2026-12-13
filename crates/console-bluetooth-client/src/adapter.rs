@@ -29,10 +29,28 @@ pub enum Power {
   Off,
 }
 
+impl From<bool> for Power {
+  fn from(powered: bool) -> Self {
+    match powered {
+      true => Self::On,
+      false => Self::Off,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discovery {
   Searching,
   NotSearching,
+}
+
+impl From<bool> for Discovery {
+  fn from(searching: bool) -> Self {
+    match searching {
+      true => Self::Searching,
+      false => Self::NotSearching,
+    }
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

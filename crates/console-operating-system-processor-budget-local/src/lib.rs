@@ -1,0 +1,39 @@
+//! Select a worker budget provider for the target operating system.
+//! The `cores` effect supplies its limit as a budget for hosted worker pools.
+
+#![cfg(any(unix, windows))]
+#![forbid(unsafe_code)]
+
+use core::num::NonZeroU32;
+
+use console_concurrency::Cores;
+use console_core_never::Never;
+use console_operating_system_processor_budget::{Effect, ProcessorBudget, worker_limit};
+
+pub struct SystemProcessorBudget;
+
+impl SystemProcessorBudget {
+  pub fn run<Value, Failure>(
+    effect: impl Effect<Value, Failure, Self>,
+  ) -> Result<Value, Failure> {
+    effect.run(&mut Self)
+  }
+}
+
+impl ProcessorBudget for SystemProcessorBudget {
+  fn worker_limit(&self) -> Result<NonZeroU32, Never> {
+    cfg_select! {
+      target_os = "linux" => console_operating_system_processor_budget_linux::LinuxProcessorBudget.worker_limit(),
+      _ => console_operating_system_processor_budget_standard_library::StandardLibraryProcessorBudget.worker_limit(),
+    }
+  }
+}
+
+#[must_use]
+pub fn cores() -> impl Effect<Cores, Never, SystemProcessorBudget> {
+  |provider: &mut SystemProcessorBudget| {
+    let Ok(limit) = worker_limit().run(provider);
+
+    Cores::limited(limit)
+  }
+}

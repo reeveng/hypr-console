@@ -41,12 +41,13 @@ pub mod bluetooth;
 pub mod bus;
 mod compositor;
 mod endpoint;
+mod host;
 pub mod ipc;
+pub mod path_changes;
 pub mod pool;
 pub mod serving;
 mod socket_effect;
 pub mod sources;
-pub mod watching;
 mod wifi;
 mod workspace;
 
@@ -73,7 +74,7 @@ pub enum Unserved {
   Scope(Box<Cause<Unserved>>),
   Source(sources::Origin, Box<Cause<std::io::Error>>),
   Waking(std::io::Error),
-  Waiting(rustix::io::Errno),
+  Waiting(std::io::Error),
 }
 
 impl std::fmt::Display for Unserved {

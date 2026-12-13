@@ -36,6 +36,15 @@ pub enum Presence {
   Absent,
 }
 
+impl From<bool> for Presence {
+  fn from(present: bool) -> Self {
+    match present {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeMatch {
   Matches,

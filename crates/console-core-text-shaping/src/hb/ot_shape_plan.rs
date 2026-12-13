@@ -7,13 +7,14 @@ use crate::hb::common::HB_FEATURE_GLOBAL_END;
 use crate::hb::common::HB_FEATURE_GLOBAL_START;
 
 use super::aat::map::*;
+use super::face::Tracking;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shaper::*;
 use super::{Direction, Feature, Language, Script, hb_font_t, hb_mask_t};
 
 /// A reusable plan for shaping a text buffer.
-pub struct hb_ot_shape_plan_t {
+pub struct ShapePlan {
   pub(crate) direction: Direction,
   pub(crate) script: Option<Script>,
   pub(crate) language: Option<Language>,
@@ -42,7 +43,7 @@ pub struct hb_ot_shape_plan_t {
   pub(crate) apply_kern: bool,
   pub(crate) apply_kerx: bool,
   pub(crate) apply_morx: bool,
-  pub(crate) apply_trak: bool,
+  pub(crate) tracking: Tracking,
 
   pub(crate) user_features: Vec<Feature>,
 }
@@ -72,7 +73,7 @@ impl AnyFont for crate::font::FontInstance {
   }
 }
 
-impl hb_ot_shape_plan_t {
+impl ShapePlan {
   /// Returns a plan that can be used for shaping any buffer with the
   /// provided properties.
   pub fn new(
@@ -157,7 +158,7 @@ impl<'a> ShapePlanKey<'a> {
   }
 
   /// Returns true if this key is a match for the given shape plan.
-  pub fn matches(&self, plan: &hb_ot_shape_plan_t) -> bool {
+  pub fn matches(&self, plan: &ShapePlan) -> bool {
     self.script == plan.script
       && self.direction == plan.direction
       && self.language == plan.language.as_ref()
@@ -190,11 +191,11 @@ fn features_equivalent(features_a: &[Feature], features_b: &[Feature]) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use super::hb_ot_shape_plan_t;
+  use super::ShapePlan;
 
   #[test]
   fn test_shape_plan_is_send_and_sync() {
     fn ensure_send_and_sync<T: Send + Sync>() {}
-    ensure_send_and_sync::<hb_ot_shape_plan_t>();
+    ensure_send_and_sync::<ShapePlan>();
   }
 }

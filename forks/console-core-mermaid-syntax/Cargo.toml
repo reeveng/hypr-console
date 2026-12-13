@@ -102,6 +102,7 @@ system-random = ["merman-model/system-random"]
 system-timing = ["merman-model/system-timing"]
 
 [dependencies]
+console-core-time = { path = "../../crates/console-core-time" }
 merman-markup = { package = "console-core-mermaid-markup", path = "../console-core-mermaid-markup", version = "=0.10.0-alpha.2", default-features = false, features = ["html", "url"] }
 merman-model = { package = "console-core-mermaid-model", path = "../console-core-mermaid-model", version = "=0.10.0-alpha.2", default-features = false, features = ["html-entities"] }
 cssparser = { version = "0.38.0", default-features = false, features = ["fast_match_byte"] }

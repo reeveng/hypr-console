@@ -12,7 +12,7 @@ use core::arch::aarch64::*;
 use archmage::{Arm64, SimdToken, arcane};
 
 #[cfg(target_arch = "aarch64")]
-use archmage::intrinsics::aarch64 as safe_simd;
+use archmage::intrinsics::aarch64;
 
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::dav1d::headers::Rav1dFilterMode;
@@ -25,7 +25,7 @@ use crate::src::internal::MAX_COMPOUND_SAMPLES;
 use crate::src::internal::SegmentMask;
 use crate::src::levels::Filter2d;
 #[cfg(target_arch = "aarch64")]
-use crate::src::mc::get_filter as get_filter_coeff;
+use crate::src::mc::get_filter;
 use crate::src::safe_simd::pixel_access::Flex;
 use crate::src::strided::Strided as _;
 #[cfg(target_arch = "aarch64")]
@@ -66,24 +66,21 @@ fn avg_8bpc_inner(_token: Arm64, block: CompoundBlock<'_>) -> Result<(), BlendLa
     for (output, left, right) in wide {
       let [left_low, left_high]: &[[i16; 8]; 2] = zerocopy::transmute_ref!(left);
       let [right_low, right_high]: &[[i16; 8]; 2] = zerocopy::transmute_ref!(right);
-      let low = vaddq_s16(
-        safe_simd::vld1q_s16(left_low),
-        safe_simd::vld1q_s16(right_low),
-      );
+      let low = vaddq_s16(aarch64::vld1q_s16(left_low), aarch64::vld1q_s16(right_low));
       let high = vaddq_s16(
-        safe_simd::vld1q_s16(left_high),
-        safe_simd::vld1q_s16(right_high),
+        aarch64::vld1q_s16(left_high),
+        aarch64::vld1q_s16(right_high),
       );
       let low_bytes = vqmovun_s16(vqrdmulhq_n_s16(low, 1024));
       let high_bytes = vqmovun_s16(vqrdmulhq_n_s16(high, 1024));
-      safe_simd::vst1q_u8(output, vcombine_u8(low_bytes, high_bytes));
+      aarch64::vst1q_u8(output, vcombine_u8(low_bytes, high_bytes));
     }
 
     let Ok(narrow) = row.blocks::<8>();
 
     for (output, left, right) in narrow {
-      let sum = vaddq_s16(safe_simd::vld1q_s16(left), safe_simd::vld1q_s16(right));
-      safe_simd::vst1_u8(output, vqmovun_s16(vqrdmulhq_n_s16(sum, 1024)));
+      let sum = vaddq_s16(aarch64::vld1q_s16(left), aarch64::vld1q_s16(right));
+      aarch64::vst1_u8(output, vqmovun_s16(vqrdmulhq_n_s16(sum, 1024)));
     }
 
     let Ok(pixels) = row.pixels();
@@ -121,8 +118,8 @@ fn avg_16bpc_inner(
     let Ok(vectors) = row.blocks::<8>();
 
     for (output, left, right) in vectors {
-      let first = safe_simd::vld1q_s16(left);
-      let second = safe_simd::vld1q_s16(right);
+      let first = aarch64::vld1q_s16(left);
+      let second = aarch64::vld1q_s16(right);
       let first_low = vmovl_s16(vget_low_s16(first));
       let first_high = vmovl_s16(vget_high_s16(first));
       let second_low = vmovl_s16(vget_low_s16(second));
@@ -141,7 +138,7 @@ fn avg_16bpc_inner(
         vmovn_u32(vreinterpretq_u32_s32(low)),
         vmovn_u32(vreinterpretq_u32_s32(high)),
       );
-      safe_simd::vst1q_u16(output, words);
+      aarch64::vst1q_u16(output, words);
     }
 
     let Ok(pixels) = row.pixels();
@@ -173,8 +170,8 @@ fn w_avg_8bpc_inner(
     let Ok(vectors) = row.blocks::<8>();
 
     for (output, left, right) in vectors {
-      let first = safe_simd::vld1q_s16(left);
-      let second = safe_simd::vld1q_s16(right);
+      let first = aarch64::vld1q_s16(left);
+      let second = aarch64::vld1q_s16(right);
       let difference = vsubq_s16(first, second);
       let diff_low = vmovl_s16(vget_low_s16(difference));
       let diff_high = vmovl_s16(vget_high_s16(difference));
@@ -190,7 +187,7 @@ fn w_avg_8bpc_inner(
       );
       let low = vmovn_s32(vshrq_n_s32::<8>(sum_low));
       let high = vmovn_s32(vshrq_n_s32::<8>(sum_high));
-      safe_simd::vst1_u8(output, vqmovun_s16(vcombine_s16(low, high)));
+      aarch64::vst1_u8(output, vqmovun_s16(vcombine_s16(low, high)));
     }
 
     let Ok(pixels) = row.pixels();
@@ -241,8 +238,8 @@ fn w_avg_16bpc_inner(
     let Ok(vectors) = row.blocks::<4>();
 
     for (output, left, right) in vectors {
-      let first = vmovl_s16(safe_simd::vld1_s16(left));
-      let second = vmovl_s16(safe_simd::vld1_s16(right));
+      let first = vmovl_s16(aarch64::vld1_s16(left));
+      let second = vmovl_s16(aarch64::vld1_s16(right));
       let sum = vaddq_s32(
         vaddq_s32(
           vmulq_s32(first, first_weight),
@@ -252,7 +249,7 @@ fn w_avg_16bpc_inner(
       );
       let weighted = vshlq_s32(sum, right_shift);
       let pixels = vmaxq_s32(vminq_s32(weighted, maximum_vector), zero);
-      safe_simd::vst1_u16(output, vmovn_u32(vreinterpretq_u32_s32(pixels)));
+      aarch64::vst1_u16(output, vmovn_u32(vreinterpretq_u32_s32(pixels)));
     }
 
     let Ok(pixels) = row.pixels();
@@ -299,10 +296,10 @@ fn mask_8bpc_inner(
     let (weight_vectors, weight_tail) = mask_row.as_chunks::<8>();
 
     for ((output, left, right), weights_block) in vectors.zip(weight_vectors) {
-      let first = safe_simd::vld1q_s16(left);
-      let second = safe_simd::vld1q_s16(right);
+      let first = aarch64::vld1q_s16(left);
+      let second = aarch64::vld1q_s16(right);
       let difference = vsubq_s16(first, second);
-      let weights_short = vreinterpretq_s16_u16(vmovl_u8(safe_simd::vld1_u8(weights_block)));
+      let weights_short = vreinterpretq_s16_u16(vmovl_u8(aarch64::vld1_u8(weights_block)));
       let diff_low = vmovl_s16(vget_low_s16(difference));
       let diff_high = vmovl_s16(vget_high_s16(difference));
       let weight_low = vmovl_s16(vget_low_s16(weights_short));
@@ -325,7 +322,7 @@ fn mask_8bpc_inner(
       );
       let low = vmovn_s32(vshrq_n_s32::<10>(sum_low));
       let high = vmovn_s32(vshrq_n_s32::<10>(sum_high));
-      safe_simd::vst1_u8(output, vqmovun_s16(vcombine_s16(low, high)));
+      aarch64::vst1_u8(output, vqmovun_s16(vcombine_s16(low, high)));
     }
 
     let Ok(pixels) = row.pixels();
@@ -373,10 +370,10 @@ fn mask_16bpc_inner(
     let (weight_vectors, weight_tail) = mask_row.as_chunks::<4>();
 
     for ((output, left, right), &[a, b, c, d]) in vectors.zip(weight_vectors) {
-      let first = vmovl_s16(safe_simd::vld1_s16(left));
-      let second = vmovl_s16(safe_simd::vld1_s16(right));
+      let first = vmovl_s16(aarch64::vld1_s16(left));
+      let second = vmovl_s16(aarch64::vld1_s16(right));
       let weights_bytes = [a, b, c, d, 0, 0, 0, 0];
-      let weights_words = vmovl_u8(safe_simd::vld1_u8(&weights_bytes));
+      let weights_words = vmovl_u8(aarch64::vld1_u8(&weights_bytes));
       let first_weight = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(weights_words)));
       let second_weight = vsubq_s32(full, first_weight);
       let sum = vaddq_s32(
@@ -388,7 +385,7 @@ fn mask_16bpc_inner(
       );
       let weighted = vshlq_s32(sum, right_shift);
       let samples = vmaxq_s32(vminq_s32(weighted, maximum_vector), zero);
-      safe_simd::vst1_u16(output, vmovn_u32(vreinterpretq_u32_s32(samples)));
+      aarch64::vst1_u16(output, vmovn_u32(vreinterpretq_u32_s32(samples)));
     }
 
     let Ok(pixels) = row.pixels();
@@ -571,8 +568,8 @@ fn w_mask_8bpc_inner(
     let mut col = 0;
 
     while col + 8 <= w {
-      let t1 = safe_simd::vld1q_s16(tmp1_row[col..][..8].try_into().unwrap());
-      let t2 = safe_simd::vld1q_s16(tmp2_row[col..][..8].try_into().unwrap());
+      let t1 = aarch64::vld1q_s16(tmp1_row[col..][..8].try_into().unwrap());
+      let t2 = aarch64::vld1q_s16(tmp2_row[col..][..8].try_into().unwrap());
 
       let diff = vsubq_s16(t1, t2);
       let abs_diff = vabsq_s16(diff);
@@ -626,11 +623,11 @@ fn w_mask_8bpc_inner(
       let result_u8 = vqmovun_s16(narrow_16);
 
       let dst_arr: &mut [u8; 8] = (&mut dst_row[col..col + 8]).try_into().unwrap();
-      safe_simd::vst1_u8(dst_arr, result_u8);
+      aarch64::vst1_u8(dst_arr, result_u8);
 
       let m_narrow = vqmovun_s16(m_16);
       let m_arr: &mut [u8; 8] = (&mut mrow[col..col + 8]).try_into().unwrap();
-      safe_simd::vst1_u8(m_arr, m_narrow);
+      aarch64::vst1_u8(m_arr, m_narrow);
 
       col += 8;
     }
@@ -940,8 +937,8 @@ fn byte_bilinear_pair(
   shift: u32,
 ) -> Result<int16x8_t, Never> {
   let [first, second] = input;
-  let low = vreinterpretq_s16_u16(vmovl_u8(safe_simd::vld1_u8(first)));
-  let high = vreinterpretq_s16_u16(vmovl_u8(safe_simd::vld1_u8(second)));
+  let low = vreinterpretq_s16_u16(vmovl_u8(aarch64::vld1_u8(first)));
+  let high = vreinterpretq_s16_u16(vmovl_u8(aarch64::vld1_u8(second)));
   let Ok(left) = wrapped::<_, i16>(weights.first);
   let Ok(right) = wrapped::<_, i16>(weights.second);
   let sum = vaddq_s16(
@@ -968,10 +965,10 @@ fn byte_bilinear_filtered(
   let c1 = vdupq_n_s32(weights.second);
   let bias = vdupq_n_s32(1_i32.wrapping_shl(shift).wrapping_shr(1));
   let right = vdupq_n_s32(shift.cast_signed().wrapping_neg());
-  let first_a = vmulq_s32(safe_simd::vld1q_s32(first_low), c0);
-  let first_b = vmulq_s32(safe_simd::vld1q_s32(first_high), c0);
-  let second_a = vmulq_s32(safe_simd::vld1q_s32(second_low), c1);
-  let second_b = vmulq_s32(safe_simd::vld1q_s32(second_high), c1);
+  let first_a = vmulq_s32(aarch64::vld1q_s32(first_low), c0);
+  let first_b = vmulq_s32(aarch64::vld1q_s32(first_high), c0);
+  let second_a = vmulq_s32(aarch64::vld1q_s32(second_low), c1);
+  let second_b = vmulq_s32(aarch64::vld1q_s32(second_high), c1);
   let lower = vshlq_s32(vaddq_s32(vaddq_s32(first_a, second_a), bias), right);
   let upper = vshlq_s32(vaddq_s32(vaddq_s32(first_b, second_b), bias), right);
   Ok(vcombine_s16(vmovn_s32(lower), vmovn_s32(upper)))
@@ -1043,7 +1040,7 @@ fn store_bilinear_pixels(
   output: &mut [u8; 8],
   input: int16x8_t,
 ) -> Result<(), Never> {
-  safe_simd::vst1_u8(output, vqmovun_s16(input));
+  aarch64::vst1_u8(output, vqmovun_s16(input));
   Ok(())
 }
 
@@ -1053,7 +1050,7 @@ fn store_bilinear_predictors(
   output: &mut [i16; 8],
   input: int16x8_t,
 ) -> Result<(), Never> {
-  safe_simd::vst1q_s16(output, input);
+  aarch64::vst1q_s16(output, input);
   Ok(())
 }
 
@@ -1236,14 +1233,14 @@ fn h_filter_8tap_16bpc_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let s0 = safe_simd::vld1_u16(src[col..][..4].try_into().unwrap());
-    let s1 = safe_simd::vld1_u16(src[col + 1..][..4].try_into().unwrap());
-    let s2 = safe_simd::vld1_u16(src[col + 2..][..4].try_into().unwrap());
-    let s3 = safe_simd::vld1_u16(src[col + 3..][..4].try_into().unwrap());
-    let s4 = safe_simd::vld1_u16(src[col + 4..][..4].try_into().unwrap());
-    let s5 = safe_simd::vld1_u16(src[col + 5..][..4].try_into().unwrap());
-    let s6 = safe_simd::vld1_u16(src[col + 6..][..4].try_into().unwrap());
-    let s7 = safe_simd::vld1_u16(src[col + 7..][..4].try_into().unwrap());
+    let s0 = aarch64::vld1_u16(src[col..][..4].try_into().unwrap());
+    let s1 = aarch64::vld1_u16(src[col + 1..][..4].try_into().unwrap());
+    let s2 = aarch64::vld1_u16(src[col + 2..][..4].try_into().unwrap());
+    let s3 = aarch64::vld1_u16(src[col + 3..][..4].try_into().unwrap());
+    let s4 = aarch64::vld1_u16(src[col + 4..][..4].try_into().unwrap());
+    let s5 = aarch64::vld1_u16(src[col + 5..][..4].try_into().unwrap());
+    let s6 = aarch64::vld1_u16(src[col + 6..][..4].try_into().unwrap());
+    let s7 = aarch64::vld1_u16(src[col + 7..][..4].try_into().unwrap());
 
     let s0_32 = vreinterpretq_s32_u32(vmovl_u16(s0));
     let s1_32 = vreinterpretq_s32_u32(vmovl_u16(s1));
@@ -1273,7 +1270,7 @@ fn h_filter_8tap_16bpc_neon(
     );
 
     let dst_arr: &mut [i32; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1q_s32(dst_arr, result);
+    aarch64::vst1q_s32(dst_arr, result);
     col += 4;
   }
 
@@ -1327,14 +1324,14 @@ fn v_filter_8tap_16bpc_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let r0 = safe_simd::vld1q_s32(mid[0][col..][..4].try_into().unwrap());
-    let r1 = safe_simd::vld1q_s32(mid[1][col..][..4].try_into().unwrap());
-    let r2 = safe_simd::vld1q_s32(mid[2][col..][..4].try_into().unwrap());
-    let r3 = safe_simd::vld1q_s32(mid[3][col..][..4].try_into().unwrap());
-    let r4 = safe_simd::vld1q_s32(mid[4][col..][..4].try_into().unwrap());
-    let r5 = safe_simd::vld1q_s32(mid[5][col..][..4].try_into().unwrap());
-    let r6 = safe_simd::vld1q_s32(mid[6][col..][..4].try_into().unwrap());
-    let r7 = safe_simd::vld1q_s32(mid[7][col..][..4].try_into().unwrap());
+    let r0 = aarch64::vld1q_s32(mid[0][col..][..4].try_into().unwrap());
+    let r1 = aarch64::vld1q_s32(mid[1][col..][..4].try_into().unwrap());
+    let r2 = aarch64::vld1q_s32(mid[2][col..][..4].try_into().unwrap());
+    let r3 = aarch64::vld1q_s32(mid[3][col..][..4].try_into().unwrap());
+    let r4 = aarch64::vld1q_s32(mid[4][col..][..4].try_into().unwrap());
+    let r5 = aarch64::vld1q_s32(mid[5][col..][..4].try_into().unwrap());
+    let r6 = aarch64::vld1q_s32(mid[6][col..][..4].try_into().unwrap());
+    let r7 = aarch64::vld1q_s32(mid[7][col..][..4].try_into().unwrap());
 
     let mut sum = vmulq_n_s32(r0, c0);
     sum = vmlaq_n_s32(sum, r1, c1);
@@ -1361,7 +1358,7 @@ fn v_filter_8tap_16bpc_neon(
 
     let narrow = vqmovun_s32(clamped);
     let dst_arr: &mut [u16; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1_u16(dst_arr, narrow);
+    aarch64::vst1_u16(dst_arr, narrow);
     col += 4;
   }
 
@@ -1420,8 +1417,8 @@ fn put_8tap_16bpc_inner(
       ::core::result::Result::Ok(converted_position) => converted_position,
     }) - 2;
 
-  let Ok(fh) = get_filter_coeff(mx, w, h_filter_type);
-  let Ok(fv) = get_filter_coeff(my, h, v_filter_type);
+  let Ok(fh) = get_filter(mx, w, h_filter_type);
+  let Ok(fv) = get_filter(my, h, v_filter_type);
 
   match (fh, fv) {
     (Some(fh), Some(fv)) => {
@@ -1554,14 +1551,14 @@ fn v_filter_8tap_16bpc_to_i16_neon(
       &[_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
     });
 
-    let r0 = safe_simd::vld1q_s32(mid[0][col..][..4].try_into().unwrap());
-    let r1 = safe_simd::vld1q_s32(mid[1][col..][..4].try_into().unwrap());
-    let r2 = safe_simd::vld1q_s32(mid[2][col..][..4].try_into().unwrap());
-    let r3 = safe_simd::vld1q_s32(mid[3][col..][..4].try_into().unwrap());
-    let r4 = safe_simd::vld1q_s32(mid[4][col..][..4].try_into().unwrap());
-    let r5 = safe_simd::vld1q_s32(mid[5][col..][..4].try_into().unwrap());
-    let r6 = safe_simd::vld1q_s32(mid[6][col..][..4].try_into().unwrap());
-    let r7 = safe_simd::vld1q_s32(mid[7][col..][..4].try_into().unwrap());
+    let r0 = aarch64::vld1q_s32(mid[0][col..][..4].try_into().unwrap());
+    let r1 = aarch64::vld1q_s32(mid[1][col..][..4].try_into().unwrap());
+    let r2 = aarch64::vld1q_s32(mid[2][col..][..4].try_into().unwrap());
+    let r3 = aarch64::vld1q_s32(mid[3][col..][..4].try_into().unwrap());
+    let r4 = aarch64::vld1q_s32(mid[4][col..][..4].try_into().unwrap());
+    let r5 = aarch64::vld1q_s32(mid[5][col..][..4].try_into().unwrap());
+    let r6 = aarch64::vld1q_s32(mid[6][col..][..4].try_into().unwrap());
+    let r7 = aarch64::vld1q_s32(mid[7][col..][..4].try_into().unwrap());
 
     let mut sum = vmulq_n_s32(r0, c0);
     sum = vmlaq_n_s32(sum, r1, c1);
@@ -1585,7 +1582,7 @@ fn v_filter_8tap_16bpc_to_i16_neon(
 
     let result = vqmovn_s32(sum);
     let dst_arr: &mut [i16; 4] = (&mut dst[col..col + 4]).try_into().unwrap();
-    safe_simd::vst1_s16(dst_arr, result);
+    aarch64::vst1_s16(dst_arr, result);
     col += 4;
   }
 
@@ -1640,8 +1637,8 @@ fn prep_8tap_16bpc_inner(
 
   let h_sh = 6 - intermediate_bits;
 
-  let Ok(fh) = get_filter_coeff(mx, w, h_filter_type);
-  let Ok(fv) = get_filter_coeff(my, h, v_filter_type);
+  let Ok(fh) = get_filter(mx, w, h_filter_type);
+  let Ok(fv) = get_filter(my, h, v_filter_type);
 
   match (fh, fv) {
     (Some(fh), Some(fv)) => {
@@ -2434,21 +2431,22 @@ wrong at 12 — the bug shape this module hunts."###]
   }
 
   impl Report {
-    fn record(&mut self, label: &str, ok: bool, detail: impl FnOnce() -> String) {
+    fn record<Mismatch>(
+      &mut self,
+      label: &str,
+      mismatch: Option<Mismatch>,
+      detail: impl FnOnce(Mismatch) -> String,
+    ) {
       self.cells += 1;
 
-      match { ::core::primitive::bool::then_some(!ok, ()) } {
-        ::core::option::Option::Some(()) => {
-          match { ::core::primitive::bool::then_some(self.first.is_none(), ()) } {
-            ::core::option::Option::Some(()) => {
-              self.first = Some(format!("{label}: {}", detail()));
-            }
-            ::core::option::Option::None => {}
-          }
-
+      match mismatch {
+        Some(mismatch) => {
+          let _first = self
+            .first
+            .get_or_insert_with(|| format!("{label}: {}", detail(mismatch)));
           self.bad.push(label.to_string());
         }
-        ::core::option::Option::None => {}
+        None => {}
       }
     }
 
@@ -2721,7 +2719,7 @@ away at both ends."###]
           t2: <i32 as ::core::convert::From<::core::primitive::i16>>::from(t2[y * w + x]),
         }))
       });
-      rep.record(&format!("avg8 {w}x{h}"), bad.is_none(), || fmt_bad(bad));
+      rep.record(&format!("avg8 {w}x{h}"), bad, fmt_bad);
 
       for &weight in &[0i32, 1, 4, 8, 12, 15, 16] {
         let mut got_2 = vec![0u8; h * stride];
@@ -2735,11 +2733,7 @@ away at both ends."###]
             weight,
           }))
         });
-        rep.record(
-          &format!("w_avg8 wt={weight} {w}x{h}"),
-          bad_2.is_none(),
-          || fmt_bad(bad_2),
-        );
+        rep.record(&format!("w_avg8 wt={weight} {w}x{h}"), bad_2, fmt_bad);
       }
 
       let mut got_3 = vec![0u8; h * stride];
@@ -2753,9 +2747,7 @@ away at both ends."###]
           m: <i32 as ::core::convert::From<::core::primitive::u8>>::from(m[y * w + x]),
         }))
       });
-      rep.record(&format!("mask8 {w}x{h}"), bad_3.is_none(), || {
-        fmt_bad(bad_3)
-      });
+      rep.record(&format!("mask8 {w}x{h}"), bad_3, fmt_bad);
 
       for &(ss_hor, ss_ver) in &[(false, false), (true, false), (true, true)] {
         for &sign in &[0u8, 1] {
@@ -2788,8 +2780,8 @@ away at both ends."###]
           });
           rep.record(
             &format!("w_mask8 px sign={sign} ss=({ss_hor},{ss_ver}) {w}x{h}"),
-            bad_4.is_none(),
-            || fmt_bad(bad_4),
+            bad_4,
+            fmt_bad,
           );
 
           let mut want = vec![0u8; mask_w * mask_h];
@@ -2838,8 +2830,8 @@ away at both ends."###]
             });
           rep.record(
             &format!("w_mask8 seg sign={sign} ss=({ss_hor},{ss_ver}) {w}x{h}"),
-            bad_seg.is_none(),
-            || fmt_bad(bad_seg),
+            bad_seg,
+            fmt_bad,
           );
         }
       }
@@ -2878,8 +2870,7 @@ away at both ends."###]
   }
 
   #[must_use]
-  fn fmt_bad(bad: Option<(usize, usize, u32, u32)>) -> String {
-    let (x, y, g, w) = bad.expect("only called on a failing cell");
+  fn fmt_bad((x, y, g, w): (usize, usize, u32, u32)) -> String {
     format!("at ({x},{y}) neon={g} scalar={w}")
   }
 
@@ -2955,8 +2946,8 @@ Returns the modal step, which is robust to the clamped ends."###]
       });
       rep.record(
         &format!("avg16 bd={bitdepth} shift"),
-        got == Some(want),
-        || format!("input step {got:?}, expected {want} (= 2^(intermediate_bits+1))"),
+        (got != Some(want)).then_some((got, want)),
+        |(got, want)| format!("input step {got:?}, expected {want} (= 2^(intermediate_bits+1))"),
       );
 
       let want_2 = 1i32 << ib;
@@ -2991,14 +2982,8 @@ Returns the modal step, which is robust to the clamped ends."###]
       });
       rep.record(
         &format!("w_avg16 bd={bitdepth} shift"),
-        got_2 == Some(want_2),
-        || {
-          format!(
-            "input step {got:?}, expected {want} (= 2^intermediate_bits)",
-            want = want_2,
-            got = got_2
-          )
-        },
+        (got_2 != Some(want_2)).then_some((got_2, want_2)),
+        |(got, want)| format!("input step {got:?}, expected {want} (= 2^intermediate_bits)"),
       );
 
       let want_3 = 1i32 << ib;
@@ -3023,14 +3008,8 @@ Returns the modal step, which is robust to the clamped ends."###]
       });
       rep.record(
         &format!("mask16 bd={bitdepth} shift"),
-        got_3 == Some(want_3),
-        || {
-          format!(
-            "input step {got:?}, expected {want} (= 2^intermediate_bits)",
-            want = want_3,
-            got = got_3
-          )
-        },
+        (got_3 != Some(want_3)).then_some((got_3, want_3)),
+        |(got, want)| format!("input step {got:?}, expected {want} (= 2^intermediate_bits)"),
       );
     }
 
@@ -3158,8 +3137,8 @@ place the 12-bit `intermediate_bits` term appears."###]
 
           rep.record(
             &format!("w_mask16 seg bd={bitdepth} sign={sign} {w}x{h}"),
-            bad.is_none(),
-            || fmt_bad(bad),
+            bad,
+            fmt_bad,
           );
         }
       }
@@ -3257,11 +3236,7 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
               .clamp(0, bd_max),
           )
         });
-        rep.record(
-          &format!("avg16 bd={bitdepth} {w}x{h}"),
-          bad.is_none(),
-          || fmt_bad(bad),
-        );
+        rep.record(&format!("avg16 bd={bitdepth} {w}x{h}"), bad, fmt_bad);
 
         for &weight in &[0i32, 1, 4, 8, 12, 15, 16] {
           let mut got_2 = vec![0u16; h * stride];
@@ -3291,8 +3266,8 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
           });
           rep.record(
             &format!("w_avg16 bd={bitdepth} wt={weight} {w}x{h}"),
-            bad_2.is_none(),
-            || fmt_bad(bad_2),
+            bad_2,
+            fmt_bad,
           );
         }
 
@@ -3312,11 +3287,7 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
             .clamp(0, bd_max),
           )
         });
-        rep.record(
-          &format!("mask16 bd={bitdepth} {w}x{h}"),
-          bad_3.is_none(),
-          || fmt_bad(bad_3),
-        );
+        rep.record(&format!("mask16 bd={bitdepth} {w}x{h}"), bad_3, fmt_bad);
 
         for &(ss_hor, ss_ver) in &[(false, false), (true, false), (true, true)] {
           for &sign in &[0u8, 1] {
@@ -3376,8 +3347,8 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
             });
             rep.record(
               &format!("w_mask16 px bd={bitdepth} sign={sign} ss=({ss_hor},{ss_ver}) {w}x{h}"),
-              bad_4.is_none(),
-              || fmt_bad(bad_4),
+              bad_4,
+              fmt_bad,
             );
 
             let mut want = vec![0u8; mask_w * mask_h];
@@ -3430,8 +3401,8 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
               });
             rep.record(
               &format!("w_mask16 seg bd={bitdepth} sign={sign} ss=({ss_hor},{ss_ver}) {w}x{h}"),
-              bad_seg.is_none(),
-              || fmt_bad(bad_seg),
+              bad_seg,
+              fmt_bad,
             );
           }
         }

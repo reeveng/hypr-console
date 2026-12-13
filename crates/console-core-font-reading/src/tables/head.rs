@@ -6,6 +6,29 @@ use console_core_never::Never;
 use core::ops::Range;
 use font_types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
 
+fn format_flags(
+  output: &mut core::fmt::Formatter<'_>,
+  bits: u16,
+  members: &[(&str, u16)],
+) -> core::fmt::Result {
+  let names = members
+    .iter()
+    .filter(|(_name, flag)| bits & flag == *flag)
+    .map(|(name, _flag)| *name);
+  let mut separator = "";
+
+  for name in names {
+    output.write_str(separator)?;
+    output.write_str(name)?;
+    separator = " | ";
+  }
+
+  match separator.len() {
+    0 => output.write_str("(empty)"),
+    1.. => Ok(()),
+  }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::AnyBitPattern)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(transparent)]
@@ -212,26 +235,7 @@ impl core::fmt::Debug for MacStyle {
       ("CONDENSED", 0x0020u16),
       ("EXTENDED", 0x0040u16),
     ];
-    let mut names = members
-      .iter()
-      .filter(|(_name, bits)| self.bits & bits == *bits)
-      .map(|(name, _bits)| *name)
-      .peekable();
-
-    match names.peek() {
-      None => output.write_str("(empty)"),
-      Some(_) => {
-        let mut separator = "";
-
-        for name in names {
-          output.write_str(separator)?;
-          output.write_str(name)?;
-          separator = " | ";
-        }
-
-        Ok(())
-      }
-    }
+    format_flags(output, self.bits, &members)
   }
 }
 
@@ -480,26 +484,7 @@ impl core::fmt::Debug for Flags {
       ("OPTIMIZED_FOR_CLEARTYPE", 0x2000u16),
       ("LAST_RESORT_FONT", 0x4000u16),
     ];
-    let mut names = members
-      .iter()
-      .filter(|(_name, bits)| self.bits & bits == *bits)
-      .map(|(name, _bits)| *name)
-      .peekable();
-
-    match names.peek() {
-      None => output.write_str("(empty)"),
-      Some(_) => {
-        let mut separator = "";
-
-        for name in names {
-          output.write_str(separator)?;
-          output.write_str(name)?;
-          separator = " | ";
-        }
-
-        Ok(())
-      }
-    }
+    format_flags(output, self.bits, &members)
   }
 }
 

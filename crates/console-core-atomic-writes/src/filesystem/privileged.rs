@@ -2,17 +2,19 @@
 
 use std::fs::{File, Metadata, ReadDir};
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use console_core_never::Never;
+use console_operating_system_files::transactions;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::process::{Gid, Uid};
 
 use super::Ownership;
-use crate::location::{Location, make_directories, open_directory};
+use crate::location::{
+  Location, checked, make_directories, make_directories_with_mode, open_directory,
+};
 
 pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
   let input = open_read_only(from)?;
@@ -28,7 +30,8 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
   }
 
   let target = location(to)?;
-  let mode = Mode::from_raw_mode(source.mode() & 0o777);
+  let permission_bits = fs::RawMode::try_from(source.mode() & 0o777).map_err(io::Error::other)?;
+  let mode = Mode::from_raw_mode(permission_bits);
   crate::commit(&target, to, &bytes, crate::Replacement::WithMode(mode))
     .map_err(io::Error::other)?;
   Ok(written)
@@ -85,9 +88,16 @@ pub(super) fn create_folders(at: &Path) -> io::Result<()> {
   Ok(())
 }
 
-pub(super) fn create_directory(at: &Path) -> io::Result<()> {
+pub(super) fn create_private_folders(at: &Path) -> io::Result<()> {
+  let checked_at = checked(at)?;
+  let _directory = make_directories_with_mode(checked_at, Mode::RWXU)?;
+
+  Ok(())
+}
+
+pub(super) fn create_directory(at: &Path, mode: Mode) -> io::Result<()> {
   let target = location(at)?;
-  fs::mkdirat(&target.directory, &target.name, Mode::from_raw_mode(0o755))?;
+  fs::mkdirat(&target.directory, &target.name, mode)?;
   Ok(())
 }
 
@@ -113,7 +123,7 @@ pub(super) fn remove(at: &Path, flags: AtFlags) -> io::Result<()> {
 )]
 pub(super) fn remove_folder_tree(at: &Path) -> io::Result<()> {
   let target = location(at)?;
-  let Ok(parent) = descriptor_path(&target.directory);
+  let parent = transactions::descriptor_path(&target.directory)?;
   std::fs::remove_dir_all(parent.join(&target.name))
 }
 
@@ -125,12 +135,29 @@ pub(super) fn open_read_only(at: &Path) -> io::Result<File> {
 
 pub(super) fn metadata(at: &Path) -> io::Result<Metadata> {
   let metadata = link_metadata(at)?;
+  require_direct_entry(&metadata)?;
 
-  let Ok(kind) = kind_of(&metadata);
+  Ok(metadata)
+}
 
-  match kind {
-    Kind::Link => Err(io::Error::from(rustix::io::Errno::LOOP)),
-    Kind::Other => Ok(metadata),
+enum PathEntry {
+  SymbolicLink,
+  Direct,
+}
+
+impl From<bool> for PathEntry {
+  fn from(is_link: bool) -> Self {
+    match is_link {
+      true => Self::SymbolicLink,
+      false => Self::Direct,
+    }
+  }
+}
+
+fn require_direct_entry(metadata: &Metadata) -> io::Result<()> {
+  match PathEntry::from(metadata.file_type().is_symlink()) {
+    PathEntry::SymbolicLink => Err(io::Error::from(rustix::io::Errno::LOOP)),
+    PathEntry::Direct => Ok(()),
   }
 }
 
@@ -144,7 +171,8 @@ fn open_path(at: &Path) -> io::Result<File> {
   let descriptor = match checked_at.components().next_back() {
     Some(Component::Normal(_)) => {
       let target = Location::new(checked_at)?;
-      target.open(OFlags::PATH, Mode::empty())?
+      let flags = transactions::path_descriptor_flags()?;
+      target.open(flags, Mode::empty())?
     }
     Some(
       Component::CurDir | Component::RootDir | Component::ParentDir | Component::Prefix(_),
@@ -157,54 +185,19 @@ fn open_path(at: &Path) -> io::Result<File> {
 pub(super) fn canonicalize(at: &Path) -> io::Result<PathBuf> {
   let file = open_path(at)?;
   let metadata = file.metadata()?;
+  require_direct_entry(&metadata)?;
+  let path = transactions::descriptor_path(&file)?;
+  let target = fs::readlink(path, Vec::new())?;
 
-  let Ok(kind) = kind_of(&metadata);
-
-  match kind {
-    Kind::Link => Err(io::Error::from(rustix::io::Errno::LOOP)),
-    Kind::Other => {
-      let Ok(path) = descriptor_path(&file);
-      let target = fs::readlink(path, Vec::new())?;
-      Ok(PathBuf::from(std::ffi::OsString::from_vec(
-        target.into_bytes(),
-      )))
-    }
-  }
-}
-
-enum Kind {
-  Link,
-  Other,
-}
-
-fn kind_of(metadata: &Metadata) -> Result<Kind, Never> {
-  Ok(match fs::FileType::from_raw_mode(metadata.mode()) {
-    fs::FileType::Symlink => Kind::Link,
-    fs::FileType::RegularFile
-    | fs::FileType::Directory
-    | fs::FileType::Fifo
-    | fs::FileType::Socket
-    | fs::FileType::CharacterDevice
-    | fs::FileType::BlockDevice
-    | fs::FileType::Unknown => Kind::Other,
-  })
+  Ok(PathBuf::from(std::ffi::OsString::from_vec(
+    target.into_bytes(),
+  )))
 }
 
 fn location(at: &Path) -> io::Result<Location> {
   let path = checked(at)?;
   let place = Location::new(path)?;
   Ok(place)
-}
-
-fn checked(at: &Path) -> io::Result<&Path> {
-  for component in at.components() {
-    match component {
-      Component::ParentDir => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-      Component::RootDir | Component::CurDir | Component::Normal(_) | Component::Prefix(_) => {}
-    }
-  }
-
-  Ok(at)
 }
 
 pub(super) fn read_link(at: &Path) -> io::Result<PathBuf> {
@@ -225,22 +218,8 @@ pub(super) fn read_link(at: &Path) -> io::Result<PathBuf> {
 pub(super) fn read_directory(at: &Path) -> io::Result<ReadDir> {
   let checked_at = checked(at)?;
   let descriptor = open_directory(checked_at)?;
-  let Ok(path) = descriptor_path(&descriptor);
+  let path = transactions::descriptor_path(&descriptor)?;
   std::fs::read_dir(path)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit090_no_raw_descriptor",
-  expect(
-    explicit090_no_raw_descriptor,
-    reason = "the descriptor number is used to format a procfs entry while its owner is alive"
-  )
-)]
-fn descriptor_path(descriptor: &impl AsRawFd) -> Result<PathBuf, Never> {
-  Ok(PathBuf::from(format!(
-    "/proc/self/fd/{}",
-    descriptor.as_raw_fd()
-  )))
 }
 
 #[cfg(test)]
@@ -250,6 +229,11 @@ mod tests {
   #[test]
   fn privileged_file_access_rejects_symbolic_links_and_parent_components()
   -> Result<(), Box<dyn std::error::Error>> {
+    match transactions::path_descriptor_flags() {
+      Ok(_supported) => {}
+      Err(_unsupported) => return Ok(()),
+    }
+
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("privileged-files"),
     )?;
@@ -270,7 +254,7 @@ mod tests {
         reason = "this fixture deliberately submits a parent component and asserts that creation rejects it"
       )
     )]
-    let climbed = create_directory(&root.join("unused/../outside"));
+    let climbed = create_directory(&root.join("unused/../outside"), Mode::RWXU);
     assert!(matches!(climbed, Err(fault) if fault.kind() == io::ErrorKind::InvalidInput));
 
     Ok(())

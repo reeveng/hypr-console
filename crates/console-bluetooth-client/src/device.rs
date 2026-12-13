@@ -102,9 +102,9 @@ pub struct Device {
 pub fn category(icon: Option<&str>) -> Result<Category, Never> {
   Ok(match icon {
     Some(KEYBOARD) => Category::Keyboard,
-    Some(named) => match ::core::primitive::bool::then_some(named.starts_with(AUDIO), ()) {
-      ::core::option::Option::Some(()) => Category::Audio,
-      ::core::option::Option::None => Category::Other,
+    Some(named) => match PrefixMatch::from(named.starts_with(AUDIO)) {
+      PrefixMatch::Found => Category::Audio,
+      PrefixMatch::Missing => Category::Other,
     },
     None => Category::Other,
   })
@@ -387,5 +387,19 @@ mod tests {
         value: Box::new(Value::Truth(Truth::Yes))
       })
     );
+  }
+}
+
+enum PrefixMatch {
+  Found,
+  Missing,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::Missing,
+    }
   }
 }

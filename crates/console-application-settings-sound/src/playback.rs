@@ -136,7 +136,7 @@ pub(super) fn rows(reading: Reading) -> Result<Vec<Row>, Never> {
     None => {}
   }
 
-  let mut adjusted = false;
+  let mut equalizer = Equalizer::Flat;
 
   for band in BANDS {
     let Ok(band_reading) = reading.setting(band.setting);
@@ -144,7 +144,11 @@ pub(super) fn rows(reading: Reading) -> Result<Vec<Row>, Never> {
 
     match current {
       Some(value) => {
-        adjusted |= value != 0;
+        match value {
+          0 => {}
+          ..=-1 | 1.. => equalizer = Equalizer::Adjusted,
+        }
+
         let Ok(row) = band.row(value);
         rows.push(row);
       }
@@ -152,8 +156,8 @@ pub(super) fn rows(reading: Reading) -> Result<Vec<Row>, Never> {
     }
   }
 
-  match adjusted.then_some(()) {
-    Some(()) => {
+  match equalizer {
+    Equalizer::Adjusted => {
       let Ok(reset) = Handler::and_stay(|showing| {
         for band in BANDS {
           let Ok(()) = band.set(0);
@@ -164,8 +168,13 @@ pub(super) fn rows(reading: Reading) -> Result<Vec<Row>, Never> {
       let Ok(row) = Row::new("Reset Equalizer", Aside("0 dB"), reset);
       rows.push(row);
     }
-    None => {}
+    Equalizer::Flat => {}
   }
 
   Ok(rows)
+}
+
+enum Equalizer {
+  Flat,
+  Adjusted,
 }

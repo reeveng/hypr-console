@@ -1,0 +1,20 @@
+[package]
+name = "console-application-books-annotations"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Book annotation gestures, notes, highlights, and handwriting."
+
+[dependencies]
+console-application-books-library = { path = "../console-application-books-library" }
+console-application-books-reading = { path = "../console-application-books-reading" }
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
+console-core-text-boundaries.workspace = true
+console-core-words.workspace = true
+
+[lints]
+workspace = true

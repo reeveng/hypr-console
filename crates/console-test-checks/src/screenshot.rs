@@ -58,9 +58,11 @@ fn there(stage: &mut Device) -> CheckResult {
       let Ok(now) = seen.files(&shots);
 
       Ok(
-        match ::core::primitive::bool::then_some(now.len() > was.len(), ()) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::NotYet,
+        match ::core::cmp::PartialOrd::partial_cmp(&(now.len()), &(was.len())) {
+          Some(::core::cmp::Ordering::Greater) => Ready::Yes,
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+            Ready::NotYet
+          }
         },
       )
     },

@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use std::fmt;
 
 use console_core_controls::Switch;
@@ -113,9 +114,9 @@ fn installed_rows(
 
   for alphabet in installed.iter().copied() {
     let close = open.clone();
-    let mark = match bool::then_some(alphabet.key == active.key, ()) {
-      Some(()) => NOW,
-      None => "",
+    let mark = match Equality::from(alphabet.key == active.key) {
+      Equality::Equal => NOW,
+      Equality::Unequal => "",
     };
     let Ok(choose) = Handler::and_stay(move |showing| {
       let selected =
@@ -126,8 +127,11 @@ fn installed_rows(
     rows.push(row);
   }
 
-  match bool::then_some(installed.len() < console_input_alphabets::EVERY.len(), ()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &(installed.len()),
+    &(console_input_alphabets::EVERY.len()),
+  ) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(row) = link(
         Word::InstallKeyboardLayout,
         KeyboardMenu::Install,
@@ -135,21 +139,17 @@ fn installed_rows(
       );
       rows.push(row);
     }
-    None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
-  match {
-    bool::then_some(
-      installed
-        .iter()
-        .any(|alphabet| alphabet.key != console_input_alphabets::LATIN),
-      (),
-    )
-  } {
-    Some(()) => {
-      let Ok(row) = link(Word::RemoveKeyboardLayout, KeyboardMenu::Remove, open);
-      rows.push(row);
-    }
+  let Ok(removal) = installed
+    .iter()
+    .find(|alphabet| alphabet.key != console_input_alphabets::LATIN)
+    .map(|_removable| link(Word::RemoveKeyboardLayout, KeyboardMenu::Remove, open))
+    .transpose();
+
+  match removal {
+    Some(row) => rows.push(row),
     None => {}
   }
 
@@ -218,13 +218,13 @@ fn install(alphabet: &Alphabet) -> Result<(), LayoutFault> {
 
 fn remove(alphabet: &Alphabet) -> Result<(), LayoutFault> {
   let Ok(active) = LocalLanguage::run(console_input_language::active());
-  let selected = match bool::then_some(active.key == alphabet.key, ()) {
-    Some(()) => {
+  let selected = match Equality::from(active.key == alphabet.key) {
+    Equality::Equal => {
       let Ok(latin) = console_input_alphabets::latin();
 
       latin
     }
-    None => active,
+    Equality::Unequal => active,
   };
 
   LocalLanguage::run(console_input_language::select(selected)).map_err(LayoutFault::Select)?;
@@ -244,23 +244,20 @@ fn save_installation(alphabet: &Alphabet, installation: Installation) -> Result<
   let Ok(installed) = LocalDefaults::run(console_input_alphabets::current());
   let present = installed.iter().any(|other| other.key == alphabet.key);
 
-  match bool::then_some(present == install, ()) {
-    Some(()) => {
+  match Equality::from(present == install) {
+    Equality::Equal => {
       return Ok(());
     }
-    None => {}
+    Equality::Unequal => {}
   }
 
   let Ok(keys) = console_input_alphabets::toggle(&installed, alphabet.key);
   let Ok(()) = LocalDefaults::run(console_input_alphabets::choose(&keys));
   let Ok(updated) = LocalDefaults::run(console_input_alphabets::current());
 
-  match bool::then_some(
-    updated.iter().any(|other| other.key == alphabet.key) == install,
-    (),
-  ) {
-    Some(()) => Ok(()),
-    None => Err(LayoutFault::Save),
+  match Equality::from(updated.iter().any(|other| other.key == alphabet.key) == install) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(LayoutFault::Save),
   }
 }
 

@@ -1,5 +1,6 @@
 use console_core_never::Never;
 use console_core_paths::{SCALAR_MAX, Scalar, ScalarProximity};
+use core::cmp::Ordering;
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
@@ -129,11 +130,13 @@ impl Scalar64 for f64 {
   }
 
   fn almost_dequal_ulps(self, other: Self) -> ScalarProximity {
-    match ::core::primitive::bool::then_some(
-      self.abs() < f64::from(SCALAR_MAX) && other.abs() < f64::from(SCALAR_MAX),
-      (),
+    let limit = f64::from(SCALAR_MAX);
+
+    match (
+      self.abs().partial_cmp(&limit),
+      other.abs().partial_cmp(&limit),
     ) {
-      ::core::option::Option::Some(()) => {
+      (Some(Ordering::Less), Some(Ordering::Less)) => {
         match ::console_core_number_conversion::nearest_f32_from_f64(self) {
           ::core::result::Result::Ok(_converted_number) => _converted_number,
         }
@@ -143,7 +146,7 @@ impl Scalar64 for f64 {
           },
         )
       }
-      ::core::option::Option::None => ScalarProximity::from(
+      _ => ScalarProximity::from(
         (self - other).abs() / self.abs().max(other.abs()) < f64::from(f32::EPSILON * 16.0),
       ),
     }
@@ -174,10 +177,12 @@ fn cube_root(CubeRootArgument(value): CubeRootArgument) -> Result<f64, Never> {
     root = root * (cube + magnitude + magnitude) / (cube + cube + magnitude);
   }
 
-  Ok(match (value < 0.0).then_some(()) {
-    Some(()) => -root,
-    None => root,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(value), &(0.0)) {
+      Some(::core::cmp::Ordering::Less) => -root,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => root,
+    },
+  )
 }
 
 fn estimate_cube_root(CubeRootArgument(magnitude): CubeRootArgument) -> Result<f64, Never> {

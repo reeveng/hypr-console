@@ -2,9 +2,13 @@
 
 use crate::decoder::ParameterSnapshot;
 use crate::error::{Result, ensure, invalid};
-use crate::params::{PictureTool, Pps, PredictionWeighting, Sps, StRps, SyntaxField};
+use crate::mvpred::MotionList;
+use crate::params::{
+  ColourPlaneLayout, PictureTool, Pps, PredictionWeighting, Sps, StRps, SyntaxField,
+};
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::{index, wrapped};
-use console_core_video_decoding_bitstream::{BitReader, FlagBit};
+use console_core_video_decoding_bitstream::BitReader;
 
 pub mod nal_type {
   pub const TRAIL_N: u8 = 0;
@@ -243,15 +247,36 @@ pub struct SliceHeader {
 }
 
 fn ceil_log2(n: u32) -> core::result::Result<u32, console_core_never::Never> {
-  Ok(match ::core::primitive::bool::then_some(n <= 1, ()) {
-    ::core::option::Option::Some(()) => 0,
-    ::core::option::Option::None => {
+  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(n), &(1)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => 0,
+    Some(::core::cmp::Ordering::Greater) | None => {
       u32::wrapping_sub(32, u32::wrapping_sub(n, 1).leading_zeros())
     }
   })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SliceSegment {
+  Independent,
+  Dependent,
+}
+
+impl From<bool> for SliceSegment {
+  fn from(dependent: bool) -> Self {
+    match dependent {
+      true => Self::Dependent,
+      false => Self::Independent,
+    }
+  }
+}
+
 impl SliceHeader {
+  pub(crate) fn segment_kind(
+    &self,
+  ) -> core::result::Result<SliceSegment, console_core_never::Never> {
+    Ok(SliceSegment::from(self.dependent))
+  }
+
   pub fn num_pic_total_curr(&self) -> core::result::Result<u32, console_core_never::Never> {
     let ::core::result::Result::Ok(st) = ::console_core_number_conversion::fixed_index(
       self
@@ -285,40 +310,28 @@ impl SliceHeader {
     prev: Option<&SliceHeader>,
   ) -> Result<(SliceHeader, ParameterSnapshot<Pps>, ParameterSnapshot<Sps>)> {
     let Ok(mut r) = BitReader::new(rbsp);
-    let first = matches!(
-      {
-        let checked_value_5 = r.read_flag()?;
-        checked_value_5
-      },
-      FlagBit::One
-    );
+    let first = r.read_flag()?;
     let no_output_of_prior_pics = match nal.kind() {
       NalKind::RandomAccess(_) => matches!(
         {
           let checked_value_6 = r.read_flag()?;
           checked_value_6
         },
-        FlagBit::One
+        Bit::One
       ),
       NalKind::Rasl | NalKind::Radl | NalKind::OtherVcl | NalKind::NonVcl => false,
     };
     let pps_id = r.read_ue()?;
     ensure(pps_id < 64, || "slice_pic_parameter_set_id out of range")?;
     let (pps, sps) = lookup(pps_id)?;
-    let mut dependent = false;
+    let mut dependent = Bit::Zero;
     let mut segment_address = 0;
 
-    match ::core::primitive::bool::then_some(!first, ()) {
-      ::core::option::Option::Some(()) => {
+    match first {
+      Bit::Zero => {
         match pps.dependent_slice_segments_enabled {
           PictureTool::Enabled => {
-            let flag = matches!(
-              {
-                let checked_value_7 = r.read_flag()?;
-                checked_value_7
-              },
-              FlagBit::One
-            );
+            let flag = r.read_flag()?;
             dependent = flag;
           }
           PictureTool::Disabled => {}
@@ -337,11 +350,11 @@ impl SliceHeader {
           || "slice_segment_address out of range",
         )?;
       }
-      ::core::option::Option::None => {}
+      Bit::One => {}
     }
 
-    let mut sh = match ::core::primitive::bool::then_some(dependent, ()) {
-      ::core::option::Option::Some(()) => {
+    let mut sh = match dependent {
+      Bit::One => {
         let p = match prev {
           Some(p) => p,
           None => return invalid("dependent slice segment without a preceding slice"),
@@ -350,9 +363,9 @@ impl SliceHeader {
         s.nal = nal;
         s
       }
-      ::core::option::Option::None => SliceHeader {
+      Bit::Zero => SliceHeader {
         nal,
-        first_slice_segment_in_pic: first,
+        first_slice_segment_in_pic: first == Bit::One,
         no_output_of_prior_pics,
         pps_id,
         dependent: false,
@@ -385,15 +398,15 @@ impl SliceHeader {
         data_offset: 0,
       },
     };
-    sh.first_slice_segment_in_pic = first;
+    sh.first_slice_segment_in_pic = first == Bit::One;
     sh.no_output_of_prior_pics = no_output_of_prior_pics;
     sh.pps_id = pps_id;
-    sh.dependent = dependent;
+    sh.dependent = dependent == Bit::One;
     sh.segment_address = segment_address;
 
-    match ::core::primitive::bool::then_some(dependent, ()) {
-      ::core::option::Option::None => read_independent_fields(&mut r, &mut sh, &pps, &sps)?,
-      ::core::option::Option::Some(()) => {}
+    match dependent {
+      Bit::Zero => read_independent_fields(&mut r, &mut sh, &pps, &sps)?,
+      Bit::One => {}
     }
 
     sh.entry_points.clear();
@@ -415,8 +428,8 @@ impl SliceHeader {
           || "num_entry_point_offsets out of range",
         )?;
 
-        match ::core::primitive::bool::then_some(n > 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(n), &(0)) {
+          Some(::core::cmp::Ordering::Greater) => {
             let ue = r.read_ue()?;
             let len = u32::wrapping_add(ue, 1);
             ensure(len <= 32, || "offset_len_minus1 out of range")?;
@@ -426,7 +439,7 @@ impl SliceHeader {
               sh.entry_points.push(u32::wrapping_add(r_bits, 1));
             }
           }
-          ::core::option::Option::None => {}
+          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
       }
       (PictureTool::Disabled, PictureTool::Disabled) => {}
@@ -446,7 +459,7 @@ impl SliceHeader {
 
     let alignment = r.read_flag()?;
     ensure(
-      alignment == FlagBit::One,
+      alignment == Bit::One,
       || "missing alignment_bit_equal_to_one",
     )?;
     let Ok(()) = r.byte_align();
@@ -499,14 +512,16 @@ fn read_independent_fields(
   match pps.output_flag_present {
     SyntaxField::Present => {
       let output = r.read_flag()?;
-      header.pic_output = output == FlagBit::One;
+      header.pic_output = output == Bit::One;
     }
     SyntaxField::Absent => {}
   }
 
-  match ::core::primitive::bool::then_some(sps.separate_colour_plane, ()) {
-    ::core::option::Option::Some(()) => r.skip(2)?,
-    ::core::option::Option::None => {}
+  let Ok(plane_layout) = sps.colour_plane_layout();
+
+  match plane_layout {
+    ColourPlaneLayout::Separate => r.skip(2)?,
+    ColourPlaneLayout::Combined => {}
   }
 
   match header.nal.kind() {
@@ -534,14 +549,14 @@ fn read_independent_fields(
 
 fn read_sao_flags(r: &mut BitReader, header: &mut SliceHeader, sps: &Sps) -> Result<()> {
   let luma = r.read_flag()?;
-  header.sao_luma = luma == FlagBit::One;
+  header.sao_luma = luma == Bit::One;
   let Ok(chroma) = sps.chroma_array_type();
 
   match chroma {
     0 => {}
     _ => {
       let chroma_flag = r.read_flag()?;
-      header.sao_chroma = chroma_flag == FlagBit::One;
+      header.sao_chroma = chroma_flag == Bit::One;
     }
   }
 
@@ -583,23 +598,23 @@ fn read_slice_quantization(
 fn read_slice_deblocking(r: &mut BitReader, header: &mut SliceHeader, pps: &Pps) -> Result<()> {
   let override_flag = match pps.deblocking_override_enabled {
     PictureTool::Enabled => r.read_flag()?,
-    PictureTool::Disabled => FlagBit::Zero,
+    PictureTool::Disabled => Bit::Zero,
   };
 
   match override_flag {
-    FlagBit::One => overrides_for_deblocking(r, header)?,
-    FlagBit::Zero => {}
+    Bit::One => overrides_for_deblocking(r, header)?,
+    Bit::Zero => {}
   }
 
   let across = pps.loop_filter_across_slices
     && (header.sao_luma || header.sao_chroma || !header.deblocking_disabled);
 
-  match ::core::primitive::bool::then_some(across, ()) {
-    ::core::option::Option::Some(()) => {
+  match SyntaxField::from(across) {
+    SyntaxField::Present => {
       let across_slices = r.read_flag()?;
-      header.loop_filter_across_slices = across_slices == FlagBit::One;
+      header.loop_filter_across_slices = across_slices == Bit::One;
     }
-    ::core::option::Option::None => {}
+    SyntaxField::Absent => {}
   }
 
   Ok(())
@@ -607,11 +622,11 @@ fn read_slice_deblocking(r: &mut BitReader, header: &mut SliceHeader, pps: &Pps)
 
 fn overrides_for_deblocking(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
   let disabled = r.read_flag()?;
-  header.deblocking_disabled = disabled == FlagBit::One;
+  header.deblocking_disabled = disabled == Bit::One;
 
   match disabled {
-    FlagBit::One => {}
-    FlagBit::Zero => {
+    Bit::One => {}
+    Bit::Zero => {
       let beta = r.read_se()?;
       let tc = r.read_se()?;
       ensure(
@@ -632,7 +647,7 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
   let from_sps = r.read_flag()?;
 
   match from_sps {
-    FlagBit::Zero => {
+    Bit::Zero => {
       let Ok(start) = r.position();
       let inline_rps = StRps::parse(r, sps.st_rps.len(), &sps.st_rps, sps.st_rps.len())?;
       let Ok(end) = r.position();
@@ -640,7 +655,7 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
       header.st_rps = inline_rps;
       header.st_rps_bits = bits;
     }
-    FlagBit::One => {
+    Bit::One => {
       ensure(!sps.st_rps.is_empty(), || "no short-term RPS in the SPS")?;
       let Ok(count) = wrapped::<_, u32>(sps.st_rps.len());
       let ordinal = reference_set_index(r, count)?;
@@ -660,12 +675,12 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
     SyntaxField::Absent => {}
   }
 
-  match sps.temporal_mvp.then_some(()) {
-    Some(()) => {
+  match PictureTool::from(sps.temporal_mvp) {
+    PictureTool::Enabled => {
       let enabled = r.read_flag()?;
-      header.temporal_mvp = enabled == FlagBit::One;
+      header.temporal_mvp = enabled == Bit::One;
     }
-    None => {}
+    PictureTool::Disabled => {}
   }
 
   Ok(())
@@ -696,7 +711,7 @@ fn read_inter_prediction(
   match header.slice_type {
     SliceType::B => {
       let zero = r.read_flag()?;
-      header.mvd_l1_zero = zero == FlagBit::One;
+      header.mvd_l1_zero = zero == Bit::One;
     }
     SliceType::I | SliceType::P => {}
   }
@@ -704,14 +719,14 @@ fn read_inter_prediction(
   match pps.cabac_init_present {
     SyntaxField::Present => {
       let init = r.read_flag()?;
-      header.cabac_init_flag = init == FlagBit::One;
+      header.cabac_init_flag = init == Bit::One;
     }
     SyntaxField::Absent => {}
   }
 
-  match header.temporal_mvp.then_some(()) {
-    Some(()) => read_collocated(r, header)?,
-    None => {}
+  match PictureTool::from(header.temporal_mvp) {
+    PictureTool::Enabled => read_collocated(r, header)?,
+    PictureTool::Disabled => {}
   }
 
   match (header.slice_type, pps.weighted_pred, pps.weighted_bipred) {
@@ -736,24 +751,24 @@ fn read_collocated(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
   match header.slice_type {
     SliceType::B => {
       let from_list0 = r.read_flag()?;
-      header.collocated_from_l0 = from_list0 == FlagBit::One;
+      header.collocated_from_l0 = from_list0 == Bit::One;
     }
     SliceType::I | SliceType::P => {}
   }
 
   let [list0, list1] = header.num_ref_idx;
-  let count = match header.collocated_from_l0.then_some(()) {
-    Some(()) => list0,
-    None => list1,
+  let count = match MotionList::from(u64::from(!header.collocated_from_l0)) {
+    MotionList::First => list0,
+    MotionList::Second => list1,
   };
 
-  match (count > 1).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(count), &(1)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let ordinal = r.read_ue()?;
       ensure(ordinal < count, || "collocated_ref_idx out of range")?;
       header.collocated_ref_idx = ordinal;
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   Ok(())
@@ -762,18 +777,18 @@ fn read_collocated(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
 fn read_reference_counts(r: &mut BitReader, pps: &Pps, slice: SliceType) -> Result<[u32; 2]> {
   let signal = r.read_flag()?;
   let front = match signal {
-    FlagBit::One => {
+    Bit::One => {
       let count = r.read_ue()?;
       count.wrapping_add(1)
     }
-    FlagBit::Zero => pps.num_ref_idx_l0_default,
+    Bit::Zero => pps.num_ref_idx_l0_default,
   };
   let back = match (slice, signal) {
-    (SliceType::B, FlagBit::One) => {
+    (SliceType::B, Bit::One) => {
       let count = r.read_ue()?;
       count.wrapping_add(1)
     }
-    (SliceType::B, FlagBit::Zero) => pps.num_ref_idx_l1_default,
+    (SliceType::B, Bit::Zero) => pps.num_ref_idx_l1_default,
     (SliceType::I | SliceType::P, _) => 0,
   };
   ensure(
@@ -813,8 +828,8 @@ fn read_reference_order(
   let signal = r.read_flag()?;
 
   match signal {
-    FlagBit::Zero => return Ok(None),
-    FlagBit::One => {}
+    Bit::Zero => return Ok(None),
+    Bit::One => {}
   }
 
   let mut positions = Vec::new();
@@ -845,8 +860,8 @@ fn read_long_term(r: &mut BitReader, sps: &Sps) -> Result<Vec<LongTermEntry>> {
   let mut msb_acc = 0u32;
 
   for i in 0..count {
-    let (lsb, used) = match (i < num_lt_sps).then_some(()) {
-      Some(()) => {
+    let (lsb, used) = match ::core::cmp::PartialOrd::partial_cmp(&(i), &(num_lt_sps)) {
+      Some(::core::cmp::Ordering::Less) => {
         let ordinal = reference_set_index(r, sps_count)?;
         let Ok(at) = index(ordinal);
 
@@ -855,22 +870,22 @@ fn read_long_term(r: &mut BitReader, sps: &Sps) -> Result<Vec<LongTermEntry>> {
           None => return invalid("lt_idx_sps out of range"),
         }
       }
-      None => {
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let lsb = r.read_bits(sps.log2_max_poc_lsb)?;
         let used = r.read_flag()?;
-        (lsb, used == FlagBit::One)
+        (lsb, used == Bit::One)
       }
     };
     let msb = r.read_flag()?;
     let cycle = match msb {
-      FlagBit::One => r.read_ue()?,
-      FlagBit::Zero => 0,
+      Bit::One => r.read_ue()?,
+      Bit::Zero => 0,
     };
-    msb_acc = match (i == 0 || i == num_lt_sps).then_some(()) {
-      Some(()) => cycle,
-      None => msb_acc.wrapping_add(cycle),
+    msb_acc = match (i, i.cmp(&num_lt_sps)) {
+      (0, _) | (_, core::cmp::Ordering::Equal) => cycle,
+      (_, _) => msb_acc.wrapping_add(cycle),
     };
-    entries.push((lsb, used, msb == FlagBit::One, msb_acc));
+    entries.push((lsb, used, msb == Bit::One, msb_acc));
   }
 
   Ok(entries)
@@ -932,7 +947,7 @@ fn read_weights(
   for _ in 0..count {
     let luma = r.read_flag()?;
     weights.push(WpEntry {
-      luma_flag: luma == FlagBit::One,
+      luma_flag: luma == Bit::One,
       ..WpEntry::default()
     });
   }
@@ -942,7 +957,7 @@ fn read_weights(
     ChromaWeights::Present(chroma) => {
       for weight in &mut weights {
         let chroma_flag = r.read_flag()?;
-        weight.chroma_flag = chroma_flag == FlagBit::One;
+        weight.chroma_flag = chroma_flag == Bit::One;
       }
 
       chroma
@@ -950,8 +965,8 @@ fn read_weights(
   };
 
   for weight in &mut weights {
-    weight.luma = match weight.luma_flag.then_some(()) {
-      Some(()) => {
+    weight.luma = match SyntaxField::from(weight.luma_flag) {
+      SyntaxField::Present => {
         let delta = r.read_se()?;
         let offset = r.read_se()?;
         ensure(
@@ -960,15 +975,15 @@ fn read_weights(
         )?;
         (1i32.wrapping_shl(denoms.luma).wrapping_add(delta), offset)
       }
-      None => (1i32.wrapping_shl(denoms.luma), 0),
+      SyntaxField::Absent => (1i32.wrapping_shl(denoms.luma), 0),
     };
-    weight.chroma = match weight.chroma_flag.then_some(()) {
-      Some(()) => {
+    weight.chroma = match SyntaxField::from(weight.chroma_flag) {
+      SyntaxField::Present => {
         let cb = read_chroma_weight(r, chroma_denom)?;
         let cr = read_chroma_weight(r, chroma_denom)?;
         [cb, cr]
       }
-      None => [(1i32.wrapping_shl(chroma_denom), 0); 2],
+      SyntaxField::Absent => [(1i32.wrapping_shl(chroma_denom), 0); 2],
     };
   }
 

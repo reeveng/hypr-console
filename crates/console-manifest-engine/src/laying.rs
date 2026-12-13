@@ -53,6 +53,16 @@ pub enum Back {
   Closed,
 }
 
+#[cfg(test)]
+impl From<bool> for Back {
+  fn from(retained: bool) -> Self {
+    match retained {
+      true => Self::Retained,
+      false => Self::Closed,
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Install {
   pub at: String,
@@ -250,7 +260,9 @@ mod tests {
     )?;
     let was = before.ino();
 
-    std::fs::hard_link(&live, &backup_path_2)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::hard_link(&live, &backup_path_2),
+    )?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &staged_2,
       b"the new one",
@@ -330,22 +342,33 @@ mod tests {
     }
   }
 
+  enum PaperOperation {
+    Refused,
+    Allowed,
+  }
+
+  impl From<bool> for PaperOperation {
+    fn from(refused: bool) -> Self {
+      match refused {
+        true => Self::Refused,
+        false => Self::Allowed,
+      }
+    }
+  }
+
   impl Lays for Paper {
     fn stage(&mut self, from: &Path, live: &str) -> Result<(), Unapplied> {
       self.asked.push(format!("stage {live}"));
 
-      match ::core::primitive::bool::then_some(
-        self.wont_stage.iter().any(|which| which == live),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match PaperOperation::from(self.wont_stage.iter().any(|which| which == live)) {
+        PaperOperation::Refused => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not stage",
             std::io::Error::other("the paper machine"),
           ));
         }
-        ::core::option::Option::None => {}
+        PaperOperation::Allowed => {}
       }
 
       let held = match from.file_name().and_then(std::ffi::OsStr::to_str) {
@@ -367,18 +390,15 @@ mod tests {
     fn swap(&mut self, live: &str) -> Result<Back, Unapplied> {
       self.asked.push(format!("swap {live}"));
 
-      match ::core::primitive::bool::then_some(
-        self.wont_swap.iter().any(|which| which == live),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match PaperOperation::from(self.wont_swap.iter().any(|which| which == live)) {
+        PaperOperation::Refused => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not go into place",
             std::io::Error::other("the paper machine"),
           ));
         }
-        ::core::option::Option::None => {}
+        PaperOperation::Allowed => {}
       }
 
       let coming = match self.waiting.remove(live) {
@@ -406,14 +426,11 @@ mod tests {
     fn put_back(&mut self, laid: &Install) -> Result<(), Unapplied> {
       self.asked.push(format!("put back {}", laid.at));
 
-      match ::core::primitive::bool::then_some(
-        self.wont_put_back.iter().any(|which| which == &laid.at),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match PaperOperation::from(self.wont_put_back.iter().any(|which| which == &laid.at)) {
+        PaperOperation::Refused => {
           return Err(Unapplied::NothingKept(laid.at.clone()));
         }
-        ::core::option::Option::None => {}
+        PaperOperation::Allowed => {}
       }
 
       match laid.back {
@@ -444,23 +461,20 @@ mod tests {
     }
 
     fn presence(&self, live: &str) -> Back {
-      match ::core::primitive::bool::then_some(self.on.contains_key(live), ()) {
-        ::core::option::Option::Some(()) => Back::Retained,
-        ::core::option::Option::None => Back::Closed,
-      }
+      Back::from(self.on.contains_key(live))
     }
 
     fn note(&mut self, laid: &[Install]) -> Result<(), Unapplied> {
       self.asked.push(format!("note {}", laid.len()));
 
-      match ::core::primitive::bool::then_some(self.wont_note, ()) {
-        ::core::option::Option::Some(()) => {
+      match PaperOperation::from(self.wont_note) {
+        PaperOperation::Refused => {
           return Err(Unapplied::Directory(
             PathBuf::from("the plan"),
             std::io::Error::other("the paper machine"),
           ));
         }
-        ::core::option::Option::None => {}
+        PaperOperation::Allowed => {}
       }
 
       self.noted = laid.to_vec();

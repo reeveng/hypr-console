@@ -215,51 +215,39 @@ enum Kind {
 }
 
 fn is_cff(dict: &Dict<'_>) -> core::result::Result<crate::CffProgram, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      match ({
-        let Ok(explicit_value) = dict.get::<Dict<'_>>(FONT_DESC);
-        explicit_value
-      })
-      .map(|dict_2| {
-        let Ok(contains_key) = dict_2.contains_key(FONT_FILE3);
+  Ok(crate::CffProgram::from(
+    match ({
+      let Ok(explicit_value) = dict.get::<Dict<'_>>(FONT_DESC);
+      explicit_value
+    })
+    .map(|dict_2| {
+      let Ok(contains_key) = dict_2.contains_key(FONT_FILE3);
 
-        matches!(contains_key, ContainsKeyAnswer::Yes)
-      }) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => false,
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::CffProgram::Cff,
-      ::core::option::Option::None => crate::CffProgram::NotCff,
+      matches!(contains_key, ContainsKeyAnswer::Yes)
+    }) {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => false,
     },
-  )
+  ))
 }
 
 fn is_type1(
   dict: &Dict<'_>,
 ) -> core::result::Result<crate::Type1Program, console_core_never::Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(
-      match ({
-        let Ok(explicit_value) = dict.get::<Dict<'_>>(FONT_DESC);
-        explicit_value
-      })
-      .map(|dict_2| {
-        let Ok(contains_key) = dict_2.contains_key(FONT_FILE);
+  Ok(crate::Type1Program::from(
+    match ({
+      let Ok(explicit_value) = dict.get::<Dict<'_>>(FONT_DESC);
+      explicit_value
+    })
+    .map(|dict_2| {
+      let Ok(contains_key) = dict_2.contains_key(FONT_FILE);
 
-        matches!(contains_key, ContainsKeyAnswer::Yes)
-      }) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => false,
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => crate::Type1Program::Type1,
-      ::core::option::Option::None => crate::Type1Program::NotType1,
+      matches!(contains_key, ContainsKeyAnswer::Yes)
+    }) {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => false,
     },
-  )
+  ))
 }
 
 #[derive(Debug)]

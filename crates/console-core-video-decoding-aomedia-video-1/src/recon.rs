@@ -13,9 +13,10 @@ use crate::include::dav1d::headers::Rav1dPixelLayout;
 use crate::include::dav1d::headers::Rav1dPixelLayoutSubSampled;
 use crate::include::dav1d::headers::Rav1dWarpedMotionParams;
 use crate::include::dav1d::headers::Rav1dWarpedMotionType;
-use crate::include::dav1d::headers::{Rav1dFilterMode, Rav1dFrameHeader};
+use crate::include::dav1d::headers::{Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameType};
 use crate::include::dav1d::picture::PicOffset;
 use crate::include::dav1d::picture::Rav1dPictureDataComponent;
+use console_core_computer_concepts::Equality;
 
 use crate::src::cdef_apply::{CdefRowSpan, CdefRows, rav1d_cdef_brow};
 use crate::src::ctx::case_set_al;
@@ -81,13 +82,13 @@ use crate::src::lr_apply::rav1d_lr_sbrow;
 use crate::src::mc::{ResizePhase, ResizeSampling};
 use crate::src::msac::EntropyBit;
 use crate::src::msac::MsacContext;
-use crate::src::msac::rav1d_msac_decode_bool_adapt;
-use crate::src::msac::rav1d_msac_decode_bool_equi;
-use crate::src::msac::rav1d_msac_decode_bools;
-use crate::src::msac::rav1d_msac_decode_hi_tok;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt4;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt8;
-use crate::src::msac::rav1d_msac_decode_symbol_adapt16;
+use crate::src::msac::decode_bool_adapt;
+use crate::src::msac::decode_bool_equi;
+use crate::src::msac::decode_bools;
+use crate::src::msac::decode_hi_tok;
+use crate::src::msac::decode_symbol_adapt4;
+use crate::src::msac::decode_symbol_adapt8;
+use crate::src::msac::decode_symbol_adapt16;
 use crate::src::picture::Rav1dThreadPicture;
 use crate::src::relaxed_atomic::RelaxedAtomic;
 use crate::src::scan::{Scan, dav1d_scans};
@@ -198,7 +199,7 @@ fn read_golomb(msac: &mut MsacContext) -> Result<u32, console_core_never::Never>
   let mut length = 0u32;
 
   for prefix in 0..=31 {
-    let Ok(bit) = rav1d_msac_decode_bool_equi(msac);
+    let Ok(bit) = decode_bool_equi(msac);
     length = prefix;
 
     match bit {
@@ -210,7 +211,7 @@ fn read_golomb(msac: &mut MsacContext) -> Result<u32, console_core_never::Never>
   let mut value = 1u32;
 
   for _ in 0..length {
-    let Ok(bit) = rav1d_msac_decode_bool_equi(msac);
+    let Ok(bit) = decode_bool_equi(msac);
     value = value
       .wrapping_shl(1)
       .wrapping_add(u32::from(matches!(bit, EntropyBit::One)));
@@ -476,6 +477,15 @@ enum CoefficientQuantization {
   Quantized,
 }
 
+impl From<bool> for CoefficientQuantization {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Lossless,
+      false => Self::Quantized,
+    }
+  }
+}
+
 struct TransformTables<'a> {
   size: TxfmSize,
   dimensions: &'a TxfmInfo,
@@ -581,7 +591,7 @@ fn read_luma_intra_transform(
         .get_mut(size)
         .and_then(|modes| modes.get_mut(mode))
         .ok_or(EINVAL)?;
-      let Ok(decoded) = rav1d_msac_decode_symbol_adapt8(&mut tile.msac, distribution, 4);
+      let Ok(decoded) = decode_symbol_adapt8(&mut tile.msac, distribution, 4);
       (decoded, 0)
     }
     (TransformSet::Full, cmp::Ordering::Less | cmp::Ordering::Greater) => {
@@ -592,7 +602,7 @@ fn read_luma_intra_transform(
         .get_mut(size)
         .and_then(|modes| modes.get_mut(mode))
         .ok_or(EINVAL)?;
-      let Ok(decoded) = rav1d_msac_decode_symbol_adapt8(&mut tile.msac, distribution, 6);
+      let Ok(decoded) = decode_symbol_adapt8(&mut tile.msac, distribution, 6);
       (decoded, 5)
     }
   };
@@ -631,7 +641,7 @@ fn read_luma_inter_transform(
   let (symbol, transform) = match (mode, tables.dimensions.min.cmp(&square16)) {
     (TransformSet::Reduced, _) => {
       let distribution = tile.cdf.m.txtp_inter3.get_mut(size).ok_or(EINVAL)?;
-      let Ok(bit) = rav1d_msac_decode_bool_adapt(&mut tile.msac, distribution);
+      let Ok(bit) = decode_bool_adapt(&mut tile.msac, distribution);
 
       match bit {
         EntropyBit::One => (1, DCT_DCT),
@@ -639,15 +649,14 @@ fn read_luma_inter_transform(
       }
     }
     (TransformSet::Full, cmp::Ordering::Equal) => {
-      let Ok(index) =
-        rav1d_msac_decode_symbol_adapt16(&mut tile.msac, &mut *tile.cdf.m.txtp_inter2, 11);
+      let Ok(index) = decode_symbol_adapt16(&mut tile.msac, &mut *tile.cdf.m.txtp_inter2, 11);
       let Ok(position) = console_core_number_conversion::index(index.wrapping_add(12));
       let &selected = dav1d_tx_types_per_set.get(position).ok_or(EINVAL)?;
       (index, selected)
     }
     (TransformSet::Full, cmp::Ordering::Less | cmp::Ordering::Greater) => {
       let distribution = tile.cdf.m.txtp_inter1.get_mut(size).ok_or(EINVAL)?;
-      let Ok(index) = rav1d_msac_decode_symbol_adapt16(&mut tile.msac, distribution, 15);
+      let Ok(index) = decode_symbol_adapt16(&mut tile.msac, distribution, 15);
       let Ok(position) = console_core_number_conversion::index(index.wrapping_add(24));
       let &selected = dav1d_tx_types_per_set.get(position).ok_or(EINVAL)?;
       (index, selected)
@@ -715,8 +724,8 @@ fn read_eob_bin(
   let probabilities = distribution?;
   let alphabet = 4_u8.wrapping_add(size);
   let Ok(bin) = match size {
-    0..=3 => rav1d_msac_decode_symbol_adapt8(&mut tile.msac, probabilities, alphabet),
-    _ => rav1d_msac_decode_symbol_adapt16(&mut tile.msac, probabilities, alphabet),
+    0..=3 => decode_symbol_adapt8(&mut tile.msac, probabilities, alphabet),
+    _ => decode_symbol_adapt16(&mut tile.msac, probabilities, alphabet),
   };
   Ok(bin)
 }
@@ -775,7 +784,7 @@ fn read_eob(
     .and_then(|contexts| contexts.get_mut(channel))
     .and_then(|bins| bins.get_mut(bin_index))
     .ok_or(EINVAL)?;
-  let Ok(high) = rav1d_msac_decode_bool_adapt(&mut tile.msac, distribution);
+  let Ok(high) = decode_bool_adapt(&mut tile.msac, distribution);
   let high_bit = u16::from(matches!(high, EntropyBit::One));
 
   match trace {
@@ -791,7 +800,7 @@ fn read_eob(
   }
 
   let remaining = bin.wrapping_sub(2);
-  let Ok(tail) = rav1d_msac_decode_bools(&mut tile.msac, remaining);
+  let Ok(tail) = decode_bools(&mut tile.msac, remaining);
   let Ok(low_bits) = console_core_number_conversion::wrapped::<_, u16>(tail);
   let end_of_block = (high_bit | 2).wrapping_shl(u32::from(remaining)) | low_bits;
 
@@ -1095,7 +1104,7 @@ impl<'a> CoefficientTokens<'a> {
   fn read_terminal_base(&mut self, context: u8) -> Rav1dResult<u8> {
     let Ok(position) = console_core_number_conversion::index(context);
     let distribution = self.end_of_block.get_mut(position).ok_or(EINVAL)?;
-    let Ok(code) = rav1d_msac_decode_symbol_adapt4(self.entropy, distribution, 2);
+    let Ok(code) = decode_symbol_adapt4(self.entropy, distribution, 2);
     Ok(code.wrapping_add(1))
   }
 
@@ -1138,14 +1147,14 @@ impl<'a> CoefficientTokens<'a> {
   fn read_base(&mut self, context: u8) -> Rav1dResult<u8> {
     let Ok(position) = console_core_number_conversion::index(context);
     let distribution = self.base.get_mut(position).ok_or(EINVAL)?;
-    let Ok(code) = rav1d_msac_decode_symbol_adapt4(self.entropy, distribution, 3);
+    let Ok(code) = decode_symbol_adapt4(self.entropy, distribution, 3);
     Ok(code)
   }
 
   fn read_range(&mut self, context: u8) -> Rav1dResult<u8> {
     let Ok(position) = console_core_number_conversion::index(context);
     let distribution = self.range.get_mut(position).ok_or(EINVAL)?;
-    let Ok(code) = rav1d_msac_decode_hi_tok(self.entropy, distribution);
+    let Ok(code) = decode_hi_tok(self.entropy, distribution);
     Ok(code)
   }
 
@@ -1370,7 +1379,7 @@ fn read_coefficient_skip(
     .get_mut(transform_position)
     .and_then(|contexts| contexts.get_mut(skip_position))
     .ok_or(EINVAL)?;
-  let Ok(skip) = rav1d_msac_decode_bool_adapt(&mut tile.msac, distribution);
+  let Ok(skip) = decode_bool_adapt(&mut tile.msac, distribution);
 
   match trace {
     BlockTrace::Enabled => console_core_logging::trace!(
@@ -1395,9 +1404,15 @@ struct DirectCoefficientContext<'a> {
 
 struct CoefficientDequantization<'a> {
   factor: &'a RelaxedAtomic<u16>,
-  matrix: Option<&'a [u8]>,
+  matrix: QuantizationMatrix<'a>,
   shift: u32,
   limit: i32,
+}
+
+#[derive(Clone, Copy)]
+enum QuantizationMatrix<'a> {
+  Weighted(&'a [u8]),
+  Unweighted,
 }
 
 struct DequantizedCoefficient {
@@ -1429,7 +1444,7 @@ fn read_direct_sign(
     .get_mut(plane_position)
     .and_then(|contexts| contexts.get_mut(sign_position))
     .ok_or(EINVAL)?;
-  let Ok(sign) = rav1d_msac_decode_bool_adapt(&mut tile.msac, cdf);
+  let Ok(sign) = decode_bool_adapt(&mut tile.msac, cdf);
 
   match context.trace {
     BlockTrace::Enabled => console_core_logging::trace!(
@@ -1480,7 +1495,7 @@ fn read_direct_coefficient(
 impl CoefficientDequantization<'_> {
   fn factor_at(&self, base: u32, residue: u16) -> Rav1dResult<u32> {
     match self.matrix {
-      Some(weights) => {
+      QuantizationMatrix::Weighted(weights) => {
         let Ok(position) = console_core_number_conversion::index(residue);
         let weight = weights.get(position).copied().ok_or(EINVAL)?;
         Ok(
@@ -1490,7 +1505,7 @@ impl CoefficientDequantization<'_> {
             .wrapping_shr(5),
         )
       }
-      None => Ok(base),
+      QuantizationMatrix::Unweighted => Ok(base),
     }
   }
 
@@ -1514,11 +1529,11 @@ impl CoefficientDequantization<'_> {
         let candidate = product.wrapping_shr(self.shift);
         let value = i32::try_from(candidate).map_err(|_outside_coefficient| EINVAL)?;
         let valid = match self.matrix {
-          Some(_) => match product {
+          QuantizationMatrix::Weighted(_) => match product {
             0..=0xffffff => value.min(limit),
             0x1000000.. => return Err(EINVAL),
           },
-          None => match value.cmp(&self.limit) {
+          QuantizationMatrix::Unweighted => match value.cmp(&self.limit) {
             cmp::Ordering::Greater => return Err(EINVAL),
             cmp::Ordering::Equal | cmp::Ordering::Less => value,
           },
@@ -1555,7 +1570,7 @@ fn dequantize_ac<BD: BitDepth>(
   let mut level = 0u32;
 
   for _ in 0..traversal.length {
-    let Ok(sign) = rav1d_msac_decode_bool_equi(&mut tile.msac);
+    let Ok(sign) = decode_bool_equi(&mut tile.msac);
 
     match traversal.trace {
       BlockTrace::Enabled => console_core_logging::trace!(
@@ -1682,8 +1697,8 @@ fn select_dequantization<'a, BD: BitDepth>(
     .get(segment_index)
     .and_then(|table| table.get(plane_index))
     .ok_or(EINVAL)?;
-  let qm_tbl = match ::core::primitive::bool::then_some(selection.output < IDTX, ()) {
-    Some(()) => {
+  let qm_tbl = match ::core::cmp::PartialOrd::partial_cmp(&(selection.output), &(IDTX)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(transform_code) = selection.input.ordinal();
       let Ok(transform_index) = console_core_number_conversion::index(transform_code);
       ::core::result::Result::<&_, _>::copied(
@@ -1694,7 +1709,11 @@ fn select_dequantization<'a, BD: BitDepth>(
           .ok_or(EINVAL),
       )?
     }
-    None => None,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
+  };
+  let matrix = match qm_tbl {
+    Some(weights) => QuantizationMatrix::Weighted(weights),
+    None => QuantizationMatrix::Unweighted,
   };
   let dq_shift = u32::from(selection.dimensions.ctx.saturating_sub(2));
   let pixel_depth = match BD::BPC {
@@ -1708,13 +1727,13 @@ fn select_dequantization<'a, BD: BitDepth>(
   Ok(ResidualQuantization {
     direct: CoefficientDequantization {
       factor: direct,
-      matrix: qm_tbl,
+      matrix,
       shift: dq_shift,
       limit: cf_max,
     },
     alternating: CoefficientDequantization {
       factor: alternating,
-      matrix: qm_tbl,
+      matrix,
       shift: dq_shift,
       limit: cf_max,
     },
@@ -1822,10 +1841,7 @@ fn read_coefficient_header<'a>(
     residual_plane,
     dbg,
   )?;
-  let quantization = match lossless.then_some(()) {
-    Some(()) => CoefficientQuantization::Lossless,
-    None => CoefficientQuantization::Quantized,
-  };
+  let quantization = CoefficientQuantization::from(lossless);
 
   match skip {
     EntropyBit::One => {
@@ -2807,6 +2823,20 @@ enum ReferenceSampling {
   Scaled,
 }
 
+enum MotionSource {
+  ExtendedEdge,
+  Picture,
+}
+
+impl From<bool> for MotionSource {
+  fn from(needs_edge: bool) -> Self {
+    match needs_edge {
+      true => Self::ExtendedEdge,
+      false => Self::Picture,
+    }
+  }
+}
+
 fn trace_edge_emulation(trace: BlockTrace) -> Result<(), console_core_never::Never> {
   match trace {
     BlockTrace::Enabled => console_core_logging::trace!("Emu"),
@@ -2869,12 +2899,12 @@ fn mc<BD: BitDepth>(
     ReferenceSampling::Direct => {
       let [first_reference, ..] = ref_data;
       let [first_current, ..] = cur_data;
-      let visible = match first_reference.ref_eq(first_current).then_some(()) {
-        Some(()) => Size {
+      let visible = match Equality::from(first_reference.ref_eq(first_current)) {
+        Equality::Equal => Size {
           width: f.bw.wrapping_mul(4),
           height: f.bh.wrapping_mul(4),
         },
-        None => Size {
+        Equality::Unequal => Size {
           width: f.cur.p.w.wrapping_add(i32::from(subsample.x != 0)),
           height: f.cur.p.h.wrapping_add(i32::from(subsample.y != 0)),
         },
@@ -2927,8 +2957,8 @@ fn mc<BD: BitDepth>(
         .motion_and_edges::<BD>()
         .map_err(|_invalid_scratch| ())?;
       let edge_component;
-      let input = match outside.then_some(()) {
-        Some(()) => {
+      let input = match MotionSource::from(outside) {
+        MotionSource::ExtendedEdge => {
           const STRIDE: u32 = 192;
           let buffer = edge_pixels;
           let window = crate::src::mc::EdgeWindow {
@@ -2951,7 +2981,11 @@ fn mc<BD: BitDepth>(
           edge_component = Rav1dPictureDataComponent::wrap_buf::<BD>(buffer, stride);
           motion_picture_position::<BD>(edge_component.with_offset::<BD>(), lower)?
         }
-        None => motion_picture_position::<BD>(component.with_offset::<BD>(), source)?,
+        MotionSource::Picture => {
+          let picture_position =
+            motion_picture_position::<BD>(component.with_offset::<BD>(), source)?;
+          picture_position
+        }
       };
       let sampling = crate::src::mc::UnscaledSampling {
         size: block,
@@ -2999,10 +3033,9 @@ fn mc<BD: BitDepth>(
       result.map_err(|_invalid_motion| ())
     }
     ReferenceSampling::Scaled => {
-      match ptr::eq(reference, &f.sr_cur).then_some(()) {
-        Some(()) => return Err(()),
-        None => {}
-      }
+      (!(ptr::eq(reference, &f.sr_cur)))
+        .then_some(())
+        .ok_or_else(|| ())?;
 
       let scaled_origin = Point {
         x: start
@@ -3081,8 +3114,8 @@ fn mc<BD: BitDepth>(
         || right.wrapping_add(4) > extent.width
         || bottom.wrapping_add(4) > extent.height;
       let edge_component;
-      let input = match outside.then_some(()) {
-        Some(()) => {
+      let input = match MotionSource::from(outside) {
+        MotionSource::ExtendedEdge => {
           const STRIDE: u32 = 320;
           let buffer = emu_edge.buf_mut::<BD>().map_err(|_invalid_scratch| ())?;
           let window = crate::src::mc::EdgeWindow {
@@ -3108,7 +3141,11 @@ fn mc<BD: BitDepth>(
           edge_component = Rav1dPictureDataComponent::wrap_buf::<BD>(buffer, stride);
           motion_picture_position::<BD>(edge_component.with_offset::<BD>(), Point { x: 3, y: 3 })?
         }
-        None => motion_picture_position::<BD>(component.with_offset::<BD>(), source)?,
+        MotionSource::Picture => {
+          let picture_position =
+            motion_picture_position::<BD>(component.with_offset::<BD>(), source)?;
+          picture_position
+        }
       };
       let sampling = crate::src::mc::ScaledSampling {
         size: block,
@@ -3226,11 +3263,11 @@ fn obmc<BD: BitDepth>(
     plane,
   }: OverlapReconstruction,
 ) -> Result<(), ()> {
-  match { ::core::primitive::bool::then_some((t.b.x | t.b.y) & 1 != 0, ()) } {
-    ::core::option::Option::Some(()) => {
+  match (t.b.x | t.b.y) & 1 {
+    0 => {}
+    _ => {
       return Err(());
     }
-    ::core::option::Option::None => {}
   }
 
   let tile = f.tile(t.tile_index).map_err(|_invalid_slot| ())?;
@@ -3271,17 +3308,11 @@ fn obmc<BD: BitDepth>(
     let mut count = 0_u8;
     let mut distance = 0_i32;
 
-    'inner_for_2: for _ in 0..visible_extent {
-      match {
-        ::core::primitive::bool::then_some(
-          distance >= visible_extent || count >= max_neighbors,
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
-          break 'inner_for_2;
-        }
-        ::core::option::Option::None => {}
+    'neighbors: for _ in 0..visible_extent {
+      match (distance.cmp(&visible_extent), count.cmp(&max_neighbors)) {
+        (cmp::Ordering::Less, cmp::Ordering::Less) => {}
+        (cmp::Ordering::Equal | cmp::Ordering::Greater, _)
+        | (_, cmp::Ordering::Equal | cmp::Ordering::Greater) => break 'neighbors,
       }
 
       let one_ahead = distance.wrapping_add(1);
@@ -3434,8 +3465,8 @@ fn apply_warp_subblock<BD: BitDepth>(
     || source.x.wrapping_add(12) > extent.width
     || source.y.wrapping_add(12) > extent.height;
   let edge_component;
-  let input = match outside.then_some(()) {
-    Some(()) => {
+  let input = match MotionSource::from(outside) {
+    MotionSource::ExtendedEdge => {
       const STRIDE: u32 = 32;
       let buffer = emu_edge.buf_mut::<BD>().map_err(|_invalid_scratch| ())?;
       let window = crate::src::mc::EdgeWindow {
@@ -3458,7 +3489,11 @@ fn apply_warp_subblock<BD: BitDepth>(
       edge_component = Rav1dPictureDataComponent::wrap_buf::<BD>(buffer, stride);
       motion_picture_position::<BD>(edge_component.with_offset::<BD>(), Point { x: 3, y: 3 })?
     }
-    None => motion_picture_position::<BD>(component.with_offset::<BD>(), source)?,
+    MotionSource::Picture => {
+      let picture_position =
+        motion_picture_position::<BD>(component.with_offset::<BD>(), source)?;
+      picture_position
+    }
   };
   let result = match dst {
     MaybeTempPixels::Temp { tmp, tmp_stride } => {
@@ -3828,18 +3863,18 @@ fn paint_luma_palette<BD: BitDepth>(
     }
   };
   let frame_palette;
-  let pal = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-    ::core::option::Option::Some(()) => {
+  let pal = match t.frame_thread.pass {
+    0 => {
+      let explicit_value = scratch.interintra_edge_pal.pal.buf::<BD>()?;
+      explicit_value
+    }
+    _ => {
       let stride = i64::from(f.b4_stride);
       let position = palette_cache::PalettePosition { x: t.b.x, y: t.b.y };
       let record = palette_cache::record_index(position, stride)?;
       let palette = f.frame_thread.pal.checked_index::<BD>(record)?;
       frame_palette = palette;
       &*frame_palette
-    }
-    ::core::option::Option::None => {
-      let explicit_value = scratch.interintra_edge_pal.pal.buf::<BD>()?;
-      explicit_value
     }
   };
   ({
@@ -4254,23 +4289,12 @@ fn reconstruct_luma_site<BD: BitDepth>(
   match b.skip {
     0 => {
       let mut cf_guard;
-      let cf;
+      let cf: &mut [BD::Coef];
       let eob;
       let mut txtp = DCT_DCT;
 
-      match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-        ::core::option::Option::Some(()) => {
-          let count = u32::from(t_dim.w.min(8))
-            .wrapping_mul(u32::from(t_dim.h.min(8)))
-            .wrapping_mul(16);
-          let queued = take_queued_residual::<BD>(f, ts, t.frame_thread.pass, count)?;
-          let Ok(range) = console_core_number_conversion::indices(queued.range);
-          cf_guard = f.frame_thread.cf.mut_slice_as(range);
-          cf = &mut *cf_guard;
-          eob = queued.end_of_block;
-          txtp = queued.transform;
-        }
-        ::core::option::Option::None => {
+      match t.frame_thread.pass {
+        0 => {
           let mut cf_ctx = 0;
           let column = bx4.wrapping_add(x);
           let row = by4.wrapping_add(y);
@@ -4334,6 +4358,17 @@ fn reconstruct_luma_site<BD: BitDepth>(
             a: (above_context, above_count, above_start),
             lcoef = (cf_ctx, cf_ctx),
           }
+        }
+        _ => {
+          let count = u32::from(t_dim.w.min(8))
+            .wrapping_mul(u32::from(t_dim.h.min(8)))
+            .wrapping_mul(16);
+          let queued = take_queued_residual::<BD>(f, ts, t.frame_thread.pass, count)?;
+          let Ok(range) = console_core_number_conversion::indices(queued.range);
+          cf_guard = f.frame_thread.cf.mut_slice_as(range);
+          cf = &mut *cf_guard;
+          eob = queued.end_of_block;
+          txtp = queued.transform;
         }
       }
 
@@ -4739,6 +4774,20 @@ fn prepare_chroma_intra_predictors<BD: BitDepth>(
   Ok(())
 }
 
+enum ChromaPrediction {
+  FromNeighbors,
+  FromLumaOrPalette,
+}
+
+impl From<bool> for ChromaPrediction {
+  fn from(use_luma_or_palette: bool) -> Self {
+    match use_luma_or_palette {
+      true => Self::FromLumaOrPalette,
+      false => Self::FromNeighbors,
+    }
+  }
+}
+
 fn reconstruct_chroma_site<BD: BitDepth>(
   scan: &IntraReconstruction<'_, BD>,
   t: &mut IntraWork<'_>,
@@ -4797,20 +4846,17 @@ fn reconstruct_chroma_site<BD: BitDepth>(
   let ystart;
   let m;
 
-  match ::core::primitive::bool::then_some(
-    !(intra.uv_mode == CFL_PRED
-      && *match <[_]>::get(&intra.cfl_alpha, pl) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None => {
-          return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
-        }
-      } != 0
-      || (match intra.pal_sz {
-        [_, element, ..] => element,
-      }) != 0),
-    (),
+  let [_, chroma_palette_size] = intra.pal_sz;
+
+  match ChromaPrediction::from(
+    (intra.uv_mode == CFL_PRED
+      && *match intra.cfl_alpha.get(pl) {
+        Some(alpha) => alpha,
+        None => return Err(EINVAL),
+      } != 0)
+      || chroma_palette_size != 0,
   ) {
-    ::core::option::Option::Some(()) => {
+    ChromaPrediction::FromNeighbors => {
       angle = {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(intra.uv_angle);
         numeric_value
@@ -5013,7 +5059,7 @@ fn reconstruct_chroma_site<BD: BitDepth>(
         (BlockTrace::Disabled, _) | (_, BlockTrace::Disabled) => {}
       }
     }
-    ::core::option::Option::None => {}
+    ChromaPrediction::FromLumaOrPalette => {}
   }
 
   match b.skip {
@@ -5021,21 +5067,10 @@ fn reconstruct_chroma_site<BD: BitDepth>(
       let mut txtp = DCT_DCT;
       let eob;
       let mut cf_guard;
-      let cf;
+      let cf: &mut [BD::Coef];
 
-      match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-        ::core::option::Option::Some(()) => {
-          let count = u32::from(uv_t_dim.w)
-            .wrapping_mul(u32::from(uv_t_dim.h))
-            .wrapping_mul(16);
-          let queued = take_queued_residual::<BD>(f, ts, t.frame_thread.pass, count)?;
-          let Ok(range) = console_core_number_conversion::indices(queued.range);
-          cf_guard = f.frame_thread.cf.mut_slice_as(range);
-          cf = &mut *cf_guard;
-          eob = queued.end_of_block;
-          txtp = queued.transform;
-        }
-        ::core::option::Option::None => {
+      match t.frame_thread.pass {
+        0 => {
           let mut cf_ctx: u8 = 0;
           let column = cbx4.wrapping_add(x);
           let row = cby4.wrapping_add(y);
@@ -5113,6 +5148,17 @@ fn reconstruct_chroma_site<BD: BitDepth>(
             a: (above_context, above_count, above_start),
             ccoef[pl] = (cf_ctx, cf_ctx),
           }
+        }
+        _ => {
+          let count = u32::from(uv_t_dim.w)
+            .wrapping_mul(u32::from(uv_t_dim.h))
+            .wrapping_mul(16);
+          let queued = take_queued_residual::<BD>(f, ts, t.frame_thread.pass, count)?;
+          let Ok(range) = console_core_number_conversion::indices(queued.range);
+          cf_guard = f.frame_thread.cf.mut_slice_as(range);
+          cf = &mut *cf_guard;
+          eob = queued.end_of_block;
+          txtp = queued.transform;
         }
       }
 
@@ -5205,9 +5251,18 @@ fn reconstruct_intra_chroma<BD: BitDepth>(
 }
 
 #[derive(Clone, Copy)]
-enum IntraPlanes {
+enum BlockPlanes {
   LumaOnly,
   LumaAndChroma,
+}
+
+impl From<bool> for BlockPlanes {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::LumaAndChroma,
+      false => Self::LumaOnly,
+    }
+  }
 }
 
 pub(crate) fn rav1d_recon_b_intra<BD: BitDepth>(
@@ -5244,14 +5299,11 @@ pub(crate) fn rav1d_recon_b_intra<BD: BitDepth>(
   };
   let luma = IntraPlaneGeometry::new(ext, visible, context, intra.tx)?;
   let chroma = luma.subsampled(chroma_shifts, b.uvtx)?;
-  let planes_to_reconstruct = match (layout != Rav1dPixelLayout::I400
-    && (u32::from(width) > chroma_shifts.x || t.b.x & 1 != 0)
-    && (u32::from(height) > chroma_shifts.y || t.b.y & 1 != 0))
-    .then_some(())
-  {
-    Some(()) => IntraPlanes::LumaAndChroma,
-    None => IntraPlanes::LumaOnly,
-  };
+  let planes_to_reconstruct = BlockPlanes::from(
+    layout != Rav1dPixelLayout::I400
+      && (u32::from(width) > chroma_shifts.x || t.b.x & 1 != 0)
+      && (u32::from(height) > chroma_shifts.y || t.b.y & 1 != 0),
+  );
   let sequence = f.seq_hdr()?;
   let scan = IntraReconstruction {
     f,
@@ -5288,7 +5340,7 @@ fn reconstruct_intra_chunks<BD: BitDepth>(
   work: &mut IntraWork<'_>,
   planes: &mut crate::src::owned_recon::ReconPlanes<'_>,
   state: &mut Option<&mut Rav1dTileStateContext>,
-  planes_to_reconstruct: IntraPlanes,
+  planes_to_reconstruct: BlockPlanes,
 ) -> Rav1dResult {
   let bounds = scan.luma.visible;
 
@@ -5304,10 +5356,10 @@ fn reconstruct_intra_chunks<BD: BitDepth>(
       reconstruct_intra_luma(scan, work, planes, state, &chunk)?;
 
       match planes_to_reconstruct {
-        IntraPlanes::LumaAndChroma => {
+        BlockPlanes::LumaAndChroma => {
           reconstruct_intra_chroma(scan, work, planes, state, &chunk)?
         }
-        IntraPlanes::LumaOnly => {}
+        BlockPlanes::LumaOnly => {}
       }
     }
   }
@@ -5390,7 +5442,7 @@ struct InterGeometry {
   shifts: Point<u32>,
   chroma_layout: Rav1dPixelLayoutSubSampled,
   mask_layout: u8,
-  has_chroma: bool,
+  planes: BlockPlanes,
 }
 
 impl InterGeometry {
@@ -5428,9 +5480,11 @@ impl InterGeometry {
       width: extent.width.wrapping_add(horizontal).wrapping_shr(shifts.x),
       height: extent.height.wrapping_add(vertical).wrapping_shr(shifts.y),
     };
-    let has_chroma = layout != Rav1dPixelLayout::I400
-      && (extent.width > horizontal || origin.x & 1 != 0)
-      && (extent.height > vertical || origin.y & 1 != 0);
+    let planes = BlockPlanes::from(
+      layout != Rav1dPixelLayout::I400
+        && (extent.width > horizontal || origin.x & 1 != 0)
+        && (extent.height > vertical || origin.y & 1 != 0),
+    );
     let (chroma_layout, mask_layout) = match layout {
       Rav1dPixelLayout::I400 | Rav1dPixelLayout::I444 => (Rav1dPixelLayoutSubSampled::I444, 0),
       Rav1dPixelLayout::I420 => (Rav1dPixelLayoutSubSampled::I420, 2),
@@ -5446,7 +5500,7 @@ impl InterGeometry {
       shifts,
       chroma_layout,
       mask_layout,
-      has_chroma,
+      planes,
     })
   }
 }
@@ -5539,9 +5593,9 @@ fn predict_inter<BD: BitDepth>(
   let header = view.frame.frame_hdr.as_ref().ok_or(())?;
   let frame_hdr = &***header;
 
-  match frame_hdr.frame_type.is_key_or_intra().then_some(()) {
-    Some(()) => predict_intrabc::<BD>(view, t, frame_hdr),
-    None => match view.motion.comp_type {
+  match frame_hdr.frame_type {
+    Rav1dFrameType::Key | Rav1dFrameType::Intra => predict_intrabc::<BD>(view, t, frame_hdr),
+    Rav1dFrameType::Inter | Rav1dFrameType::Switch => match view.motion.comp_type {
       Some(blend) => predict_compound::<BD>(view, t, frame_hdr, blend),
       None => predict_single::<BD>(view, t, frame_hdr),
     },
@@ -5560,14 +5614,13 @@ fn predict_intrabc<BD: BitDepth>(
   let (bw4, bh4) = (geom.extent.width, geom.extent.height);
   let ss_hor = i32::from(geom.shifts.x != 0);
   let ss_ver = i32::from(geom.shifts.y != 0);
-  let has_chroma = geom.has_chroma;
+  let planes = geom.planes;
   let chroma_destination =
     |plane, displacement| view.chroma_destination::<BD>(plane, displacement);
 
-  match frame_hdr.size.super_res.enabled.then_some(()) {
-    Some(()) => return Err(()),
-    None => {}
-  }
+  (!(frame_hdr.size.super_res.enabled))
+    .then_some(())
+    .ok_or_else(|| ())?;
 
   let scratch = t.scratch.inter_mut().map_err(|_invalid_scratch| ())?;
   mc::<BD>(
@@ -5591,8 +5644,8 @@ fn predict_intrabc<BD: BitDepth>(
     },
   )?;
 
-  match ::core::primitive::bool::then_some(has_chroma, ()) {
-    ::core::option::Option::Some(()) => {
+  match planes {
+    BlockPlanes::LumaAndChroma => {
       for pl in 1..3 {
         let motion_plane = u8::try_from(pl).map_err(|_invalid_plane| ())?;
         let destination = chroma_destination(motion_plane, Point { x: 0, y: 0 })?;
@@ -5629,7 +5682,7 @@ fn predict_intrabc<BD: BitDepth>(
         )?;
       }
     }
-    ::core::option::Option::None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   Ok(())
@@ -5653,11 +5706,11 @@ fn compound_predictions<BD: BitDepth>(
   let &[columns, ..] = geom.dimensions;
   let stride = u64::from(columns).wrapping_mul(4);
   let chroma = geom.chroma_extent;
-  let (warp_stride, warp_size_allowed) = match output.plane {
-    0 => (stride, true),
+  let (warp_stride, warp_extent) = match output.plane {
+    0 => (stride, cmp::Ordering::Greater),
     _ => (
       stride.wrapping_shr(geom.shifts.x),
-      chroma.width.min(chroma.height) > 1,
+      chroma.width.min(chroma.height).cmp(&1),
     ),
   };
 
@@ -5667,17 +5720,24 @@ fn compound_predictions<BD: BitDepth>(
     let reference_index = u8::try_from(reference_code).map_err(|_invalid_reference| ())?;
     let Ok(index) = console_core_number_conversion::index(reference_index);
     let reference = f.refp.get(index).ok_or(())?;
-    let warp = match (inter.inter_mode == GLOBALMV_GLOBALMV && warp_size_allowed).then_some(()) {
-      Some(()) => {
+    let warp = match (inter.inter_mode.cmp(&GLOBALMV_GLOBALMV), warp_extent) {
+      (cmp::Ordering::Equal, cmp::Ordering::Greater) => {
         let allowed = f.gmv_warp_allowed.get(index).ok_or(())?;
-        *allowed != 0
+
+        match *allowed {
+          0 => None,
+          _ => {
+            let parameters = frame_hdr.gmv.get(index).ok_or(())?;
+            Some(parameters)
+          }
+        }
       }
-      None => false,
+      (cmp::Ordering::Less | cmp::Ordering::Greater, _)
+      | (_, cmp::Ordering::Equal | cmp::Ordering::Less) => None,
     };
 
-    match warp.then_some(()) {
-      Some(()) => {
-        let parameters = frame_hdr.gmv.get(index).ok_or(())?;
+    match warp {
+      Some(parameters) => {
         warp_affine::<BD>(
           f,
           edge,
@@ -5734,7 +5794,7 @@ fn predict_compound<BD: BitDepth>(
   let bd = BD::from_c(f.bitdepth_max);
   let geom = &view.geometry;
   let (bw4, bh4) = (geom.extent.width, geom.extent.height);
-  let has_chroma = geom.has_chroma;
+  let planes = geom.planes;
   let chroma_layout = geom.chroma_layout;
   let mask_layout = geom.mask_layout;
   let chroma_destination =
@@ -5850,8 +5910,8 @@ fn predict_compound<BD: BitDepth>(
         .call::<BD>(y_dst, predictions, extent, mask, bd)
         .map_err(|_| ())?;
 
-      match ::core::primitive::bool::then_some(has_chroma, ()) {
-        ::core::option::Option::Some(()) => {
+      match planes {
+        BlockPlanes::LumaAndChroma => {
           let chroma_lookup = WedgeMaskLookup {
             block: bs,
             layout: mask_layout,
@@ -5861,13 +5921,13 @@ fn predict_compound<BD: BitDepth>(
           let checked_value_7 = wedge_mask(chroma_lookup)?;
           mask = checked_value_7;
         }
-        ::core::option::Option::None => {}
+        BlockPlanes::LumaOnly => {}
       }
     }
   }
 
-  match ::core::primitive::bool::then_some(has_chroma, ()) {
-    ::core::option::Option::Some(()) => {
+  match planes {
+    BlockPlanes::LumaAndChroma => {
       for plane in [1_u8, 2] {
         compound_predictions::<BD>(
           view,
@@ -5917,7 +5977,7 @@ fn predict_compound<BD: BitDepth>(
         }
       }
     }
-    ::core::option::Option::None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   Ok(())
@@ -5929,9 +5989,9 @@ fn single_warp<'a>(
   local: &'a Rav1dWarpedMotionParams,
   extent: Size<i32>,
 ) -> Result<Option<&'a Rav1dWarpedMotionParams>, ()> {
-  match (extent.width.min(extent.height) > 1).then_some(()) {
-    Some(()) => {}
-    None => return Ok(None),
+  match ::core::cmp::PartialOrd::partial_cmp(&(extent.width.min(extent.height)), &(1)) {
+    Some(::core::cmp::Ordering::Greater) => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => return Ok(None),
   }
 
   let inter = view.motion;
@@ -5975,7 +6035,7 @@ fn predict_single<BD: BitDepth>(
   let geom = &view.geometry;
   let b_dim = geom.dimensions;
   let (bw4, bh4) = (geom.extent.width, geom.extent.height);
-  let has_chroma = geom.has_chroma;
+  let planes = geom.planes;
 
   let [reference_code, _] = inter.r#ref;
   let reference_index = u8::try_from(reference_code).map_err(|_invalid_reference| ())?;
@@ -6019,8 +6079,8 @@ fn predict_single<BD: BitDepth>(
         },
       )?;
 
-      match (inter.motion_mode == MotionMode::Obmc).then_some(()) {
-        Some(()) => obmc::<BD>(
+      match Equality::from(inter.motion_mode == MotionMode::Obmc) {
+        Equality::Equal => obmc::<BD>(
           f,
           t,
           y_dst,
@@ -6031,7 +6091,7 @@ fn predict_single<BD: BitDepth>(
             plane: 0,
           },
         )?,
-        None => {}
+        Equality::Unequal => {}
       }
     }
   }
@@ -6156,8 +6216,8 @@ fn predict_single<BD: BitDepth>(
     None => {}
   }
 
-  match ::core::primitive::bool::then_some(has_chroma, ()) {
-    ::core::option::Option::Some(()) => {
+  match planes {
+    BlockPlanes::LumaAndChroma => {
       let extent = Size {
         width: bw4,
         height: bh4,
@@ -6173,7 +6233,7 @@ fn predict_single<BD: BitDepth>(
         None => predict_chroma_reference::<BD>(view, t, frame_hdr, refp)?,
       }
     }
-    ::core::option::Option::None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   t.tl_4x4_filter = filter_2d;
@@ -6256,8 +6316,8 @@ fn predict_chroma_reference<BD: BitDepth>(
           },
         )?;
 
-        match (inter.motion_mode == MotionMode::Obmc).then_some(()) {
-          Some(()) => obmc::<BD>(
+        match Equality::from(inter.motion_mode == MotionMode::Obmc) {
+          Equality::Equal => obmc::<BD>(
             f,
             t,
             destination,
@@ -6268,7 +6328,7 @@ fn predict_chroma_reference<BD: BitDepth>(
               plane,
             },
           )?,
-          None => {}
+          Equality::Unequal => {}
         }
       }
     }
@@ -6554,8 +6614,8 @@ fn trace_inter_prediction<BD: BitDepth>(
   };
   hex_dump_pic::<BD>(&ReconDst::Pic(view.luma), luma_size, "y-pred").map_err(|_dump_error| ())?;
 
-  match view.geometry.has_chroma.then_some(()) {
-    Some(()) => {
+  match view.geometry.planes {
+    BlockPlanes::LumaAndChroma => {
       for (plane, label) in [(1_u8, "u-pred"), (2, "v-pred")] {
         let dst = view.chroma_destination::<BD>(plane, Point { x: 0, y: 0 })?;
         let chroma_width =
@@ -6569,7 +6629,7 @@ fn trace_inter_prediction<BD: BitDepth>(
         hex_dump_pic::<BD>(&ReconDst::Pic(dst), chroma_size, label).map_err(|_dump_error| ())?;
       }
     }
-    None => {}
+    BlockPlanes::LumaOnly => {}
   }
 
   Ok(())
@@ -6588,7 +6648,7 @@ fn add_inter_residuals<BD: BitDepth>(
   let (bx4, by4) = (geom.context_cell.x, geom.context_cell.y);
   let (cbw4, cbh4) = (geom.chroma_extent.width, geom.chroma_extent.height);
   let (cbx4, cby4) = (geom.chroma_cell.x, geom.chroma_cell.y);
-  let has_chroma = geom.has_chroma;
+  let planes = geom.planes;
 
   match b.skip {
     0 => {}
@@ -6600,8 +6660,8 @@ fn add_inter_residuals<BD: BitDepth>(
           lcoef = (0x40, 0x40),
       }
 
-      match ::core::primitive::bool::then_some(has_chroma, ()) {
-        ::core::option::Option::Some(()) => {
+      match planes {
+        BlockPlanes::LumaAndChroma => {
           case_set_al! {
               <32, false>
               l: (&mut t.l, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cbh4); numeric_value }, { let Ok(numeric_value) = console_core_number_conversion::wrapped_index(cby4); numeric_value }),
@@ -6610,7 +6670,7 @@ fn add_inter_residuals<BD: BitDepth>(
               ccoef[1] = (0x40, 0x40),
           }
         }
-        ::core::option::Option::None => {}
+        BlockPlanes::LumaOnly => {}
       }
 
       return Ok(());
@@ -6638,9 +6698,11 @@ fn add_inter_residuals<BD: BitDepth>(
       let chunk = Point { x, y };
       add_inter_luma_chunk::<BD>(view, t, ts_c.as_deref_mut(), &luma, chunk)?;
 
-      match has_chroma.then_some(()) {
-        Some(()) => add_inter_chroma_chunk::<BD>(view, t, ts_c.as_deref_mut(), &chroma, chunk)?,
-        None => {}
+      match planes {
+        BlockPlanes::LumaAndChroma => {
+          add_inter_chroma_chunk::<BD>(view, t, ts_c.as_deref_mut(), &chroma, chunk)?
+        }
+        BlockPlanes::LumaOnly => {}
       }
     }
   }
@@ -6817,33 +6879,12 @@ fn add_inter_chroma_cell<BD: BitDepth>(
   let uv_dst = cell.destination;
 
   let mut cf_guard;
-  let cf;
+  let cf: &mut [BD::Coef];
   let eob;
   let mut txtp;
 
-  match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(pass) = console_core_number_conversion::index(t.frame_thread.pass & 1);
-      let sequence = ts.frame_thread.get(pass).ok_or(())?;
-      let samples = u32::from(uvtx.h)
-        .wrapping_mul(4)
-        .wrapping_mul(u32::from(uvtx.w))
-        .wrapping_mul(4);
-      let Ok(offset) = sequence.cf.get_update(|i| i.wrapping_add(samples));
-      let Ok(first) = console_core_number_conversion::wrapped_index(offset);
-      let Ok(last) = console_core_number_conversion::wrapped_index(samples);
-      cf_guard = f.frame_thread.cf.mut_slice_as((first.., ..last));
-      cf = &mut *cf_guard;
-      let Ok(cbi_offset) = sequence.cbi_idx.get_update(|i| i.wrapping_add(1));
-      let Ok(cbi_index) = console_core_number_conversion::wrapped_index(cbi_offset);
-      let cbi_record = f.frame_thread.cbi.get(cbi_index).ok_or(())?;
-      let Ok(cbi) = cbi_record.get();
-      let Ok(raw_eob) = cbi.eob();
-      eob = i32::from(raw_eob);
-      let Ok(raw_type) = cbi.txtp();
-      txtp = raw_type;
-    }
-    ::core::option::Option::None => {
+  match t.frame_thread.pass {
+    0 => {
       let mut cf_ctx = 0;
       let map_row = by4.wrapping_add(y.wrapping_shl(geom.shifts.y));
       let map_column = bx4.wrapping_add(x.wrapping_shl(geom.shifts.x));
@@ -6933,6 +6974,27 @@ fn add_inter_chroma_cell<BD: BitDepth>(
           ccoef[pl] = (cf_ctx, cf_ctx),
       }
     }
+    _ => {
+      let Ok(pass) = console_core_number_conversion::index(t.frame_thread.pass & 1);
+      let sequence = ts.frame_thread.get(pass).ok_or(())?;
+      let samples = u32::from(uvtx.h)
+        .wrapping_mul(4)
+        .wrapping_mul(u32::from(uvtx.w))
+        .wrapping_mul(4);
+      let Ok(offset) = sequence.cf.get_update(|i| i.wrapping_add(samples));
+      let Ok(first) = console_core_number_conversion::wrapped_index(offset);
+      let Ok(last) = console_core_number_conversion::wrapped_index(samples);
+      cf_guard = f.frame_thread.cf.mut_slice_as((first.., ..last));
+      cf = &mut *cf_guard;
+      let Ok(cbi_offset) = sequence.cbi_idx.get_update(|i| i.wrapping_add(1));
+      let Ok(cbi_index) = console_core_number_conversion::wrapped_index(cbi_offset);
+      let cbi_record = f.frame_thread.cbi.get(cbi_index).ok_or(())?;
+      let Ok(cbi) = cbi_record.get();
+      let Ok(raw_eob) = cbi.eob();
+      eob = i32::from(raw_eob);
+      let Ok(raw_type) = cbi.txtp();
+      txtp = raw_type;
+    }
   }
 
   match ::core::cmp::Ord::cmp(
@@ -7003,22 +7065,29 @@ fn add_inter_chroma_cell<BD: BitDepth>(
   Ok(())
 }
 
+enum Deblocking {
+  Enabled,
+  Disabled,
+}
+
+impl From<bool> for Deblocking {
+  fn from(enabled: bool) -> Self {
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
+    }
+  }
+}
+
 pub(crate) fn rav1d_filter_sbrow_deblock_cols<BD: BitDepth>(
   c: &Rav1dContext,
   f: &Rav1dFrameData,
   _t: &mut Rav1dTaskContext,
   sby: c_int,
 ) -> Rav1dResult {
-  match {
-    ::core::primitive::bool::then_some(
-      !c.inloop_filters.contains(Rav1dInloopFilterType::DEBLOCK),
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      return Ok(());
-    }
-    ::core::option::Option::None => {}
+  match Deblocking::from(c.inloop_filters.contains(Rav1dInloopFilterType::DEBLOCK)) {
+    Deblocking::Disabled => return Ok(()),
+    Deblocking::Enabled => {}
   }
 
   let frame_hdr = f.frame_hdr.as_ref().ok_or(EINVAL)?;
@@ -7054,27 +7123,21 @@ pub(crate) fn rav1d_filter_sbrow_deblock_rows<BD: BitDepth>(
   let seq_hdr = f.seq_hdr.as_ref().ok_or(EINVAL)?;
   let frame_hdr = f.frame_hdr.as_ref().ok_or(EINVAL)?;
 
-  match {
-    ::core::primitive::bool::then_some(
-      c.inloop_filters.contains(Rav1dInloopFilterType::DEBLOCK)
-        && frame_hdr.loopfilter.level_y != [0; 2],
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  let deblocking = Deblocking::from(c.inloop_filters.contains(Rav1dInloopFilterType::DEBLOCK));
+
+  match (deblocking, frame_hdr.loopfilter.level_y) {
+    (Deblocking::Disabled, _) | (Deblocking::Enabled, [0, 0]) => {}
+    (Deblocking::Enabled, _) => {
       let row = u32::try_from(sby).map_err(|_invalid_row| EINVAL)?;
       rav1d_loopfilter_sbrow_rows::<BD>(f, pictures, row)?;
     }
-    ::core::option::Option::None => {}
   }
 
-  match {
-    ::core::primitive::bool::then_some(seq_hdr.cdef != 0 || !f.lf.restore_planes.is_empty(), ())
-  } {
-    ::core::option::Option::Some(()) => {
+  match (seq_hdr.cdef, f.lf.restore_planes.bits()) {
+    (0, 0) => {}
+    (_, _) => {
       rav1d_copy_lpf::<BD>(c, f, pictures, sby)?;
     }
-    ::core::option::Option::None => {}
   }
 
   Ok(())
@@ -7087,14 +7150,11 @@ pub(crate) fn rav1d_filter_sbrow_cdef<BD: BitDepth>(
   sby: c_int,
 ) -> Rav1dResult {
   {
-    match ::core::primitive::bool::then_some(
-      !c.inloop_filters.contains(Rav1dInloopFilterType::CDEF),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match Membership::from(c.inloop_filters.contains(Rav1dInloopFilterType::CDEF)) {
+      Membership::Excluded => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Membership::Included => {}
     }
 
     let sequence_header = f.seq_hdr.as_ref().ok_or(EINVAL)?;
@@ -7121,8 +7181,9 @@ pub(crate) fn rav1d_filter_sbrow_cdef<BD: BitDepth>(
     );
     let start = i32::wrapping_mul(sby, sbsz);
 
-    match ::core::primitive::bool::then_some(sby != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match sby {
+      0 => {}
+      _ => {
         let [luma, chroma_u, chroma_v] = p;
         let chroma_shift = u32::from(f.cur.p.layout == Rav1dPixelLayout::I420);
         let p_up = [
@@ -7149,7 +7210,6 @@ pub(crate) fn rav1d_filter_sbrow_cdef<BD: BitDepth>(
           },
         )?;
       }
-      ::core::option::Option::None => {}
     }
 
     let n_blks = i32::wrapping_sub(
@@ -7261,15 +7321,14 @@ pub(crate) fn rav1d_filter_sbrow_lr<BD: BitDepth>(
   sby: c_int,
 ) -> Rav1dResult {
   {
-    match ::core::primitive::bool::then_some(
-      !c.inloop_filters
+    match Membership::from(
+      c.inloop_filters
         .contains(Rav1dInloopFilterType::RESTORATION),
-      (),
     ) {
-      ::core::option::Option::Some(()) => {
+      Membership::Excluded => {
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      Membership::Included => {}
     }
 
     let y = i32::wrapping_mul(i32::wrapping_mul(sby, f.sb_step), 4);
@@ -7479,7 +7538,7 @@ fn read_palette_size(
   };
   let Ok(position) = console_core_number_conversion::index(size_context);
   let cdf = probabilities.get_mut(position).ok_or(EINVAL)?;
-  let Ok(symbol) = rav1d_msac_decode_symbol_adapt8(&mut context.msac, cdf, 6);
+  let Ok(symbol) = decode_symbol_adapt8(&mut context.msac, cdf, 6);
   symbol
     .checked_add(2)
     .filter(|size| *size <= 8)
@@ -7500,7 +7559,7 @@ fn select_cached_palette<'a, Pixel: Copy>(
       Some(entry) => entry,
       None => break,
     };
-    let Ok(included) = rav1d_msac_decode_bool_equi(entropy);
+    let Ok(included) = decode_bool_equi(entropy);
 
     match included {
       EntropyBit::Zero => slot = Some(entry),
@@ -7535,7 +7594,7 @@ fn decode_palette_deltas<BD: BitDepth>(
     Some(remaining) => remaining,
     None => return Ok(()),
   };
-  let Ok(first_code) = rav1d_msac_decode_bools(entropy, format.bit_depth);
+  let Ok(first_code) = decode_bools(entropy, format.bit_depth);
   let Ok(previous) = console_core_number_conversion::wrapped::<_, u16>(first_code);
   *first = previous.as_::<BD::Pixel>();
 
@@ -7548,7 +7607,7 @@ fn decode_palette_deltas<BD: BitDepth>(
     PalettePlane::Luma => 1u16,
     PalettePlane::Chroma => 0,
   };
-  let Ok(extra) = rav1d_msac_decode_bools(entropy, 2);
+  let Ok(extra) = decode_bools(entropy, 2);
   let Ok(extra_bits) = console_core_number_conversion::wrapped::<_, u8>(extra);
   let initial_width = format.bit_depth.wrapping_add(extra_bits).wrapping_sub(3);
   let maximum = 1u16
@@ -7565,7 +7624,7 @@ fn decode_palette_deltas<BD: BitDepth>(
         previous: last_color,
         bits,
       } => {
-        let Ok(code) = rav1d_msac_decode_bools(entropy, bits);
+        let Ok(code) = decode_bools(entropy, bits);
         let Ok(delta) = console_core_number_conversion::wrapped::<_, u16>(code);
         let sample = last_color
           .wrapping_add(delta)
@@ -7657,19 +7716,19 @@ fn rav1d_read_pal_plane<BD: BitDepth>(
     let selected_colors = select_cached_palette(&mut ts_c.msac, cache_slots, neighbors)?;
 
     let mut frame_palette;
-    let planes = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let planes = match t.frame_thread.pass {
+      0 => {
+        let scratch = t.scratch.inter_intra_mut()?;
+        let planes = scratch.interintra_edge_pal.pal.buf_mut::<BD>()?;
+        planes
+      }
+      _ => {
         let stride = i64::from(f.b4_stride);
         let position_2 = palette_cache::PalettePosition { x: t.b.x, y: t.b.y };
         let record = palette_cache::record_index(position_2, stride)?;
         let palette = f.frame_thread.pal.checked_index_mut::<BD>(record)?;
         frame_palette = palette;
         &mut *frame_palette
-      }
-      ::core::option::Option::None => {
-        let scratch = t.scratch.inter_intra_mut()?;
-        let planes = scratch.interintra_edge_pal.pal.buf_mut::<BD>()?;
-        planes
       }
     };
     let [luma, chroma, _] = planes;
@@ -7712,22 +7771,22 @@ fn read_v_palette_deltas<BD: BitDepth>(
   samples: &mut [BD::Pixel],
   depth: u8,
 ) -> Rav1dResult {
-  let Ok(extra) = rav1d_msac_decode_bools(entropy, 2);
+  let Ok(extra) = decode_bools(entropy, 2);
   let Ok(extra_bits) = console_core_number_conversion::wrapped::<_, u8>(extra);
   let bits = depth.wrapping_add(extra_bits).wrapping_sub(4);
-  let Ok(first_sample) = rav1d_msac_decode_bools(entropy, depth);
+  let Ok(first_sample) = decode_bools(entropy, depth);
   let Ok(mut previous) = console_core_number_conversion::wrapped::<_, u16>(first_sample);
   let (first, rest) = samples.split_first_mut().ok_or(EINVAL)?;
   *first = previous.as_::<BD::Pixel>();
   let mask = 1_u16.wrapping_shl(u32::from(depth)).wrapping_sub(1);
 
   for sample in rest {
-    let Ok(magnitude) = rav1d_msac_decode_bools(entropy, bits);
+    let Ok(magnitude) = decode_bools(entropy, bits);
     let Ok(delta) = console_core_number_conversion::wrapped::<_, i16>(magnitude);
     let signed = match delta {
       0 => 0,
       _ => {
-        let Ok(sign) = rav1d_msac_decode_bool_equi(entropy);
+        let Ok(sign) = decode_bool_equi(entropy);
 
         match sign {
           EntropyBit::One => delta.wrapping_neg(),
@@ -7751,8 +7810,13 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
   Ok({
     let pal_sz = rav1d_read_pal_plane::<BD>(t, f, ts_c, PalettePlane::Chroma, point)?;
     let mut frame_palette;
-    let planes = match ::core::primitive::bool::then_some(t.frame_thread.pass != 0, ()) {
-      ::core::option::Option::Some(()) => {
+    let planes = match t.frame_thread.pass {
+      0 => {
+        let scratch = t.scratch.inter_intra_mut()?;
+        let planes = scratch.interintra_edge_pal.pal.buf_mut::<BD>()?;
+        planes
+      }
+      _ => {
         let stride = i64::from(f.b4_stride);
         let position = palette_cache::PalettePosition { x: t.b.x, y: t.b.y };
         let record = palette_cache::record_index(position, stride)?;
@@ -7760,23 +7824,18 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
         frame_palette = palette;
         &mut *frame_palette
       }
-      ::core::option::Option::None => {
-        let scratch = t.scratch.inter_intra_mut()?;
-        let planes = scratch.interintra_edge_pal.pal.buf_mut::<BD>()?;
-        planes
-      }
     };
     let [_, _, v] = planes;
     let Ok(end) = console_core_number_conversion::index(pal_sz);
     let samples = v.get_mut(..end).ok_or(EINVAL)?;
     let depth = f.cur.p.bpc;
-    let Ok(differential) = rav1d_msac_decode_bool_equi(&mut ts_c.msac);
+    let Ok(differential) = decode_bool_equi(&mut ts_c.msac);
 
     match differential {
       EntropyBit::One => read_v_palette_deltas::<BD>(&mut ts_c.msac, samples, depth)?,
       EntropyBit::Zero => {
         for sample in samples {
-          let Ok(decoded) = rav1d_msac_decode_bools(&mut ts_c.msac, depth);
+          let Ok(decoded) = decode_bools(&mut ts_c.msac, depth);
           *sample = decoded.as_::<BD::Pixel>();
         }
       }
@@ -7784,4 +7843,18 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
 
     pal_sz
   })
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

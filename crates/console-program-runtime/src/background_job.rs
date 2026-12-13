@@ -2,7 +2,7 @@
 //! supplies the session manager, launch policy and source of job activity.
 
 use console_core_effect::Effect;
-use console_program_contract::background_job::{Action, Activity, Name};
+use console_program_contract::background_job::{Action, Activity, Name, Status};
 use core::future::ready;
 
 pub trait Platform: Send + Sync + 'static {
@@ -11,6 +11,13 @@ pub trait Platform: Send + Sync + 'static {
   fn apply(&self, action: &Action) -> Result<(), Self::Error>;
 
   fn activity(&self, job: Name) -> Result<Activity, Self::Error>;
+
+  fn status(&self, job: Name) -> Result<Status, Self::Error> {
+    self.activity(job).map(|activity| match activity {
+      Activity::Idle => Status::Idle,
+      Activity::Running => Status::Running(None),
+    })
+  }
 }
 
 pub fn action<JobPlatform: Platform>(
@@ -23,6 +30,12 @@ pub fn activity<JobPlatform: Platform>(
   job: Name,
 ) -> Effect<Activity, JobPlatform::Error, JobPlatform> {
   Effect::from_async(move |platform| ready(JobPlatform::activity(&platform, job)))
+}
+
+pub fn status<JobPlatform: Platform>(
+  job: Name,
+) -> Effect<Status, JobPlatform::Error, JobPlatform> {
+  Effect::from_async(move |platform| ready(JobPlatform::status(&platform, job)))
 }
 
 #[cfg(test)]
@@ -49,7 +62,7 @@ mod tests {
         .map_err(|fault| io::Error::other(fault.to_string()))?;
       *observed = match request {
         Action::Start { .. } => Activity::Running,
-        Action::Stop(_) => Activity::Idle,
+        Action::Stop(_) | Action::StopRun { .. } => Activity::Idle,
       };
 
       Ok(())

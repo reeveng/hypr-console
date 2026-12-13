@@ -47,12 +47,12 @@ impl<'a> LocalName<'a> {
     let spelling = std::ffi::OsStr::new(name);
     let path = std::path::Path::new(spelling);
 
-    match ::core::primitive::bool::then_some(
-      path.file_name() == Some(spelling) && !name.contains('\0'),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => Ok(Self(name)),
-      ::core::option::Option::None => Err(Unresumed::InvalidName(name.to_owned())),
+    match (path.file_name().cmp(&Some(spelling)), name.find('\0')) {
+      (std::cmp::Ordering::Equal, None) => Ok(Self(name)),
+      (std::cmp::Ordering::Equal, Some(_))
+      | (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) => {
+        Err(Unresumed::InvalidName(name.to_owned()))
+      }
     }
   }
 }
@@ -82,6 +82,8 @@ pub enum Unresumed {
   SaidNothing(String),
   Untitled(String),
   StillOpen,
+  WindowCheckpoint,
+  WindowCommands(console_concurrency::Error),
   Ending(String),
   NoSetup(std::path::PathBuf),
   NoDisplays,
@@ -114,6 +116,8 @@ impl std::fmt::Display for Unresumed {
         to,
         "something would not close, so what was saved is not put back"
       ),
+      Unresumed::WindowCheckpoint => write!(to, "could not save the open windows"),
+      Unresumed::WindowCommands(fault) => write!(to, "reading open window commands: {fault}"),
       Unresumed::Ending(why) => write!(to, "ending the session: {why}"),
       Unresumed::NoSetup(at) => {
         write!(to, "{}: no setup for the connected displays", at.display())

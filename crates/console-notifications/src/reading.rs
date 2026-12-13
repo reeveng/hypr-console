@@ -79,6 +79,15 @@ pub enum Error {
   No,
 }
 
+impl From<bool> for Error {
+  fn from(wrong: bool) -> Self {
+    match wrong {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl Notification {
   pub fn wrong(&self) -> Result<Error, Never> {
     Ok(match self.urgency {

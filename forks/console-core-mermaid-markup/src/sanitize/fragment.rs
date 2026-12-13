@@ -93,8 +93,13 @@ struct Builder<'a, S: SanitizeOutputSink> {
 /// but does not implement HTML parsing, recovery, or scope rules of its own.
 struct StoppingTreeBuilder<'a, S: SanitizeOutputSink> {
     inner: TreeBuilder<Handle, Builder<'a, S>>,
-    stopped: std::cell::Cell<bool>,
     complete_token: std::cell::Cell<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParseState {
+    Reading,
+    Failed,
 }
 
 struct FormattingWork<'a, 'b, S: SanitizeOutputSink> {
@@ -164,14 +169,9 @@ impl<S: SanitizeOutputSink> TokenSink for StoppingTreeBuilder<'_, S> {
         token: html5ever::tokenizer::Token,
         line_number: u64,
     ) -> TokenSinkResult<Self::Handle> {
-        match {
-            ::core::primitive::bool::then_some(self.stopped.get() || self.inner.sink.failed(), ())
-        } {
-            ::core::option::Option::Some(()) => {
-                self.stopped.set(true);
-                return TokenSinkResult::Continue;
-            },
-            ::core::option::Option::None => {},
+        match self.inner.sink.parse_state() {
+            ParseState::Failed => return TokenSinkResult::Continue,
+            ParseState::Reading => {}
         }
 
         match {
@@ -204,50 +204,24 @@ impl<S: SanitizeOutputSink> TokenSink for StoppingTreeBuilder<'_, S> {
                 ::core::primitive::bool::then_some(!self.inner.sink.flush_parse_work(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    self.stopped.set(true);
                     return TokenSinkResult::Continue;
                 },
                 ::core::option::Option::None => {},
             }
         }
 
-        let result = self.inner.process_token(token, line_number);
-
-        match {
-            ::core::primitive::bool::then_some(self.inner.sink.failed(), ())
-        } {
-            ::core::option::Option::Some(()) => {
-                self.stopped.set(true);
-            },
-            ::core::option::Option::None => {},
-        }
-
-        result
+        self.inner.process_token(token, line_number)
     }
 
     fn end(&self) {
-        match {
-            ::core::primitive::bool::then_some(!self.stopped.get() && !self.inner.sink.failed(), ())
-        } {
-            ::core::option::Option::Some(()) => {
-                self.inner.end();
-
-                match {
-                    ::core::primitive::bool::then_some(self.inner.sink.failed(), ())
-                } {
-                    ::core::option::Option::Some(()) => {
-                        self.stopped.set(true);
-                    },
-                    ::core::option::Option::None => {},
-                }
-            },
-            ::core::option::Option::None => {},
+        match self.inner.sink.parse_state() {
+            ParseState::Reading => self.inner.end(),
+            ParseState::Failed => {}
         }
     }
 
     fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
-        !self.stopped.get()
-            && !self.inner.sink.failed()
+        self.inner.sink.parse_state() == ParseState::Reading
             && self
                 .inner
                 .adjusted_current_node_present_but_not_in_html_namespace()
@@ -256,8 +230,11 @@ impl<S: SanitizeOutputSink> TokenSink for StoppingTreeBuilder<'_, S> {
 
 impl<S: SanitizeOutputSink> Builder<'_, S> {
     #[must_use]
-    fn failed(&self) -> bool {
-        self.state.borrow().error.is_some()
+    fn parse_state(&self) -> ParseState {
+        match &self.state.borrow().error {
+            Some(_) => ParseState::Failed,
+            None => ParseState::Reading,
+        }
     }
 
     /// Charge TreeSink callbacks in bounded batches. html5ever's tree builder
@@ -267,10 +244,10 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
     #[must_use]
     fn charge_parse_work(&self, additional: usize) -> bool {
         match {
-            ::core::primitive::bool::then_some(additional == 0 || self.failed(), ())
+            ::core::primitive::bool::then_some(additional == 0 || self.parse_state() == ParseState::Failed, ())
         } {
             ::core::option::Option::Some(()) => {
-                return !self.failed();
+                return self.parse_state() == ParseState::Reading;
             },
             ::core::option::Option::None => {},
         }
@@ -323,7 +300,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
     #[must_use]
     fn flush_parse_work(&self) -> bool {
         match {
-            ::core::primitive::bool::then_some(self.failed(), ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed, ())
         } {
             ::core::option::Option::Some(()) => {
                 return false;
@@ -351,7 +328,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
     #[must_use]
     fn admit(&self, nodes: usize, bytes: usize) -> bool {
         match {
-            ::core::primitive::bool::then_some(self.failed(), ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed, ())
         } {
             ::core::option::Option::Some(()) => {
                 return false;
@@ -495,7 +472,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         };
 
         match {
-            ::core::primitive::bool::then_some(child == NONE || self.failed(), ())
+            ::core::primitive::bool::then_some(child == NONE || self.parse_state() == ParseState::Failed, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -680,7 +657,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
         child: NodeOrText<Handle>,
     ) {
         match {
-            ::core::primitive::bool::then_some(self.failed() || element.index == NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed || element.index == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -706,7 +683,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
 
     fn get_template_contents(&self, node: &Handle) -> Handle {
         let index = match {
-            ::core::primitive::bool::then_some(self.failed() || node.index == NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed || node.index == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 NONE
@@ -727,7 +704,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
 
     fn append_before_sibling(&self, sibling: &Handle, node: NodeOrText<Handle>) {
         match {
-            ::core::primitive::bool::then_some(self.failed() || sibling.index == NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed || sibling.index == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -741,7 +718,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
 
     fn add_attrs_if_missing(&self, node: &Handle, attrs: Vec<Attribute>) {
         match {
-            ::core::primitive::bool::then_some(self.failed() || node.index == NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed || node.index == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -799,7 +776,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
 
     fn remove_from_parent(&self, node: &Handle) {
         match {
-            ::core::primitive::bool::then_some(!self.failed() && node.index != NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Reading && node.index != NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 detach(&mut self.state.borrow_mut().nodes, node.index);
@@ -810,7 +787,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
 
     fn reparent_children(&self, node: &Handle, parent: &Handle) {
         match {
-            ::core::primitive::bool::then_some(self.failed() || node.index == NONE || parent.index == NONE, ())
+            ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed || node.index == NONE || parent.index == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -837,7 +814,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
             );
 
             match {
-                ::core::primitive::bool::then_some(self.failed(), ())
+                ::core::primitive::bool::then_some(self.parse_state() == ParseState::Failed, ())
             } {
                 ::core::option::Option::Some(()) => {
                     break;
@@ -928,7 +905,6 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
     let parser = Tokenizer::new(
         StoppingTreeBuilder {
             inner: tree_builder,
-            stopped: std::cell::Cell::new(false),
             complete_token: std::cell::Cell::new(false),
         },
         options.tokenizer,
@@ -1016,7 +992,7 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
     };
 
     match {
-        ::core::primitive::bool::then_some(cfg.is_some() && root != NONE && !builder.failed(), ())
+        ::core::primitive::bool::then_some(cfg.is_some() && root != NONE && builder.parse_state() == ParseState::Reading, ())
     } {
         ::core::option::Option::Some(()) => {
             // DOMPurify restores precisely this prefix after DOMParser moves leading
@@ -1678,7 +1654,6 @@ mod tests {
         };
         let stopping = StoppingTreeBuilder {
             inner: TreeBuilder::new(builder, Default::default()),
-            stopped: std::cell::Cell::new(false),
             complete_token: std::cell::Cell::new(false),
         };
         let token = || {
@@ -1704,7 +1679,7 @@ mod tests {
         }
         stopping.end();
         let state = stopping.inner.sink.state.borrow();
-        assert!(stopping.stopped.get());
+        assert!(stopping.inner.sink.parse_state() == ParseState::Failed);
         assert_eq!((state.nodes.len(), state.total_parse_work), before);
         assert!(matches!(state.error, Some(SanitizeFailure::RejectedInput)));
     }

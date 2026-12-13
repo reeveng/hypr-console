@@ -32,6 +32,19 @@ struct DropShadowDefinition {
     color_css: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum FilterValidation {
+    Valid,
+    Invalid,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IndependentMerge {
+    Pending,
+    Collecting,
+    Complete,
+}
+
 #[derive(Debug)]
 struct OpenFilter {
     depth: usize,
@@ -40,12 +53,11 @@ struct OpenFilter {
     region: Option<[f32; 4]>,
     color_space: Option<EffectColorSpace>,
     composition: EffectComposition,
-    independent_merge_started: bool,
-    independent_merge_complete: bool,
+    independent_merge: IndependentMerge,
     stages: Vec<DropShadowDefinition>,
     expanded_elements: Vec<Vec<String>>,
     expanded_offset_omitted: bool,
-    valid: bool,
+    validation: FilterValidation,
 }
 
 #[derive(Debug)]
@@ -54,16 +66,41 @@ struct DefinitionSlot {
     definition: Option<FilterDefinition>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceAdmission {
+    Literal,
+    Unsupported,
+    Duplicate,
+}
+
+impl SourceAdmission {
+    fn record(&mut self, evidence: Self) {
+        match evidence {
+            Self::Literal => {}
+            Self::Unsupported | Self::Duplicate => *self = Self::Unsupported,
+        }
+    }
+}
+
+impl From<bool> for SourceAdmission {
+    fn from(evidence: bool) -> Self {
+        match evidence {
+            true => Self::Literal,
+            false => Self::Unsupported,
+        }
+    }
+}
+
 #[derive(Default)]
 struct RawReferenceProof {
     open_sources: Vec<RawSource>,
-    sources: HashMap<String, bool>,
+    sources: HashMap<String, SourceAdmission>,
     targets: HashSet<String>,
 }
 
 struct RawSource {
     ids: Vec<String>,
-    plain: bool,
+    admission: SourceAdmission,
     reusable: bool,
     has_typed_reference: bool,
 }
@@ -80,7 +117,7 @@ impl RawReferenceProof {
         // References inside a source need a separate expansion proof and fail closed.
         let mut source = RawSource {
             ids: Vec::new(),
-            plain: is_svg_namespace(reader, element)
+            admission: SourceAdmission::from(is_svg_namespace(reader, element)
                 && matches!(
                     local_name.as_ref(),
                     "g" | "svg"
@@ -95,7 +132,7 @@ impl RawReferenceProof {
                         | "tspan"
                         | "title"
                         | "desc"
-                ),
+                )),
             reusable: matches!(
                 local_name.as_ref(),
                 "marker" | "pattern" | "clipPath" | "mask" | "symbol"
@@ -133,11 +170,14 @@ impl RawReferenceProof {
                 "id" => {
                     // usvg's XML use lookup and converted resource lookup project IDs
                     // differently. Namespaced or duplicate source IDs are not certified.
-                    source.plain &= matches!(namespace, ResolveResult::Unbound);
+                    source.admission.record(SourceAdmission::from(matches!(
+                        namespace,
+                        ResolveResult::Unbound
+                    )));
                     source.ids.push(value.into_owned());
                 }
                 "href" => {
-                    source.plain = false;
+                    source.admission = SourceAdmission::Unsupported;
                     if instantiates_source {
                         if href
                             .as_deref()
@@ -149,15 +189,23 @@ impl RawReferenceProof {
                     }
                 }
                 "filter" | "clip-path" | "mask" | "marker" | "marker-start" | "marker-mid"
-                | "marker-end" => source.plain &= value.trim() == "none",
-                "fill" | "stroke" => {
-                    source.plain &= !value.to_ascii_lowercase().contains("url");
+                | "marker-end" => {
+                    source.admission.record(SourceAdmission::from(value.trim() == "none"));
                 }
-                "style" => source.plain &= plain_reference_style(&value),
+                "fill" | "stroke" => {
+                    source.admission.record(SourceAdmission::from(
+                        !value.to_ascii_lowercase().contains("url"),
+                    ));
+                }
+                "style" => {
+                    source.admission.record(SourceAdmission::from(plain_reference_style(&value)));
+                }
                 _ => {}
             }
         }
-        source.plain &= !has_typed_reference && source.ids.len() <= 1;
+        source.admission.record(SourceAdmission::from(
+            !has_typed_reference && source.ids.len() <= 1,
+        ));
         if instantiates_source {
             let target = href
                 .as_deref()
@@ -184,11 +232,11 @@ impl RawReferenceProof {
         for id in source.ids {
             self.sources
                 .entry(id)
-                .and_modify(|plain| *plain = false)
-                .or_insert(source.plain);
+                .and_modify(|admission| *admission = SourceAdmission::Duplicate)
+                .or_insert(source.admission);
         }
         if let Some(parent) = self.open_sources.last_mut() {
-            parent.plain &= source.plain;
+            parent.admission.record(source.admission);
             parent.has_typed_reference |= source.has_typed_reference;
         }
         Some(())
@@ -199,7 +247,7 @@ impl RawReferenceProof {
             && self
                 .targets
                 .iter()
-                .all(|target| self.sources.get(target) == Some(&true))
+                .all(|target| self.sources.get(target) == Some(&SourceAdmission::Literal))
     }
 }
 
@@ -310,9 +358,14 @@ fn parse_raw_drop_shadows(
                         && depth == filter.depth + 1
                         && element.local_name().as_ref() == "feMerge"
                     {
-                        filter.independent_merge_complete =
-                            filter.expanded_elements.len() == filter.stages.len() + 2;
-                        filter.valid &= filter.independent_merge_complete;
+                        if filter.expanded_elements.len() == filter.stages.len() + 2 {
+                            filter.independent_merge = IndependentMerge::Complete;
+                        } else {
+                            if filter.independent_merge == IndependentMerge::Complete {
+                                filter.independent_merge = IndependentMerge::Collecting;
+                            }
+                            filter.validation = FilterValidation::Invalid;
+                        }
                         filter.expanded_elements.clear();
                     } else if filter.color_space == Some(EffectColorSpace::Srgb)
                         && filter.composition == EffectComposition::Cascade
@@ -322,7 +375,7 @@ fn parse_raw_drop_shadows(
                         if let Some(stage) = finish_expanded_shadow(filter) {
                             filter.stages.push(stage);
                         } else {
-                            filter.valid = false;
+                            filter.validation = FilterValidation::Invalid;
                         }
                         filter.expanded_elements.clear();
                         filter.expanded_offset_omitted = false;
@@ -532,7 +585,7 @@ fn parse_filter(
     let mut width = None;
     let mut height = None;
     let mut color_interpolation = None;
-    let mut valid = true;
+    let mut validation = FilterValidation::Valid;
 
     for attribute in element.attributes() {
         let attribute = attribute.map_err(|_| ())?;
@@ -541,14 +594,14 @@ fn parse_filter(
         }
         let (namespace, local_name) = reader.resolver().resolve_attribute(attribute.key);
         if !matches!(namespace, ResolveResult::Unbound) {
-            valid = false;
+            validation = FilterValidation::Invalid;
             continue;
         }
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| ())?
             .into_owned();
-        let accepted = match local_name.as_ref() {
+        let insertion = match local_name.as_ref() {
             "id" => set_once(&mut id, value),
             "filterUnits" => set_once(&mut filter_units, value),
             "x" => set_once(&mut x, value),
@@ -556,9 +609,11 @@ fn parse_filter(
             "width" => set_once(&mut width, value),
             "height" => set_once(&mut height, value),
             "color-interpolation-filters" => set_once(&mut color_interpolation, value),
-            _ => false,
+            _ => Err(FilterAttributeProblem::Unexpected),
         };
-        valid &= accepted;
+        if let Err(_problem) = insertion {
+            validation = FilterValidation::Invalid;
+        }
     }
 
     let units = match filter_units.as_deref() {
@@ -566,15 +621,15 @@ fn parse_filter(
         Some("userSpaceOnUse") => Some(NativeSvgFilterUnits::UserSpaceOnUse),
         _ => None,
     };
-    valid &= units.is_some();
     let color_space = match color_interpolation.as_deref() {
         Some("linearRGB") => Some(EffectColorSpace::LinearRgb),
         Some("sRGB") => Some(EffectColorSpace::Srgb),
         _ => None,
     };
-    valid &= color_space.is_some();
     let region = parse_filter_region(x, y, width, height);
-    valid &= region.is_some();
+    if units.is_none() || color_space.is_none() || region.is_none() {
+        validation = FilterValidation::Invalid;
+    }
 
     Ok(OpenFilter {
         depth,
@@ -583,12 +638,11 @@ fn parse_filter(
         region,
         color_space,
         composition: EffectComposition::Cascade,
-        independent_merge_started: false,
-        independent_merge_complete: false,
+        independent_merge: IndependentMerge::Pending,
         stages: Vec::new(),
         expanded_elements: Vec::new(),
         expanded_offset_omitted: false,
-        valid,
+        validation,
     })
 }
 
@@ -635,16 +689,16 @@ fn observe_filter_child(
             observe_expanded_shadow(reader, element, depth, filter)?;
         } else if depth == filter.depth + 1 && is_drop_shadow {
             if filter.stages.len() >= MAX_NATIVE_SHADOW_STAGES {
-                filter.valid = false;
+                filter.validation = FilterValidation::Invalid;
                 continue;
             }
             if let Some(stage) = parse_drop_shadow(reader, element, filter.stages.len())? {
                 filter.stages.push(stage);
             } else {
-                filter.valid = false;
+                filter.validation = FilterValidation::Invalid;
             }
         } else {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
         }
     }
     Ok(())
@@ -687,14 +741,14 @@ fn observe_expanded_shadow(
         || depth != filter.depth + if position < 5 { 1 } else { 2 }
         || !is_svg_element(reader, element, ELEMENTS[position])
     {
-        filter.valid = false;
+        filter.validation = FilterValidation::Invalid;
         return Ok(());
     }
     let names = ATTRIBUTES[position];
     if let Some(values) = exact_attribute_values(reader, element, names)? {
         filter.expanded_elements.push(values);
     } else {
-        filter.valid = false;
+        filter.validation = FilterValidation::Invalid;
     }
     Ok(())
 }
@@ -735,11 +789,11 @@ fn observe_independent_shadow(
     depth: usize,
     filter: &mut OpenFilter,
 ) -> Result<(), ()> {
-    if filter.independent_merge_complete {
-        filter.valid = false;
+    if filter.independent_merge == IndependentMerge::Complete {
+        filter.validation = FilterValidation::Invalid;
         return Ok(());
     }
-    if filter.independent_merge_started {
+    if filter.independent_merge == IndependentMerge::Collecting {
         let index = filter.expanded_elements.len().saturating_sub(1);
         let expected = if index < filter.stages.len() {
             format!("merman-shadow-{index}-shadow")
@@ -750,14 +804,14 @@ fn observe_independent_shadow(
             || !is_svg_element(reader, element, "feMergeNode")
             || index > filter.stages.len()
         {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
             return Ok(());
         }
         let values = exact_attribute_values(reader, element, &["in"])?;
         if let Some(values) = values.filter(|values| values[0] == expected) {
             filter.expanded_elements.push(values);
         } else {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
         }
         return Ok(());
     }
@@ -767,10 +821,10 @@ fn observe_independent_shadow(
             && !filter.stages.is_empty()
             && let Some(values) = values.filter(|values| values[0] == "merman-shadow-stack-result")
         {
-            filter.independent_merge_started = true;
+            filter.independent_merge = IndependentMerge::Collecting;
             filter.expanded_elements.push(values);
         } else {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
         }
         return Ok(());
     }
@@ -791,20 +845,20 @@ fn observe_independent_shadow(
         || depth != filter.depth + 1
         || !is_svg_element(reader, element, ELEMENTS[position])
     {
-        filter.valid = false;
+        filter.validation = FilterValidation::Invalid;
         return Ok(());
     }
     if let Some(values) = exact_attribute_values(reader, element, ATTRIBUTES[position])? {
         filter.expanded_elements.push(values);
     } else {
-        filter.valid = false;
+        filter.validation = FilterValidation::Invalid;
         return Ok(());
     }
     if position == 3 {
         if let Some(stage) = finish_independent_shadow(filter) {
             filter.stages.push(stage);
         } else {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
         }
         filter.expanded_elements.clear();
         filter.expanded_offset_omitted = false;
@@ -935,7 +989,7 @@ fn parse_drop_shadow(
     let mut dy = None;
     let mut std_deviation = None;
     let mut flood_color = None;
-    let mut valid = true;
+    let mut validation = FilterValidation::Valid;
 
     for attribute in element.attributes() {
         let attribute = attribute.map_err(|_| ())?;
@@ -944,22 +998,24 @@ fn parse_drop_shadow(
         }
         let (namespace, local_name) = reader.resolver().resolve_attribute(attribute.key);
         if !matches!(namespace, ResolveResult::Unbound) {
-            valid = false;
+            validation = FilterValidation::Invalid;
             continue;
         }
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| ())?
             .into_owned();
-        let accepted = match local_name.as_ref() {
+        let insertion = match local_name.as_ref() {
             "in" => set_once(&mut input, value),
             "dx" => set_once(&mut dx, value),
             "dy" => set_once(&mut dy, value),
             "stdDeviation" => set_once(&mut std_deviation, value),
             "flood-color" => set_once(&mut flood_color, value),
-            _ => false,
+            _ => Err(FilterAttributeProblem::Unexpected),
         };
-        valid &= accepted;
+        if let Err(_problem) = insertion {
+            validation = FilterValidation::Invalid;
+        }
     }
 
     // Unknown result names fall back to the previous stage in usvg. Accept only the
@@ -969,21 +1025,23 @@ fn parse_drop_shadow(
         None if stage_index > 0 => Some(EffectInput::Previous),
         _ => None,
     };
-    valid &= input.is_some();
     let offset = dx
         .as_deref()
         .and_then(parse_finite_number)
         .zip(dy.as_deref().and_then(parse_finite_number))
         .map(|(dx, dy)| [dx, dy]);
     let std_deviation = std_deviation.as_deref().and_then(parse_std_deviation);
-    valid &= offset.is_some() && std_deviation.is_some() && flood_color.is_some();
-
-    Ok(valid.then(|| DropShadowDefinition {
-        input: input.expect("validated drop-shadow input"),
-        offset: offset.expect("validated drop-shadow offset"),
-        std_deviation: std_deviation.expect("validated drop-shadow standard deviation"),
-        color_css: flood_color.expect("validated drop-shadow color"),
-    }))
+    match (validation, input, offset, std_deviation, flood_color) {
+        (FilterValidation::Valid, Some(input), Some(offset), Some(std_deviation), Some(color_css)) => {
+            Ok(Some(DropShadowDefinition {
+                input,
+                offset,
+                std_deviation,
+                color_css,
+            }))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn parse_std_deviation(value: &str) -> Option<[f32; 2]> {
@@ -1001,19 +1059,24 @@ fn parse_finite_number(value: &str) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
-fn set_once<T>(slot: &mut Option<T>, value: T) -> bool {
+enum FilterAttributeProblem {
+    Duplicate,
+    Unexpected,
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), FilterAttributeProblem> {
     if slot.is_some() {
-        false
+        Err(FilterAttributeProblem::Duplicate)
     } else {
         *slot = Some(value);
-        true
+        Ok(())
     }
 }
 
 fn invalidate_containing_filters(depth: usize, open_filters: &mut [OpenFilter]) {
     for filter in open_filters {
         if depth > filter.depth {
-            filter.valid = false;
+            filter.validation = FilterValidation::Invalid;
         }
     }
 }
@@ -1030,8 +1093,8 @@ fn record_definition(
         composition,
         stages,
         expanded_elements,
-        independent_merge_complete,
-        valid,
+        independent_merge,
+        validation,
         ..
     } = filter;
     let Some(id) = id else {
@@ -1040,10 +1103,10 @@ fn record_definition(
     if !id.contains(TYPED_FILTER_ID_MARKER) {
         return Some(());
     }
-    let definition = if valid
+    let definition = if validation == FilterValidation::Valid
         && !stages.is_empty()
         && expanded_elements.is_empty()
-        && (composition == EffectComposition::Cascade || independent_merge_complete)
+        && (composition == EffectComposition::Cascade || independent_merge == IndependentMerge::Complete)
     {
         region
             .zip(color_space)

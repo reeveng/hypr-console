@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 #[rustfmt::skip]
 #[allow(clippy::upper_case_acronyms, reason = "a meaning is spelled as the XKB keyword it stands for")]
@@ -51,9 +52,9 @@ impl MeaningCache {
         };
 
         let Ok(spelled) = meaning.name();
-        let res = match ::core::primitive::bool::then_some(spelled.as_bytes() == bytes, ()) {
-          ::core::option::Option::Some(()) => meaning,
-          ::core::option::Option::None => Meaning::__Unknown,
+        let res = match Equality::from(spelled.as_bytes() == bytes) {
+          Equality::Equal => meaning,
+          Equality::Unequal => Meaning::__Unknown,
         };
         e.insert(res);
         res
@@ -81,12 +82,9 @@ impl MeaningCache {
 
         let Ok(lowercase) = meaning.lowercase();
 
-        let res = match ::core::primitive::bool::then_some(
-          lowercase.as_bytes() == lowered.as_slice(),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => meaning,
-          ::core::option::Option::None => Meaning::__Unknown,
+        let res = match Equality::from(lowercase.as_bytes() == lowered.as_slice()) {
+          Equality::Equal => meaning,
+          Equality::Unequal => Meaning::__Unknown,
         };
         e.insert(res);
         res

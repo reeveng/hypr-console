@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::whole;
@@ -25,12 +25,15 @@ fn renaming(at: &Path) -> Result<Output, Failure> {
   let above = at.parent().ok_or("a directory above")?;
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(RENAME)
-      .args(["console-lamp", "console-light"])
-      .current_dir(at)
-      .env_remove("GIT_DIR")
-      .env_remove("GIT_WORK_TREE")
-      .env("GIT_CEILING_DIRECTORIES", above),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(RENAME);
+      prepared_command
+    }
+    .args(["console-lamp", "console-light"])
+    .current_dir(at)
+    .env_remove("GIT_DIR")
+    .env_remove("GIT_WORK_TREE")
+    .env("GIT_CEILING_DIRECTORIES", above),
   )?;
 
   Ok(done)

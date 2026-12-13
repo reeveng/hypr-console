@@ -4,6 +4,7 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#defining-and-using-functions-and-instructions>
 
+use console_core_computer_concepts::Equality;
 use read_fonts::tables::glyf::bytecode::Opcode;
 
 use super::{
@@ -32,14 +33,14 @@ impl Engine<'_> {
     let f = self.value_stack.pop()?;
     let count = self.value_stack.pop()?;
 
-    match ::core::primitive::bool::then_some(count > 0, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(count), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let loop_count =
           u32::try_from(count).map_err(|_negative| HintErrorKind::NegativeLoopCounter)?;
         self.loop_budget.doing_loop_call(loop_count)?;
         self.do_call(DefKind::Function, loop_count, f)
       }
-      ::core::option::Option::None => Ok(()),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(()),
     }
   }
 
@@ -53,12 +54,9 @@ impl Engine<'_> {
   }
 
   fn do_def(&mut self, kind: DefKind, key: i32) -> OpResult {
-    match ::core::primitive::bool::then_some(self.program.initial == Program::Glyph, ()) {
-      ::core::option::Option::Some(()) => {
-        return Err(HintErrorKind::DefinitionInGlyphProgram);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(self.program.initial == Program::Glyph))
+      .then_some(())
+      .ok_or_else(|| HintErrorKind::DefinitionInGlyphProgram)?;
 
     let defs = match kind {
       DefKind::Function => &mut self.definitions.functions,
@@ -82,32 +80,26 @@ impl Engine<'_> {
         .ok_or(HintErrorKind::UnexpectedEndOfBytecode)?;
       let ins = decoded?;
 
-      match ::core::primitive::bool::then_some(
-        ins.opcode == Opcode::FDEF || ins.opcode == Opcode::IDEF,
-        (),
-      ) {
-        ::core::option::Option::Some(()) => return Err(HintErrorKind::NestedDefinition),
-        ::core::option::Option::None => {}
-      }
+      (!(ins.opcode == Opcode::FDEF || ins.opcode == Opcode::IDEF))
+        .then_some(())
+        .ok_or_else(|| HintErrorKind::NestedDefinition)?;
 
-      match ::core::primitive::bool::then_some(ins.opcode == Opcode::ENDF, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(ins.opcode == Opcode::ENDF) {
+        Equality::Equal => {
           let end = ins
             .pc
             .checked_add(1)
             .ok_or(HintErrorKind::DefinitionTooLarge)?;
           let range = start..end;
 
-          match ::core::primitive::bool::then_some(
-            matches!(self.graphics.is_pedantic, crate::Pedantry::Strict)
-              && range.end.saturating_sub(range.start) > MAX_DEFINITION_SIZE,
-            (),
-          ) {
-            ::core::option::Option::Some(()) => {
+          let size = range.end.saturating_sub(range.start);
+
+          match (self.graphics.is_pedantic, size.cmp(&MAX_DEFINITION_SIZE)) {
+            (crate::Pedantry::Strict, core::cmp::Ordering::Greater) => {
               *def = Default::default();
               return Err(HintErrorKind::DefinitionTooLarge);
             }
-            ::core::option::Option::None => {}
+            _ => {}
           }
 
           let start_2 =
@@ -118,7 +110,7 @@ impl Engine<'_> {
           *def = definition;
           return Ok(());
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
 

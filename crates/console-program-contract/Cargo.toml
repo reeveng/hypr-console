@@ -18,14 +18,12 @@ std = [
 ]
 
 [dependencies]
+console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
 console-core-internal-programs = { path = "../console-core-internal-programs", default-features = false }
 console-core-never.workspace = true
 console-events-wire = { path = "../console-events-wire", default-features = false }
-console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-
-[dev-dependencies]
 console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
 
 [lints]

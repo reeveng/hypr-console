@@ -4,9 +4,12 @@
 #[path = "../crates/console-core-state-machine/src/portable.rs"]
 pub mod portable;
 
+#[path = "../crates/console-core-never/src/never.rs"]
+mod never;
+
+pub use never::Never;
 use portable::Effect;
 use std::collections::BTreeSet;
-use std::convert::Infallible;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -72,7 +75,7 @@ enum Tool {
 }
 
 impl Tool {
-  fn command(self) -> Result<Command, Infallible> {
+  fn command(self) -> Result<Command, Never> {
     let executable = match self {
       Self::Git => "git",
       Self::Cargo => "cargo",

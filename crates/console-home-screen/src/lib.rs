@@ -31,6 +31,7 @@ use console_core_geometry::Point;
 use console_core_geometry::Vector2;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_pointer::{Swipe, SwipeThreshold, swipe};
 use console_core_walking::Ring;
 
 const ONE_EMPTY_PANE: u32 = 1;
@@ -376,23 +377,6 @@ pub fn paned(spot: Spot, along: Along, panes: u32) -> Result<Spot, Never> {
   Ok(Spot { pane, ..spot })
 }
 
-const DRIFT: f64 = 24.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Touch {
-  Pressed,
-  Travelled,
-}
-
-pub fn classify_touch(from: (f64, f64), to: (f64, f64)) -> Result<Touch, Never> {
-  let Ok(shift) = Vector2::<f64>::between([Point::from(from), Point::from(to)]);
-  let Ok(distance) = shift.length();
-  Ok(match distance.partial_cmp(&DRIFT) {
-    Some(Ordering::Less | Ordering::Equal) => Touch::Pressed,
-    Some(Ordering::Greater) | None => Touch::Travelled,
-  })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reached {
   ByButton,
@@ -412,7 +396,7 @@ pub fn on_a_bare_square(reached: Reached) -> Result<Bare, Never> {
   })
 }
 
-const FLICK: f64 = 60.0;
+const FLICK: SwipeThreshold = SwipeThreshold::MoreThan(60.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flick {
@@ -422,42 +406,13 @@ pub enum Flick {
 }
 
 pub fn flicked(from: (f64, f64), to: (f64, f64)) -> Result<Flick, Never> {
-  let across = to.0 - from.0;
-  let down = to.1 - from.1;
+  let Ok(direction) = swipe(from, to, FLICK);
 
-  match (across.abs() > down.abs(), across < -FLICK, across > FLICK) {
-    (true, true, _) => return Ok(Flick::Across(Along::After)),
-    (true, _, true) => return Ok(Flick::Across(Along::Before)),
-    (true, false, false) | (false, _, _) => {}
-  }
-
-  let vertical = down.abs().partial_cmp(&across.abs());
-
-  Ok(match (down.partial_cmp(&-FLICK), vertical) {
-    (Some(Ordering::Less), Some(Ordering::Greater)) => Flick::Upward,
-    (Some(Ordering::Equal | Ordering::Greater) | None, _)
-    | (Some(Ordering::Less), Some(Ordering::Less | Ordering::Equal) | None) => Flick::Nowhere,
-  })
-}
-
-pub const HELD: std::time::Duration = std::time::Duration::from_millis(500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LongPress {
-  LongEnough,
-  NotYet,
-}
-
-pub fn long_press(
-  since: std::time::Duration,
-  from: (f64, f64),
-  at: (f64, f64),
-) -> Result<LongPress, Never> {
-  let travelled = classify_touch(from, at)?;
-
-  Ok(match (travelled, since >= HELD) {
-    (Touch::Pressed, true) => LongPress::LongEnough,
-    (Touch::Pressed, false) | (Touch::Travelled, _) => LongPress::NotYet,
+  Ok(match direction {
+    Some(Swipe::Left) => Flick::Across(Along::After),
+    Some(Swipe::Right) => Flick::Across(Along::Before),
+    Some(Swipe::Up) => Flick::Upward,
+    Some(Swipe::Down) | None => Flick::Nowhere,
   })
 }
 
@@ -1018,41 +973,6 @@ mod tests {
       flicked((400.0, 300.0), (410.0, 500.0)),
       Ok(Flick::Nowhere),
       "downward"
-    );
-  }
-
-  #[test]
-  fn a_finger_held_still_long_enough_is_a_hold_and_one_that_wandered_off_is_not() {
-    let still = (100.0, 100.0);
-
-    assert_eq!(long_press(HELD, still, still), Ok(LongPress::LongEnough));
-    assert_eq!(long_press(HELD / 2, still, still), Ok(LongPress::NotYet));
-    assert_eq!(
-      long_press(HELD, still, (400.0, 100.0)),
-      Ok(LongPress::NotYet)
-    );
-  }
-
-  #[test]
-  fn a_finger_that_travelled_pressed_nothing() {
-    assert_eq!(
-      classify_touch((100.0, 100.0), (100.0, 100.0)),
-      Ok(Touch::Pressed)
-    );
-    assert_eq!(
-      classify_touch((100.0, 100.0), (108.0, 94.0)),
-      Ok(Touch::Pressed),
-      "a thumb wanders"
-    );
-    assert_eq!(
-      classify_touch((100.0, 100.0), (400.0, 108.0)),
-      Ok(Touch::Travelled),
-      "a pane, sideways"
-    );
-    assert_eq!(
-      classify_touch((100.0, 300.0), (112.0, 40.0)),
-      Ok(Touch::Travelled),
-      "the menu, upwards"
     );
   }
 

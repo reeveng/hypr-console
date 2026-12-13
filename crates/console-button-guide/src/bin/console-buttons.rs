@@ -27,6 +27,7 @@ use console_input_controller::actions::Table;
 use console_input_event_devices::{EventType, KeyCode};
 use console_input_focus::{CONTROLLER, Claim, DeviceKind, Direction, InputEvent};
 use console_input_gamepad::vocabulary::{spoken_for, trigger_spoken};
+use console_waiting::clock::{Clock, LiveClock};
 
 fn read(keyboard: Presence) -> Result<Vec<Section>, Never> {
   let Ok(table) = table();
@@ -124,13 +125,25 @@ impl std::fmt::Display for Unidentified {
   }
 }
 
+enum Output {
+  Terminal,
+  Redirected,
+}
+
+impl From<bool> for Output {
+  fn from(is_terminal: bool) -> Self {
+    match is_terminal {
+      true => Self::Terminal,
+      false => Self::Redirected,
+    }
+  }
+}
+
 fn ink() -> Result<console_button_guide::printed::Ansi, Never> {
-  Ok(
-    match ::core::primitive::bool::then_some(std::io::stdout().is_terminal(), ()) {
-      ::core::option::Option::Some(()) => COLORED,
-      ::core::option::Option::None => PLAIN,
-    },
-  )
+  Ok(match Output::from(std::io::stdout().is_terminal()) {
+    Output::Terminal => COLORED,
+    Output::Redirected => PLAIN,
+  })
 }
 
 fn identify() -> Result<(), Unidentified> {
@@ -145,8 +158,9 @@ fn identify() -> Result<(), Unidentified> {
 
   println!("Press a button. Ctrl-C to stop.\n");
   let Ok(ink) = ink();
+  let Ok(initial_clock) = LiveClock::started();
 
-  let listened = iterate(claim, |mut controller| {
+  let listened = iterate((claim, initial_clock), |(mut controller, mut clock)| {
     let Ok(heard) = controller.receive();
 
     'over_presses: for (which, event) in heard.events {
@@ -169,16 +183,9 @@ fn identify() -> Result<(), Unidentified> {
       }
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit021_no_sleeping",
-      allow(
-        explicit021_no_sleeping,
-        reason = "the pad is read without blocking so a controller that goes away is noticed rather than waited on for ever; between two reads there is nothing to ask and the gap is what keeps the cpu down"
-      )
-    )]
-    std::thread::sleep(WAIT);
+    let Ok(()) = clock.pause(WAIT);
 
-    Ok(Step::Again(controller))
+    Ok(Step::Again((controller, clock)))
   });
 
   match listened {
@@ -262,4 +269,4 @@ fn describe_event(
   })
 }
 
-const WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+const WAIT: console_core_time::Duration = console_core_time::Duration::from_millis(10);

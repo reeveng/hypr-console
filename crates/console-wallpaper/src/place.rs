@@ -80,12 +80,18 @@ pub struct LocalWallpaperFiles {
   files: LocalFiles,
 }
 
-impl LocalWallpaperFiles {
-  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self {
+impl Default for LocalWallpaperFiles {
+  fn default() -> Self {
+    Self {
       places: LocalPlaces,
       files: LocalFiles,
-    })
+    }
+  }
+}
+
+impl LocalWallpaperFiles {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
+    effect.run(&mut Self::default())
   }
 }
 

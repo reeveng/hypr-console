@@ -1,0 +1,19 @@
+[package]
+name = "console-application-books-reading"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Book pagination, page navigation, and saved reading positions."
+
+[dependencies]
+console-core-electronic-publication-files.workspace = true
+console-core-geometry.workspace = true
+console-core-markup-tokens.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-places.workspace = true
+console-core-pointer.workspace = true
+
+[lints]
+workspace = true

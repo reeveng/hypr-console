@@ -165,6 +165,9 @@ features = [
 optional = true
 default-features = false
 
+[dev-dependencies.console-core-time]
+path = "../../crates/console-core-time"
+
 [dev-dependencies.criterion]
 version = "=0.8.2"
 features = [

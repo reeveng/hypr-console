@@ -4,7 +4,7 @@
 
 use alloc::collections::BTreeMap;
 use core::{
-  cmp::{max, min},
+  cmp::{Ordering, max, min},
   fmt::{Debug, Formatter},
   iter::Peekable,
   ops::RangeInclusive,
@@ -59,11 +59,11 @@ where
     )
   )]
   pub fn insert(&mut self, range: RangeInclusive<T>) {
-    match ::core::primitive::bool::then_some(range.end() < range.start(), ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(range.end()), &(range.start())) {
+      Some(::core::cmp::Ordering::Less) => {
         return;
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
     let mut start = *range.start();
@@ -267,18 +267,18 @@ where
     b: &RangeInclusive<T>,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      match ::core::primitive::bool::then_some(a.end() <= b.end(), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(a.end()), &(b.end())) {
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {
           self.it_a.next();
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Greater) | None => {}
       }
 
-      match ::core::primitive::bool::then_some(a.end() >= b.end(), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(a.end()), &(b.end())) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           self.it_b.next();
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Less) | None => {}
       }
     };
 
@@ -313,14 +313,15 @@ fn range_intersection<T: Ord + Copy>(
   a: &RangeInclusive<T>,
   b: &RangeInclusive<T>,
 ) -> ::core::result::Result<Option<RangeInclusive<T>>, ::console_core_never::Never> {
-  ::core::result::Result::Ok(
-    match ::core::primitive::bool::then_some(a.start() <= b.end() && b.start() <= a.end(), ()) {
-      ::core::option::Option::Some(()) => {
-        Some(*max(a.start(), b.start())..=*min(a.end(), b.end()))
-      }
-      ::core::option::Option::None => None,
-    },
-  )
+  match a.start().cmp(b.end()) {
+    Ordering::Greater => return Ok(None),
+    Ordering::Equal | Ordering::Less => {}
+  }
+
+  Ok(match b.start().cmp(a.end()) {
+    Ordering::Greater => None,
+    Ordering::Equal | Ordering::Less => Some(*max(a.start(), b.start())..=*min(a.end(), b.end())),
+  })
 }
 
 enum MergeDecision {

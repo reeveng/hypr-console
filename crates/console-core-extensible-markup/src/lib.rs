@@ -962,10 +962,12 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         let Ok(namespace) = name_2.namespace();
 
         match namespace {
-          Some(_) => {
+          Some(uri) => {
             let Ok(expanded_name) = tag_name.as_expanded_name(self.doc);
 
-            crate::NodeMatch::from(expanded_name == name_2)
+            crate::NodeMatch::from(
+              expanded_name.uri == Some(uri) && expanded_name.name == name_2.name,
+            )
           }
           None => crate::NodeMatch::from(tag_name.local_name == name_2.name),
         }
@@ -1046,22 +1048,15 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
     let name_2 = ExpandedName::from(name);
 
     let Ok(namespace) = name_2.namespace();
+    let Ok(mut attributes) = self.attributes();
 
     Ok(match namespace {
-      Some(_) => {
-        let Ok(mut attributes) = self.attributes();
+      Some(uri) => attributes.find(|a| {
+        let Ok(expanded_name) = a.data.name.as_expanded_name(self.doc);
 
-        attributes.find(|a| {
-          let Ok(expanded_name) = a.data.name.as_expanded_name(self.doc);
-
-          expanded_name == name_2
-        })
-      }
-      None => {
-        let Ok(mut attributes) = self.attributes();
-
-        attributes.find(|a| a.data.name.local_name == name_2.name)
-      }
+        expanded_name.uri == Some(uri) && expanded_name.name == name_2.name
+      }),
+      None => attributes.find(|a| a.data.name.local_name == name_2.name),
     })
   }
 
@@ -1074,10 +1069,7 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
   {
     let Ok(attribute_node) = self.attribute_node(name);
 
-    Ok(match attribute_node {
-      ::core::option::Option::Some(_) => crate::Presence::Present,
-      ::core::option::Option::None => crate::Presence::Absent,
-    })
+    Ok(crate::Presence::from(attribute_node.is_some()))
   }
 
   #[inline]

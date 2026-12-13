@@ -673,17 +673,26 @@ fn report_findings<'a>(
     Ok(())
 }
 
-fn firmware_scope() -> Vec<String> {
-    [
-        "-p",
+const FIRMWARE_PACKAGE: &str = "console-operating-system-unified-extensible-firmware-interface";
+
+fn firmware_scope(packages: &Packages) -> Option<Vec<String>> {
+    let names: Vec<_> = [
         "console-kernel",
-        "--target",
-        "x86_64-unknown-uefi",
-        "--lib",
-        "--bins",
+        FIRMWARE_PACKAGE,
     ]
+    .into_iter()
+    .filter(|name| packages.paths.contains_key(*name))
     .map(str::to_owned)
-    .to_vec()
+    .collect();
+    if names.is_empty() {
+        return None;
+    }
+
+    let mut args = scope(&names);
+    args.extend(
+        ["--target", "x86_64-unknown-uefi", "--lib", "--bins"].map(str::to_owned),
+    );
+    Some(args)
 }
 
 struct AuditBuild {
@@ -711,12 +720,12 @@ fn audit_plan(packages: &Packages) -> Vec<AuditBuild> {
             firmware: false,
         });
     }
-    if packages.paths.contains_key("console-kernel") {
+    if let Some(args) = firmware_scope(packages) {
         for (label, features) in [
             ("firmware", &["--all-features"][..]),
             ("default-firmware", &[][..]),
         ] {
-            let mut args = firmware_scope();
+            let mut args = args.clone();
             args.extend(features.iter().map(|feature| (*feature).to_owned()));
             builds.push(AuditBuild {
                 label,
@@ -812,11 +821,11 @@ fn check(root: &Path, directory: &Path, packages: &Packages, label: &str) -> Out
         args.extend(targets.iter().map(|target| (*target).to_owned()));
         run(root, directory, &build_label, &args, None, false)?;
     }
-    if packages.paths.contains_key("console-kernel") {
+    if let Some(firmware) = firmware_scope(packages) {
         let mut args = ["check", "--offline", "--locked", "--message-format=json"]
             .map(str::to_owned)
             .to_vec();
-        args.extend(firmware_scope());
+        args.extend(firmware);
         args.push("--all-features".into());
         run(
             root,
@@ -1202,10 +1211,12 @@ mod scope_tests {
         let packages = owned_packages(
             &root,
             &json!({
-                "workspace_members": ["kernel", "member"],
+                "workspace_members": ["kernel", "firmware", "member"],
                 "packages": [
                     {"id": "kernel", "name": "console-kernel", "source": null,
                       "manifest_path": root.join("crates/console-kernel/Cargo.toml")},
+                    {"id": "firmware", "name": FIRMWARE_PACKAGE, "source": null,
+                      "manifest_path": root.join("crates").join(FIRMWARE_PACKAGE).join("Cargo.toml")},
                     {"id": "member", "name": "console-onscreen", "source": null,
                       "manifest_path": root.join("crates/console-onscreen/Cargo.toml")},
                     {"id": "fork", "name": "console-core-bitmap-font", "source": null,
@@ -1219,7 +1230,7 @@ mod scope_tests {
         .unwrap();
         assert_eq!(
             packages.names(false),
-            ["console-kernel", "console-onscreen"]
+            ["console-kernel", "console-onscreen", FIRMWARE_PACKAGE]
         );
         assert_eq!(packages.names(true), ["console-core-bitmap-font"]);
         let builds = audit_plan(&packages);
@@ -1234,6 +1245,7 @@ mod scope_tests {
             ],
         );
         assert_eq!(builds[2].args, ["-p", "console-core-bitmap-font", "--lib"]);
+        assert!(builds[3].args.iter().any(|arg| arg == FIRMWARE_PACKAGE));
         for (build, all_features) in builds.iter().zip([true, false, false, true, false]) {
             assert_eq!(
                 build.args.iter().any(|arg| arg == "--all-features"),

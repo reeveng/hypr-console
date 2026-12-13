@@ -32,10 +32,9 @@ pub(super) fn apply(
   let field_size = field.dimensions()?;
   let destination_size = destination.dimensions()?;
 
-  match (size == field_size && size == destination_size).then_some(()) {
-    Some(()) => {}
-    None => return Err(Error::InvalidRegion),
-  }
+  (size == field_size && size == destination_size)
+    .then_some(())
+    .ok_or_else(|| Error::InvalidRegion)?;
 
   let Ok(horizontal) = map.x_channel_selector();
   let Ok(vertical) = map.y_channel_selector();

@@ -4,15 +4,17 @@
 //! and closing are therefore separate observable states without a sleep
 //! deciding when the next step is safe to run.
 
+use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::thread::Builder;
 
+use console_operating_system_linux::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::completion;
 use console_panel_user_interface::handoff::{self, DrawnBy};
+use console_program_lifetime::threads::{self, LocalThreads, let_go};
 use console_waiting::clock::LiveClock;
 use console_waiting::{Schedule, until_some_handed_result};
 
@@ -33,23 +35,19 @@ fn observed(at: &Path, wanted: &str) -> Result<(), Box<dyn Error>> {
         },
       };
 
-      Ok(
-        match ::core::primitive::bool::then_some(said.lines().any(|line| line == *wanted_2), ()) {
-          ::core::option::Option::Some(()) => Some(()),
-          ::core::option::Option::None => None,
-        },
-      )
+      Ok(said.lines().any(|line| line == *wanted_2).then_some(said))
     }),
     &mut clock,
   )?;
 
-  match found {
-    Some(()) => Ok(()),
-    None => Err(Box::new(io::Error::new(
+  let _observed = found.ok_or_else(|| {
+    io::Error::new(
       io::ErrorKind::TimedOut,
       "the requester did not report its milestone",
-    ))),
-  }
+    )
+  })?;
+
+  Ok(())
 }
 
 #[test]
@@ -61,12 +59,14 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
   let at = here.join("panels.sock");
   let completion = here.join("request.progress");
 
-  let listening = UnixListener::bind(&at)?;
+  let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::bind(&at),
+  )?;
   let (advance, permitted) = mpsc::sync_channel(1);
   let (host_done, host_result) = mpsc::sync_channel(1);
-  let _host_reports_on_completion = std::thread::spawn(move || {
+  let host = LocalThreads::run(threads::spawn(Builder::new(), move || {
     let served = (|| -> Result<(), Box<dyn Error + Send + Sync>> {
-      let (mut stream, _) = listening.accept()?;
+      let (mut stream, _) = LocalSocket::run(unix_stream::accept(&listening))?;
       stream.set_read_timeout(Some(PATIENCE))?;
       let copy = stream.try_clone()?;
       let mut reading = BufReader::new(copy);
@@ -84,11 +84,12 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
 
       Ok(())
     })();
-    host_done.send(served)
-  });
+    let _observer_may_have_ended = host_done.send(served);
+  }))?;
+  let Ok(()) = let_go(host);
   let observed_at = completion.clone();
   let (client_done, client_result) = mpsc::sync_channel(1);
-  let _client_reports_on_completion = std::thread::spawn(move || {
+  let client = LocalThreads::run(threads::spawn(Builder::new(), move || {
     let held = handoff::LocalHandoff::run(handoff::request(&at, "launcher", &[], |progress| {
       let recorded =
         completion::LocalFiles::run(completion::record(Some(&observed_at), progress));
@@ -100,8 +101,9 @@ fn acceptance_and_finished_drawing_are_separate_observable_milestones()
 
       Ok(())
     }));
-    client_done.send(held)
-  });
+    let _observer_may_have_ended = client_done.send(held);
+  }))?;
+  let Ok(()) = let_go(client);
 
   observed(&completion, "accepted")?;
 

@@ -14,7 +14,6 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use console_core_arguments::{Command, Flag, Operands, Subcommand, Takes, read_with};
 use console_core_never::Never;
@@ -22,6 +21,8 @@ use console_core_words::Words;
 use console_operating_system_linux::resource_usage::{
   LocalResources, append, read_log, sample, where_,
 };
+use console_operating_system_linux::wall_clock::LinuxWallClock;
+use console_operating_system_wall_clock::{Effect, UnixTime, wall_time};
 use console_resource_usage::{summarize, usage_between};
 use console_response_times::measuring::{self, Measuring};
 
@@ -97,10 +98,11 @@ fn main() -> ExitCode {
         Measuring::Off => return ExitCode::SUCCESS,
       }
 
-      let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(now) => now.as_secs(),
-        Err(fault) => {
-          eprintln!("console-resource-usage: the clock is before the epoch: {fault}");
+      let Ok(observed) = wall_time().run(&mut &LinuxWallClock);
+      let now = match observed {
+        UnixTime::SinceEpoch(elapsed) => elapsed.as_secs(),
+        UnixTime::BeforeEpoch(distance) => {
+          eprintln!("console-resource-usage: the clock is {distance:?} before the epoch");
 
           return ExitCode::FAILURE;
         }

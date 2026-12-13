@@ -312,10 +312,7 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_jmpr(&mut self) -> OpResult {
-    self.do_jump(match ::core::primitive::bool::then_some(true, ()) {
-      ::core::option::Option::Some(()) => Jump::Branch,
-      ::core::option::Option::None => Jump::Skipped,
-    })
+    self.do_jump(Jump::Branch)
   }
 
   pub(super) fn op_jrof(&mut self) -> OpResult {
@@ -511,11 +508,11 @@ mod tests {
         engine.value_stack.push(-5).required()?;
         let result = engine.op_jmpr();
 
-        match ::core::primitive::bool::then_some(i < 39, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(i), &(39)) {
+          Some(::core::cmp::Ordering::Less) => {
             result.required()?;
           }
-          ::core::option::Option::None => {
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
             assert!(matches!(
               result,
               Err(HintErrorKind::ExceededExecutionBudget)

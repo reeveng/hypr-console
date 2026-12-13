@@ -30,6 +30,9 @@
 //! on a turn that is otherwise deaf, because the turn after a resume is when
 //! a pad is most likely to be coming back.
 
+use core::cmp::Ordering;
+
+use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -56,6 +59,20 @@ const DRY: u32 = 64;
 
 pub const HUNT_SECONDS: f64 = 1.0;
 
+enum DiscoveryNeeded {
+  Yes,
+  No,
+}
+
+impl core::convert::From<bool> for DiscoveryNeeded {
+  fn from(needed: bool) -> Self {
+    match needed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Took {
   Acquired,
@@ -63,7 +80,7 @@ pub enum Took {
 }
 
 pub trait Plugged {
-  fn every(&self) -> Vec<DeviceInfo>;
+  fn every(&mut self) -> Vec<DeviceInfo>;
 
   fn open(&mut self, path: &str) -> Took;
 
@@ -72,9 +89,46 @@ pub trait Plugged {
   fn drain(&mut self, path: &str) -> Result<Vec<InputEvent>, Closed>;
 }
 
+#[derive(Clone, Copy)]
 enum Draining {
   AwaitingInput,
   Settling,
+}
+
+#[derive(Debug, Default)]
+enum AfterResume {
+  #[default]
+  Listening,
+  Settling {
+    until: Seconds,
+  },
+}
+
+impl AfterResume {
+  fn observe(&mut self, when: Instant, suspended: Seconds) -> Result<Draining, Never> {
+    let now = when.since_boot;
+
+    match suspended.0.partial_cmp(&AWAY_SECONDS) {
+      Some(Ordering::Greater) => {
+        *self = Self::Settling {
+          until: Seconds(now.0 + SETTLING_SECONDS),
+        };
+        return Ok(Draining::Settling);
+      }
+      Some(Ordering::Less | Ordering::Equal) | None => {}
+    };
+
+    match self {
+      Self::Listening => Ok(Draining::AwaitingInput),
+      Self::Settling { until } => match now.partial_cmp(until) {
+        Some(Ordering::Less) => Ok(Draining::Settling),
+        Some(Ordering::Equal | Ordering::Greater) | None => {
+          *self = Self::Listening;
+          Ok(Draining::AwaitingInput)
+        }
+      },
+    }
+  }
 }
 
 #[derive(Debug, Default)]
@@ -85,7 +139,7 @@ pub struct Turning {
   hunted: BTreeMap<From, Seconds>,
   gone: BTreeMap<From, Seconds>,
   last: Option<Instant>,
-  settling: Option<Seconds>,
+  resume: AfterResume,
 }
 
 impl Turning {
@@ -116,21 +170,9 @@ impl Turning {
       Wake::OnInput => 0.0,
     };
 
-    let away = slept > AWAY_SECONDS;
     let now = when.since_boot;
     self.last = Some(when);
-
-    match ::core::primitive::bool::then_some(away, ()) {
-      ::core::option::Option::Some(()) => self.settling = Some(Seconds(now.0 + SETTLING_SECONDS)),
-      ::core::option::Option::None => {}
-    }
-
-    let deaf = away || self.settling.is_some_and(|until| now < until);
-
-    match ::core::primitive::bool::then_some(deaf, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => self.settling = None,
-    }
+    let Ok(draining) = self.resume.observe(when, Seconds(slept));
 
     let Ok(found) = self.find(machine, now);
 
@@ -143,22 +185,21 @@ impl Turning {
       };
 
       for path in paths {
-        let draining = match ::core::primitive::bool::then_some(deaf, ()) {
-          ::core::option::Option::Some(()) => Draining::Settling,
-          ::core::option::Option::None => Draining::AwaitingInput,
-        };
         let Ok(drained) = self.drain_device(machine, which, &path, now, draining);
 
         effect.extend(drained);
       }
     }
 
-    match ::core::primitive::bool::then_some(deaf, ()) {
-      ::core::option::Option::Some(()) => return Ok(found),
-      ::core::option::Option::None => {}
-    }
+    match draining {
+      Draining::Settling => return Ok(found),
+      Draining::AwaitingInput => {}
+    };
 
-    let Ok(carried) = self.held.finger.flush_motion();
+    let Ok(carried) = self
+      .held
+      .finger
+      .apply(crate::touch::TouchRequest::FlushMotion);
     let Ok(ticked) = self.held.tick(Seconds(since));
 
     effect.extend(carried);
@@ -227,10 +268,12 @@ impl Turning {
       wants == Wants::One && !self.open.contains_key(&which)
     });
 
-    match ::core::primitive::bool::then_some(lost, ()) {
-      ::core::option::Option::Some(()) => held.sooner(Wake::Within(HUNT_SECONDS)),
-      ::core::option::Option::None => Ok(held),
-    }
+    let discovery = match DiscoveryNeeded::from(lost) {
+      DiscoveryNeeded::Yes => Wake::Within(HUNT_SECONDS),
+      DiscoveryNeeded::No => Wake::OnInput,
+    };
+
+    held.sooner(discovery)
   }
 
   pub fn hunt_now(&mut self) -> Result<(), Never> {
@@ -286,9 +329,9 @@ impl Turning {
       (false, Wants::One | Wants::Every) => {}
     }
 
-    match ::core::primitive::bool::then_some(which == From::Pad, ()) {
-      ::core::option::Option::Some(()) => self.held.pad_went(),
-      ::core::option::Option::None => Ok(Vec::new()),
+    match Equality::from(which == From::Pad) {
+      Equality::Equal => self.held.pad_went(),
+      Equality::Unequal => Ok(Vec::new()),
     }
   }
 
@@ -298,16 +341,9 @@ impl Turning {
     for which in READ {
       let Ok(wants) = which.wants();
 
-      let already = self.open.contains_key(&which);
-
-      let looking = match wants {
-        Wants::One => !already,
-        Wants::Every => true,
-      };
-
-      match ::core::primitive::bool::then_some(looking, ()) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => continue,
+      match (wants, self.open.get(&which)) {
+        (Wants::One, Some(_)) => continue,
+        (Wants::One, None) | (Wants::Every, _) => {}
       }
 
       let looked = match self.hunted.get(&which).copied() {
@@ -315,9 +351,9 @@ impl Turning {
         None => NEVER_LOOKED,
       };
 
-      match ::core::primitive::bool::then_some(now.0 - looked.0 < HUNT_SECONDS, ()) {
-        ::core::option::Option::Some(()) => continue,
-        ::core::option::Option::None => {}
+      match ::core::cmp::PartialOrd::partial_cmp(&(now.0 - looked.0), &(HUNT_SECONDS)) {
+        Some(::core::cmp::Ordering::Less) => continue,
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
 
       self.hunted.insert(which, now);
@@ -325,15 +361,14 @@ impl Turning {
       let Ok(found) = self.at(machine, which);
 
       'over_paths: for path in found {
-        match ::core::primitive::bool::then_some(
+        match DiscoveryNeeded::from(
           self
             .open
             .get(&which)
-            .is_some_and(|paths| paths.contains(&path)),
-          (),
+            .is_none_or(|paths| !paths.contains(&path)),
         ) {
-          ::core::option::Option::Some(()) => continue 'over_paths,
-          ::core::option::Option::None => {}
+          DiscoveryNeeded::Yes => {}
+          DiscoveryNeeded::No => continue 'over_paths,
         }
 
         match machine.open(&path) {
@@ -353,7 +388,7 @@ impl Turning {
         match self
           .gone
           .remove(&which)
-          .map(|lost| std::time::Duration::try_from_secs_f64(now.0 - lost.0))
+          .map(|lost| console_core_time::Duration::try_from_secs_f64(now.0 - lost.0))
         {
           Some(Ok(gone)) => back.push(Effect::Reconnected(Reconnected {
             device: which,
@@ -373,7 +408,7 @@ impl Turning {
     Ok(back)
   }
 
-  fn at(&self, machine: &impl Plugged, which: From) -> Result<Vec<String>, Never> {
+  fn at(&self, machine: &mut impl Plugged, which: From) -> Result<Vec<String>, Never> {
     match self.told.get(&which) {
       Some(path) => return Ok(vec![path.clone()]),
       None => {}
@@ -408,14 +443,14 @@ mod tests {
   }
 
   impl Plugged for Machine {
-    fn every(&self) -> Vec<DeviceInfo> {
+    fn every(&mut self) -> Vec<DeviceInfo> {
       Vec::new()
     }
 
     fn open(&mut self, path: &str) -> Took {
-      match ::core::primitive::bool::then_some(self.plugged.contains(path), ()) {
-        ::core::option::Option::Some(()) => Took::Acquired,
-        ::core::option::Option::None => Took::Denied,
+      match Membership::from(self.plugged.contains(path)) {
+        Membership::Included => Took::Acquired,
+        Membership::Excluded => Took::Denied,
       }
     }
 
@@ -424,9 +459,9 @@ mod tests {
     }
 
     fn drain(&mut self, path: &str) -> Result<Vec<InputEvent>, Closed> {
-      match ::core::primitive::bool::then_some(self.plugged.contains(path), ()) {
-        ::core::option::Option::Some(()) => Ok(Vec::new()),
-        ::core::option::Option::None => Err(Closed),
+      match Membership::from(self.plugged.contains(path)) {
+        Membership::Included => Ok(Vec::new()),
+        Membership::Excluded => Err(Closed),
       }
     }
   }
@@ -555,12 +590,26 @@ mod tests {
       reconnections(&back),
       Ok(vec![Reconnected {
         device: From::Pad,
-        gone: std::time::Duration::from_secs(3)
+        gone: console_core_time::Duration::from_secs(3)
       }])
     );
 
     let Ok(after) = turned(&mut turning, &mut machine, Seconds(1006.0));
 
     assert_eq!(reconnections(&after), Ok(Vec::new()), "it came back once");
+  }
+
+  enum Membership {
+    Included,
+    Excluded,
+  }
+
+  impl ::core::convert::From<bool> for Membership {
+    fn from(included: bool) -> Self {
+      match included {
+        true => Self::Included,
+        false => Self::Excluded,
+      }
+    }
   }
 }

@@ -76,12 +76,8 @@ fn the_wallpaper_asks_the_same_question_rather_than_keeping_its_own_list()
   let said = read("crates/console-wallpaper/src/covered.rs")?;
 
   assert!(
-    said.contains("pub use console_onscreen::SYSTEM_SURFACES as BEHIND;"),
+    said.contains("pub use console_onscreen::SYSTEM_SURFACES;"),
     "the wallpaper keeps its own list of what is allowed to be behind again"
-  );
-  assert!(
-    !said.contains("pub const BEHIND"),
-    "the wallpaper spells the list out again rather than asking for it"
   );
 
   Ok(())

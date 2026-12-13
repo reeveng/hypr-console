@@ -20,6 +20,15 @@ pub enum ChannelOrder {
   Bgra,
 }
 
+impl From<bool> for ChannelOrder {
+  fn from(swap: bool) -> Self {
+    match swap {
+      true => Self::Bgra,
+      false => Self::Rgba,
+    }
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpaqueResizeError {
   Empty,
@@ -85,10 +94,9 @@ fn resize_with(
       == OPAQUE_ALPHA
   }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
 
-  match opaque.then_some(()) {
-    Some(()) => {}
-    None => return Err(OpaqueResizeError::Translucent),
-  }
+  (opaque)
+    .then_some(())
+    .ok_or_else(|| OpaqueResizeError::Translucent)?;
 
   match (source_size == destination_size, order) {
     (true, ChannelOrder::Rgba) => {
@@ -280,9 +288,9 @@ impl CachedRow {
 
 #[inline]
 fn packed<const SWAP: bool>([r, g, b, a]: [u8; 4]) -> Result<u64, Never> {
-  let channels = match SWAP.then_some(()) {
-    Some(()) => [b, 0, g, 0, r, 0, a, 0],
-    None => [r, 0, g, 0, b, 0, a, 0],
+  let channels = match ChannelOrder::from(SWAP) {
+    ChannelOrder::Bgra => [b, 0, g, 0, r, 0, a, 0],
+    ChannelOrder::Rgba => [r, 0, g, 0, b, 0, a, 0],
   };
   Ok(u64::from_le_bytes(channels))
 }

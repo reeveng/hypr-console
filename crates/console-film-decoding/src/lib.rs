@@ -34,7 +34,6 @@ mod colour;
 mod tracks;
 
 use std::cmp::Ordering;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use console_core_byte_sources::FileSource;
@@ -139,7 +138,7 @@ impl LocalFilmFiles {
 
 impl FilmFiles for LocalFilmFiles {
   fn open(&mut self, at: &Path) -> std::io::Result<FileSource> {
-    let file = File::open(at)?;
+    let file = console_operating_system_files::open_read_only(at)?;
     FileSource::new(file)
   }
 }

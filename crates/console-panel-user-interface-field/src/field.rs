@@ -8,7 +8,7 @@ use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Clip, Edge, Panel, Round, Shape, Text, Weight};
 use console_draw_painting::{Run, measure_text};
 use console_draw_surface::{Composition, KeyPress, KeyPressKind, Keysym, Part};
-pub use console_input_text::{Row, TextArea, TextField, Typed, Way};
+pub use console_input_text::{InputDeletion, Row, TextArea, TextField, Typed, Way};
 
 use console_panel_user_interface_canvas::canvas::{Area, AreaLayout};
 use console_panel_user_interface_strip::strip;
@@ -153,19 +153,18 @@ impl Draft {
       Some(composition) => {
         let inserted = format!("{before}{}", composition.text);
         let Ok(end) = measure(&inserted);
-        let caret =
-          match (composition.cursor_begin >= 0 || composition.cursor_end >= 0).then_some(()) {
-            Some(()) => {
-              let Ok(offset) = index(composition.cursor_end.max(0));
-              let prefix = match composition.text.get(..offset) {
-                Some(prefix) => prefix,
-                None => composition.text.as_str(),
-              };
-              let Ok(through) = measure(&format!("{before}{prefix}"));
-              Some(through.width)
-            }
-            None => None,
-          };
+        let caret = match (composition.cursor_begin, composition.cursor_end) {
+          (0.., _) | (_, 0..) => {
+            let Ok(offset) = index(composition.cursor_end.max(0));
+            let prefix = match composition.text.get(..offset) {
+              Some(prefix) => prefix,
+              None => composition.text.as_str(),
+            };
+            let Ok(through) = measure(&format!("{before}{prefix}"));
+            Some(through.width)
+          }
+          (..=-1, ..=-1) => None,
+        };
         (
           format!("{inserted}{after}"),
           Editing::Active {
@@ -434,9 +433,9 @@ impl Field<'_> {
       ),
     };
 
-    match (at.x >= self.area.origin.x && height > 0).then_some(()) {
-      Some(()) => {}
-      None => return Ok(()),
+    match (at.x.cmp(&self.area.origin.x), height) {
+      (core::cmp::Ordering::Equal | core::cmp::Ordering::Greater, 1..) => {}
+      (core::cmp::Ordering::Less, _) | (_, ..=0) => return Ok(()),
     }
 
     let size = Size {

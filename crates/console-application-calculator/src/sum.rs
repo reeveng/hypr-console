@@ -366,12 +366,12 @@ pub fn format_number(number: FiniteF64) -> Result<String, Never> {
       let Ok(precision) = console_core_number_conversion::index(places.unsigned_abs());
       let written = format!("{value:.precision$}");
 
-      Ok(match written.split_once('.') {
-        Some(_) => written
+      Ok(match precision {
+        0 => written,
+        _fractional_places => written
           .trim_end_matches('0')
           .trim_end_matches('.')
           .to_string(),
-        None => written,
       })
     }
     _ => Ok(scientific),

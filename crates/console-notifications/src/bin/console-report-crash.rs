@@ -14,8 +14,8 @@
 //! Services normally restart on failure. The lock screen exits with 78 when
 //! it has no usable unlock method, and its unit leaves it stopped in that case.
 
+use console_core_time::Duration;
 use std::process::{ExitCode, Stdio};
-use std::time::Duration;
 
 use console_core_arguments::{Command, Operands, read};
 use console_core_external_programs::Program;
@@ -184,7 +184,6 @@ fn report(unit: &str) -> Result<(), Never> {
     },
   );
   let Ok(()) = console_notifications::LocalNotifications::run(journal(&said));
-  #[cfg(target_os = "linux")]
   let Ok(()) = console_core_logging::orbit::keep_crash(unit, format_args!("{said}"));
   let Ok(counting) = console_core_places::LocalPlaces::run(StatePath::counting(&kind));
   let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());

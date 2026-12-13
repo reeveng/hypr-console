@@ -23,6 +23,7 @@ use crate::src::intra_edge::{EdgeAvailability, EdgeFlags};
 use crate::src::levels::BlockSize;
 use crate::src::levels::Mv;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use std::cmp;
@@ -932,6 +933,20 @@ fn add_compound_extended_candidate(
   Ok(())
 }
 
+enum CandidateIdentity {
+  New,
+  Repeated,
+}
+
+impl From<bool> for CandidateIdentity {
+  fn from(repeated: bool) -> Self {
+    match repeated {
+      true => Self::Repeated,
+      false => Self::New,
+    }
+  }
+}
+
 fn add_single_extended_candidate(
   candidates: &mut [RefMvsCandidate; 8],
   count: &mut u8,
@@ -947,15 +962,14 @@ fn add_single_extended_candidate(
     let Ok(occupied) = console_core_number_conversion::index(*count);
     let (recorded, vacant) = candidates.split_at_mut_checked(occupied).ok_or(EINVAL)?;
 
-    match ::core::primitive::bool::then_some(
-      recorded.iter().any(|candidate| {
-        let [first, _] = candidate.mv.mv;
-        first == aligned
-      }),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => continue,
-      ::core::option::Option::None => {}
+    let identity = CandidateIdentity::from(recorded.iter().any(|candidate| {
+      let [first, _] = candidate.mv.mv;
+      first == aligned
+    }));
+
+    match identity {
+      CandidateIdentity::Repeated => continue,
+      CandidateIdentity::New => {}
     }
 
     let next = vacant.first_mut().ok_or(EINVAL)?;
@@ -1254,8 +1268,8 @@ pub(crate) fn rav1d_refmvs_find(
   let mut have_row_mvs = 0;
   let local_row = by4 & 31;
   let (max_rows, mut scanned_rows, top_start) =
-    match ::core::primitive::bool::then_some(by4 > rt.tile_row.start, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(by4), &(rt.tile_row.start)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let available = ::core::primitive::i32::wrapping_shr(
           by4.wrapping_sub(rt.tile_row.start).wrapping_add(1),
           1_u32,
@@ -1294,12 +1308,12 @@ pub(crate) fn rav1d_refmvs_find(
         )?;
         (maximum, Some(scanned), Some(start))
       }
-      ::core::option::Option::None => (0, None, None),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (0, None, None),
     };
 
   let (max_cols, mut scanned_columns, left_rows) =
-    match ::core::primitive::bool::then_some(bx4 > rt.tile_col.start, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(bx4), &(rt.tile_col.start)) {
+      Some(::core::cmp::Ordering::Greater) => {
         let available = ::core::primitive::i32::wrapping_shr(
           bx4.wrapping_sub(rt.tile_col.start).wrapping_add(1),
           1_u32,
@@ -1336,7 +1350,7 @@ pub(crate) fn rav1d_refmvs_find(
         )?;
         (maximum, Some(scanned), Some(row_starts))
       }
-      ::core::option::Option::None => (0, None, None),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => (0, None, None),
     };
 
   let Ok(right_available) = area.top_right(rt, search.edges);
@@ -1366,9 +1380,9 @@ pub(crate) fn rav1d_refmvs_find(
 
   let mut globalmv_ctx = i32::from(frame_hdr.use_ref_frame_mvs);
 
-  match ::core::primitive::bool::then_some(rf.temporal_references.iter().any(Option::is_some), ())
-  {
-    ::core::option::Option::Some(()) => scan_temporal_candidates(
+  match &rf.temporal_references {
+    [None, None, None] => {}
+    [_, _, _] => scan_temporal_candidates(
       rf,
       rt,
       TemporalCandidateArea {
@@ -1389,7 +1403,6 @@ pub(crate) fn rav1d_refmvs_find(
         header: frame_hdr,
       },
     )?,
-    ::core::option::Option::None => {}
   }
 
   let mut have_dummy_newmv_match = 0;
@@ -1702,9 +1715,9 @@ fn complete_compound_motion(
       second.weight = 2;
     }
     1 => {
-      match (first.mv == second.mv).then_some(()) {
-        Some(()) => second.mv = third.mv,
-        None => {}
+      match Equality::from(first.mv == second.mv) {
+        Equality::Equal => second.mv = third.mv,
+        Equality::Unequal => {}
       }
 
       second.weight = 2;
@@ -1901,9 +1914,9 @@ fn load_tmvs_rust(
   };
   plane.clear()?;
 
-  match scan_columns.is_empty().then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match Emptiness::from(scan_columns.is_empty()) {
+    Emptiness::Empty => return Ok(()),
+    Emptiness::Nonempty => {}
   }
 
   for candidate in frame.temporal_references.iter().flatten() {
@@ -2103,12 +2116,12 @@ fn select_temporal_block(
     let sign = signs.get(index).ok_or(EINVAL)?;
     let magnitude = mv.y.unsigned_abs() | mv.x.unsigned_abs();
 
-    match ::core::primitive::bool::then_some(*sign != 0 && magnitude < 4096, ()) {
-      ::core::option::Option::Some(()) => {
+    match (*sign, magnitude) {
+      (1.., ..=4095) => {
         let Ok(candidate) = RefMvsTemporalBlock::new(mv, reference);
         return Ok(candidate);
       }
-      ::core::option::Option::None => {}
+      (_, _) => {}
     }
   }
 
@@ -2238,6 +2251,21 @@ pub(crate) fn rav1d_refmvs_init_frame(
   Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum ReferenceUse {
+  Include,
+  Exclude,
+}
+
+impl From<bool> for ReferenceUse {
+  fn from(include: bool) -> Self {
+    match include {
+      true => Self::Include,
+      false => Self::Exclude,
+    }
+  }
+}
+
 fn fill_temporal_references(
   temporal_references: &mut [Option<TemporalReference>; 3],
   current_poc: i32,
@@ -2249,10 +2277,10 @@ fn fill_temporal_references(
   let [last_buffer, ..] = motion;
   let [[.., altref_of_last], ..] = ref_ref_poc;
   let [_, _, _, golden_poc, ..] = ref_poc;
-  let use_last = last_buffer.is_some() && altref_of_last != golden_poc;
-  let mut slots = match use_last.then_some(()) {
-    Some(()) => temporal_references.iter_mut().take(3),
-    None => temporal_references.iter_mut().take(2),
+  let last = ReferenceUse::from(last_buffer.is_some() && altref_of_last != golden_poc);
+  let mut slots = match last {
+    ReferenceUse::Include => temporal_references.iter_mut().take(3),
+    ReferenceUse::Exclude => temporal_references.iter_mut().take(2),
   };
 
   for source in [0_u8, 4, 5, 6, 1] {
@@ -2267,16 +2295,16 @@ fn fill_temporal_references(
         origin: current_poc,
       },
     );
-    let is_eligible = match source {
-      0 => use_last,
-      1 => motion_buffer.is_some(),
-      4..=6 => motion_buffer.is_some() && distance > 0,
+    let selection = match source {
+      0 => last,
+      1 => ReferenceUse::from(motion_buffer.is_some()),
+      4..=6 => ReferenceUse::from(motion_buffer.is_some() && distance > 0),
       _invalid_slot => return Err(EINVAL),
     };
 
-    match ::core::primitive::bool::then_some(is_eligible, ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => continue,
+    match selection {
+      ReferenceUse::Include => {}
+      ReferenceUse::Exclude => continue,
     }
 
     let slot = match slots.next() {
@@ -2418,5 +2446,19 @@ mod tests {
     }
 
     Ok(())
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
   }
 }

@@ -1,14 +1,16 @@
 //! CABAC slice data and macroblock layer parsing (7.3.4, 7.3.5 with 9.3 binarisations and context
 //! index derivations).
 
-use super::{CoefficientRange, MbCur, PredictionList, SliceDecoder, TransformEligibility};
+use super::{CoefficientRange, MbCur, PredictionList, SliceDecoder};
 use crate::cabac::Cabac;
 use crate::error::{Error, Result, ensure, invalid};
 use crate::mbtypes::*;
+use crate::params::SyntaxField;
 use crate::picture::MacroblockPrediction;
 use crate::picture::{ChromaPlane, MbKind, MbState, TransformSize};
 use crate::slice::SliceType;
 use console_core_adaptive_arithmetic_decoding::Exhaustion;
+use console_core_computer_concepts::Equality;
 use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
@@ -718,20 +720,13 @@ impl SliceDecoder<'_> {
       None => return Ok(0),
     };
     let subblock = position.y.wrapping_shr(1).wrapping_mul(2) | position.x.wrapping_shr(1);
-    let direct = state.direct8x8 & 1u8.wrapping_shl(u32::from(subblock)) != 0;
+    let direct = state.direct8x8 & 1u8.wrapping_shl(u32::from(subblock));
 
-    match ::core::primitive::bool::then_some(
-      matches!(
-        MacroblockPrediction::from(state.kind),
-        MacroblockPrediction::Intra
-      ) || matches!(state.kind, MbKind::PSkip | MbKind::BSkip)
-        || direct,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Ok(0);
-      }
-      ::core::option::Option::None => {}
+    match (MacroblockPrediction::from(state.kind), state.kind, direct) {
+      (MacroblockPrediction::Intra, _, _)
+      | (MacroblockPrediction::Inter, MbKind::PSkip | MbKind::BSkip, _)
+      | (MacroblockPrediction::Inter, _, 1..) => return Ok(0),
+      (MacroblockPrediction::Inter, _, 0) => {}
     }
 
     let Ok(references) = list.entry(&state.ref_idx);
@@ -1265,14 +1260,14 @@ impl SliceDecoder<'_> {
   fn residual_cabac(&mut self, cabac: &mut Cabac, cbp: u8) -> Result<()> {
     let Ok(state) = self.mb();
     let kind = state.kind;
-    let use_8x8 = state.transform_size == TransformSize::EightByEight;
+    let transform_size = state.transform_size;
     let prediction = MacroblockPrediction::from(kind);
 
-    match ::core::primitive::bool::then_some(kind == MbKind::I16x16, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(kind == MbKind::I16x16) {
+      Equality::Equal => {
         let Ok(()) = self.residual_luma_dc(cabac, prediction);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
     for block in 0u8..4 {
@@ -1283,9 +1278,9 @@ impl SliceDecoder<'_> {
         _ => {}
       }
 
-      match ::core::primitive::bool::then_some(use_8x8, ()) {
-        ::core::option::Option::Some(()) => self.residual_luma_8x8(cabac, block)?,
-        ::core::option::Option::None => self.residual_luma_4x4(cabac, block, kind, prediction)?,
+      match transform_size {
+        TransformSize::EightByEight => self.residual_luma_8x8(cabac, block)?,
+        TransformSize::FourByFour => self.residual_luma_4x4(cabac, block, kind, prediction)?,
       }
     }
 
@@ -1417,19 +1412,15 @@ impl SliceDecoder<'_> {
       .zip(self.sh.num_ref_idx_active)
       .map(|((list, mask), count)| (list, mask, count))
     {
-      let count = match ::core::primitive::bool::then_some(info.ref0, ()) {
-        ::core::option::Option::Some(()) => 1,
-        ::core::option::Option::None => reference_count,
+      let count = match info.references {
+        ReferenceSelection::FirstReferenceOnly => 1,
+        ReferenceSelection::ActiveLists => reference_count,
       };
 
-      'inner_for_2: for (subtype, quadrant) in subtypes.into_iter().zip(0u8..4) {
-        match ::core::primitive::bool::then_some(subtype.direct || subtype.pred & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
-            continue 'inner_for_2;
-          }
-          ::core::option::Option::None => {}
-        }
-
+      for (_, quadrant) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+        let Ok(lists) = subtype.prediction.list_mask();
+        lists & mask != 0
+      }) {
         let Ok(rectangle) = Part::P8x8.block(quadrant);
         self.store_ref_cabac(cabac, list, rectangle, quadrant, count)?;
       }
@@ -1450,7 +1441,8 @@ impl SliceDecoder<'_> {
     let mut direct_mask = 0u8;
 
     for (subtype, bit) in subtypes.into_iter().zip(0u32..4) {
-      direct_mask |= u8::from(subtype.direct).wrapping_shl(bit);
+      let direct = subtype.prediction == SubMbPrediction::Direct;
+      direct_mask |= u8::from(direct).wrapping_shl(bit);
     }
 
     let Ok(state) = self.mb_mut();
@@ -1458,14 +1450,10 @@ impl SliceDecoder<'_> {
     self.decode_subpart_refs_cabac(cabac, info, subtypes)?;
 
     for (list, mask) in [(PredictionList::First, 1), (PredictionList::Second, 2)] {
-      'inner_for_2: for (subtype, quadrant) in subtypes.into_iter().zip(0u8..4) {
-        match ::core::primitive::bool::then_some(subtype.direct || subtype.pred & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
-            continue 'inner_for_2;
-          }
-          ::core::option::Option::None => {}
-        }
-
+      for (subtype, quadrant) in subtypes.into_iter().zip(0u8..4).filter(|(subtype, _)| {
+        let Ok(lists) = subtype.prediction.list_mask();
+        lists & mask != 0
+      }) {
         let Ok(parent) = Part::P8x8.block(quadrant);
         let Ok(length) = subtype.shape.block_count();
 
@@ -1496,11 +1484,11 @@ impl SliceDecoder<'_> {
       .zip(self.sh.num_ref_idx_active)
     {
       'inner_for_2: for (prediction, child) in info.pred.into_iter().zip(0..length) {
-        match ::core::primitive::bool::then_some(prediction & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match prediction & mask {
+          0 => {
             continue 'inner_for_2;
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         let Ok(partition) = info.part.block(child);
@@ -1510,11 +1498,11 @@ impl SliceDecoder<'_> {
 
     for (list, mask) in [(PredictionList::First, 1), (PredictionList::Second, 2)] {
       'inner_for_2: for (prediction, child) in info.pred.into_iter().zip(0..length) {
-        match ::core::primitive::bool::then_some(prediction & mask == 0, ()) {
-          ::core::option::Option::Some(()) => {
+        match prediction & mask {
+          0 => {
             continue 'inner_for_2;
           }
-          ::core::option::Option::None => {}
+          _ => {}
         }
 
         let Ok(partition) = info.part.block(child);
@@ -1570,33 +1558,29 @@ impl SliceDecoder<'_> {
     match prediction {
       MacroblockPrediction::Intra => {}
       MacroblockPrediction::Inter => {
-        let Ok(eligibility) = self.transform_eligibility();
-        let eligible = cbp & 15 != 0
-          && self.pps.transform_8x8_mode
-          && eligibility == TransformEligibility::EightByEight;
+        let Ok(field) = self.inter_transform_field(cbp);
 
-        match ::core::primitive::bool::then_some(eligible, ()) {
-          ::core::option::Option::Some(()) => {
+        match field {
+          SyntaxField::Present => {
             let Ok(size) = self.decode_transform_size(cabac);
-            let Ok(state_2) = self.mb_mut();
-            state_2.transform_size = size;
+            let Ok(updated) = self.mb_mut();
+            updated.transform_size = size;
           }
-          ::core::option::Option::None => {}
+          SyntaxField::Absent => {}
         }
 
         self.derive_inter_motion()?;
       }
     }
 
-    self.prev_qp_delta_nz =
-      match ::core::primitive::bool::then_some(cbp != 0 || info.kind == MbKind::I16x16, ()) {
-        ::core::option::Option::Some(()) => {
-          let delta = self.decode_qp_delta(cabac)?;
-          self.apply_qp_delta(delta)?;
-          delta != 0
-        }
-        ::core::option::Option::None => false,
-      };
+    self.prev_qp_delta_nz = match (cbp, info.kind) {
+      (1.., _) | (0, MbKind::I16x16) => {
+        let delta = self.decode_qp_delta(cabac)?;
+        self.apply_qp_delta(delta)?;
+        delta != 0
+      }
+      (0, _) => false,
+    };
 
     let Ok(()) = self.store_qp();
     self.residual_cabac(cabac, cbp)?;
@@ -1621,31 +1605,28 @@ impl SliceDecoder<'_> {
       ..Default::default()
     };
 
-    match ::core::primitive::bool::then_some(info.kind == MbKind::IPcm, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(info.kind == MbKind::IPcm) {
+      Equality::Equal => {
         return self.decode_pcm_cabac(cabac);
       }
-      ::core::option::Option::None => {}
+      Equality::Unequal => {}
     }
 
-    match ::core::primitive::bool::then_some(
-      info.kind == MbKind::I4x4 && self.pps.transform_8x8_mode,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (info.kind, self.pps.transform_8x8_mode) {
+      (MbKind::I4x4, true) => {
         let Ok(size) = self.decode_transform_size(cabac);
 
-        match ::core::primitive::bool::then_some(size == TransformSize::EightByEight, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(size == TransformSize::EightByEight) {
+          Equality::Equal => {
             info.kind = MbKind::I8x8;
             self.cur.info.kind = MbKind::I8x8;
             let Ok(state) = self.mb_mut();
             state.transform_size = TransformSize::EightByEight;
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
       }
-      ::core::option::Option::None => {}
+      _ => {}
     }
 
     let Ok(state) = self.mb_mut();

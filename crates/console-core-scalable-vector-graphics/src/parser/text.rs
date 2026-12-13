@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_paths::StrictNum;
 use std::sync::Arc;
@@ -297,10 +298,9 @@ fn collect_child_chunks(
   iter: &mut IterState,
 ) -> Result<(), Never> {
   let Ok(tag) = child.tag_name();
-  let is_text_path = tag == Some(EId::TextPath);
 
-  match ::core::primitive::bool::then_some(is_text_path, ()) {
-    ::core::option::Option::Some(()) => {
+  match tag {
+    Some(EId::TextPath) => {
       let Ok(parent_tag) = parent.tag_name();
       let Ok(flow) = match parent_tag {
         Some(EId::Text) => resolve_text_flow(child, state),
@@ -320,15 +320,15 @@ fn collect_child_chunks(
         }
       }
     }
-    ::core::option::Option::None => {}
+    Some(_) | None => {}
   }
 
   let Ok(()) = collect_text_chunks_impl(child, positions, state, cache, iter);
   iter.text_flow = TextFlow::Linear;
 
-  match ::core::primitive::bool::then_some(is_text_path, ()) {
-    ::core::option::Option::Some(()) => iter.split_chunk = true,
-    ::core::option::Option::None => {}
+  match tag {
+    Some(EId::TextPath) => iter.split_chunk = true,
+    Some(_) | None => {}
   }
 
   Ok(())
@@ -476,8 +476,8 @@ fn append_span_characters(
       position.x.is_some() || position.y.is_some() || iter.split_chunk || iter.chunks.is_empty();
     iter.split_chunk = false;
 
-    match ::core::primitive::bool::then_some(new_chunk, ()) {
-      ::core::option::Option::Some(()) => {
+    match ChunkUpdate::from(new_chunk) {
+      ChunkUpdate::Start => {
         let Ok(length) = console_core_number_conversion::fixed_index(character.len_utf8());
         let mut initial_span = span.clone();
         initial_span.byte_range = 0..length;
@@ -490,7 +490,7 @@ fn append_span_characters(
           text: character.to_string(),
         });
       }
-      ::core::option::Option::None => match iter.chunks.last_mut() {
+      ChunkUpdate::Extend => match iter.chunks.last_mut() {
         Some(chunk) => {
           let Ok(()) = extend_text_chunk(chunk, span, character, position_in_span);
         }
@@ -503,6 +503,20 @@ fn append_span_characters(
   }
 
   Ok(())
+}
+
+enum ChunkUpdate {
+  Start,
+  Extend,
+}
+
+impl From<bool> for ChunkUpdate {
+  fn from(starts_chunk: bool) -> Self {
+    match starts_chunk {
+      true => Self::Start,
+      false => Self::Extend,
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -578,27 +592,26 @@ fn resolve_text_flow(node: SvgNode, state: &converter::State) -> Result<Option<T
       zero
     }
   };
-  let start_offset_2 =
-    match ::core::primitive::bool::then_some(start_offset.unit == LengthUnit::Percent, ()) {
-      ::core::option::Option::Some(()) => {
-        let path_len = {
-          let Ok(length) = path_length(&positioned_path);
-          length.0
-        };
+  let start_offset_2 = match Equality::from(start_offset.unit == LengthUnit::Percent) {
+    Equality::Equal => {
+      let path_len = {
+        let Ok(length) = path_length(&positioned_path);
+        length.0
+      };
 
-        match ::console_core_number_conversion::nearest_f32_from_f64(
-          path_len * (start_offset.number / 100.0),
-        ) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        }
+      match ::console_core_number_conversion::nearest_f32_from_f64(
+        path_len * (start_offset.number / 100.0),
+      ) {
+        ::core::result::Result::Ok(_converted_number) => _converted_number,
       }
-      ::core::option::Option::None => {
-        let Ok(resolve_length) =
-          node.resolve_length(AId::StartOffset, state, crate::UserLength(0.0));
+    }
+    Equality::Unequal => {
+      let Ok(resolve_length) =
+        node.resolve_length(AId::StartOffset, state, crate::UserLength(0.0));
 
-        resolve_length
-      }
-    };
+      resolve_length
+    }
+  };
 
   let Ok(element_id) = linked_node.element_id();
   let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
@@ -711,12 +724,12 @@ fn parse_font_variation_settings(node: SvgNode) -> Result<Vec<FontVariation>, Ne
   };
   console_core_logging::debug!("Found font-variation-settings: {settings:?}");
 
-  match ::core::primitive::bool::then_some(
-    settings.eq_ignore_ascii_case("normal") || settings.is_empty(),
-    (),
+  match (
+    settings,
+    Equality::from(settings.eq_ignore_ascii_case("normal")),
   ) {
-    ::core::option::Option::Some(()) => return Ok(Vec::new()),
-    ::core::option::Option::None => {}
+    ("", _) | (_, Equality::Equal) => return Ok(Vec::new()),
+    (_, Equality::Unequal) => {}
   }
 
   let mut variations = Vec::new();
@@ -986,10 +999,12 @@ fn decoration_style(
 
   for node in ancestors {
     let Ok(tokens) = node.attribute::<&str>(AId::TextDecoration);
-    let authored = tokens.and_then(|list| list.split(' ').find(|&token| token == decoration));
+    let authored = crate::Presence::from(
+      tokens.is_some_and(|list| list.split(' ').any(|token| token == decoration)),
+    );
 
     match authored {
-      Some(_) => {
+      crate::Presence::Present => {
         let painter = match origin {
           Some(text_origin) => text_origin,
           None => node,
@@ -1000,7 +1015,7 @@ fn decoration_style(
 
         return Ok(Some(TextDecorationStyle { fill, stroke }));
       }
-      None => {}
+      crate::Presence::Absent => {}
     }
 
     let Ok(tag) = node.tag_name();
@@ -1037,12 +1052,13 @@ fn convert_baseline_shift(
     }
   }
 
-  match shifts
+  let adjusted = shifts
     .iter()
-    .find(|shift| !matches!(shift, BaselineShift::Baseline))
-  {
-    Some(_) => Ok(shifts),
-    None => Ok(Vec::new()),
+    .any(|shift| !matches!(shift, BaselineShift::Baseline));
+
+  match crate::Presence::from(adjusted) {
+    crate::Presence::Present => Ok(shifts),
+    crate::Presence::Absent => Ok(Vec::new()),
   }
 }
 

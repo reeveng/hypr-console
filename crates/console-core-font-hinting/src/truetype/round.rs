@@ -128,9 +128,9 @@ impl RoundState {
       }
       RoundMode::Off => return Ok(distance),
     };
-    let signed = match ::core::primitive::bool::then_some((bits) >= 0, ()) {
-      ::core::option::Option::Some(()) => rounded.max(0),
-      ::core::option::Option::None => rounded.wrapping_neg().min(0),
+    let signed = match ::core::cmp::PartialOrd::partial_cmp(&(bits), &(0)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => rounded.max(0),
+      Some(::core::cmp::Ordering::Less) | None => rounded.wrapping_neg().min(0),
     };
     Ok({
       let Ok(value) = F26Dot6::from_bits(signed);
@@ -140,9 +140,11 @@ impl RoundState {
 
   fn super_round(&self, distance: i32) -> Result<i32, super::HintErrorKind> {
     let adjustment = self.threshold.wrapping_sub(self.phase);
-    let biased = match ::core::primitive::bool::then_some(distance >= 0, ()) {
-      ::core::option::Option::Some(()) => distance.wrapping_add(adjustment),
-      ::core::option::Option::None => adjustment.wrapping_sub(distance),
+    let biased = match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(0)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        distance.wrapping_add(adjustment)
+      }
+      Some(::core::cmp::Ordering::Less) | None => adjustment.wrapping_sub(distance),
     };
     let aligned = match self.mode {
       RoundMode::Super45 => {
@@ -161,22 +163,24 @@ impl RoundState {
       | RoundMode::Off
       | RoundMode::Super => biased & self.period.wrapping_neg(),
     };
-    let result = match ::core::primitive::bool::then_some(distance >= 0, ()) {
-      ::core::option::Option::Some(()) => aligned.wrapping_add(self.phase),
-      ::core::option::Option::None => aligned.wrapping_neg().wrapping_sub(self.phase),
+    let result = match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(0)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        aligned.wrapping_add(self.phase)
+      }
+      Some(::core::cmp::Ordering::Less) | None => aligned.wrapping_neg().wrapping_sub(self.phase),
     };
     Ok(
-      match ::core::primitive::bool::then_some(distance >= 0, ()) {
-        ::core::option::Option::Some(()) => {
-          match ::core::primitive::bool::then_some(result < 0, ()) {
-            ::core::option::Option::Some(()) => self.phase,
-            ::core::option::Option::None => result,
+      match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(0)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(result), &(0)) {
+            Some(::core::cmp::Ordering::Less) => self.phase,
+            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => result,
           }
         }
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(result > 0, ()) {
-            ::core::option::Option::Some(()) => self.phase.wrapping_neg(),
-            ::core::option::Option::None => result,
+        Some(::core::cmp::Ordering::Less) | None => {
+          match ::core::cmp::PartialOrd::partial_cmp(&(result), &(0)) {
+            Some(::core::cmp::Ordering::Greater) => self.phase.wrapping_neg(),
+            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => result,
           }
         }
       },

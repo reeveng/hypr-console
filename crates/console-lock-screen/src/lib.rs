@@ -23,10 +23,10 @@
 //! one, because the way in is where a broken desktop is mended. Over a locked
 //! session that would be the way round the lock.
 
+use console_core_atomic_writes::Effect;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
 use console_core_words::Words;
-use console_defaults::LocalDefaults;
+use console_defaults::{Setting, Store};
 use console_login_window::protocol::{FromGreeter, ToGreeter};
 use console_login_window::stored_pattern::{
   self, Hash, PatternAttempts, PatternStoreError, StoredPattern,
@@ -34,6 +34,9 @@ use console_login_window::stored_pattern::{
 
 pub mod controls;
 pub mod idle;
+mod preferences;
+
+pub use preferences::{LocalPreferences, Preferences};
 
 pub const LOCK_SERVICE: &str = "console-lock.service";
 
@@ -58,17 +61,22 @@ impl Method {
   pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
 }
 
-pub fn preferred() -> Result<Option<Method>, Never> {
-  let Ok(value) = LocalDefaults::run(console_defaults::setting(METHOD_SETTING));
-  value.as_deref().map_or(Ok(None), Method::from_key)
+#[must_use]
+pub fn preferred<Dependency: Store>() -> impl Effect<Option<Method>, Never, Dependency> {
+  |settings: &mut Dependency| {
+    let Ok(value) = console_defaults::setting(METHOD_SETTING).run(settings);
+
+    value.as_deref().map_or(Ok(None), Method::from_key)
+  }
 }
 
-pub fn prefer(method: Option<Method>) -> Result<(), Never> {
+#[must_use]
+pub fn prefer<Dependency: Store>(method: Option<Method>) -> impl Effect<(), Never, Dependency> {
   let Ok(value) = method.map_or(Ok("automatic"), |choice| choice.key());
-  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
+  console_defaults::set(Setting {
     key: METHOD_SETTING,
     value,
-  }))
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -109,26 +117,39 @@ fn read_switch(key: &str, setting: Option<&str>) -> Result<LockScreen, Never> {
   }
 }
 
-pub fn current() -> Result<LockScreen, Never> {
-  let Ok(pattern) = session_pattern();
-  let Ok(method) = preferred();
-  for_method(&pattern, method)
+#[must_use]
+pub fn current<Dependency: Preferences>() -> impl Effect<LockScreen, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(pattern) = session_pattern().run(services);
+    let Ok(method) = preferred().run(services);
+
+    for_method(&pattern, method).run(services)
+  }
 }
 
-pub fn session_pattern() -> Result<Result<StoredPattern, PatternStoreError>, Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
-  Ok(match home {
-    Some(directory) => stored_pattern::stored(&directory),
-    None => Ok(StoredPattern::Absent),
-  })
+#[must_use]
+pub fn session_pattern<Dependency: Preferences>()
+-> impl Effect<Result<StoredPattern, PatternStoreError>, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(home) = console_core_places::home().run(services.places());
+
+    Ok(match home {
+      Some(directory) => stored_pattern::stored(&directory).run(services.files()),
+      None => Ok(StoredPattern::Absent),
+    })
+  }
 }
 
-pub fn for_method(
+#[must_use]
+pub fn for_method<Dependency: Store>(
   pattern: &Result<StoredPattern, PatternStoreError>,
   method: Option<Method>,
-) -> Result<LockScreen, Never> {
-  let told = LocalDefaults::run(console_defaults::setting(SETTING))?;
-  configured(told.as_deref(), pattern, method)
+) -> impl Effect<LockScreen, Never, Dependency> {
+  move |settings: &mut Dependency| {
+    let Ok(told) = console_defaults::setting(SETTING).run(settings);
+
+    configured(told.as_deref(), pattern, method)
+  }
 }
 
 fn configured(
@@ -142,17 +163,19 @@ fn configured(
   }
 }
 
-pub fn choose(chosen: LockScreen) -> Result<(), Never> {
+#[must_use]
+pub fn choose<Dependency: Store>(chosen: LockScreen) -> impl Effect<(), Never, Dependency> {
   set_switch(SETTING, chosen)
 }
 
-fn set_switch(key: &str, chosen: LockScreen) -> Result<(), Never> {
+#[must_use]
+fn set_switch<Dependency: Store>(
+  key: &str,
+  chosen: LockScreen,
+) -> impl Effect<(), Never, Dependency> {
   let Ok(value) = chosen.key();
 
-  LocalDefaults::run(console_defaults::set(console_defaults::Setting {
-    key,
-    value,
-  }))
+  console_defaults::set(Setting { key, value })
 }
 
 pub fn respond(
@@ -230,7 +253,11 @@ mod tests {
       &FromGreeter::Login("aec".to_string()),
       Some(&aec),
       &mut PatternAttempts::default(),
-      std::time::Instant::now(),
+      {
+        let Ok(now) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        now
+      },
     );
 
     assert_eq!(answer, Some(ToGreeter::Welcome));
@@ -246,7 +273,11 @@ mod tests {
       &FromGreeter::Login("ace".to_string()),
       Some(&aec),
       &mut PatternAttempts::default(),
-      std::time::Instant::now(),
+      {
+        let Ok(now) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        now
+      },
     );
 
     assert_eq!(answer, Some(ToGreeter::Failed(NOT_THE_PATTERN.to_string())));
@@ -260,7 +291,11 @@ mod tests {
       &FromGreeter::Login("abcd".to_owned()),
       None,
       &mut PatternAttempts::default(),
-      std::time::Instant::now(),
+      {
+        let Ok(now) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        now
+      },
     );
 
     assert_eq!(
@@ -277,7 +312,11 @@ mod tests {
       &FromGreeter::Terminal,
       Some(&aec),
       &mut PatternAttempts::default(),
-      std::time::Instant::now(),
+      {
+        let Ok(now) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        now
+      },
     );
 
     assert_eq!(answer, None);

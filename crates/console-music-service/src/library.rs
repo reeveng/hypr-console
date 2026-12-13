@@ -22,7 +22,7 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, read_prefix};
 use console_core_directory_listing::Directories;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_core_places::{Base, Locations};
 use console_core_state_machine::portable::run_shared;
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -121,9 +121,9 @@ pub fn disk_presence<Files: FileSystem>(
     for parent in path.ancestors().skip(1) {
       match filesystem::metadata(parent).run(files) {
         Ok(directory) => {
-          return Ok(
-            DiskPresence::from(directory.is_dir() && directory.dev() == device),
-          );
+          return Ok(DiskPresence::from(
+            directory.is_dir() && directory.dev() == device,
+          ));
         }
         Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
           Ordering::Equal => {}
@@ -209,11 +209,15 @@ pub fn album_paths(argument: &str) -> Result<Option<AlbumQueue>, Never> {
   )
 }
 
-pub fn folder() -> Result<PathBuf, Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
-  let Ok(said) = ours();
+#[must_use]
+pub fn folder<Places: Locations, Files: FileSystem>()
+-> impl Effect<PathBuf, Never, (Places, Files)> {
+  |(places, files): &mut (Places, Files)| {
+    let Ok(home) = console_core_places::home().run(places);
+    let Ok(said) = ours(places, files);
 
-  folder_under(home.as_deref(), said)
+    folder_under(home.as_deref(), said)
+  }
 }
 
 pub fn folder_under(home: Option<&Path>, said: Option<String>) -> Result<PathBuf, Never> {
@@ -247,23 +251,27 @@ pub fn folder_under(home: Option<&Path>, said: Option<String>) -> Result<PathBuf
   })
 }
 
-pub fn config_path() -> Result<Option<PathBuf>, Never> {
-  let ours = LocalPlaces::run(console_core_places::Base::Configuration.ours())?;
+#[must_use]
+pub fn config_path<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
+  |places: &mut Places| {
+    let Ok(ours) = Base::Configuration.ours().run(places);
 
-  Ok(ours.map(|ours_2| ours_2.join(MINE)))
+    Ok(ours.map(|root| root.join(MINE)))
+  }
 }
 
-fn ours() -> Result<Option<String>, Never> {
-  let Ok(at) = config_path();
+fn ours(
+  places: &mut impl Locations,
+  files: &mut impl FileSystem,
+) -> Result<Option<String>, Never> {
+  let Ok(at) = config_path().run(places);
 
   let at_3 = match at {
     Some(at_2) => at_2,
     None => return Ok(None),
   };
 
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at_3),
-  ) {
+  let said = match filesystem::read_text(at_3).run(files) {
     Ok(said) => said,
     Err(_no_one_has_said_where) => return Ok(None),
   };
@@ -298,7 +306,9 @@ mod tests {
     let directory = folder.join("directory.opus");
     LocalFiles::run(console_core_atomic_writes::whole(&song, b"audio"))
       .map_err(std::io::Error::other)?;
-    std::os::unix::fs::symlink(&song, &link)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(&song, &link),
+    )?;
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(&directory),
     )?;

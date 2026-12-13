@@ -1,6 +1,7 @@
 use crate::{End, Error, IsCurrByteEqAnswer, PrefixMatch};
 use alloc::borrow::ToOwned;
 use alloc::vec;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
@@ -8,6 +9,20 @@ use console_core_number_conversion::{fixed_index, index};
 pub struct Stream<'a> {
   text: &'a str,
   pos: u64,
+}
+
+enum ScanByte {
+  Advance,
+  Stop,
+}
+
+impl From<bool> for ScanByte {
+  fn from(matches: bool) -> Self {
+    match matches {
+      true => Self::Advance,
+      false => Self::Stop,
+    }
+  }
 }
 
 impl<'a> From<&'a str> for Stream<'a> {
@@ -63,10 +78,12 @@ impl<'a> Stream<'a> {
   pub fn at_end(&self) -> Result<End, Never> {
     let Ok(last) = self.last();
 
-    Ok(match (self.pos >= last).then_some(()) {
-      Some(()) => End::Reached,
-      None => End::Pending,
-    })
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(last)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => End::Reached,
+        Some(::core::cmp::Ordering::Less) | None => End::Pending,
+      },
+    )
   }
 
   #[inline]
@@ -90,9 +107,9 @@ impl<'a> Stream<'a> {
 
   #[inline]
   pub fn is_curr_byte_eq(&self, byte: u8) -> Result<IsCurrByteEqAnswer, Never> {
-    Ok(match (self.curr_byte() == Ok(byte)).then_some(()) {
-      Some(()) => IsCurrByteEqAnswer::Yes,
-      None => IsCurrByteEqAnswer::No,
+    Ok(match Equality::from(self.curr_byte() == Ok(byte)) {
+      Equality::Equal => IsCurrByteEqAnswer::Yes,
+      Equality::Unequal => IsCurrByteEqAnswer::No,
     })
   }
 
@@ -125,10 +142,9 @@ impl<'a> Stream<'a> {
     let Ok(native) = index(self.pos);
 
     Ok(match self.text.as_bytes().get(native..) {
-      Some(tail) => match tail.starts_with(wanted).then_some(()) {
-        Some(()) => PrefixMatch::Matches,
-        None => PrefixMatch::Different,
-      },
+      Some(tail) => tail
+        .strip_prefix(wanted)
+        .map_or(PrefixMatch::Different, |_| PrefixMatch::Matches),
       None => PrefixMatch::Different,
     })
   }
@@ -170,13 +186,13 @@ impl<'a> Stream<'a> {
   pub fn consume_byte(&mut self, wanted: u8) -> Result<(), Error> {
     let byte = self.curr_byte()?;
 
-    match (byte == wanted).then_some(()) {
-      Some(()) => {
+    match Equality::from(byte == wanted) {
+      Equality::Equal => {
         let Ok(()) = self.advance(1);
 
         Ok(())
       }
-      None => {
+      Equality::Unequal => {
         let Ok(position) = self.calc_char_pos();
 
         Err(Error::InvalidChar(vec![byte, wanted], position))
@@ -187,11 +203,11 @@ impl<'a> Stream<'a> {
   pub fn parse_ident(&mut self) -> Result<&'a str, Error> {
     let start = self.pos;
 
-    match (self.curr_byte() == Ok(b'-')).then_some(()) {
-      Some(()) => {
+    match Equality::from(self.curr_byte() == Ok(b'-')) {
+      Equality::Equal => {
         let Ok(()) = self.advance(1);
       }
-      None => {}
+      Equality::Unequal => {}
     }
 
     let Ok(mut chars) = self.chars();
@@ -215,9 +231,9 @@ impl<'a> Stream<'a> {
       }
     }
 
-    match (start == self.pos).then_some(()) {
-      Some(()) => Err(Error::InvalidIdent),
-      None => {
+    match Equality::from(start == self.pos) {
+      Equality::Equal => Err(Error::InvalidIdent),
+      Equality::Unequal => {
         let Ok(name) = self.slice_back(start);
 
         Ok(name)
@@ -245,12 +261,12 @@ impl<'a> Stream<'a> {
     for _ in start..last {
       let byte = self.curr_byte()?;
 
-      match (byte == quote && previous != b'\\').then_some(()) {
-        Some(()) => break,
-        None => {
+      match (Equality::from(byte == quote), previous) {
+        (Equality::Equal, b'\\') | (Equality::Unequal, _) => {
           previous = byte;
           let Ok(()) = self.advance(1);
         }
+        (Equality::Equal, _) => break,
       }
     }
 
@@ -313,11 +329,11 @@ impl<'a> Stream<'a> {
         Err(_end_of_text) => break,
       };
 
-      match predicate(self, byte).then_some(()) {
-        Some(()) => {
+      match ScanByte::from(predicate(self, byte)) {
+        ScanByte::Advance => {
           let Ok(()) = self.advance(1);
         }
-        None => break,
+        ScanByte::Stop => break,
       }
     }
 

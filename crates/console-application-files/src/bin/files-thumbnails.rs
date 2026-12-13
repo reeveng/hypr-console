@@ -15,6 +15,7 @@
 //! so the second visit to a folder is the listing and the pictures together.
 
 use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -84,10 +85,7 @@ fn make(folder: &str) -> Result<(), Never> {
 
   let Ok(wanting) = wanting(Path::new(&folder), &store);
 
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let every = console_concurrency::for_each(cores, &wanting, |(thing, kind)| {
     make_thumbnail(thing, kind, &store)
   });
@@ -127,7 +125,8 @@ fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, MimeType)>, Neve
       None => continue,
     };
 
-    let location = match path.metadata() {
+    let location = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&path))
+    {
       Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
       Err(_unavailable) => console_application_files::places::Is::AFile,
     };
@@ -195,7 +194,7 @@ fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Nev
 }
 
 fn changed_at(thing: &Path) -> Result<String, Never> {
-  let about = match thing.metadata() {
+  let about = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&thing)) {
     Ok(about) => about,
     Err(_unreadable) => return Ok(String::new()),
   };

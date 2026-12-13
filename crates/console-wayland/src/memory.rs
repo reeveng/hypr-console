@@ -161,12 +161,14 @@ impl Shared {
     move |memory: &mut Dependency| {
       let Ok(length) = index(self.length);
 
-      match (pixels.len() == length).then_some(()) {
-        Some(()) => self.write_pixels_at(pixels, 0).run(memory),
-        None => Err(io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "the pixels must fill the shared frame",
-        )),
+      match ::core::cmp::PartialOrd::partial_cmp(&(pixels.len()), &(length)) {
+        Some(::core::cmp::Ordering::Equal) => self.write_pixels_at(pixels, 0).run(memory),
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
+          Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the pixels must fill the shared frame",
+          ))
+        }
       }
     }
   }
@@ -196,10 +198,11 @@ mod tests {
   #[test]
   fn the_buffer_is_as_long_as_it_was_asked_for() -> io::Result<()> {
     let shared = LocalSharedMemory::run(Shared::of(4096))?;
-    let Ok(held) = shared.descriptor();
+    let mut byte = [0; 1];
+    LocalSharedMemory::run(shared.read_pixels_at(&mut byte, 4095))?;
+    let end = LocalSharedMemory::run(shared.read_pixels_at(&mut byte, 4096));
 
-    let fstat = rustix::fs::fstat(held)?;
-    assert_eq!(fstat.st_size, 4096);
+    assert!(matches!(end, Err(fault) if fault.kind() == io::ErrorKind::UnexpectedEof));
 
     Ok(())
   }

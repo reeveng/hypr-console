@@ -584,7 +584,8 @@ mod tests {
     use serde_json::json;
     use std::process::{Command, Stdio};
     use std::sync::{Barrier, mpsc};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
+    use console_core_time::Duration;
 
     #[derive(Clone)]
     pub(super) struct BeforeValueRelease {

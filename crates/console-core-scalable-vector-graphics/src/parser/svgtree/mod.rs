@@ -1,3 +1,5 @@
+use console_core_cascading_style_sheets::DeclarationImportance;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_paths::StrictNormalized;
 use std::collections::{HashMap, HashSet};
@@ -111,9 +113,9 @@ impl std::fmt::Debug for Document<'_> {
           depth = next_depth;
         }
         Edge::Close(node) => {
-          match (node == root).then_some(()) {
-            Some(()) => break,
-            None => {}
+          match Equality::from(node == root) {
+            Equality::Equal => break,
+            Equality::Unequal => {}
           }
 
           let checked_value = write_close_element(node, f, depth)?;
@@ -263,21 +265,6 @@ struct NodeData {
   kind: NodeKind,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum DeclarationImportance {
-  Normal,
-  Important,
-}
-
-impl From<bool> for DeclarationImportance {
-  fn from(important: bool) -> Self {
-    match important {
-      true => Self::Important,
-      false => Self::Normal,
-    }
-  }
-}
-
 #[derive(Clone)]
 pub struct Attribute<'input> {
   pub name: AId,
@@ -375,9 +362,9 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
       None => return Ok(None),
     };
 
-    let is_possible_none = matches!(
-      aid,
-      AId::Mask
+    match (aid, value) {
+      (
+        AId::Mask
         | AId::MarkerStart
         | AId::MarkerMid
         | AId::MarkerEnd
@@ -386,14 +373,10 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
         | AId::FontSizeAdjust
         | AId::TextDecoration
         | AId::Stroke
-        | AId::StrokeDasharray
-    );
-
-    match ::core::primitive::bool::then_some(is_possible_none && value == "none", ()) {
-      ::core::option::Option::Some(()) => {
-        return Ok(None);
-      }
-      ::core::option::Option::None => {}
+        | AId::StrokeDasharray,
+        "none",
+      ) => return Ok(None),
+      (_, _) => {}
     }
 
     Ok(match T::parse(*self, aid, value) {
@@ -441,12 +424,9 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
   ) -> core::result::Result<crate::Presence, console_core_never::Never> {
     let Ok(attributes) = self.attributes();
 
-    Ok(
-      match ::core::primitive::bool::then_some(attributes.iter().any(|a| a.name == aid), ()) {
-        ::core::option::Option::Some(()) => crate::Presence::Present,
-        ::core::option::Option::None => crate::Presence::Absent,
-      },
-    )
+    Ok(crate::Presence::from(
+      attributes.iter().any(|a| a.name == aid),
+    ))
   }
 
   #[inline]
@@ -629,12 +609,7 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
 
   #[inline]
   pub fn has_children(&self) -> core::result::Result<crate::Presence, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.d.children.is_some(), ()) {
-        ::core::option::Option::Some(()) => crate::Presence::Present,
-        ::core::option::Option::None => crate::Presence::Absent,
-      },
-    )
+    Ok(crate::Presence::from(self.d.children.is_some()))
   }
 
   #[inline]
@@ -736,11 +711,11 @@ impl<'a, 'input: 'a> Iterator for Children<'a, 'input> {
   fn next(&mut self) -> Option<Self::Item> {
     let node = self.front.take();
 
-    match ::core::primitive::bool::then_some(self.front == self.back, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(self.front == self.back) {
+      Equality::Equal => {
         self.back = None;
       }
-      ::core::option::Option::None => {
+      Equality::Unequal => {
         self.front = node.as_ref().and_then(|argument_0| {
           let Ok(sibling) = SvgNode::next_sibling(argument_0);
 
@@ -777,9 +752,9 @@ impl<'a, 'input: 'a> Iterator for Traverse<'a, 'input> {
           None => Edge::Close(node),
         })
       }
-      Some(Edge::Close(node)) => match (node == self.root).then_some(()) {
-        Some(()) => None,
-        None => {
+      Some(Edge::Close(node)) => match Equality::from(node == self.root) {
+        Equality::Equal => None,
+        Equality::Unequal => {
           let Ok(sibling) = node.next_sibling();
 
           match sibling {
@@ -826,6 +801,20 @@ enum HrefVisit {
   Finished,
 }
 
+enum HrefCycle {
+  Acyclic,
+  Cyclic,
+}
+
+impl From<bool> for HrefCycle {
+  fn from(cyclic: bool) -> Self {
+    match cyclic {
+      true => Self::Cyclic,
+      false => Self::Acyclic,
+    }
+  }
+}
+
 #[derive(Clone, Debug)]
 pub struct HrefIter<'a, 'input: 'a> {
   doc: &'a Document<'input>,
@@ -860,16 +849,17 @@ impl<'a, 'input: 'a> Iterator for HrefIter<'a, 'input> {
     };
     let Ok(link_id) = link.id();
 
-    match ::core::primitive::bool::then_some(
-      link_id != self.origin && link_id != current && self.visited.insert(link_id),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let cycle = HrefCycle::from(
+      link_id == self.origin || link_id == current || !self.visited.insert(link_id),
+    );
+
+    match cycle {
+      HrefCycle::Acyclic => {
         self.state = HrefVisit::ContinueFrom(link_id);
 
         Some(link)
       }
-      ::core::option::Option::None => {
+      HrefCycle::Cyclic => {
         let Ok(origin) = self.doc.get(self.origin);
         let Ok(element_id) = origin.element_id();
         console_core_logging::warn!("Stopping cyclic SVG href chain from #{element_id}");
@@ -993,28 +983,20 @@ impl AId {
   fn is_inheritable(
     &self,
   ) -> core::result::Result<crate::IsInheritableAnswer, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        {
-          let Ok(is_presentation) = self.is_presentation();
+    Ok(crate::IsInheritableAnswer::from({
+      let Ok(is_presentation) = self.is_presentation();
 
-          match is_presentation {
-            crate::IsPresentationAnswer::Yes => !matches!(
-              {
-                let Ok(explicit_value) = is_non_inheritable(*self);
-                explicit_value
-              },
-              crate::IsNonInheritableAnswer::Yes
-            ),
-            crate::IsPresentationAnswer::No => false,
-          }
-        },
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::IsInheritableAnswer::Yes,
-        ::core::option::Option::None => crate::IsInheritableAnswer::No,
-      },
-    )
+      match is_presentation {
+        crate::IsPresentationAnswer::Yes => !matches!(
+          {
+            let Ok(explicit_value) = is_non_inheritable(*self);
+            explicit_value
+          },
+          crate::IsNonInheritableAnswer::Yes
+        ),
+        crate::IsPresentationAnswer::No => false,
+      }
+    }))
   }
 
   fn allows_inherit_value(
@@ -1420,11 +1402,9 @@ impl<'a, 'input: 'a> FromValue<'a, 'input> for SvgNode<'a, 'input> {
   fn parse(node: SvgNode<'a, 'input>, aid: AId, value: &str) -> Option<Self> {
     use console_core_scalable_vector_graphics_values::{FuncIRI, IRI};
 
-    let Ok(reference) = match ::core::primitive::bool::then_some(aid == AId::Href, ()) {
-      ::core::option::Option::Some(()) => {
-        recover_attribute(IRI::from_str(value).map(|iri| iri.0), aid, value)
-      }
-      ::core::option::Option::None => {
+    let Ok(reference) = match Equality::from(aid == AId::Href) {
+      Equality::Equal => recover_attribute(IRI::from_str(value).map(|iri| iri.0), aid, value),
+      Equality::Unequal => {
         recover_attribute(FuncIRI::from_str(value).map(|iri| iri.0), aid, value)
       }
     };

@@ -4,6 +4,7 @@
 //! where what a fact means is decided; this is the reading of them, and the
 //! questions asked of them twice or more.
 
+use console_core_computer_concepts::Equality;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use console_core_never::Never;
@@ -125,9 +126,9 @@ fn kind(word: &str) -> Result<Option<Kind>, Never> {
   for one in KINDS {
     let Ok(spelled) = one.word();
 
-    match ::core::primitive::bool::then_some(spelled == word, ()) {
-      ::core::option::Option::Some(()) => return Ok(Some(one)),
-      ::core::option::Option::None => {}
+    match Equality::from(spelled == word) {
+      Equality::Equal => return Ok(Some(one)),
+      Equality::Unequal => {}
     }
   }
 
@@ -237,11 +238,12 @@ pub fn portable_violations(
     .collect();
 
   let uses_host = |library: &str| {
-    library.starts_with("console-operating-system-") || host_libraries.contains(library)
+    host_libraries.contains(library)
+      || (library.starts_with("console-operating-system-") && !portable.contains(library))
   };
-  let paths_from = match direct.is_empty().then_some(()) {
-    Some(()) => &links,
-    None => &direct,
+  let paths_from = match Emptiness::from(direct.is_empty()) {
+    Emptiness::Empty => &links,
+    Emptiness::Nonempty => &direct,
   };
 
   for (&(package, target), linked) in links
@@ -285,17 +287,17 @@ fn dependency_paths<'a>(
     'libraries: for &library in links.get(&from).into_iter().flatten() {
       let dependency = (library, LIBRARY);
 
-      match ::core::primitive::bool::then_some(visited.insert(dependency), ()) {
-        Some(()) => {}
-        None => continue 'libraries,
+      match Membership::from(visited.insert(dependency)) {
+        Membership::Included => {}
+        Membership::Excluded => continue 'libraries,
       }
 
       let mut path = chain.clone();
       path.push(library);
 
-      match links.contains_key(&dependency).then_some(()) {
-        Some(()) => pending.push_back((dependency, path.clone())),
-        None => {}
+      match Membership::from(links.contains_key(&dependency)) {
+        Membership::Included => pending.push_back((dependency, path.clone())),
+        Membership::Excluded => {}
       }
 
       let _ = paths.insert(library, path);
@@ -497,4 +499,32 @@ pub fn pruned(facts: Vec<Fact>) -> Result<Vec<Fact>, Never> {
       })
       .collect(),
   )
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

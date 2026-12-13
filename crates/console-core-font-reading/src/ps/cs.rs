@@ -1,7 +1,7 @@
 //! Parsing and evaluation of charstrings.
 
 use crate::{
-  Cursor, FontData, FontRead,
+  Cursor, FontData, FontRead, Presence,
   model::pen::OutlinePen,
   ps::{
     cff::{
@@ -18,6 +18,7 @@ use crate::{
   tables::cff::Cff,
   types::{Fixed, Point},
 };
+use console_core_computer_concepts::Equality;
 
 pub const NESTING_DEPTH_LIMIT: u32 = 10;
 
@@ -245,6 +246,25 @@ enum WidthState {
   RetainedForComponent,
 }
 
+enum WidthOperand {
+  Read,
+  Skip,
+}
+
+impl WidthState {
+  fn operand(self, supplied: Presence) -> Result<WidthOperand, console_core_never::Never> {
+    Ok(match (self, supplied) {
+      (Self::AwaitingCommand | Self::RetainedForComponent, Presence::Present) => {
+        WidthOperand::Read
+      }
+      (Self::AwaitingCommand | Self::RetainedForComponent, Presence::Absent)
+      | (Self::Implicit | Self::Explicit, Presence::Absent | Presence::Present) => {
+        WidthOperand::Skip
+      }
+    })
+  }
+}
+
 struct Evaluator<'a, S> {
   context: &'a dyn CharstringContext,
   kind: CharstringKind,
@@ -302,12 +322,11 @@ where
       (CharstringKind::Type1, _) | (_, CharstringEnd::EndChar) => {}
     }
 
-    match ::core::primitive::bool::then_some(self.contour_start == ContourStart::EmittedMove, ())
-    {
-      ::core::option::Option::Some(()) => {
+    match self.contour_start {
+      ContourStart::EmittedMove => {
         self.sink.close();
       }
-      ::core::option::Option::None => {}
+      ContourStart::AwaitingMove => {}
     }
 
     Ok(())
@@ -325,11 +344,11 @@ where
     charstring_data: &[u8],
     nesting_depth: u32,
   ) -> Result<CharstringEnd, Error> {
-    match ::core::primitive::bool::then_some(nesting_depth > NESTING_DEPTH_LIMIT, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(nesting_depth), &(NESTING_DEPTH_LIMIT)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return Err(Error::CharstringNestingDepthLimitExceeded);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let Ok(data) = crate::FontData::new(charstring_data);
@@ -447,18 +466,15 @@ where
       EndChar => {
         let stack_len = self.stack.len();
 
-        match ::core::primitive::bool::then_some(
-          (stack_len == 1 || stack_len == 5)
-            && matches!(
-              self.width_state,
-              WidthState::AwaitingCommand | WidthState::RetainedForComponent
-            ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        let Ok(width) = self
+          .width_state
+          .operand(Presence::from(matches!(stack_len, 1 | 5)));
+
+        match width {
+          WidthOperand::Read => {
             self.read_width()?;
           }
-          ::core::option::Option::None => {}
+          WidthOperand::Skip => {}
         }
 
         let Ok(()) = self.record_width_command();
@@ -477,24 +493,9 @@ where
       }
 
       HStem | VStem | HStemHm | VStemHm => {
-        let mut first_operand = 0;
-        let len = match ::core::primitive::bool::then_some(
-          matches!(self.stack.operand_parity(), OperandParity::Odd)
-            && matches!(
-              self.width_state,
-              WidthState::AwaitingCommand | WidthState::RetainedForComponent
-            ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            self.read_width()?;
-            first_operand = 1;
-            ::core::primitive::u64::wrapping_sub(self.stack.len(), 1)
-          }
-          ::core::option::Option::None => self.stack.len(),
-        };
+        let (first_operand, len) = self.stem_operands()?;
         let Ok(()) = self.record_width_command();
-        let is_horizontal = matches!(operator, HStem | HStemHm);
+        let axis = CurveAxis::from(matches!(operator, HStem | HStemHm));
         let mut u = Fixed::ZERO;
 
         for pair_index in (first_operand..self.stack.len()).step_by(2) {
@@ -503,24 +504,14 @@ where
             [element, ..] => element,
           };
           let [_, w, ..] = args;
-          let v = u.wrapping_add(w);
+          let Ok(edge) = u.wrapping_add(w);
 
-          match ::core::primitive::bool::then_some(is_horizontal, ()) {
-            ::core::option::Option::Some(()) => {
-              let Ok(value_6) = v;
-
-              self.sink.hstem(u, value_6);
-            }
-            ::core::option::Option::None => {
-              let Ok(value_7) = v;
-
-              self.sink.vstem(u, value_7);
-            }
+          match axis {
+            CurveAxis::Horizontal => self.sink.hstem(u, edge),
+            CurveAxis::Vertical => self.sink.vstem(u, edge),
           }
 
-          let Ok(value_8) = v;
-
-          u = value_8;
+          u = edge;
         }
 
         self.stem_count = self
@@ -531,22 +522,7 @@ where
       }
 
       HintMask | CntrMask => {
-        let mut first_operand = 0;
-        let len = match ::core::primitive::bool::then_some(
-          matches!(self.stack.operand_parity(), OperandParity::Odd)
-            && matches!(
-              self.width_state,
-              WidthState::AwaitingCommand | WidthState::RetainedForComponent
-            ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
-            self.read_width()?;
-            first_operand = 1;
-            ::core::primitive::u64::wrapping_sub(self.stack.len(), 1)
-          }
-          ::core::option::Option::None => self.stack.len(),
-        };
+        let (first_operand, len) = self.stem_operands()?;
         let Ok(()) = self.record_width_command();
         let mut u = Fixed::ZERO;
 
@@ -568,11 +544,11 @@ where
         let count = self.stem_count.div_ceil(8);
         let mask = cursor.read_array::<u8>(count)?;
 
-        match ::core::primitive::bool::then_some(operator == HintMask, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(operator == HintMask) {
+          Equality::Equal => {
             self.sink.hint_mask(mask);
           }
-          ::core::option::Option::None => {
+          Equality::Unequal => {
             self.sink.counter_mask(mask);
           }
         }
@@ -581,24 +557,21 @@ where
       }
 
       RMoveTo => {
-        match ::core::primitive::bool::then_some(
-          self.stack.len() > 2
-            && matches!(
-              self.width_state,
-              WidthState::AwaitingCommand | WidthState::RetainedForComponent
-            ),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => {
+        let Ok(width) = self
+          .width_state
+          .operand(Presence::from(self.stack.len() > 2));
+
+        match width {
+          WidthOperand::Read => {
             self.read_width()?;
           }
-          ::core::option::Option::None => {}
+          WidthOperand::Skip => {}
         }
 
         let Ok(()) = self.record_width_command();
 
-        match ::core::primitive::bool::then_some(self.flex_state == FlexState::Inactive, ()) {
-          ::core::option::Option::Some(()) => {
+        match self.flex_state {
+          FlexState::Inactive => {
             let dy = self.stack.pop_fixed()?;
             let dx = self.stack.pop_fixed()?;
             self.x += dx;
@@ -606,7 +579,7 @@ where
 
             let Ok(()) = self.begin_contour();
           }
-          ::core::option::Option::None => {}
+          FlexState::GatheringPoints => {}
         }
       }
 
@@ -624,19 +597,20 @@ where
       }
 
       HLineTo | VLineTo => {
-        let mut is_x = operator == HLineTo;
+        let mut axis = CurveAxis::from(operator == HLineTo);
 
         for delta in self.stack.fixed_values() {
-          match ::core::primitive::bool::then_some(is_x, ()) {
-            ::core::option::Option::Some(()) => {
+          axis = match axis {
+            CurveAxis::Horizontal => {
               self.x += delta;
+              CurveAxis::Vertical
             }
-            ::core::option::Option::None => {
+            CurveAxis::Vertical => {
               self.y += delta;
+              CurveAxis::Horizontal
             }
-          }
+          };
 
-          is_x = !is_x;
           let Ok(()) = Self::open_contour(&mut self.contour_start, self.sink);
           self.sink.line_to(self.x, self.y);
         }
@@ -649,7 +623,7 @@ where
       HvCurveTo | VhCurveTo => {
         let count1 = self.stack.len();
         let count = count1 & !2;
-        let mut is_horizontal = operator == HvCurveTo;
+        let mut axis = CurveAxis::from(operator == HvCurveTo);
         self.stack_ix = ::core::primitive::u64::wrapping_sub(count1, count);
 
         for _ in (self.stack_ix..count).step_by(4) {
@@ -660,16 +634,16 @@ where
 
           let do_last_delta = ::core::primitive::u64::wrapping_sub(count, self.stack_ix) == 5;
 
-          match ::core::primitive::bool::then_some(is_horizontal, ()) {
-            ::core::option::Option::Some(()) => {
+          axis = match axis {
+            CurveAxis::Horizontal => {
               self.emit_curves([DxY, DxDy, MaybeDxDy(do_last_delta)])?;
+              CurveAxis::Vertical
             }
-            ::core::option::Option::None => {
+            CurveAxis::Vertical => {
               self.emit_curves([XDy, DxDy, DxMaybeDy(do_last_delta)])?;
+              CurveAxis::Horizontal
             }
-          }
-
-          is_horizontal = !is_horizontal;
+          };
         }
 
         let Ok(()) = self.reset_stack();
@@ -682,14 +656,14 @@ where
           self.emit_curves([DxDy; 3])?;
         }
 
-        match ::core::primitive::bool::then_some(operator == RCurveLine, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(operator == RCurveLine) {
+          Equality::Equal => {
             let [dx, dy] = self.stack.fixed_array::<2>(self.stack_ix)?;
             self.x += dx;
             self.y += dy;
             let Ok(()) = self.emit_line(self.x, self.y);
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
 
         let Ok(()) = self.reset_stack();
@@ -721,9 +695,9 @@ where
 
       CallSubr | CallGsubr => {
         let index = self.stack.pop_i32()?;
-        let subr_charstring = match ::core::primitive::bool::then_some(operator == CallSubr, ()) {
-          ::core::option::Option::Some(()) => self.context.subr(index)?,
-          ::core::option::Option::None => self.context.global_subr(index)?,
+        let subr_charstring = match Equality::from(operator == CallSubr) {
+          Equality::Equal => self.context.subr(index)?,
+          Equality::Unequal => self.context.global_subr(index)?,
         };
         self.evaluate_impl(
           subr_charstring,
@@ -844,15 +818,9 @@ where
     )
   )]
   fn handle_seac(&mut self, mode: SeacMode, nesting_depth: u32) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(
-      self.composition == CompositionState::DrawingComponents,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Err(Error::CharstringNestingDepthLimitExceeded);
-      }
-      ::core::option::Option::None => {}
-    }
+    (!(self.composition == CompositionState::DrawingComponents))
+      .then_some(())
+      .ok_or_else(|| Error::CharstringNestingDepthLimitExceeded)?;
 
     self.composition = CompositionState::DrawingComponents;
     let accent_code = self.stack.pop_i32()?;
@@ -862,54 +830,67 @@ where
     let dy = self.stack.pop_fixed()?;
     let dx = self.stack.pop_fixed()?;
     let sb = match self.kind {
-      CharstringKind::Type1 => self.stack.pop_fixed()?,
-      CharstringKind::Type2 => match ::core::primitive::bool::then_some(
-        matches!(self.stack.is_empty(), crate::Emptiness::NonEmpty)
-          && matches!(
-            self.width_state,
-            WidthState::AwaitingCommand | WidthState::RetainedForComponent
-          ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
-          let pop_fixed = self.stack.pop_fixed()?;
-          self.wx = pop_fixed;
-          let Ok(()) = self.record_width_command();
-          Fixed::ZERO
+      CharstringKind::Type1 => {
+        let side_bearing = self.stack.pop_fixed()?;
+        side_bearing
+      }
+      CharstringKind::Type2 => {
+        let supplied = match self.stack.is_empty() {
+          crate::Emptiness::NonEmpty => Presence::Present,
+          crate::Emptiness::Empty => Presence::Absent,
+        };
+        let Ok(width) = self.width_state.operand(supplied);
+
+        match width {
+          WidthOperand::Read => {
+            let operand = self.stack.pop_fixed()?;
+            self.wx = operand;
+            let Ok(()) = self.record_width_command();
+          }
+          WidthOperand::Skip => {}
         }
-        ::core::option::Option::None => Fixed::ZERO,
-      },
+
+        Fixed::ZERO
+      }
     };
 
     let mut sbx = self.sbx;
     let mut wx = self.wx;
     let saved_width = self.width_state;
 
+    enum ComponentMetrics {
+      MayInherit,
+      KeepParent,
+    }
+
     struct Component<'a> {
       charstring: &'a [u8],
       x: Fixed,
       y: Fixed,
-      maybe_use_metrics: bool,
+      metrics: ComponentMetrics,
     }
 
     let x = self.x;
     let y = self.y;
 
-    let [bx, by] = match ::core::primitive::bool::then_some(mode == SeacMode::Explicit, ()) {
-      ::core::option::Option::Some(()) => [Fixed::ZERO; 2],
-      ::core::option::Option::None => [x, y],
+    let [bx, by] = match mode {
+      SeacMode::Explicit => [Fixed::ZERO; 2],
+      SeacMode::Implicit => [x, y],
     };
     let base = Component {
       charstring: base_charstring,
       x: bx,
       y: by,
-      maybe_use_metrics: mode == SeacMode::Explicit,
+      metrics: match mode {
+        SeacMode::Explicit => ComponentMetrics::MayInherit,
+        SeacMode::Implicit => ComponentMetrics::KeepParent,
+      },
     };
     let accent = Component {
       charstring: accent_charstring,
       x: dx + self.sbx - sb,
       y: dy,
-      maybe_use_metrics: false,
+      metrics: ComponentMetrics::KeepParent,
     };
     let components = match mode {
       SeacMode::Implicit => [accent, base],
@@ -933,19 +914,16 @@ where
         ::core::primitive::u32::wrapping_add(nesting_depth, 1),
       )?;
 
-      match ::core::primitive::bool::then_some(
-        component.maybe_use_metrics
-          && matches!(
-            saved_width,
-            WidthState::AwaitingCommand | WidthState::RetainedForComponent
-          ),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {
+      match (component.metrics, saved_width) {
+        (
+          ComponentMetrics::MayInherit,
+          WidthState::AwaitingCommand | WidthState::RetainedForComponent,
+        ) => {
           sbx = self.sbx;
           wx = self.wx;
         }
-        ::core::option::Option::None => {}
+        (ComponentMetrics::MayInherit, WidthState::Implicit | WidthState::Explicit)
+        | (ComponentMetrics::KeepParent, _) => {}
       }
     }
 
@@ -1011,17 +989,13 @@ where
     );
     let Ok(value_24) = console_core_number_conversion::fitted::<_, u64>(weight_vector.len());
 
-    match ::core::primitive::bool::then_some(
-      num_args != ::core::primitive::u64::wrapping_mul(num_points, value_24),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return Err(Error::Read(crate::ReadError::MalformedData(
+    (!(num_args != ::core::primitive::u64::wrapping_mul(num_points, value_24)))
+      .then_some(())
+      .ok_or_else(|| {
+        Error::Read(crate::ReadError::MalformedData(
           "incorrect number of multiple masters arguments",
-        )));
-      }
-      ::core::option::Option::None => {}
-    }
+        ))
+      })?;
 
     let stack_base = self
       .stack
@@ -1117,42 +1091,56 @@ where
     Ok(())
   }
 
+  fn stem_operands(&mut self) -> Result<(u64, u64), Error> {
+    let supplied = match self.stack.operand_parity() {
+      OperandParity::Odd => Presence::Present,
+      OperandParity::Even => Presence::Absent,
+    };
+    let Ok(width) = self.width_state.operand(supplied);
+    let start = match width {
+      WidthOperand::Read => {
+        self.read_width()?;
+        1
+      }
+      WidthOperand::Skip => 0,
+    };
+
+    Ok((start, self.stack.len().wrapping_sub(start)))
+  }
+
   fn move_single_axis(&mut self, operator: Operator) -> Result<(), Error> {
-    match ::core::primitive::bool::then_some(
-      self.stack.len() > 1
-        && matches!(
-          self.width_state,
-          WidthState::AwaitingCommand | WidthState::RetainedForComponent
-        ),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    let Ok(width) = self
+      .width_state
+      .operand(Presence::from(self.stack.len() > 1));
+
+    match width {
+      WidthOperand::Read => {
         self.read_width()?;
       }
-      ::core::option::Option::None => {}
+      WidthOperand::Skip => {}
     }
 
     let Ok(()) = self.record_width_command();
 
-    match ::core::primitive::bool::then_some(self.flex_state == FlexState::GatheringPoints, ()) {
-      ::core::option::Option::Some(()) => {
+    match self.flex_state {
+      FlexState::GatheringPoints => {
         self.stack.push(0)?;
 
-        match ::core::primitive::bool::then_some(operator == Operator::VMoveTo, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(operator == Operator::VMoveTo) {
+          Equality::Equal => {
             self.stack.exch()?;
           }
-          ::core::option::Option::None => {}
+          Equality::Unequal => {}
         }
       }
-      ::core::option::Option::None => {
+      FlexState::Inactive => {
         let delta = self.stack.pop_fixed()?;
 
-        match ::core::primitive::bool::then_some(operator == Operator::HMoveTo, ()) {
-          ::core::option::Option::Some(()) => {
+        match Equality::from(operator == Operator::HMoveTo) {
+          Equality::Equal => {
             self.x += delta;
           }
-          ::core::option::Option::None => {
+          Equality::Unequal => {
             self.y += delta;
           }
         }
@@ -1284,6 +1272,15 @@ enum CurveAxis {
   Vertical,
 }
 
+impl From<bool> for CurveAxis {
+  fn from(horizontal: bool) -> Self {
+    match horizontal {
+      true => Self::Horizontal,
+      false => Self::Vertical,
+    }
+  }
+}
+
 enum CurveControls {
   Empty,
   First(Point<Fixed>),
@@ -1347,8 +1344,8 @@ enum Operator {
 impl Operator {
   fn read(cursor: &mut Cursor, b0: u8) -> Result<Self, Error> {
     const ESCAPE: u8 = 12;
-    let (opcode, operator) = match ::core::primitive::bool::then_some(b0 == ESCAPE, ()) {
-      ::core::option::Option::Some(()) => {
+    let (opcode, operator) = match Equality::from(b0 == ESCAPE) {
+      Equality::Equal => {
         let b1 = cursor.read::<u8>()?;
         (
           b1,
@@ -1358,7 +1355,7 @@ impl Operator {
           }),
         )
       }
-      ::core::option::Option::None => (
+      Equality::Unequal => (
         b0,
         ({
           let Ok(explicit_value) = Self::from_opcode(b0);
@@ -1692,21 +1689,16 @@ where
   }
 
   fn line_to(&mut self, x: Fixed, y: Fixed) {
-    match ::core::primitive::bool::then_some(
-      match self.pending_element.map(|element| {
-        let Ok(target_point) = element.target_point();
+    match self.pending_element {
+      Some(element) => {
+        let Ok(target) = element.target_point();
 
-        target_point == [x, y]
-      }) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => false,
-      },
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
-        return;
+        match Equality::from(target == [x, y]) {
+          Equality::Equal => return,
+          Equality::Unequal => {}
+        }
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     let Ok(()) = self.flush_pending(FlushReason::Drawing);

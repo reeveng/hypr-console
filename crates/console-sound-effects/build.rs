@@ -1,4 +1,5 @@
-use std::{env, ffi::OsString, io, path::PathBuf, process::Command};
+use console_core_external_programs::command_for;
+use std::{env, ffi::OsString, io, path::PathBuf};
 
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
@@ -16,9 +17,10 @@ fn main() -> io::Result<()> {
     None => OsString::from("cc"),
   };
   let path = PathBuf::from(out).join("console-playback-gain.so");
+  let Ok(mut command) = command_for(compiler);
   let status = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(compiler)
+    command
       .args([
         "-std=c11",
         "-O2",
@@ -35,8 +37,8 @@ fn main() -> io::Result<()> {
       .arg("-lm"),
   )?;
 
-  match status.success().then_some(()) {
-    Some(()) => Ok(()),
-    None => Err(io::Error::other("could not build the playback gain meter")),
+  match status.code() {
+    Some(0) => Ok(()),
+    Some(_) | None => Err(io::Error::other("could not build the playback gain meter")),
   }
 }

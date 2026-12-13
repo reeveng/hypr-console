@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::num::NonZeroU16;
 use core::ops::Range;
@@ -49,22 +50,25 @@ pub fn fill_path(
   let Ok(row_coordinates) = clip_limits(clipped);
   let narrow =
     (i32::from(i16::MIN).wrapping_shr(SHIFT))..=(i32::from(i16::MAX).wrapping_shr(SHIFT));
+  let coordinates_fit =
+    row_coordinates.map(|coordinate| Equality::from(narrow.contains(&coordinate)));
 
-  match row_coordinates
-    .iter()
-    .all(|coordinate| narrow.contains(coordinate))
-    .then_some(())
-  {
-    Some(()) => {}
-    None => return super::path::fill_path(path, fill_rule, clip, blitter),
+  match coordinates_fit {
+    [
+      Equality::Equal,
+      Equality::Equal,
+      Equality::Equal,
+      Equality::Equal,
+    ] => {}
+    _ => return super::path::fill_path(path, fill_rule, clip, blitter),
   }
 
   let Ok(clip_right) = clip.right();
   let Ok(clip_bottom) = clip.bottom();
 
-  match (clip_right > MAX_CLIP_COORD || clip_bottom > MAX_CLIP_COORD).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+  match (clip_right, clip_bottom) {
+    (0..=MAX_CLIP_COORD, 0..=MAX_CLIP_COORD) => {}
+    _ => return Ok(()),
   }
 
   let Ok(super_blitter) = SuperBlitter::new(&bounds_2, clip, blitter);
@@ -188,9 +192,9 @@ impl SpanBlitter for SuperBlitter<'_> {
       }
     }
 
-    match (self.row == Some(row)).then_some(()) {
-      Some(()) => {}
-      None => {
+    match Equality::from(self.row == Some(row)) {
+      Equality::Equal => {}
+      Equality::Unequal => {
         let Ok(()) = self.flush();
         self.row = Some(row);
       }

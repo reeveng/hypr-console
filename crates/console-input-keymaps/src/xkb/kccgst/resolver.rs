@@ -59,6 +59,7 @@ use crate::xkb::kccgst::expr::eval_string;
 use crate::xkb::kccgst::expr::eval_symbols_field;
 use crate::xkb::kccgst::expr::eval_type_field;
 use crate::xkb::kccgst::expr::ident_to_real_mod_index;
+use crate::xkb::keymap::RadioSelection;
 use crate::xkb::level::Level;
 use crate::xkb::meaning::Meaning;
 use crate::xkb::meaning::MeaningCache;
@@ -97,6 +98,7 @@ use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -353,10 +355,7 @@ fn fix_resolved_compat(
     .interps_sorted
     .extend(compat.interps.drain(..).map(|(_, v)| v));
   compat.interps_sorted.sort_by_key(|i| {
-    let k1 = match i.keysym {
-      Some(_) => 0,
-      None => 1,
-    };
+    let k1 = i.keysym.map_or(1, |_| 0);
     let k2 = match i.filter {
       None => 4,
       Some(f) => match f.val.predicate {
@@ -374,10 +373,10 @@ fn fix_resolved_compat(
   for indicator in &keycodes.indicators {
     match compat.indicator_maps.get_mut(&indicator.name.val) {
       Some(i) => {
-        let slot = match indicator.virt {
-          Some(_) => IndicatorSlot::Virtual(indicator.idx.val),
-          None => IndicatorSlot::Physical(indicator.idx.val),
-        };
+        let at = indicator.idx.val;
+        let slot = indicator
+          .virt
+          .map_or(IndicatorSlot::Physical(at), |_| IndicatorSlot::Virtual(at));
         i.indicator_map.slot = Some(slot);
       }
       None => {}
@@ -387,25 +386,24 @@ fn fix_resolved_compat(
     used |= bit;
   }
 
-  for indicator in compat.indicator_maps.values_mut() {
-    match indicator.indicator_map.slot {
-      Some(_) => {}
-      None => {
-        let Ok(free) = IndicatorIdx::new((!used).trailing_zeros().saturating_add(1));
+  for indicator in compat
+    .indicator_maps
+    .values_mut()
+    .filter(|map| map.indicator_map.slot.is_none())
+  {
+    let Ok(free) = IndicatorIdx::new((!used).trailing_zeros().saturating_add(1));
 
-        match free {
-          Some(idx) => {
-            let Ok(bit) = indicator_bit(idx);
-            used |= bit;
-            indicator.indicator_map.slot = Some(IndicatorSlot::Virtual(idx));
-          }
-          None => {
-            let Ok(()) = resolver.diag(
-              DiagnosticKind::TooManyIndicators,
-              ad_hoc_display!("ignoring more than 32 indicators").spanned2(indicator.name.span),
-            );
-          }
-        }
+    match free {
+      Some(idx) => {
+        let Ok(bit) = indicator_bit(idx);
+        used |= bit;
+        indicator.indicator_map.slot = Some(IndicatorSlot::Virtual(idx));
+      }
+      None => {
+        let Ok(()) = resolver.diag(
+          DiagnosticKind::TooManyIndicators,
+          ad_hoc_display!("ignoring more than 32 indicators").spanned2(indicator.name.span),
+        );
       }
     }
   }
@@ -440,17 +438,18 @@ fn fix_resolved_symbols(
     }
   }
 
-  let mut mod_map_keys = HashSet::new();
+  let mut mod_map_keys = HashMap::new();
 
-  for entry in symbols.mod_map_entries.values() {
-    match entry.modifier {
-      Some(_) => match entry.key.val {
-        ModMapField::Keycode(keycode) => {
-          mod_map_keys.insert(keycode);
-        }
-        ModMapField::Keysym(_, _) => {}
-      },
-      None => {}
+  for entry in symbols
+    .mod_map_entries
+    .values()
+    .filter(|entry| entry.modifier.is_some())
+  {
+    match entry.key.val {
+      ModMapField::Keycode(keycode) => {
+        mod_map_keys.insert(keycode, ());
+      }
+      ModMapField::Keysym(_, _) => {}
     }
   }
 
@@ -589,11 +588,11 @@ fn offer(
       vacant.insert(placed);
     }
     Entry::Occupied(mut occupied) => {
-      match ::core::primitive::bool::then_some(placed < *occupied.get(), ()) {
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(placed), &(*occupied.get())) {
+        Some(::core::cmp::Ordering::Less) => {
           occupied.insert(placed);
         }
-        ::core::option::Option::None => {}
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
     }
   }
@@ -603,7 +602,7 @@ fn offer(
 
 fn mod_map_keycode(
   first_with: &HashMap<Keysym, Placed>,
-  mod_map_keys: &mut HashSet<Keycode>,
+  mod_map_keys: &mut HashMap<Keycode, ()>,
   field: &mut ModMapField,
 ) -> Result<Option<Keycode>, Never> {
   Ok(match *field {
@@ -613,11 +612,12 @@ fn mod_map_keycode(
       *field = ModMapField::Keysym(keysym, found);
 
       match found {
-        Some(code) => match ::core::primitive::bool::then_some(mod_map_keys.insert(code), ()) {
-          ::core::option::Option::Some(()) => {
+        Some(code) => match mod_map_keys.entry(code) {
+          Entry::Vacant(first) => {
+            first.insert(());
             *field = ModMapField::Keycode(code);
           }
-          ::core::option::Option::None => {}
+          Entry::Occupied(_) => {}
         },
         None => {}
       }
@@ -625,6 +625,11 @@ fn mod_map_keycode(
       found
     }
   })
+}
+
+enum LevelExtent {
+  AtMostFour,
+  AboveFour,
 }
 
 fn infer_key_type(group: &SymbolsKeyGroup) -> Result<BuiltInKeytype, Never> {
@@ -639,19 +644,20 @@ fn infer_key_type(group: &SymbolsKeyGroup) -> Result<BuiltInKeytype, Never> {
   let second = firsts.next();
   let third = firsts.next();
   let fourth = firsts.next();
-  let beyond_four = group
+  let extent = group
     .levels
     .iter()
     .skip(4)
-    .any(|level| !level.symbols.is_empty());
+    .find(|level| !level.symbols.is_empty())
+    .map_or(LevelExtent::AtMostFour, |_| LevelExtent::AboveFour);
 
   match first {
     None => Ok(BuiltInKeytype::OneLevel),
     Some(s0) => match second {
       None => Ok(BuiltInKeytype::OneLevel),
-      Some(s1) => match ::core::primitive::bool::then_some(beyond_four, ()) {
-        ::core::option::Option::Some(()) => Ok(BuiltInKeytype::OneLevel),
-        ::core::option::Option::None => match third {
+      Some(s1) => match extent {
+        LevelExtent::AboveFour => Ok(BuiltInKeytype::OneLevel),
+        LevelExtent::AtMostFour => match third {
           None => two_level(s0, s1),
           Some(s2) => four_level(s0, s1, s2, fourth),
         },
@@ -811,6 +817,15 @@ enum Fit {
   Unfitting,
 }
 
+impl From<bool> for Fit {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Fitting,
+      false => Self::Unfitting,
+    }
+  }
+}
+
 fn filter_fits(
   interp: &InterpWithKey,
   modmap: ModifierMask,
@@ -838,10 +853,7 @@ fn filter_fits(
     Predicate::Exactly => wanted == held,
   };
 
-  Ok(match ::core::primitive::bool::then_some(fitting, ()) {
-    ::core::option::Option::Some(()) => Fit::Fitting,
-    ::core::option::Option::None => Fit::Unfitting,
-  })
+  Ok(Fit::from(fitting))
 }
 
 #[derive(Copy, Clone)]
@@ -856,14 +868,18 @@ enum Slot {
   Later,
 }
 
+impl From<bool> for Slot {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::First,
+      false => Self::Later,
+    }
+  }
+}
+
 impl At {
   fn slot(self) -> Result<Slot, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(self.group == 0 && self.level == 0, ()) {
-        ::core::option::Option::Some(()) => Slot::First,
-        ::core::option::Option::None => Slot::Later,
-      },
-    )
+    Ok(Slot::from(self.group == 0 && self.level == 0))
   }
 }
 
@@ -903,14 +919,11 @@ fn interpret_key(
     }
   }
 
-  let found = interpreted.virtual_modifiers;
-
-  match key.virtualmodifiers {
-    Some(_) => {}
-    None => {
-      key.virtualmodifiers = found.map(|m| m.spanned2(key_with_key.name.span));
-    }
-  }
+  key.virtualmodifiers = key.virtualmodifiers.or_else(|| {
+    interpreted
+      .virtual_modifiers
+      .map(|mods| mods.spanned2(key_with_key.name.span))
+  });
 
   Ok(())
 }
@@ -1158,10 +1171,9 @@ impl Merging {
   fn redefines(self, earlier: Option<Span>) -> Result<Redefinition, Never> {
     Ok(match self {
       Merging::Override => Redefinition::Applied,
-      Merging::Augment => match earlier {
-        Some(_) => Redefinition::Ignored,
-        None => Redefinition::Applied,
-      },
+      Merging::Augment => earlier
+        .as_ref()
+        .map_or(Redefinition::Applied, |_| Redefinition::Ignored),
     })
   }
 }
@@ -1389,15 +1401,17 @@ impl VmodResolver<'_, '_, '_, '_> {
       let Ok(real_mod_index) =
         ident_to_real_mod_index(self.r.interner, self.r.meaning_cache, def.val.name.val);
 
-      match real_mod_index {
-        Some(_) => {
+      let name_kind = real_mod_index.map_or(ModifierName::Virtual, |_| ModifierName::Real);
+
+      match name_kind {
+        ModifierName::Real => {
           let Ok(()) = self.r.diag(
             DiagnosticKind::VirtualModifierHasRealName,
             ad_hoc_display!("virtual modifier has real-modifier name")
               .spanned2(def.val.name.span),
           );
         }
-        None => {
+        ModifierName::Virtual => {
           let Ok(()) = self.define_vmod(mm, def.val.name, def.val.val.as_ref());
         }
       }
@@ -1448,14 +1462,12 @@ impl VmodResolver<'_, '_, '_, '_> {
     let Ok(merging) = Merging::of(mm);
     let clashing = vmod.def.get().is_some() && vmod.def.get() != value;
 
-    match (merging, clashing) {
-      (Merging::Override, true | false) | (Merging::Augment, false) => match value {
-        ::core::option::Option::Some(_) => {
-          vmod.def.set(value);
-        }
-        ::core::option::Option::None => {}
-      },
-      (Merging::Augment, true) => {
+    match (merging, clashing, value) {
+      (Merging::Override, _, Some(defined)) | (Merging::Augment, false, Some(defined)) => {
+        vmod.def.set(Some(defined));
+      }
+      (Merging::Override, _, None) | (Merging::Augment, false, None) => {}
+      (Merging::Augment, true, _) => {
         let Ok(()) = self.r.diag(
           DiagnosticKind::IgnoringVmodRedefinition,
           ad_hoc_display!("ignoring redefinition of virtual modifier").spanned2(name.span),
@@ -1465,6 +1477,11 @@ impl VmodResolver<'_, '_, '_, '_> {
 
     Ok(())
   }
+}
+
+enum ModifierName {
+  Real,
+  Virtual,
 }
 
 impl Walker<TypesDecl> for VmodResolver<'_, '_, '_, '_> {
@@ -1673,24 +1690,21 @@ impl KeycodesResolver<'_, '_, '_, '_> {
 
   fn handle_var(&mut self, decl: &VarDecl, span: Span) -> Result<(), Never> {
     let Ok(unique_ident) = decl.var.path.val.unique_ident();
-    let bound = match unique_ident {
-      Some(ident) => match ::core::primitive::bool::then_some(decl.var.expr.is_some(), ()) {
-        ::core::option::Option::Some(()) => {
-          let Ok(meaning) = self
-            .r
-            .meaning_cache
-            .get_case_insensitive(self.r.interner, ident);
+    let meaning = match (unique_ident, decl.var.expr.as_ref()) {
+      (Some(ident), Some(_)) => {
+        let Ok(found) = self
+          .r
+          .meaning_cache
+          .get_case_insensitive(self.r.interner, ident);
 
-          matches!(meaning, Meaning::Minimum | Meaning::Maximum)
-        }
-        ::core::option::Option::None => false,
-      },
-      None => false,
+        Some(found)
+      }
+      (None, _) | (Some(_), None) => None,
     };
 
-    match ::core::primitive::bool::then_some(bound, ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => self.r.diag(
+    match meaning {
+      Some(Meaning::Minimum | Meaning::Maximum) => Ok(()),
+      Some(_) | None => self.r.diag(
         DiagnosticKind::UnknownKeycodesVariable,
         ad_hoc_display!("unknown keycodes variable").spanned2(span),
       ),
@@ -1891,23 +1905,20 @@ impl TypesResolver<'_, '_, '_, '_> {
       Some(cs) => cs.first(),
       None => None,
     };
-    let names_types = match first {
-      Some(c) => {
-        let Ok(meaning) = self
+    let meaning = match first {
+      Some(component) => {
+        let Ok(found) = self
           .r
           .meaning_cache
-          .get_case_insensitive(self.r.interner, c.ident);
-        c.index.is_none() && meaning == Meaning::Type
+          .get_case_insensitive(self.r.interner, component.ident);
+
+        component.index.map_or(Some(found), |_| None)
       }
-      None => false,
+      None => None,
     };
 
-    match ::core::primitive::bool::then_some(names_types, ()) {
-      ::core::option::Option::None => self.r.diag(
-        DiagnosticKind::UnknownTypesVariable,
-        ad_hoc_display!("unknown types variable").spanned2(span),
-      ),
-      ::core::option::Option::Some(()) => {
+    match meaning {
+      Some(Meaning::Type) => {
         let Ok(parsed) = self.parse_field(decl, span, FieldPath::Qualified);
 
         match parsed {
@@ -1915,6 +1926,10 @@ impl TypesResolver<'_, '_, '_, '_> {
           None => Ok(()),
         }
       }
+      Some(_) | None => self.r.diag(
+        DiagnosticKind::UnknownTypesVariable,
+        ad_hoc_display!("unknown types variable").spanned2(span),
+      ),
     }
   }
 }
@@ -2094,6 +2109,16 @@ fn ignored_indicator_field(
   }
 }
 
+enum InterpretSymbol {
+  Vacant,
+  Occupied,
+}
+
+enum InterpretEvaluation {
+  Ready,
+  Reported,
+}
+
 impl CompatResolver<'_, '_, '_, '_> {
   fn parse_interp_field(
     &mut self,
@@ -2227,22 +2252,28 @@ impl CompatResolver<'_, '_, '_, '_> {
       &mut tables,
       (&expr).spanned2(sym.span),
       &mut keysym,
-      |chosen, found| match ::core::primitive::bool::then_some(found == syms::NoSymbol, ()) {
-        ::core::option::Option::Some(()) => Ok(()),
-        ::core::option::Option::None => match chosen {
-          Some(_) => Err(EvalError::MultipleKeysymsInInterpret),
-          None => {
-            *chosen = Some(found.spanned2(sym.span));
-            Ok(())
+      |chosen, found| match Equality::from(found == syms::NoSymbol) {
+        Equality::Equal => Ok(()),
+        Equality::Unequal => {
+          let slot = chosen.map_or(InterpretSymbol::Vacant, |_| InterpretSymbol::Occupied);
+
+          match slot {
+            InterpretSymbol::Vacant => {
+              *chosen = Some(found.spanned2(sym.span));
+              Ok(())
+            }
+            InterpretSymbol::Occupied => Err(EvalError::MultipleKeysymsInInterpret),
           }
-        },
+        }
       },
     );
     let Ok(evaluated) = self.r.reported(res);
 
-    match evaluated {
-      Some(()) => self.handle_interpret_filter(mm, decl, keysym),
-      None => Ok(()),
+    match evaluated.map_or(InterpretEvaluation::Reported, |()| {
+      InterpretEvaluation::Ready
+    }) {
+      InterpretEvaluation::Ready => self.handle_interpret_filter(mm, decl, keysym),
+      InterpretEvaluation::Reported => Ok(()),
     }
   }
 
@@ -2326,10 +2357,7 @@ impl CompatResolver<'_, '_, '_, '_> {
           .meaning_cache
           .get_case_insensitive(self.r.interner, c.ident);
 
-        match c.index {
-          Some(_) => None,
-          None => Some(found),
-        }
+        c.index.map_or(Some(found), |_| None)
       }
       None => None,
     };
@@ -2344,8 +2372,8 @@ impl CompatResolver<'_, '_, '_, '_> {
   }
 
   fn set_default(&mut self, decl: &VarDecl, span: Span, meaning: Meaning) -> Result<(), Never> {
-    match ::core::primitive::bool::then_some(meaning == Meaning::Interpret, ()) {
-      ::core::option::Option::Some(()) => {
+    match Equality::from(meaning == Meaning::Interpret) {
+      Equality::Equal => {
         let Ok(parsed) = self.parse_interp_field(decl, span, FieldPath::Qualified);
 
         match parsed {
@@ -2353,31 +2381,29 @@ impl CompatResolver<'_, '_, '_, '_> {
           None => Ok(()),
         }
       }
-      ::core::option::Option::None => {
-        match ::core::primitive::bool::then_some(meaning == Meaning::Indicator, ()) {
-          ::core::option::Option::Some(()) => {
-            let Ok(parsed) = self.parse_indicator_field(decl, span, FieldPath::Qualified);
+      Equality::Unequal => match Equality::from(meaning == Meaning::Indicator) {
+        Equality::Equal => {
+          let Ok(parsed) = self.parse_indicator_field(decl, span, FieldPath::Qualified);
 
-            match parsed {
-              Some(field) => self.data.indicator_map_default.apply_field(field),
-              None => Ok(()),
-            }
-          }
-          ::core::option::Option::None => {
-            let res = eval_action_default(
-              self.r.interner,
-              self.r.meaning_cache,
-              self.keycodes,
-              self.mods,
-              &decl.var,
-              span,
-              &mut self.data.action_defaults,
-            );
-
-            self.r.report(res)
+          match parsed {
+            Some(field) => self.data.indicator_map_default.apply_field(field),
+            None => Ok(()),
           }
         }
-      }
+        Equality::Unequal => {
+          let res = eval_action_default(
+            self.r.interner,
+            self.r.meaning_cache,
+            self.keycodes,
+            self.mods,
+            &decl.var,
+            span,
+            &mut self.data.action_defaults,
+          );
+
+          self.r.report(res)
+        }
+      },
     }
   }
 }
@@ -2491,17 +2517,20 @@ enum Emptiness {
   NonEmpty,
 }
 
+impl From<bool> for Emptiness {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Empty,
+      false => Self::NonEmpty,
+    }
+  }
+}
+
 impl SymbolsKeyLevel {
   fn emptiness(&self) -> Result<Emptiness, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self.symbols.is_empty() && self.actions.is_empty(),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Emptiness::Empty,
-        ::core::option::Option::None => Emptiness::NonEmpty,
-      },
-    )
+    Ok(Emptiness::from(
+      self.symbols.is_empty() && self.actions.is_empty(),
+    ))
   }
 
   fn span(&self) -> Result<Option<Span>, Never> {
@@ -2609,8 +2638,8 @@ fn group_at(
 ) -> Result<Option<&mut SymbolsKeyGroup>, Never> {
   let Ok(position) = index(at);
 
-  match ::core::primitive::bool::then_some(position >= groups.len(), ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(position), &(groups.len())) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       groups.resize(
         position
           .saturating_add(1)
@@ -2618,7 +2647,7 @@ fn group_at(
         SymbolsKeyGroup::default(),
       );
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   Ok(groups.get_mut(position))
@@ -2691,10 +2720,9 @@ impl SymbolsKey {
       SymbolsField::Overlay(e) => {
         self.behavior = Some(SymbolsKeyBehavior::Overlay(e).spanned2(f.span))
       }
-      SymbolsField::AllowNone(allow, mask) => match ::core::primitive::bool::then_some(allow, ())
-      {
-        ::core::option::Option::Some(()) => self.allow_none |= mask,
-        ::core::option::Option::None => self.allow_none &= !mask,
+      SymbolsField::AllowNone(allow, mask) => match RadioSelection::from(allow) {
+        RadioSelection::Optional => self.allow_none |= mask,
+        RadioSelection::Required => self.allow_none &= !mask,
       },
       SymbolsField::RadioGroup(rg) => {
         self.behavior = rg.map(|radio_group| {
@@ -2770,13 +2798,13 @@ fn merge_group(
 ) -> Result<(), Never> {
   let Ok(()) = merge_key_type(r, &mut old.key_type, group.key_type, merging);
 
-  match ::core::primitive::bool::then_some(group.levels.len() > old.levels.len(), ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(group.levels.len()), &(old.levels.len())) {
+    Some(::core::cmp::Ordering::Greater) => {
       old
         .levels
         .resize(group.levels.len(), SymbolsKeyLevel::default());
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   for (old_level, level) in old.levels.iter_mut().zip(group.levels) {
@@ -2873,25 +2901,26 @@ enum SymbolsVariable {
   Action,
 }
 
+impl From<bool> for SymbolsVariable {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::GroupName,
+      false => Self::Action,
+    }
+  }
+}
+
 impl SymbolsVariable {
   fn of(meaning: Meaning) -> Result<Self, Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(meaning == Meaning::Key, ()) {
-        ::core::option::Option::Some(()) => SymbolsVariable::Key,
-        ::core::option::Option::None => {
-          match ::core::primitive::bool::then_some(meaning == Meaning::Allownone, ()) {
-            ::core::option::Option::Some(()) => SymbolsVariable::AllowNone,
-            ::core::option::Option::None => match ::core::primitive::bool::then_some(
-              meaning == Meaning::Name || meaning == Meaning::Groupname,
-              (),
-            ) {
-              ::core::option::Option::Some(()) => SymbolsVariable::GroupName,
-              ::core::option::Option::None => SymbolsVariable::Action,
-            },
-          }
+    Ok(match Equality::from(meaning == Meaning::Key) {
+      Equality::Equal => SymbolsVariable::Key,
+      Equality::Unequal => match Equality::from(meaning == Meaning::Allownone) {
+        Equality::Equal => SymbolsVariable::AllowNone,
+        Equality::Unequal => {
+          SymbolsVariable::from(meaning == Meaning::Name || meaning == Meaning::Groupname)
         }
       },
-    )
+    })
   }
 }
 
@@ -2983,14 +3012,14 @@ impl SymbolsResolver<'_, '_, '_, '_> {
     let Ok(raw) = idx.raw();
     let Ok(position) = index(raw.saturating_sub(1));
 
-    match ::core::primitive::bool::then_some(position >= self.data.group_names.len(), ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(position), &(self.data.group_names.len())) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         self
           .data
           .group_names
           .resize(position.saturating_add(1).min(32), None);
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let Ok(merging) = Merging::of(mm);
@@ -3062,9 +3091,9 @@ impl SymbolsResolver<'_, '_, '_, '_> {
       .meaning_cache
       .get_case_insensitive(self.r.interner, decl.modifier.val);
 
-    match ::core::primitive::bool::then_some(meaning == Meaning::None, ()) {
-      ::core::option::Option::Some(()) => self.handle_mod_map_keys(mm, decl, None),
-      ::core::option::Option::None => {
+    match Equality::from(meaning == Meaning::None) {
+      Equality::Equal => self.handle_mod_map_keys(mm, decl, None),
+      Equality::Unequal => {
         let Ok(real_index) =
           ident_to_real_mod_index(self.r.interner, self.r.meaning_cache, decl.modifier.val);
 
@@ -3132,17 +3161,15 @@ impl SymbolsResolver<'_, '_, '_, '_> {
           .get_case_insensitive(self.r.interner, c.ident);
         let Ok(variable) = SymbolsVariable::of(meaning);
 
-        match variable {
-          SymbolsVariable::Key => match c.index {
-            Some(_) => self.unknown_field(decl),
-            None => self.set_key_default(decl, span, FieldPath::Qualified),
-          },
-          SymbolsVariable::AllowNone => self.set_key_default(decl, span, FieldPath::Bare),
-          SymbolsVariable::GroupName => match (cs, c.index) {
-            ([_], Some(subscript)) => self.handle_group_name_default(mm, decl, span, subscript),
+        match (variable, c.index) {
+          (SymbolsVariable::Key, Some(_)) => self.unknown_field(decl),
+          (SymbolsVariable::Key, None) => self.set_key_default(decl, span, FieldPath::Qualified),
+          (SymbolsVariable::AllowNone, _) => self.set_key_default(decl, span, FieldPath::Bare),
+          (SymbolsVariable::GroupName, subscript) => match (cs, subscript) {
+            ([_], Some(index)) => self.handle_group_name_default(mm, decl, span, index),
             ([], _) | ([_], None) | ([_, _, ..], _) => self.unknown_field(decl),
           },
-          SymbolsVariable::Action => {
+          (SymbolsVariable::Action, _) => {
             let res = eval_action_default(
               self.r.interner,
               self.r.meaning_cache,

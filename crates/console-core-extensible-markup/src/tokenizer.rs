@@ -1506,25 +1506,24 @@ impl<'input> Stream<'input> {
 
       let b = self.curr_byte()?;
 
-      match b {
-        b':' => match splitter {
-          None => {
-            let Ok(own_pos) = self.pos();
-            splitter = Some(own_pos);
-            let Ok(()) = self.advance(1);
-          }
-          Some(_) => {
-            let Ok(gen_text_pos_from) = self.gen_text_pos_from(start);
-            return Err(Error::InvalidName(gen_text_pos_from));
-          }
-        },
-        ..128 => match BYTE_NAME(b) {
+      match (b, splitter) {
+        (b':', None) => {
+          let Ok(own_pos) = self.pos();
+          splitter = Some(own_pos);
+          let Ok(()) = self.advance(1);
+        }
+        (b':', Some(_)) => {
+          let Ok(gen_text_pos_from) = self.gen_text_pos_from(start);
+
+          return Err(Error::InvalidName(gen_text_pos_from));
+        }
+        (..128, _) => match BYTE_NAME(b) {
           NameCharacter::Valid => {
             let Ok(()) = self.advance(1);
           }
           NameCharacter::Invalid => break,
         },
-        128.. => {
+        (128.., _) => {
           let scanned = self.consume_unicode_name_character()?;
 
           match scanned {

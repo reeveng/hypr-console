@@ -4,10 +4,11 @@
 //! The serving callback owns the channel it hands to the test when it
 //! subscribes. Each integration binary uses the part of this fixture it needs.
 
+use console_core_time::Duration;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, Instant};
+use std::thread::Builder;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -35,12 +36,13 @@ pub fn serve_at(at: &Path) -> Result<Receiver<serving::Publisher>, Failure> {
   let (handing, handed) = sync_channel(1);
 
   let serving = at.to_path_buf();
-  let Ok(()) = threads::let_go(std::thread::spawn(move || {
+  let relay = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
     let _the_test_reads_whether_it_came_up =
-      serving::LocalSocket::run(serving::serve(&serving, |event_group, say| {
+      serving::LocalRelay::run(serving::serve(&serving, |event_group, say| {
         console_events::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
       }));
-  }));
+  }))?;
+  let Ok(()) = threads::let_go(relay);
 
   up(at)?;
 
@@ -51,7 +53,9 @@ pub fn up(at: &Path) -> Result<(), Failure> {
   let Ok(patience) = Schedule::asking_every(BEFORE_LONG, EVERY_SO_OFTEN);
   let Ok(came_up) =
     console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-      let found = match std::fs::symlink_metadata(at) {
+      let found = match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::link_metadata(at),
+      ) {
         Ok(details) => Some(details).filter(|file| file.file_type().is_socket()),
         Err(_not_ready) => None,
       };
@@ -87,9 +91,13 @@ pub fn heard_before<T>(
   patience: Duration,
   accept: impl Fn(Received) -> Option<T>,
 ) -> Result<Option<T>, Never> {
-  let began = Instant::now();
+  let Ok(began) =
+    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
   let waited = iterate((), |()| {
-    let left = patience.saturating_sub(began.elapsed());
+    let left = patience.saturating_sub({
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
+      elapsed
+    });
 
     match left {
       Duration::ZERO => return Ok(Step::Halt(None)),

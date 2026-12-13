@@ -50,7 +50,7 @@ pub(super) fn suggestions_page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn metadata_rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let folder = folder()?;
+  let folder = music_folder()?;
   let files = visible_songs(&folder)?;
   let state = panel_state(held)?;
 

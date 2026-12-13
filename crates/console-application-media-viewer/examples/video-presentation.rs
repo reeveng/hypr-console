@@ -1,9 +1,11 @@
 //! Compare the viewer's two frame preparation and Wayland presentation paths.
 
+use console_core_time::Duration;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::cmp::Ordering;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_concurrency::Cores;
 use console_core_geometry::Point;
@@ -17,6 +19,7 @@ use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
 use console_panel_user_interface::ui::surface::{
   Anchor, DmaBufView, Keyboard, Margin, Part, Room, Surface, Under, Visible, Wanted,
 };
+use console_waiting::clock::SystemMonotonicClock;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -95,7 +98,11 @@ fn deadline(now: Instant, delay: Duration) -> Result<Instant, Failure> {
 
 fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
   let waited = iterate(surface, |surface_2| {
-    match until.checked_duration_since(Instant::now()) {
+    match until.checked_duration_since({
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      now
+    }) {
       Some(left) => match surface_2.perform(Surface::wait(&[], Some(left))) {
         Ok(()) => Ok(Step::Again(surface_2)),
         Err(fault) => Ok(Step::Halt(Err(Failure::from(fault)))),
@@ -131,28 +138,61 @@ impl Presentation<'_> {
     let Ok(at) = picture.at();
     let delay = Duration::try_from_secs_f64((at - self.first.0).max(0.0))?;
     let due = deadline(self.start, delay)?;
-    let before = match due.checked_sub(self.frame / 2) {
+    let before = match due.checked_sub((self.frame / 2)) {
       Some(before) => before,
       None => self.start,
     };
     wait_until(surface, before)?;
     let grace = deadline(due, self.frame.saturating_mul(2))?;
 
-    match Instant::now().cmp(&grace) {
+    match {
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      now
+    }
+    .cmp(&grace)
+    {
       Ordering::Greater => {
         measurement.skipped = measurement.skipped.saturating_add(1);
       }
       Ordering::Less | Ordering::Equal => {
-        let preparing = Instant::now();
+        let Ok(preparing) =
+          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
         self
           .backend
           .submit(surface, self.part, picture, self.cores)?;
-        measurement.ready.push(preparing.elapsed());
+        measurement.ready.push({
+          let Ok(elapsed) =
+            console_waiting::clock::SystemMonotonicClock::elapsed_since(preparing);
+          elapsed
+        });
       }
     }
 
     Ok(())
   }
+}
+
+fn warm_up(
+  surface: &mut Surface,
+  pictures: &mut Pictures,
+  part: Part,
+  backend: Backend<'_>,
+  cores: Cores,
+  frame: Duration,
+) -> Result<(), Failure> {
+  for _ in 0..24_u8 {
+    let next = Pictures::next_picture().run(pictures)?;
+    let picture = next.ok_or("clip is too short to warm up")?;
+    backend.submit(surface, part, &picture, cores)?;
+    let Ok(now) = SystemMonotonicClock::observe();
+    let until = deadline(now, frame)?;
+    wait_until(surface, until)?;
+  }
+
+  let Ok(now) = SystemMonotonicClock::observe();
+  let settle = deadline(now, frame.saturating_mul(4))?;
+  wait_until(surface, settle)
 }
 
 fn run(
@@ -166,33 +206,22 @@ fn run(
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no timing")?;
   let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let video = film.pictures(Seconds(0.0), &cores)?;
   let mut pictures = video.ok_or("clip has no video")?;
 
-  for _ in 0..24_u8 {
-    let next = Pictures::next_picture().run(&mut pictures)?;
-    let picture = next.ok_or("clip is too short to warm up")?;
-    backend.submit(surface, part, &picture, cores)?;
-    let until = deadline(Instant::now(), frame)?;
-    wait_until(surface, until)?;
-  }
-
-  let settle = deadline(Instant::now(), frame.saturating_mul(4))?;
-  wait_until(surface, settle)?;
+  warm_up(surface, &mut pictures, part, backend, cores, frame)?;
   let Ok(before) = surface.presentations();
   let next = Pictures::next_picture().run(&mut pictures)?;
   let first_picture = next.ok_or("empty measurement")?;
   let Ok(first) = first_picture.at();
+  let Ok(start) = SystemMonotonicClock::observe();
   let presentation = Presentation {
     part,
     backend,
     cores,
     frame,
-    start: Instant::now(),
+    start,
     first: Seconds(first),
   };
   let mut measurement = Measurement::default();
@@ -217,7 +246,14 @@ fn run(
   )?;
   let Measurement { mut ready, skipped } = measured?;
 
-  let settle_2 = deadline(Instant::now(), Duration::from_millis(250))?;
+  let settle_2 = deadline(
+    {
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      now
+    },
+    Duration::from_millis(250),
+  )?;
   wait_until(surface, settle_2)?;
   let Ok(after) = surface.presentations();
   let committed = after.committed.saturating_sub(before.committed);
@@ -320,7 +356,14 @@ fn main() -> Result<(), Failure> {
     at: Point { x, y },
     size,
   };
-  let until = deadline(Instant::now(), Duration::from_millis(250))?;
+  let until = deadline(
+    {
+      let Ok(now) =
+        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      now
+    },
+    Duration::from_millis(250),
+  )?;
   wait_until(&mut surface, until)?;
   let Ok(support) = surface.dma_buf_support();
 

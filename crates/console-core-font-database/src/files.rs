@@ -193,7 +193,6 @@ impl Database {
     self.load_files(&files, sources)
   }
 
-  #[cfg(unix)]
   pub(crate) fn load_system_font_dir(
     &mut self,
     dir: &Path,
@@ -220,16 +219,6 @@ impl Database {
         self.load_files(&files, sources)
       }
     }
-  }
-
-  #[cfg(not(unix))]
-  pub(crate) fn load_system_font_dir(
-    &mut self,
-    dir: &Path,
-    seen: &mut Seen,
-    sources: &mut impl FontSources,
-  ) -> Result<(), Never> {
-    self.load_fonts_dir_impl(dir, seen, sources)
   }
 
   fn load_files(

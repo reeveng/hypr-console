@@ -143,6 +143,15 @@ enum Block {
   Ended,
 }
 
+impl From<bool> for Block {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Ended,
+      false => Self::Continues,
+    }
+  }
+}
+
 pub fn decode(
   data: &[u8],
   decoder: &mut impl Decoder,
@@ -222,12 +231,7 @@ fn group3_block(context: &DecoderContext, reader: &mut BitReader<'_>) -> Result<
     context.settings.end_of_block == EndOfBlock::Expected && ends >= RETURN_TO_CONTROL;
   let counted = context.decoded_rows == context.settings.rows;
 
-  Ok(
-    match ::core::primitive::bool::then_some(returned || counted || left == 0, ()) {
-      ::core::option::Option::Some(()) => Block::Ended,
-      ::core::option::Option::None => Block::Continues,
-    },
-  )
+  Ok(Block::from(returned || counted || left == 0))
 }
 
 fn group4(
@@ -240,26 +244,21 @@ fn group4(
   for _line in 0..lines {
     let ahead = reader.peek_bits(END_OF_BLOCK_LENGTH);
 
-    match ::core::primitive::bool::then_some(
-      context.settings.end_of_block == EndOfBlock::Expected && ahead == Ok(END_OF_BLOCK),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {
+    match (context.settings.end_of_block, ahead) {
+      (EndOfBlock::Expected, Ok(END_OF_BLOCK)) => {
         let _marker = reader.read_bits(END_OF_BLOCK_LENGTH)?;
 
         return Ok(());
       }
-      ::core::option::Option::None => {}
+      (EndOfBlock::NotExpected, _) | (EndOfBlock::Expected, Ok(_)) => {}
+      (EndOfBlock::Expected, Err(_incomplete_end_marker)) => {}
     }
 
     let Ok(left) = reader.bits_left();
 
-    match ::core::primitive::bool::then_some(
-      context.decoded_rows == context.settings.rows || left == 0,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Ok(()),
-      ::core::option::Option::None => {}
+    match Block::from(context.decoded_rows == context.settings.rows || left == 0) {
+      Block::Ended => return Ok(()),
+      Block::Continues => {}
     }
 
     two_dimensional_line(context, reader, decoder)?;

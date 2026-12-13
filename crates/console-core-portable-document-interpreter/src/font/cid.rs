@@ -381,8 +381,9 @@ impl Type0Font {
       .font_flags
       .as_ref()
       .filter(|flags| flags.contains(FontFlags::ITALIC))
+      .map(|_| crate::Slant::Italic)
     {
-      Some(_) => Ok(crate::Slant::Italic),
+      Some(slant) => Ok(slant),
       None => match &self.font_type {
         FontType::OpenType(open_type) => {
           let Ok(font) = open_type.font_ref();
@@ -399,18 +400,12 @@ impl Type0Font {
   pub(crate) fn is_serif(
     &self,
   ) -> core::result::Result<crate::Serifs, console_core_never::Never> {
-    Ok(
-      match ::core::primitive::bool::then_some(
-        self
-          .font_flags
-          .as_ref()
-          .is_some_and(|f| f.contains(FontFlags::SERIF)),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => crate::Serifs::Serif,
-        ::core::option::Option::None => crate::Serifs::SansSerif,
-      },
-    )
+    Ok(crate::Serifs::from(
+      self
+        .font_flags
+        .as_ref()
+        .is_some_and(|f| f.contains(FontFlags::SERIF)),
+    ))
   }
 
   pub(crate) fn is_monospace(
@@ -420,8 +415,9 @@ impl Type0Font {
       .font_flags
       .as_ref()
       .filter(|flags| flags.contains(FontFlags::FIXED_PITCH))
+      .map(|_| crate::Spacing::Monospace)
     {
-      Some(_) => Ok(crate::Spacing::Monospace),
+      Some(spacing) => Ok(spacing),
       None => match &self.font_type {
         FontType::OpenType(open_type) => {
           let Ok(font) = open_type.font_ref();
@@ -491,8 +487,8 @@ impl Type0Font {
 
       let Ok(found) = self.encoding.lookup_cid_code(value, length);
 
-      match found {
-        Some(_) => return Ok(crate::font::CharacterCode { value, length }),
+      match found.map(|_| crate::font::CharacterCode { value, length }) {
+        Some(code) => return Ok(code),
         None => {}
       }
     }

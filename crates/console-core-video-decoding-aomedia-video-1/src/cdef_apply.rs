@@ -649,13 +649,34 @@ fn cdef_advance_rows<BD: BitDepth>(
   Ok(())
 }
 
+enum PreviousBlock {
+  Skipped,
+  Filtered(BackupPlanes),
+}
+
+enum BackupBank {
+  First,
+  Second,
+}
+
+impl BackupBank {
+  fn advance(&mut self) -> Result<(), Never> {
+    *self = match self {
+      Self::First => Self::Second,
+      Self::Second => Self::First,
+    };
+
+    Ok(())
+  }
+}
+
 struct CdefFilterRow<'frame, 'state, BD: BitDepth> {
   frame: &'frame Rav1dFrameData,
   header: &'frame Rav1dFrameHeaderCdef,
   lines: CdefLineRows<'frame>,
   pictures: [PicOffset<'frame>; 3],
   edges: &'state mut CdefEdgeFlags,
-  secondary_backup: &'state mut bool,
+  left_bank: &'state mut BackupBank,
   block_row: i32,
   mask_offset: i32,
   layout: Rav1dPixelLayout,
@@ -668,8 +689,7 @@ struct CdefFilterRow<'frame, 'state, BD: BitDepth> {
 fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult {
   let mut superblock_pictures = row.pictures;
   let mut backups: Align16<_> = Aligned([[[[BD::Pixel::from(0_u8); 2]; 8]; 3]; 2]);
-  let mut previous_planes = BackupPlanes::None;
-  let mut last_skip = true;
+  let mut previous = PreviousBlock::Skipped;
   let superblock_columns = row.frame.sb128w.wrapping_shl(1);
   let Ok(mask_row) = wrapped_index((row.block_row & 30).wrapping_shr(1));
   row.edges.remove(CdefEdgeFlags::HAVE_LEFT);
@@ -688,7 +708,7 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
     let preset = match presets {
       Some(active) => active,
       None => {
-        last_skip = true;
+        previous = PreviousBlock::Skipped;
         row.edges.insert(CdefEdgeFlags::HAVE_LEFT);
         continue 'superblocks;
       }
@@ -704,49 +724,52 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
       let current_pictures = pictures;
       let Ok(()) = cdef_advance_columns(&mut pictures, 8, row.sampling.x);
 
-      match (bx.wrapping_add(2) >= row.frame.bw).then_some(()) {
-        Some(()) => row.edges.remove(CdefEdgeFlags::HAVE_RIGHT),
-        None => {}
+      match bx.wrapping_add(2).cmp(&row.frame.bw) {
+        core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => {
+          row.edges.remove(CdefEdgeFlags::HAVE_RIGHT)
+        }
+        core::cmp::Ordering::Less => {}
       }
 
       let block_mask = 3_u32.wrapping_shl((bx & 30).cast_unsigned());
 
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(noskip_mask & block_mask),
-        &::core::convert::identity(0),
-      ) {
-        ::core::cmp::Ordering::Equal => {
-          last_skip = true;
+      match noskip_mask & block_mask {
+        0 => {
+          previous = PreviousBlock::Skipped;
           row.edges.insert(CdefEdgeFlags::HAVE_LEFT);
           continue 'blocks;
         }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+        _present => {}
       }
 
-      let Ok(left_planes) = match last_skip.then_some(()) {
-        Some(()) => Ok(preset.planes),
-        None => preset.planes.newly_required(previous_planes),
+      let Ok(left_planes) = match previous {
+        PreviousBlock::Skipped => Ok(preset.planes),
+        PreviousBlock::Filtered(planes) => preset.planes.newly_required(planes),
       };
       let [first, second] = &mut *backups;
-      let (left, right) = match row.secondary_backup.then_some(()) {
-        Some(()) => (second, first),
-        None => (first, second),
+      let (left, right) = match row.left_bank {
+        BackupBank::First => (first, second),
+        BackupBank::Second => (second, first),
       };
 
-      match (left_planes != BackupPlanes::None && row.edges.contains(CdefEdgeFlags::HAVE_LEFT))
-        .then_some(())
-      {
-        Some(()) => {
+      match (
+        left_planes,
+        Membership::from(row.edges.contains(CdefEdgeFlags::HAVE_LEFT)),
+      ) {
+        (
+          BackupPlanes::Luma | BackupPlanes::Chroma | BackupPlanes::Both,
+          Membership::Included,
+        ) => {
           let Ok(()) = backup2x8::<BD>(left, &current_pictures, 0, row.layout, left_planes);
         }
-        None => {}
+        (BackupPlanes::None, _) | (_, Membership::Excluded) => {}
       }
 
-      match row.edges.contains(CdefEdgeFlags::HAVE_RIGHT).then_some(()) {
-        Some(()) => {
+      match Membership::from(row.edges.contains(CdefEdgeFlags::HAVE_RIGHT)) {
+        Membership::Included => {
           let Ok(()) = backup2x8::<BD>(right, &current_pictures, 8, row.layout, preset.planes);
         }
-        None => {}
+        Membership::Excluded => {}
       }
 
       let block = CdefBlock {
@@ -763,9 +786,8 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
         bitdepth: row.bitdepth,
       };
       filter_cdef_block(&row.frame.dsp.cdef, block)?;
-      *row.secondary_backup = !*row.secondary_backup;
-      previous_planes = preset.planes;
-      last_skip = false;
+      let Ok(()) = row.left_bank.advance();
+      previous = PreviousBlock::Filtered(preset.planes);
       row.edges.insert(CdefEdgeFlags::HAVE_LEFT);
     }
 
@@ -789,9 +811,11 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
     BPC::BPC16 => f.cur.p.bpc.wrapping_sub(8),
   };
   let damping = sources.header.damping.wrapping_add(depth_shift);
-  let mut edges = match (bounds.rows.start > 0).then_some(()) {
-    Some(()) => CdefEdgeFlags::HAVE_BOTTOM | CdefEdgeFlags::HAVE_TOP,
-    None => CdefEdgeFlags::HAVE_BOTTOM,
+  let mut edges = match ::core::cmp::PartialOrd::partial_cmp(&(bounds.rows.start), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => CdefEdgeFlags::HAVE_BOTTOM | CdefEdgeFlags::HAVE_TOP,
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      CdefEdgeFlags::HAVE_BOTTOM
+    }
   };
   let layout = f.cur.p.layout;
   let sampling = Point {
@@ -800,7 +824,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
   };
   let threaded = c.tc.len() > 1;
   let threaded_row = bounds.superblock_row.wrapping_mul(i32::from(threaded));
-  let mut secondary_backup = false;
+  let mut left_bank = BackupBank::First;
 
   for by in bounds.rows.clone().step_by(2) {
     let [first, second] = sources.saved_banks;
@@ -829,22 +853,24 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
       },
     );
 
-    match (after_row >= f.bh).then_some(()) {
-      Some(()) => edges.remove(CdefEdgeFlags::HAVE_BOTTOM),
-      None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(after_row), &(f.bh)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        edges.remove(CdefEdgeFlags::HAVE_BOTTOM)
+      }
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    match ((!threaded
-      || bounds.span == CdefRowSpan::AboveBoundary
-      || after_row < bounds.rows.end)
-      && edges.contains(CdefEdgeFlags::HAVE_BOTTOM))
-    .then_some(())
-    {
-      Some(()) => {
+    let backup = Membership::from(
+      (!threaded || bounds.span == CdefRowSpan::AboveBoundary || after_row < bounds.rows.end)
+        && edges.contains(CdefEdgeFlags::HAVE_BOTTOM),
+    );
+
+    match backup {
+      Membership::Included => {
         let Ok(offsets) = lines.backup_offsets(future_offsets);
         let Ok(()) = backup2lines::<BD>(&f.lf.cdef_line_buf, offsets, pictures, layout);
       }
-      None => {}
+      Membership::Excluded => {}
     }
 
     let row = CdefFilterRow {
@@ -853,7 +879,7 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
       lines,
       pictures,
       edges: &mut edges,
-      secondary_backup: &mut secondary_backup,
+      left_bank: &mut left_bank,
       block_row: by,
       mask_offset: bounds.mask_offset,
       layout,
@@ -871,4 +897,18 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }

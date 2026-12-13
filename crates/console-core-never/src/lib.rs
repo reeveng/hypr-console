@@ -33,24 +33,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use core::fmt;
+mod never;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Never {}
-
-impl Never {
-  pub fn absurd(self) -> ! {
-    match self {}
-  }
-}
-
-impl fmt::Display for Never {
-  fn fmt(&self, _to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match *self {}
-  }
-}
-
-impl core::error::Error for Never {}
+pub use never::Never;
 
 #[cfg(test)]
 mod tests {

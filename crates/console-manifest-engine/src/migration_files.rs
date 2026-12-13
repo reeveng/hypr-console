@@ -2,99 +2,148 @@
 //! Across mounts, GNU mv preserves metadata and uses the same exact
 //! destination and no-overwrite behavior as the in-filesystem rename.
 
-use console_core_places::LocalPlaces;
+use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
+use console_core_atomic_writes::filesystem::{self, FileSystem, ReadDir};
+use console_core_atomic_writes::{Effect, Writer, rename_without_overwriting};
 use console_core_external_programs::Program;
+use console_core_places::Locations;
 use console_repository::RelativePath;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
-use rustix::io::Errno;
+
+use crate::machine::Commands;
 
 pub struct HomeMove<'a> {
   pub old: &'a str,
   pub new: &'a str,
 }
 
-pub fn move_home(HomeMove { old, new }: HomeMove<'_>) -> io::Result<()> {
+pub struct MovePaths<'a> {
+  pub from: &'a Path,
+  pub to: &'a Path,
+}
+
+pub enum Move {
+  Done,
+  Skipped,
+}
+
+#[must_use]
+pub fn move_home<'a, Places: Locations, Files: FileSystem + Writer, Processes: Commands>(
+  paths: HomeMove<'a>,
+) -> impl Effect<Move, io::Error, (Places, Files, Processes)> + 'a {
+  move |(places, files, commands): &mut (Places, Files, Processes)| {
+    move_home_with(paths, places, files, commands)
+  }
+}
+
+fn move_home_with(
+  HomeMove { old, new }: HomeMove<'_>,
+  places: &mut impl Locations,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<Move> {
   let old_path = checked_relative(Path::new(old))?;
   let new_path = checked_relative(Path::new(new))?;
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = console_core_places::home().run(places);
   let home_2 = home.ok_or_else(|| io::Error::other("HOME is missing"))?;
   let before = home_2.join(old_path);
   let after = home_2.join(new_path);
 
-  match before.symlink_metadata() {
+  match filesystem::link_metadata(&before).run(files) {
     Ok(_) => {}
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(()),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(Move::Skipped),
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   }
 
   let parent = after
     .parent()
     .ok_or_else(|| io::Error::other("destination has no parent"))?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(parent),
-  )?;
-
-  let outcome = moved(&before, &after)?;
-
-  match outcome {
-    Move::Done => println!("  {old} -> {new}"),
-    Move::AlreadyPresent => {}
-  }
-
-  Ok(())
+  filesystem::create_folders(parent).run(files)?;
+  moved(
+    MovePaths {
+      from: &before,
+      to: &after,
+    },
+    files,
+    commands,
+  )
 }
 
 fn checked_relative(path: &Path) -> io::Result<RelativePath<'_>> {
   RelativePath::new(path).map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))
 }
 
-pub fn move_pictures(old: &Path, new: &Path) -> io::Result<()> {
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(old),
-  ) {
+#[must_use]
+pub fn move_pictures<'a, Files: FileSystem + Writer, Processes: Commands>(
+  paths: MovePaths<'a>,
+) -> impl Effect<(), io::Error, (Files, Processes)> + 'a {
+  move |(files, commands): &mut (Files, Processes)| move_pictures_with(paths, files, commands)
+}
+
+fn move_pictures_with(
+  MovePaths { from, to }: MovePaths<'_>,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<()> {
+  let entries = match filesystem::read_directory(from).run(files) {
     Ok(entries) => entries,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => return Ok(()),
-      None => return Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(()),
+      Ordering::Less | Ordering::Greater => return Err(fault),
     },
   };
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(new),
-  )?;
+  filesystem::create_folders(to).run(files)?;
 
   for entry in entries {
     let entry_2 = entry?;
     let name = entry_2.file_name();
 
-    match ::core::primitive::bool::then_some(name.as_encoded_bytes().starts_with(b"."), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
+    match name.as_encoded_bytes().first() {
+      Some(b'.') => {}
+      Some(_) | None => {
         let relative = checked_relative(Path::new(&name))?;
-        moved(&entry_2.path(), &new.join(relative))?;
+        let _outcome = moved(
+          MovePaths {
+            from: &entry_2.path(),
+            to: &to.join(relative),
+          },
+          files,
+          commands,
+        )?;
       }
     }
   }
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_directory(old),
-  ) {
+  match filesystem::remove_directory(from).run(files) {
     Ok(()) => Ok(()),
-    Err(fault) => match (fault.kind() == io::ErrorKind::DirectoryNotEmpty).then_some(()) {
-      Some(()) => Ok(()),
-      None => Err(fault),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::DirectoryNotEmpty) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
 }
 
-pub fn sweep(destination: &Path, patterns: &[String]) -> io::Result<()> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(destination),
-  )?;
+#[must_use]
+pub fn sweep<'a, Files: FileSystem + Writer, Processes: Commands>(
+  destination: &'a Path,
+  patterns: &'a [String],
+) -> impl Effect<(), io::Error, (Files, Processes)> + 'a {
+  move |(files, commands): &mut (Files, Processes)| {
+    sweep_into(destination, patterns, files, commands)
+  }
+}
+
+fn sweep_into(
+  destination: &Path,
+  patterns: &[String],
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<()> {
+  filesystem::create_folders(destination).run(files)?;
 
   for pattern in patterns {
     let source = Path::new(pattern);
@@ -108,21 +157,32 @@ pub fn sweep(destination: &Path, patterns: &[String]) -> io::Result<()> {
 
     match name.split_once('*') {
       Some((prefix, suffix)) => {
-        let entries = match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read_directory(parent),
-        ) {
+        let entries = match filesystem::read_directory(parent).run(files) {
           Ok(entries) => entries,
-          Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-            Some(()) => continue,
-            None => return Err(fault),
+          Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+            Ordering::Equal => continue,
+            Ordering::Less | Ordering::Greater => return Err(fault),
           },
         };
 
-        sweep_matches(entries, destination, NamePattern { prefix, suffix })?;
+        sweep_matches(
+          entries,
+          destination,
+          NamePattern { prefix, suffix },
+          files,
+          commands,
+        )?;
       }
       None => {
         let relative = checked_relative(Path::new(name))?;
-        moved(source, &destination.join(relative))?;
+        let _outcome = moved(
+          MovePaths {
+            from: source,
+            to: &destination.join(relative),
+          },
+          files,
+          commands,
+        )?;
       }
     }
   }
@@ -136,9 +196,11 @@ struct NamePattern<'a> {
 }
 
 fn sweep_matches(
-  entries: console_core_atomic_writes::filesystem::ReadDir,
+  entries: ReadDir,
   destination: &Path,
   pattern: NamePattern<'_>,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
 ) -> io::Result<()> {
   for entry in entries {
     let item = entry?;
@@ -152,10 +214,20 @@ fn sweep_matches(
       None => continue,
     };
 
-    match ::core::primitive::bool::then_some(rest.ends_with(pattern.suffix.as_bytes()), ()) {
-      Some(()) => {
-        let name = checked_relative(Path::new(&file))?;
-        moved(&item.path(), &destination.join(name))?;
+    match rest
+      .ends_with(pattern.suffix.as_bytes())
+      .then_some(file.as_os_str())
+    {
+      Some(matched) => {
+        let name = checked_relative(Path::new(matched))?;
+        let _outcome = moved(
+          MovePaths {
+            from: &item.path(),
+            to: &destination.join(name),
+          },
+          files,
+          commands,
+        )?;
       }
       None => {}
     }
@@ -164,46 +236,57 @@ fn sweep_matches(
   Ok(())
 }
 
-enum Move {
-  Done,
-  AlreadyPresent,
-}
-
-fn moved(from: &Path, to: &Path) -> io::Result<Move> {
-  match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+fn moved(
+  MovePaths { from, to }: MovePaths<'_>,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<Move> {
+  match rename_without_overwriting(from, to).run(files) {
     Ok(()) => Ok(Move::Done),
-    Err(Errno::NOENT | Errno::EXIST) => Ok(Move::AlreadyPresent),
-    Err(Errno::XDEV) => {
-      let Ok(mut command) = Program::Mv.command();
-      let status = console_program_lifetime::Effect::run(
-        console_program_lifetime::wait_for_exit(),
-        command
-          .args(["--no-clobber", "--no-target-directory", "--"])
-          .arg(from)
-          .arg(to),
-      )?;
-
-      match ::core::primitive::bool::then_some(status.success(), ()) {
-        ::core::option::Option::Some(()) => checked_source(from),
-        ::core::option::Option::None => Err(io::Error::other(format!(
-          "moving {} to {}: {status}",
-          from.display(),
-          to.display()
-        ))),
-      }
-    }
-    Err(fault) => Err(io::Error::from(fault)),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::CrossesDevices) {
+      Ordering::Equal => move_across_mounts(MovePaths { from, to }, files, commands),
+      Ordering::Less | Ordering::Greater => match (
+        fault.kind().cmp(&io::ErrorKind::NotFound),
+        fault.kind().cmp(&io::ErrorKind::AlreadyExists),
+      ) {
+        (Ordering::Equal, _) | (_, Ordering::Equal) => Ok(Move::Skipped),
+        (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => Err(fault),
+      },
+    },
   }
 }
 
-fn checked_source(from: &Path) -> io::Result<Move> {
-  Ok(match from.symlink_metadata() {
-    Ok(_present) => Move::AlreadyPresent,
-    Err(fault) => match (fault.kind() == io::ErrorKind::NotFound).then_some(()) {
-      Some(()) => Move::Done,
-      None => {
+fn move_across_mounts(
+  MovePaths { from, to }: MovePaths<'_>,
+  files: &mut impl FileSystem,
+  commands: &mut impl Commands,
+) -> io::Result<Move> {
+  let Ok(mut command) = Program::Mv.command();
+  let status = commands.status(
+    command
+      .args(["--no-clobber", "--no-target-directory", "--"])
+      .arg(from)
+      .arg(to),
+  )?;
+
+  match status.code() {
+    Some(0) => checked_source(from, files),
+    Some(_) | None => Err(io::Error::other(format!(
+      "moving {} to {}: {status}",
+      from.display(),
+      to.display()
+    ))),
+  }
+}
+
+fn checked_source(from: &Path, files: &mut impl FileSystem) -> io::Result<Move> {
+  Ok(match filesystem::link_metadata(from).run(files) {
+    Ok(_present) => Move::Skipped,
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => Move::Done,
+      Ordering::Less | Ordering::Greater => {
         console_core_logging::warn!("cannot check migration source {}: {fault}", from.display());
-        Move::AlreadyPresent
+        Move::Skipped
       }
     },
   })
@@ -212,6 +295,7 @@ fn checked_source(from: &Path) -> io::Result<Move> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::machine::LocalCommands;
   use console_core_atomic_writes::LocalFiles;
   use console_core_atomic_writes::whole;
 
@@ -240,7 +324,8 @@ mod tests {
     sweep(
       &attic,
       &[source.join("legion-*.desktop").display().to_string()],
-    )?;
+    )
+    .run(&mut (LocalFiles, LocalCommands))?;
 
     let backup = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(attic.join("legion-original.desktop")),

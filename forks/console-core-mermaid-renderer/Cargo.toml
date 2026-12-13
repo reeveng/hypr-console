@@ -110,6 +110,7 @@ math = [
 ]
 
 [dependencies]
+console-core-time = { path = "../../crates/console-core-time" }
 console-core-bytes = { path = "../../crates/console-core-bytes", features = ["alloc"] }
 console-core-geometry = { path = "../../crates/console-core-geometry" }
 merman-markup = { package = "console-core-mermaid-markup", path = "../console-core-mermaid-markup", version = "=0.10.0-alpha.2", default-features = false, features = ["html", "url", "color"] }

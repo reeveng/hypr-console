@@ -114,7 +114,7 @@ impl HintInstance {
   }
 
   fn validate_outline(&self, outline: &HintOutline) -> Result<OutlineValidation, HintError> {
-    let buffer_error = HintError {
+    let buffer_error = || HintError {
       program: Program::Glyph,
       glyph_id: Some(outline.glyph_id),
       pc: 0,
@@ -122,21 +122,17 @@ impl HintInstance {
       kind: HintErrorKind::InvalidOutlineBufferLength,
     };
 
-    match ::core::primitive::bool::then_some(
-      outline.twilight_original_scaled.len() != self.twilight_original_scaled.len()
-        || outline.twilight_scaled.len() != self.twilight_scaled.len()
-        || outline.twilight_flags.len() != self.twilight_flags.len()
-        || outline.phantom.len() < 4,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => return Err(buffer_error),
-      ::core::option::Option::None => {}
-    }
+    (!(outline.twilight_original_scaled.len() != self.twilight_original_scaled.len()
+      || outline.twilight_scaled.len() != self.twilight_scaled.len()
+      || outline.twilight_flags.len() != self.twilight_flags.len()
+      || outline.phantom.len() < 4))
+      .then_some(())
+      .ok_or_else(buffer_error)?;
 
     let Ok(phantom_start) = console_core_number_conversion::fitted::<_, u64>(
       match outline.scaled.len().checked_sub(4) {
         Some(start) => start,
-        None => return Err(buffer_error),
+        None => return Err(buffer_error()),
       },
     );
     let twilight_count = {
@@ -146,10 +142,10 @@ impl HintInstance {
     };
     let twilight_count_2 = match u16::try_from(twilight_count) {
       Ok(count) => count,
-      Err(_too_wide) => return Err(buffer_error),
+      Err(_too_wide) => return Err(buffer_error()),
     };
     Ok(OutlineValidation {
-      buffer_error,
+      buffer_error: buffer_error(),
       phantom_start,
       twilight_count: twilight_count_2,
     })
@@ -226,10 +222,9 @@ impl HintInstance {
       })?;
 
     let Ok(compatibility) = engine.backward_compatibility();
-    let backward_compatibility = matches!(compatibility, crate::BackwardCompatibility::Enabled);
 
-    match ::core::primitive::bool::then_some(!backward_compatibility, ()) {
-      ::core::option::Option::Some(()) => {
+    match compatibility {
+      crate::BackwardCompatibility::Disabled => {
         let phantom_points = match outline.scaled.get({
           let Ok(range) = console_core_number_conversion::indices_from(phantom_start..);
           range
@@ -242,7 +237,7 @@ impl HintInstance {
           *destination = *source;
         }
       }
-      ::core::option::Option::None => {}
+      crate::BackwardCompatibility::Enabled => {}
     }
 
     Ok(())

@@ -557,32 +557,37 @@ impl Driver {
           self.work.request(at_2, ticket)?;
         }
         Effect::Publish(workspace) => {
-          let fresh_at = match workspace {
-            Workspace::Stale => None,
-            Workspace::Fresh { .. } => {
-              let Ok(now) =
-                console_core_time::Effect::run(monotonic_time(), &mut &SystemMonotonicClock);
-              Some(now)
-            }
-          };
-          let payload = serde_json::to_string(&workspace)?;
-          self.updates.send(Published { payload, fresh_at })?;
-
-          match self.wake.write(&[1]) {
-            Ok(_notified) => {}
-            Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-              ::core::cmp::Ordering::Equal => continue,
-              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-                return Err(Failure::from(fault));
-              }
-            },
-          }
+          publish(&self.updates, &mut self.wake, workspace)?;
         }
         Effect::Reconnect => return Err(Failure::from("a workspace capture failed")),
       }
     }
 
     Ok(connected)
+  }
+}
+
+fn publish(
+  updates: &SyncSender<Published>,
+  wake: &mut File,
+  workspace: Workspace,
+) -> Result<(), Failure> {
+  let fresh_at = match workspace {
+    Workspace::Stale => None,
+    Workspace::Fresh { .. } => {
+      let Ok(now) = SystemMonotonicClock::run(monotonic_time());
+      Some(now)
+    }
+  };
+  let payload = serde_json::to_string(&workspace)?;
+  updates.send(Published { payload, fresh_at })?;
+
+  match wake.write(&[1]) {
+    Ok(_notified) => Ok(()),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(Failure::from(fault)),
+    },
   }
 }
 

@@ -8,12 +8,12 @@
 //! uses first-order sections for sustained overload and a true-peak stage
 //! after the equalizer.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use console_concurrency::{Cores, Effect, for_each};
 use console_core_atomic_writes::LocalFiles;
@@ -616,9 +616,9 @@ impl TemplateServices for LocalTemplates {
   }
 
   fn cores(&mut self) -> Result<Cores, Never> {
-    use console_operating_system_linux::cpu::{LocalTopology, cores};
+    use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
-    cores().run(&mut LocalTopology)
+    SystemProcessorBudget::run(cores())
   }
 
   fn write(&self, at: &Path, bytes: &[u8]) -> io::Result<()> {

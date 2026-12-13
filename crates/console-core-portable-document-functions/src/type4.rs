@@ -60,16 +60,16 @@ impl Type4 {
       let Ok(pushed) = arg_stack.push(Argument::Float(number));
 
       match pushed {
-        Some(()) => {}
-        None => return Ok(None),
+        Operation::Applied => {}
+        Operation::Rejected => return Ok(None),
       }
     }
 
     let Ok(evaluated) = eval_inner(&self.program, &mut arg_stack, self.max_steps);
 
     match evaluated {
-      Some(()) => {}
-      None => return Ok(None),
+      Evaluation::Complete => {}
+      Evaluation::Rejected | Evaluation::StepLimit => return Ok(None),
     }
 
     let Ok(items) = arg_stack.items();
@@ -121,6 +121,11 @@ impl Argument {
   }
 }
 
+enum Operation {
+  Applied,
+  Rejected,
+}
+
 struct ArgumentsStack<T, const LIMIT: usize> {
   items: Vec<T>,
 }
@@ -134,18 +139,18 @@ impl<T, const LIMIT: usize> ArgumentsStack<T, LIMIT> {
     console_core_number_conversion::fitted::<_, u32>(self.items.len())
   }
 
-  fn push(&mut self, n: T) -> core::result::Result<Option<()>, console_core_never::Never> {
+  fn push(&mut self, n: T) -> core::result::Result<Operation, console_core_never::Never> {
     Ok(match self.items.len().cmp(&LIMIT) {
       Ordering::Equal => {
         #[cfg(feature = "logging")]
         console_core_logging::error!("overflowed post script argument stack");
 
-        None
+        Operation::Rejected
       }
       Ordering::Less | Ordering::Greater => {
         self.items.push(n);
 
-        Some(())
+        Operation::Applied
       }
     })
   }
@@ -216,11 +221,18 @@ enum Stepped {
   Failed,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Evaluation {
+  Complete,
+  Rejected,
+  StepLimit,
+}
+
 fn eval_inner(
   procedure: &[PostScriptOp],
   arg_stack: &mut InterpreterStack,
   max_steps: u64,
-) -> core::result::Result<Option<()>, console_core_never::Never> {
+) -> core::result::Result<Evaluation, console_core_never::Never> {
   let mut frames = vec![procedure.iter()];
 
   for _ in 0..max_steps {
@@ -228,12 +240,12 @@ fn eval_inner(
 
     match stepped {
       Some(Stepped::Went) => continue,
-      Some(Stepped::Failed) => return Ok(None),
-      None => return Ok(Some(())),
+      Some(Stepped::Failed) => return Ok(Evaluation::Rejected),
+      None => return Ok(Evaluation::Complete),
     }
   }
 
-  Ok(None)
+  Ok(Evaluation::StepLimit)
 }
 
 fn step<'p>(
@@ -352,7 +364,7 @@ fn execute<'p>(
 
       match last.copied() {
         Some(item) => stack.push(item),
-        None => Ok(None),
+        None => Ok(Operation::Rejected),
       }
     }
     PostScriptOp::Exch => exchange(stack),
@@ -360,23 +372,26 @@ fn execute<'p>(
     PostScriptOp::Pop => {
       let Ok(popped) = stack.pop();
 
-      Ok(popped.map(|_item| ()))
+      Ok(popped.map_or(Operation::Rejected, |_| Operation::Applied))
     }
     PostScriptOp::Roll => roll(stack),
   };
   let Ok(outcome) = applied;
 
-  Ok(outcome.map(|()| Next::Continue))
+  Ok(match outcome {
+    Operation::Applied => Some(Next::Continue),
+    Operation::Rejected => None,
+  })
 }
 
 fn unary(
   stack: &mut InterpreterStack,
   apply: impl FnOnce(f32) -> f32,
-) -> Result<Option<()>, console_core_never::Never> {
+) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = stack.pop();
   let input = match popped {
     Some(input) => input,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(number) = input.as_f32();
 
@@ -411,19 +426,19 @@ fn numbers(stack: &mut InterpreterStack) -> Result<Option<[f32; 2]>, console_cor
 fn binary(
   stack: &mut InterpreterStack,
   apply: impl FnOnce(f32, f32) -> f32,
-) -> Result<Option<()>, console_core_never::Never> {
+) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = numbers(stack);
 
   match popped {
     Some([left, right]) => stack.push(Argument::Float(apply(left, right))),
-    None => Ok(None),
+    None => Ok(Operation::Rejected),
   }
 }
 
 fn compare(
   stack: &mut InterpreterStack,
   test: impl FnOnce(f32, f32) -> bool,
-) -> Result<Option<()>, console_core_never::Never> {
+) -> Result<Operation, console_core_never::Never> {
   binary(stack, |left, right| {
     let Ok(number) = AsBoolAnswer::from(test(left, right)).as_number();
 
@@ -445,11 +460,11 @@ fn binary_logic(
   stack: &mut InterpreterStack,
   bits: impl FnOnce(i32, i32) -> i32,
   truth: impl FnOnce(AsBoolAnswer, AsBoolAnswer) -> AsBoolAnswer,
-) -> Result<Option<()>, console_core_never::Never> {
+) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = operands(stack);
   let [left, right] = match popped {
     Some(pair) => pair,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let result = match (left, right) {
     (Argument::Float(lhs), Argument::Float(rhs)) => {
@@ -468,28 +483,28 @@ fn binary_logic(
   stack.push(result)
 }
 
-fn integer_divide(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn integer_divide(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = numbers(stack);
   let [dividend, divisor] = match popped {
     Some(pair) => pair,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(whole_dividend) = console_core_number_conversion::toward_zero_i32(f64::from(dividend));
   let Ok(whole_divisor) = console_core_number_conversion::toward_zero_i32(f64::from(divisor));
   let quotient = match whole_dividend.checked_div(whole_divisor) {
     Some(quotient) => quotient,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(number) = whole_f32(quotient);
 
   stack.push(Argument::Float(number))
 }
 
-fn bitshift(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn bitshift(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = numbers(stack);
   let [number, places] = match popped {
     Some(pair) => pair,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(bits) = console_core_number_conversion::toward_zero_u32(f64::from(number));
   let Ok(count) = console_core_number_conversion::toward_zero_i32(f64::from(places));
@@ -504,15 +519,15 @@ fn bitshift(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_nev
 
       stack.push(Argument::Float(value))
     }
-    None => Ok(None),
+    None => Ok(Operation::Rejected),
   }
 }
 
-fn invert(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn invert(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = stack.pop();
   let argument = match popped {
     Some(argument) => argument,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let result = match argument {
     Argument::Float(number) => {
@@ -546,54 +561,54 @@ fn branch<'p>(
   }))
 }
 
-fn copy(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn copy(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(requested) = popped_count(stack);
   let count = match requested {
     Some(count) => count,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(height) = stack.height();
   let start = match height.checked_sub(count) {
     Some(start) => start,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
 
   for position in start..height {
     let Ok(found) = stack.at(position);
     let copied = match found.copied() {
       Some(item) => item,
-      None => return Ok(None),
+      None => return Ok(Operation::Rejected),
     };
     let Ok(pushed) = stack.push(copied);
 
     match pushed {
-      Some(()) => {}
-      None => return Ok(None),
+      Operation::Applied => {}
+      Operation::Rejected => return Ok(Operation::Rejected),
     }
   }
 
-  Ok(Some(()))
+  Ok(Operation::Applied)
 }
 
-fn exchange(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn exchange(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(popped) = operands(stack);
   let [left, right] = match popped {
     Some(pair) => pair,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(pushed) = stack.push(right);
 
   match pushed {
-    Some(()) => stack.push(left),
-    None => Ok(None),
+    Operation::Applied => stack.push(left),
+    Operation::Rejected => Ok(Operation::Rejected),
   }
 }
 
-fn duplicate_at(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn duplicate_at(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(requested) = popped_count(stack);
   let depth = match requested {
     Some(depth) => depth,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(height) = stack.height();
   let position = match depth
@@ -601,49 +616,49 @@ fn duplicate_at(stack: &mut InterpreterStack) -> Result<Option<()>, console_core
     .and_then(|reach| height.checked_sub(reach))
   {
     Some(position) => position,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(found) = stack.at(position);
 
   match found.copied() {
     Some(item) => stack.push(item),
-    None => Ok(None),
+    None => Ok(Operation::Rejected),
   }
 }
 
-fn roll(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::Never> {
+fn roll(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::Never> {
   let Ok(rotation) = stack.pop();
   let argument = match rotation {
     Some(argument) => argument,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(number) = argument.as_f32();
   let Ok(turn) = console_core_number_conversion::toward_zero_i32(f64::from(number));
   let Ok(requested) = popped_count(stack);
   let count = match requested {
     Some(count) => count,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(height) = stack.height();
   let start = match height.checked_sub(count) {
     Some(start) => start,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(first) = console_core_number_conversion::index(start);
   let Ok(items) = stack.items_mut();
   let target = match items.get_mut(first..) {
     Some(slice) => slice,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
 
   match target {
-    [] => return Ok(Some(())),
+    [] => return Ok(Operation::Applied),
     [_, ..] => {}
   }
 
   let shift = match turn.unsigned_abs().checked_rem(count) {
     Some(shift) => shift,
-    None => return Ok(None),
+    None => return Ok(Operation::Rejected),
   };
   let Ok(places) = console_core_number_conversion::index(shift);
 
@@ -652,7 +667,7 @@ fn roll(stack: &mut InterpreterStack) -> Result<Option<()>, console_core_never::
     ..0 => target.rotate_left(places),
   }
 
-  Ok(Some(()))
+  Ok(Operation::Applied)
 }
 
 fn parse_procedure(
@@ -662,11 +677,11 @@ fn parse_procedure(
 
   r.skip_white_spaces_and_comments();
 
-  let Ok(opened) = r.forward_tag(b"{");
+  let Ok(opening) = r.read_byte();
 
-  match opened {
-    Some(()) => {}
-    None => return Ok(None),
+  match opening {
+    Some(b'{') => {}
+    Some(_) | None => return Ok(None),
   }
 
   let Ok(first) = ParseStack::new();
@@ -714,10 +729,7 @@ fn parse_step(
 
       frames.push((Vec::new(), procedures));
 
-      match opened {
-        Some(()) => Parsed::Went,
-        None => Parsed::Failed,
-      }
+      opened.as_ref().map_or(Parsed::Failed, |_| Parsed::Went)
     }
     Some(_other) => match frames.last_mut() {
       Some((ops, procedures)) => {
@@ -748,11 +760,9 @@ fn close_procedure(
 
   Ok(match frames.last_mut() {
     Some((_outer, procedures)) => {
-      let Ok(pushed) = procedures.push(operators);
+      let Ok(_outcome) = procedures.push(operators);
 
-      match pushed {
-        Some(()) | None => Parsed::Went,
-      }
+      Parsed::Went
     }
     None => Parsed::Finished(operators),
   })
@@ -899,7 +909,8 @@ impl PostScriptOp {
 #[cfg(test)]
 mod tests {
   use crate::type4::{
-    InterpreterStack, PostScriptOp, Type4, eval_inner, evaluation_steps, parse_procedure,
+    Evaluation, InterpreterStack, PostScriptOp, Type4, eval_inner, evaluation_steps,
+    parse_procedure,
   };
   use crate::{Clamper, Function, FunctionType, TupleVec, Values};
   use std::f32::consts::LN_10;
@@ -910,7 +921,10 @@ mod tests {
   fn stack_overflow_in_operator_is_rejected() -> Result<(), crate::TestFailure> {
     let Ok(mut stack) = InterpreterStack::new();
     let program = vec![PostScriptOp::True; 65];
-    assert_eq!(eval_inner(&program, &mut stack, 128), Ok(None));
+    assert_eq!(
+      eval_inner(&program, &mut stack, 128),
+      Ok(Evaluation::Rejected)
+    );
 
     Ok(())
   }
@@ -927,7 +941,10 @@ mod tests {
       }),
       PostScriptOp::Bitshift,
     ];
-    assert_eq!(eval_inner(&program, &mut stack, 128), Ok(None));
+    assert_eq!(
+      eval_inner(&program, &mut stack, 128),
+      Ok(Evaluation::Rejected)
+    );
 
     Ok(())
   }
@@ -1334,13 +1351,19 @@ mod tests {
     let by_zero = parsed.ok_or(crate::TestFailure::MissingValue)?;
     let Ok(mut stack) = InterpreterStack::new();
 
-    assert_eq!(eval_inner(&by_zero, &mut stack, 128), Ok(None));
+    assert_eq!(
+      eval_inner(&by_zero, &mut stack, 128),
+      Ok(Evaluation::Rejected)
+    );
 
     let Ok(parsed_2) = parse_procedure(b"{ -2147483648 -1 idiv }");
     let past_the_end = parsed_2.ok_or(crate::TestFailure::MissingValue)?;
     let Ok(mut stack_2) = InterpreterStack::new();
 
-    assert_eq!(eval_inner(&past_the_end, &mut stack_2, 128), Ok(None));
+    assert_eq!(
+      eval_inner(&past_the_end, &mut stack_2, 128),
+      Ok(Evaluation::Rejected)
+    );
 
     Ok(())
   }

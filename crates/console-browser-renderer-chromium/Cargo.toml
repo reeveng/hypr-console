@@ -10,6 +10,11 @@ name = "console-browser-renderer-chromium"
 path = "src/main.rs"
 
 [dependencies]
+console-waiting.workspace = true
+console-core-processes.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }
 console-browser-renderer = { path = "../console-browser-renderer" }
 console-core-atomic-writes.workspace = true
@@ -25,6 +30,7 @@ console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-core-uniform-resource-locators = { path = "../console-core-uniform-resource-locators" }
 console-core-web-engine.workspace = true
+console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux.workspace = true
 rustix = { workspace = true, features = ["net"] }
 serde_json = { version = "1", features = ["raw_value"] }

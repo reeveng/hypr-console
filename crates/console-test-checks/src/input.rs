@@ -67,9 +67,9 @@ fn owned(stage: &mut Device) -> CheckResult {
     .filter_map(|line| line.split_whitespace().next())
     .any(|name| name == ours_is);
 
-  match ::core::primitive::bool::then_some(ours, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
+  match console_test_stages::device::Ready::from(ours) {
+    console_test_stages::device::Ready::Yes => {}
+    console_test_stages::device::Ready::NotYet => {
       return failed(format!(
         "nothing is reading the buttons: {APPLICATION} has no input device open -- \
                  the kernel would call it {ours_is} -- and what does is {holding:?}"

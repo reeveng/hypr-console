@@ -29,12 +29,12 @@ pub mod gain;
 pub mod preview;
 pub mod synthesis;
 
+use console_core_time::Duration;
 pub use console_defaults::LocalDefaults;
 use console_defaults::Store;
 use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 use console_audio_streams::{CueError, CuePlayback, Pcm, Sample, play_cue};
 pub use console_audio_streams::{Effect, LocalAudio};

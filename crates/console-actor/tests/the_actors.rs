@@ -1,19 +1,22 @@
 //! A machine on its own thread, pressed from several: what arrives, what comes
 //! back to whom, what a fall costs, and what is still there after a restart.
 
+use console_core_time::Duration;
 use std::num::NonZeroU16;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::thread::Builder;
 
 use console_actor::{
   BootError, Closed, Completion, Completions, HostWorkers, KeyValueStore, SendError, SubmitError,
   boot, boot_buffered, boot_serializable,
 };
+use console_core_atomic_writes::LocalFiles;
 use console_core_state_machine::{
   Decoder, EffectDependencies, Encoder, Machine, Never, ParseError, Queue, Serializable,
   SerializableMachine, Service, Version, restore,
 };
 use console_core_temporary_directories::fresh;
+use console_program_lifetime::threads::{self, LocalThreads};
 use console_waiting::{Schedule, until_some};
 
 type Failure = Box<dyn std::error::Error>;
@@ -110,9 +113,9 @@ impl SerializableMachine for Walk {
 fn within<T: Send + 'static>(
   patience: Duration,
   doing: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, RecvTimeoutError> {
+) -> Result<T, Failure> {
   let (said, hear) = sync_channel(1);
-  let asking = std::thread::spawn(move || {
+  let asking = LocalThreads::run(threads::spawn(Builder::new(), move || {
     let returned = said.send(doing()).map_err(|_reader_gone| Closed);
 
     assert_eq!(
@@ -120,14 +123,24 @@ fn within<T: Send + 'static>(
       Ok(()),
       "the test stopped waiting before the operation finished"
     );
-  });
-  let Ok(()) = console_program_lifetime::threads::let_go(asking);
+  }))?;
+  let Ok(()) = threads::let_go(asking);
 
-  hear.recv_timeout(patience)
+  hear.recv_timeout(patience).map_err(Failure::from)
+}
+
+fn boot_kept_walk(
+  depth: Depth,
+  store: KeyValueStore,
+) -> Result<console_actor::Booted<Walk>, BootError> {
+  console_actor::Effect::run(
+    boot_serializable::<Walk, _, _>(depth, store, KEY),
+    &mut (HostWorkers, LocalFiles),
+  )
 }
 
 fn kept(store: &KeyValueStore, wanted: Depth) -> Result<Option<Depth>, Never> {
-  Ok(match store.get(KEY) {
+  Ok(match LocalFiles::run(store.get(KEY)) {
     Ok(Some(bytes)) => match restore::<Walk>(&bytes) {
       Ok(found) => Some(found).filter(|saved| *saved == wanted),
       Err(_not_yet_a_snapshot) => None,
@@ -440,14 +453,14 @@ fn a_kept_machine_comes_back_where_it_was() -> Result<(), Failure> {
     "actor-comes-back",
   ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
+  let walk = boot_kept_walk(Depth(0), store.clone())?;
 
   for _ in 0..5 {
     walk.actor.send(Request::Down)?;
   }
 
   let Ok(()) = HostWorkers::run(walk.scope.close());
-  let again = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store, KEY))?;
+  let again = boot_kept_walk(Depth(0), store)?;
 
   assert_eq!(again.actor.get(), Ok(Depth(5)));
   assert_eq!(
@@ -467,7 +480,7 @@ fn a_kept_machine_is_saved_once_nothing_is_waiting_for_it() -> Result<(), Failur
     "actor-saved-idle",
   ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
+  let walk = boot_kept_walk(Depth(0), store.clone())?;
 
   for _ in 0..3 {
     walk.actor.send(Request::Down)?;
@@ -494,7 +507,7 @@ fn a_kept_machine_that_falls_starts_again_from_where_it_was_kept() -> Result<(),
     "actor-falls-kept",
   ))?;
   let Ok(store) = KeyValueStore::file_system(directory);
-  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store.clone(), KEY))?;
+  let walk = boot_kept_walk(Depth(0), store.clone())?;
 
   for _ in 0..4 {
     walk.actor.send(Request::Down)?;
@@ -526,9 +539,9 @@ fn a_saved_state_that_will_not_be_read_starts_fresh() -> Result<(), Failure> {
     console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("actor-garbage"))?;
   let Ok(store) = KeyValueStore::file_system(directory);
 
-  store.set(KEY, b"not a snapshot")?;
+  LocalFiles::run(store.set(KEY, b"not a snapshot"))?;
 
-  let walk = HostWorkers::run(boot_serializable::<Walk, _>(Depth(2), store, KEY))?;
+  let walk = boot_kept_walk(Depth(2), store)?;
 
   assert_eq!(walk.actor.get(), Ok(Depth(2)));
 
@@ -543,17 +556,14 @@ fn a_key_that_will_not_be_read_is_not_started_over() -> Result<(), Failure> {
     "actor-unreadable",
   ))?;
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(directory.join(KEY)),
-  )?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    directory.join(KEY),
+  ))?;
 
   let Ok(store) = KeyValueStore::file_system(directory);
 
   assert!(
-    matches!(
-      HostWorkers::run(boot_serializable::<Walk, _>(Depth(0), store, KEY)),
-      Err(BootError::Store(_))
-    ),
+    matches!(boot_kept_walk(Depth(0), store), Err(BootError::Store(_))),
     "an unreadable save was booted over"
   );
 

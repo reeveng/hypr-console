@@ -112,9 +112,9 @@ impl Clip {
     let status = LocalAudio::run(child.finish(RECORDING_STOP_TIMEOUT))
       .map_err(|error| RecordingError::Stop(path.clone(), error))?;
 
-    match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => Ok(()),
-      ::core::option::Option::None => Err(RecordingError::Exited(path, status)),
+    match status.code() {
+      Some(0) => Ok(()),
+      Some(_) | None => Err(RecordingError::Exited(path, status)),
     }
   }
 }
@@ -211,7 +211,7 @@ fn starting(arguments: &[String]) -> Result<Option<Command>, Never> {
     None => return Ok(None),
   };
 
-  let mut starting = Command::new(first);
+  let Ok(mut starting) = console_core_external_programs::command_for(first);
 
   starting.args(arguments.iter().skip(1));
 
@@ -243,7 +243,7 @@ fn timed(arguments: &[String]) -> Result<Timing, Never> {
   let mut heard = String::new();
 
   for _ in TRIES {
-    let began = Instant::now();
+    let Ok(began) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(starting) = starting(arguments);
 
@@ -262,7 +262,11 @@ fn timed(arguments: &[String]) -> Result<Timing, Never> {
       },
     };
 
-    let took = began.elapsed().as_millis();
+    let took = {
+      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(began);
+      elapsed
+    }
+    .as_millis();
 
     first = first.or(Some(took));
     best = Some(best.map_or(took, |best_2: u128| best_2.min(took)));

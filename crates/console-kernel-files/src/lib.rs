@@ -225,9 +225,11 @@ impl<D: Digest + Clone> Files<D> {
   fn perform(&mut self, operation: &Operation) -> Result<(), FilesError> {
     match operation {
       Operation::Create { file, at, bytes } => {
-        match self.heads.get(file) {
-          Some(_) => return Err(FilesError::AlreadyExists(*file)),
-          None => {}
+        match self.heads.entry(*file) {
+          alloc::collections::btree_map::Entry::Occupied(_) => {
+            return Err(FilesError::AlreadyExists(*file));
+          }
+          alloc::collections::btree_map::Entry::Vacant(_) => {}
         }
 
         let Ok(version) = self.record(*file, None, bytes);

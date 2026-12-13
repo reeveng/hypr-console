@@ -1,18 +1,19 @@
 mod fixture;
 pub mod pool;
 
+use console_core_time::Duration;
 use std::cell::Cell;
 use std::io::{BufReader, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::Command;
 use std::sync::mpsc::{TrySendError, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_compositor::workspace_snapshot::{QueryPlan, capture_at_with_clock};
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_bounded_reads::{Effect, Line, LineEnding};
+use console_core_external_programs::command_for;
 use console_core_never::Never;
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_events::ipc::{Reply, Trace};
@@ -31,30 +32,27 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
   let runtime = fixture::Runtime::named("relay-stop")?;
   let Ok(directory) = runtime.directory();
   let application = directory.join("console");
-  std::fs::create_dir(&application)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::create_directory(&application),
+  )?;
   let control = application.join("stop");
   let socket = application.join("events.sock");
 
+  let Ok(mut absent) = command_for(binary);
   let already_gone = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(binary).args(["--stop", ""]),
+    absent.args(["--stop", ""]),
   )?;
   assert!(already_gone.success());
+  let Ok(mut managed) = command_for(binary);
   let mut relay = fixture::Process::start(
-    Command::new(binary)
+    managed
       .arg("--managed")
       .env("XDG_RUNTIME_DIR", directory)
       .env("INVOCATION_ID", invocation),
     &socket,
   )?;
-  let mut client = console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(
-    &socket,
-    Trace::Quiet,
-  ))?;
-  let ready = console_events::ipc::Effect::run(
-    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
-    &mut client,
-  )?;
+  let ready = ping(&socket)?;
   assert_eq!(ready, Reply::Pong);
   let Ok(pid) = relay.pid();
   #[cfg_attr(
@@ -65,14 +63,19 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
     )
   )]
   let listener = control.join(format!("0123456789abcdef0123456789abcdef-{pid}.sock"));
-  let entry = std::fs::symlink_metadata(&listener)?;
+  let entry = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(&listener),
+  )?;
   assert!(entry.file_type().is_socket());
-  let parent = std::fs::metadata(&control)?;
+  let parent = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(&control),
+  )?;
   let mode = parent.permissions().mode();
   assert_eq!(mode & 0o777, 0o700);
+  let Ok(mut stop) = command_for(binary);
   let stopped = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(binary)
+    stop
       .args(["--stop", &pid.to_string()])
       .env("XDG_RUNTIME_DIR", directory)
       .env("INVOCATION_ID", invocation),
@@ -81,10 +84,10 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
   let exited = relay.try_wait()?;
   assert!(exited.is_some_and(|status| status.success()));
   assert!(
-    matches!(std::fs::symlink_metadata(&socket), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+    matches!(LocalFiles::run(filesystem::link_metadata(&socket)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
   );
   assert!(
-    matches!(std::fs::symlink_metadata(&listener), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+    matches!(LocalFiles::run(filesystem::link_metadata(&listener)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
   );
 
   Ok(())
@@ -94,7 +97,9 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
 fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result<(), Failure> {
   let at = socket("v0-compatible")?;
   let source = serve_at(&at)?;
-  let mut old = UnixStream::connect(&at)?;
+  let mut old = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   old.set_read_timeout(Some(BEFORE_LONG))?;
   old.write_all(b"subscribe sound\n")?;
   let saying = source.recv_timeout(BEFORE_LONG)?;
@@ -115,7 +120,9 @@ fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result
   )?;
   assert_eq!(reply, Reply::Pong);
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }
@@ -124,7 +131,9 @@ fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result
 fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failure> {
   let at = socket("ipc-fragmented")?;
   let _source = serve_at(&at)?;
-  let mut client = UnixStream::connect(&at)?;
+  let mut client = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   client.set_read_timeout(Some(BEFORE_LONG))?;
   client.write_all(b"ipc 1 1 1")?;
   client.write_all(b" -\nipc 4 1 2 -\nipc 1 1 3 -\n")?;
@@ -143,7 +152,9 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
     let Ok(()) = frame.clear();
   }
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }
@@ -159,7 +170,9 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
 fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<(), Failure> {
   let at = socket("ipc-oversized")?;
   let _source = serve_at(&at)?;
-  let mut too_long = UnixStream::connect(&at)?;
+  let mut too_long = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   too_long.set_read_timeout(Some(BEFORE_LONG))?;
   let full = [b'x'; 16 << 10];
   let Ok(bytes) = console_core_number_conversion::fixed_index(full.len());
@@ -179,7 +192,9 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
   )?;
   assert_eq!(call, Reply::Pong);
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }
@@ -188,7 +203,9 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
 fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Failure> {
   let at = socket("partial-deadline")?;
   let _source = serve_at(&at)?;
-  let mut partial = UnixStream::connect(&at)?;
+  let mut partial = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   partial.set_read_timeout(Some(BEFORE_LONG))?;
   partial.write_all(b"ipc 1 1 1 ")?;
   let mut healthy =
@@ -211,7 +228,9 @@ fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Fail
   let Ok(bytes) = received;
   assert_eq!(bytes, 0);
 
-  std::fs::remove_file(&at)?;
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )?;
 
   Ok(())
 }
@@ -225,7 +244,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
   let deadline = Timespec::try_from(BEFORE_LONG).map_err(std::io::Error::other)?;
   let scope =
     console_program_lifetime::threads::LocalThreads::run(Fiber::start(stop.saying, move || {
-      match serving::LocalSocket::run(serving::serve_until(
+      match serving::LocalRelay::run(serving::serve_until(
         &endpoint,
         |_, publisher| {
           assert!(matches!(handing.try_send(publisher), Ok(())));
@@ -243,7 +262,9 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
       }
     }))?;
   up(&at)?;
-  let mut subscriber = UnixStream::connect(&at)?;
+  let mut subscriber = console_operating_system_linux::unix_stream::LocalSocket::run(
+    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+  )?;
   subscriber.write_all(b"subscribe sound\n")?;
   let publisher = handed.recv_timeout(BEFORE_LONG)?;
   let Ok(word) = change("queued before shutdown");
@@ -262,14 +283,14 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     Err(TrySendError::Disconnected(_))
   ));
   assert!(
-    matches!(std::fs::symlink_metadata(&at), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+    matches!(LocalFiles::run(filesystem::link_metadata(&at)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
   );
 
   let new_stop = latch::LocalWakeups::run(latch::pipe())?;
   let restart_at = at.clone();
   let restarted = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
     new_stop.saying,
-    move || match serving::LocalSocket::run(serving::serve_until(
+    move || match serving::LocalRelay::run(serving::serve_until(
       &restart_at,
       |_, _| Ok(Subscribed::No),
       Trace::Quiet,
@@ -281,12 +302,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     },
   ))?;
   up(&at)?;
-  let mut client =
-    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
-  let reply = console_events::ipc::Effect::run(
-    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
-    &mut client,
-  )?;
+  let reply = ping(&at)?;
   assert_eq!(reply, Reply::Pong);
   assert!(matches!(
     restarted.interrupt(),
@@ -294,6 +310,17 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
   ));
 
   Ok(())
+}
+
+fn ping(at: &Path) -> Result<Reply, Failure> {
+  let mut client =
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(at, Trace::Quiet))?;
+  let reply = console_events::ipc::Effect::run(
+    console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
+    &mut client,
+  )?;
+
+  Ok(reply)
 }
 
 #[test]
@@ -312,9 +339,13 @@ fn a_workspace_watch_gets_stale_then_a_fresh_generation_after_reconnect() -> Res
   let (mut client, upstream, previous) = relay.watch()?;
   let Ok(()) = relay.change_front(2);
   drop(upstream);
-  let deadline = Instant::now()
-    .checked_add(BEFORE_LONG)
-    .ok_or("clock overflow")?;
+  let deadline = {
+    let Ok(now) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    now
+  }
+  .checked_add(BEFORE_LONG)
+  .ok_or("clock overflow")?;
   let loss = console_events::ipc::Effect::run(
     console_events::ipc::Client::next_workspace(Some(deadline)),
     &mut client,

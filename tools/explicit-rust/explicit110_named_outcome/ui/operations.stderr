@@ -1,0 +1,131 @@
+error: boolean `capture_failed` stores an operation outcome
+  --> $DIR/operations.rs:7:5
+   |
+LL |     capture_failed: Flag,
+   |     ^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+   = note: `#[deny(explicit110_named_outcome)]` on by default
+
+error: boolean `sync_succeeded` stores an operation outcome
+  --> $DIR/operations.rs:8:5
+   |
+LL |     sync_succeeded: Option<bool>,
+   |     ^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `verification_passed` stores an operation outcome
+  --> $DIR/operations.rs:9:5
+   |
+LL |     verification_passed: Cell<bool>,
+   |     ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `worker_panicked` stores an operation outcome
+  --> $DIR/operations.rs:10:5
+   |
+LL |     worker_panicked: AtomicBool,
+   |     ^^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `upload_success` stores an operation outcome
+  --> $DIR/operations.rs:16:16
+   |
+LL |     Transfer { upload_success: Result<bool, std::io::Error> },
+   |                ^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `SCAN_FAILED` stores an operation outcome
+  --> $DIR/operations.rs:20:8
+   |
+LL | static SCAN_FAILED: AtomicBool = AtomicBool::new(false);
+   |        ^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `TEST_PASSED` stores an operation outcome
+  --> $DIR/operations.rs:21:7
+   |
+LL | const TEST_PASSED: bool = true;
+   |       ^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `succeeded` stores an operation outcome
+  --> $DIR/operations.rs:23:11
+   |
+LL | fn report(succeeded: bool) {
+   |           ^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `failed` stores an operation outcome
+  --> $DIR/operations.rs:24:9
+   |
+LL |     let failed = !succeeded;
+   |         ^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `capture_ok` stores an operation outcome
+  --> $DIR/operations.rs:25:10
+   |
+LL |     let (capture_ok, progress) = (succeeded, 50);
+   |          ^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `committed` stores an operation outcome
+  --> $DIR/operations.rs:34:9
+   |
+LL |     let committed = result.is_ok();
+   |         ^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `refused` stores an operation outcome
+  --> $DIR/operations.rs:35:9
+   |
+LL |     let refused = !exit.success();
+   |         ^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: stored boolean discards the operation outcome
+  --> $DIR/operations.rs:57:15
+   |
+LL |         last: result.is_err(),
+   |               ^^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: stored boolean discards the operation outcome
+  --> $DIR/operations.rs:60:24
+   |
+LL |     observation.last = exit.success();
+   |                        ^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: stored boolean discards the operation outcome
+  --> $DIR/operations.rs:62:32
+   |
+LL |     let (observed, progress) = (result.is_ok(), 50);
+   |                                ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: boolean `failed_to_launch` stores an operation outcome
+  --> $DIR/operations.rs:69:9
+   |
+LL |     let failed_to_launch = false;
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = help: carry the outcome as a typed `Result` or name its states in an enum with their associated data
+
+error: aborting due to 16 previous errors
+

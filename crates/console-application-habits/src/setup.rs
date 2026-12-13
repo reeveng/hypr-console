@@ -9,12 +9,13 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{self, AppendFile};
 use console_core_external_programs::{Effect, Program};
 use console_program_lifetime::{let_go, wait_for_exit};
-use rustix::fs::{Mode, OFlags};
 
 use crate::dashboard::DashboardServices;
-use crate::{Command, Failure, LocalPrivateDirectories, Paths, PrivateDirectories, Result};
+use crate::{Command, Failure, Paths, PrivateDirectories, Result};
 use crate::{dashboard, private_directory};
 
 pub use installation::install;
@@ -27,11 +28,11 @@ pub fn shell_word(path: &Path) -> Result<String> {
 fn quoted(path: &Path) -> Result<String> {
   let text = path.to_str().ok_or("installation path must be UTF-8")?;
 
-  match bool::then_some(text.contains(['\n', '\r']), ()) {
-    Some(()) => {
+  match Membership::from(text.contains(['\n', '\r'])) {
+    Membership::Included => {
       return Err(Box::from("installation path contains a newline"));
     }
-    None => {}
+    Membership::Excluded => {}
   }
 
   Ok(format!(
@@ -57,7 +58,7 @@ pub struct LocalLauncher;
 
 impl PrivateDirectories for LocalLauncher {
   fn create_private(&mut self, at: &Path) -> io::Result<()> {
-    private_directory(at).run(&mut LocalPrivateDirectories)
+    LocalFiles::run(filesystem::create_private_folders(at))
   }
 }
 
@@ -67,12 +68,10 @@ impl RecorderLauncher for LocalLauncher {
   }
 
   fn log(&mut self, at: &Path) -> io::Result<File> {
-    let log = rustix::fs::open(
+    LocalFiles::run(filesystem::open_append(
       at,
-      OFlags::CREATE | OFlags::WRONLY | OFlags::APPEND | OFlags::CLOEXEC,
-      Mode::RUSR | Mode::WUSR,
-    )?;
-    Ok(File::from(log))
+      AppendFile::CreatePrivateIfMissing,
+    ))
   }
 
   fn current_executable(&mut self) -> io::Result<PathBuf> {
@@ -90,34 +89,69 @@ pub fn executable<Dependency: RecorderLauncher>() -> impl Effect<PathBuf, io::Er
   RecorderLauncher::current_executable
 }
 
-fn start_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> Result<()> {
+enum RecorderService {
+  Running,
+  UseStandalone,
+}
+
+fn managed_recorder(
+  launcher: &mut impl RecorderLauncher,
+) -> std::result::Result<RecorderService, console_core_never::Never> {
   let Ok(mut systemctl) = Program::Systemctl.command();
   systemctl
     .args(["--user", "start", "habits.service"])
     .stdout(Stdio::null())
     .stderr(Stdio::null());
-  let managed = launcher.wait(&mut systemctl);
-
-  match bool::then_some(managed.is_ok_and(|status| status.success()), ()) {
-    Some(()) => {
-      let Ok(mut systemctl_2) = Program::Systemctl.command();
-      systemctl_2.args(["--user", "is-active", "--quiet", "habits.service"]);
-      let active = launcher.wait(&mut systemctl_2);
-
-      match bool::then_some(active.is_ok_and(|status| status.success()), ()) {
-        Some(()) => {
-          return Ok(());
-        }
-        None => {}
-      }
+  let started = match launcher.wait(&mut systemctl) {
+    Ok(status) => status,
+    Err(fault) => {
+      console_core_logging::debug!(
+        "could not start habits.service through the user manager: {fault}"
+      );
+      return Ok(RecorderService::UseStandalone);
     }
-    None => {}
+  };
+
+  match started.code() {
+    Some(0) => {}
+    Some(_) | None => {
+      console_core_logging::debug!("starting habits.service returned {started}");
+      return Ok(RecorderService::UseStandalone);
+    }
+  }
+
+  let Ok(mut probe) = Program::Systemctl.command();
+  probe.args(["--user", "is-active", "--quiet", "habits.service"]);
+
+  Ok(match launcher.wait(&mut probe) {
+    Ok(status) => match status.code() {
+      Some(0) => RecorderService::Running,
+      Some(_) | None => {
+        console_core_logging::debug!("habits.service is not active after startup ({status})");
+        RecorderService::UseStandalone
+      }
+    },
+    Err(fault) => {
+      console_core_logging::debug!(
+        "could not check habits.service through the user manager: {fault}"
+      );
+      RecorderService::UseStandalone
+    }
+  })
+}
+
+fn start_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> Result<()> {
+  let Ok(service) = managed_recorder(launcher);
+
+  match service {
+    RecorderService::Running => return Ok(()),
+    RecorderService::UseStandalone => {}
   }
 
   private_directory(&paths.runtime).run(launcher)?;
   let log = launcher.log(&paths.runtime.join("recorder.log"))?;
   let executable = executable().run(launcher)?;
-  let mut recorder = Command::new(executable);
+  let Ok(mut recorder) = console_core_external_programs::command_for(executable);
   recorder
     .arg("record")
     .process_group(0)
@@ -135,5 +169,19 @@ pub fn open<Launcher: RecorderLauncher, Dashboard: DashboardServices>(
   move |(launcher, desktop): &mut (Launcher, Dashboard)| {
     start_recorder(paths, launcher)?;
     dashboard::open(paths).run(desktop)
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

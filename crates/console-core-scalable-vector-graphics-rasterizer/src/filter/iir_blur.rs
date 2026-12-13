@@ -97,9 +97,11 @@ enum IirPass {
 }
 
 fn coefficients(PixelDeviation(sigma): PixelDeviation) -> Result<IirPass, Never> {
-  match (sigma > 0.0).then_some(()) {
-    Some(()) => {}
-    None => return Ok(IirPass::Unchanged),
+  match ::core::cmp::PartialOrd::partial_cmp(&(sigma), &(0.0)) {
+    Some(::core::cmp::Ordering::Greater) => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      return Ok(IirPass::Unchanged);
+    }
   }
 
   let lambda = (sigma * sigma) / (2.0 * f64::from(PASSES));

@@ -11,7 +11,8 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 pub use console_core_state_machine::portable::Effect;
 use console_core_web_engine::FrameLayout;
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, fstat, memfd_create};
+use console_operating_system_files::transactions::descriptor_metadata;
+use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, fcntl_get_seals, memfd_create};
 use rustix::net::{
   RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
   SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -264,7 +265,7 @@ fn validate_frame(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
   let validity = match FrameValidity::from(seals.contains(SEALED)) {
     FrameValidity::Invalid => FrameValidity::Invalid,
     FrameValidity::Valid => {
-      let stat = fstat(frame)?;
+      let stat = descriptor_metadata(frame)?;
 
       FrameValidity::from(u64::try_from(stat.st_size) == Ok(layout.bytes))
     }

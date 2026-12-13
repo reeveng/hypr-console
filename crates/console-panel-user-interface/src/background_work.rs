@@ -1,11 +1,11 @@
 //! Process-owned workers for panel effects that may outlive a surface.
 
+use console_core_time::Duration;
 use std::io;
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::TrySendError;
 use std::sync::{Mutex, TryLockError};
-use std::time::Duration;
 
 use console_concurrency::{HostWorkers, WorkQueue};
 use console_program_lifetime::Defect;

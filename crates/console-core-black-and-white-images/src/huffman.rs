@@ -6,6 +6,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -125,9 +126,9 @@ impl HuffmanTable {
     let Ok(budget) = reader.remaining();
 
     for _line in 0..budget.saturating_mul(8) {
-      match ::core::primitive::bool::then_some(low < maximum, ()) {
-        ::core::option::Option::None => break,
-        ::core::option::Option::Some(()) => {
+      match ::core::cmp::PartialOrd::partial_cmp(&(low), &(maximum)) {
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => break,
+        Some(::core::cmp::Ordering::Less) => {
           let prefix = prefix_in(reader, prefix_bits)?;
           let range = prefix_in(reader, range_bits)?;
           let size = 1i64
@@ -204,9 +205,9 @@ fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
     None => 0,
   };
 
-  match ::core::primitive::bool::then_some(longest > LONGEST_PREFIX, ()) {
-    ::core::option::Option::Some(()) => return Err(DecodeError::PrefixTooLong),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(longest), &(LONGEST_PREFIX)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::PrefixTooLong),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let Ok(width) = index(longest.saturating_add(1));
@@ -253,14 +254,14 @@ fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
     let mut next = first;
 
     for (line, code) in lines.iter().zip(codes.iter_mut()) {
-      match ::core::primitive::bool::then_some(u32::from(line.prefix) == length, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(u32::from(line.prefix) == length) {
+        Equality::Equal => {
           let following = next.checked_add(1).ok_or(DecodeError::InvalidHuffmanCode)?;
 
           *code = next;
           next = following;
         }
-        ::core::option::Option::None => {}
+        Equality::Unequal => {}
       }
     }
   }
@@ -355,9 +356,9 @@ pub(crate) fn symbol_table(
   let Ok(wanted) = index(symbols);
 
   for _step in 0..symbols {
-    match ::core::primitive::bool::then_some(lengths.len() >= wanted, ()) {
-      ::core::option::Option::Some(()) => break,
-      ::core::option::Option::None => {}
+    match ::core::cmp::PartialOrd::partial_cmp(&(lengths.len()), &(wanted)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => break,
+      Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     let code = runs.decode_in_band(reader)?;
@@ -365,10 +366,9 @@ pub(crate) fn symbol_table(
     repeat(&mut lengths, code, reader)?;
   }
 
-  match ::core::primitive::bool::then_some(lengths.len() == wanted, ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Err(DecodeError::InvalidHuffmanCode),
-  }
+  (lengths.len() == wanted)
+    .then_some(())
+    .ok_or_else(|| DecodeError::InvalidHuffmanCode)?;
 
   let Ok(()) = reader.align();
 

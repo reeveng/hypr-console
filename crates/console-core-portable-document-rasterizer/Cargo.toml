@@ -39,6 +39,7 @@ name = "console_core_portable_document_rasterizer"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 
 [dependencies.console-core-never]

@@ -36,6 +36,15 @@ pub enum FrameAccess {
   Readable,
 }
 
+impl From<bool> for FrameAccess {
+  fn from(readable: bool) -> Self {
+    match readable {
+      true => Self::Readable,
+      false => Self::Unavailable,
+    }
+  }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpectralExtension {
   Disabled,

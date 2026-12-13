@@ -1,5 +1,6 @@
 //! Inter mode syntax and the ordered motion-vector candidate search.
 
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::wrapped;
 
@@ -21,9 +22,9 @@ impl CandidateList {
   fn add(&mut self, vector: Mv) -> Result<(), Never> {
     match *self {
       Self::Empty => *self = Self::One(vector),
-      Self::One(first) => match (first == vector).then_some(()) {
-        Some(()) => {}
-        None => *self = Self::Two([first, vector]),
+      Self::One(first) => match Equality::from(first == vector) {
+        Equality::Equal => {}
+        Equality::Unequal => *self = Self::Two([first, vector]),
       },
       Self::Two(_) => {}
     }
@@ -116,8 +117,8 @@ impl TileDecoder<'_> {
       reference: first,
       predictors: primary_predictors,
     };
-    let second_2 = match (second > INTRA_FRAME).then_some(()) {
-      Some(()) => {
+    let second_2 = match ::core::cmp::PartialOrd::partial_cmp(&(second), &(INTRA_FRAME)) {
+      Some(::core::cmp::Ordering::Greater) => {
         self.strip.compound_blocks = self.strip.compound_blocks.wrapping_add(1);
         let Ok(search) = self.find_motion_references(block, second, MotionPosition::WholeBlock);
         let Ok(predictors) = self.motion_predictors(block, search.vectors);
@@ -126,7 +127,7 @@ impl TileDecoder<'_> {
           predictors,
         })
       }
-      None => None,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => None,
     };
     let mut motions = ReferenceMotions {
       first: first_2,
@@ -187,9 +188,9 @@ impl TileDecoder<'_> {
     let left = filter(block.neighbors.left);
     let context = u64::from(match (above, left) {
       (3, other) | (other, 3) => other,
-      (a, b) => match (a == b).then_some(()) {
-        Some(()) => a,
-        None => 3,
+      (a, b) => match Equality::from(a == b) {
+        Equality::Equal => a,
+        Equality::Unequal => 3,
       },
     });
     let Ok(probabilities) = row(&self.fc.interp_filter, context);
@@ -564,15 +565,15 @@ impl TileDecoder<'_> {
       let Ok(y) = wrapped::<_, u64>(start_row.wrapping_add(i64::from(row)));
       let Ok(x) = wrapped::<_, u64>(start_col.wrapping_add(i64::from(col)));
 
-      match (y < self.mi_rows && self.strip.columns.contains(&x)).then_some(()) {
-        Some(()) => {
+      match (y.cmp(&self.mi_rows), self.strip.columns.contains(&x)) {
+        (core::cmp::Ordering::Less, true) => {
           let Ok(info) = self.mi_at(MiPlace { row: y, col: x });
           *slot = Some(MotionNeighbor {
             info: *info,
             offset_col: col,
           });
         }
-        None => {}
+        _ => {}
       }
     }
 
@@ -645,10 +646,14 @@ fn read_precision_bit(
 fn vector_precision(vector: Mv) -> Result<Precision, Never> {
   let Ok(wide) = vector.wide();
   let magnitude = wide.row.abs().max(wide.col.abs()).wrapping_shr(3);
-  Ok(match (magnitude < COMPANDED_MVREF_THRESH).then_some(()) {
-    Some(()) => Precision::High,
-    None => Precision::Low,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(magnitude), &(COMPANDED_MVREF_THRESH)) {
+      Some(::core::cmp::Ordering::Less) => Precision::High,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        Precision::Low
+      }
+    },
+  )
 }
 
 fn clamp_component(value: i32, bounds: MotionClamp) -> Result<i32, Never> {
@@ -684,12 +689,12 @@ fn add_same_reference(
   };
 
   for (reference, vectors) in neighbor.info.ref_frame.into_iter().zip(neighbor.info.mv) {
-    match (reference == target).then_some(()) {
-      Some(()) => {
+    match Equality::from(reference == target) {
+      Equality::Equal => {
         let Ok(vector) = read(&vectors, at);
         return candidates.add(vector);
       }
-      None => {}
+      Equality::Unequal => {}
     }
   }
 
@@ -713,20 +718,24 @@ fn add_other_references(
   let choices = [(first, a, true), (second, b, a != b)];
 
   for (reference, vector, distinct) in choices {
-    match (reference > INTRA_FRAME && reference != signs.target && distinct).then_some(()) {
-      Some(()) => {
+    match (
+      reference.cmp(&INTRA_FRAME),
+      Equality::from(reference == signs.target),
+      distinct,
+    ) {
+      (core::cmp::Ordering::Greater, Equality::Unequal, true) => {
         let Ok(index) = wrapped::<_, u64>(reference);
         let Ok(bias) = read(signs.bias, index);
-        let adjusted = match (bias != target_bias).then_some(()) {
-          Some(()) => Mv {
+        let adjusted = match Equality::from(bias == target_bias) {
+          Equality::Unequal => Mv {
             row: vector.row.wrapping_neg(),
             col: vector.col.wrapping_neg(),
           },
-          None => vector,
+          Equality::Equal => vector,
         };
         let Ok(()) = candidates.add(adjusted);
       }
-      None => {}
+      _ => {}
     }
   }
 

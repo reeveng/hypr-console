@@ -52,7 +52,9 @@ impl<E> Wake<E> {
   ) -> Result<Self, Never> {
     Ok(match (event, invocation) {
       (Event::Replied(answer), Some(fork)) => {
-        match ReplyStatus::from(answer.job == Some(fork.job)) {
+        let Ok(status) = ReplyStatus::for_job(fork.job, answer.job);
+
+        match status {
           ReplyStatus::Accepted => Wake::ForkReply(fork, answer),
           ReplyStatus::Stale => Wake::Event(Event::Replied(answer)),
         }
@@ -453,10 +455,9 @@ where
   };
 
   let (event, interrupted) = match wake {
-    Wake::Event(Event::Replied(answer)) => match answer.job {
-      Some(_) => return Ok(Step::Again(execution)),
-      None => (Event::Replied(answer), None),
-    },
+    Wake::Event(Event::Replied(Answer { job: Some(_), .. })) => {
+      return Ok(Step::Again(execution));
+    }
     Wake::Event(event) => (event, None),
     Wake::ForkReply(invocation, answer) => {
       let Ok(status) = execution.jobs.complete_reply(invocation, answer.job);

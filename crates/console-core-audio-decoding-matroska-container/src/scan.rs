@@ -55,6 +55,12 @@ struct Visit {
   position: u64,
 }
 
+#[derive(Clone, Copy)]
+enum ScanRange {
+  Seekable(u64),
+  ForwardOnly,
+}
+
 struct Scan {
   tracks: Option<Vec<TrackElement>>,
   info: Option<InfoElement>,
@@ -138,7 +144,11 @@ fn visit_of(seek: &SeekEntry, segment_pos: u64) -> Result<Option<Visit>, Never> 
 }
 
 pub(crate) fn open(mut reader: MediaSourceStream) -> Result<Opened, DecodeError> {
-  let total_len = stream_length(&mut reader)?;
+  let range = scan_range(&mut reader)?;
+  let total_len = match range {
+    ScanRange::Seekable(length) => Some(length),
+    ScanRange::ForwardOnly => None,
+  };
   let Ok(mut walker) = Walker::new(reader, total_len);
 
   check_header(&mut walker)?;
@@ -146,18 +156,18 @@ pub(crate) fn open(mut reader: MediaSourceStream) -> Result<Opened, DecodeError>
   let segment_pos = find_segment(&mut walker)?;
   let mut scan = scan_front(&mut walker, segment_pos)?;
 
-  match total_len {
-    Some(_) => follow_visits(&mut walker, &mut scan, segment_pos)?,
-    None => {}
+  match range {
+    ScanRange::Seekable(_) => follow_visits(&mut walker, &mut scan, segment_pos)?,
+    ScanRange::ForwardOnly => {}
   }
 
   let tracks = scan
     .tracks
     .take()
     .ok_or(DecodeError::Absent(MissingElement::Tracks))?;
-  let walker_2 = match total_len {
-    Some(_) => walker.rewind(segment_pos)?,
-    None => walker,
+  let walker_2 = match range {
+    ScanRange::Seekable(_) => walker.rewind(segment_pos)?,
+    ScanRange::ForwardOnly => walker,
   };
   let info = scan
     .info
@@ -167,7 +177,7 @@ pub(crate) fn open(mut reader: MediaSourceStream) -> Result<Opened, DecodeError>
   finish(walker_2, scan, tracks, &info)
 }
 
-fn stream_length(reader: &mut MediaSourceStream) -> Result<Option<u64>, DecodeError> {
+fn scan_range(reader: &mut MediaSourceStream) -> Result<ScanRange, DecodeError> {
   match reader.seeking() {
     Seeking::Anywhere => {
       let at = reader.pos();
@@ -177,9 +187,9 @@ fn stream_length(reader: &mut MediaSourceStream) -> Result<Option<u64>, DecodeEr
 
       reader.seek(SeekFrom::Start(at))?;
 
-      Ok(Some(len))
+      Ok(ScanRange::Seekable(len))
     }
-    Seeking::ForwardOnly => Ok(None),
+    Seeking::ForwardOnly => Ok(ScanRange::ForwardOnly),
   }
 }
 

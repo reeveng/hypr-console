@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 #[cfg(feature = "svg")]
 use std::sync::Arc;
-use std::time::Duration;
+use console_core_time::Duration;
 
 use merman::{
     OperationControl, OperationPhase, ParseOptions, PresentationArtifact, RenderError,

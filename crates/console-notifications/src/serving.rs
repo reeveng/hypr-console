@@ -54,6 +54,8 @@
 use console_bus::cli;
 use console_bus::connection::{BUS, BUS_PATH};
 use console_bus::messages::{Kind, Message, Signal, Truth, ValidationError, Value, Whom};
+use console_core_atomic_writes::filesystem::{FileSystem, create_folders};
+use console_core_atomic_writes::{Unwritten, Writer, whole};
 use console_core_never::Never;
 use console_core_places::Locations;
 use console_operating_system_linux::notification::History;
@@ -989,6 +991,27 @@ pub fn load_inbox<Services: NotificationServices>() -> impl Effect<Inbox, Never,
   }
 }
 
+#[must_use]
+pub fn save_inbox<Places: Locations, Files: FileSystem + Writer>(
+  holding: &Holding,
+) -> impl Effect<(), Unwritten, (Places, Files)> {
+  move |(places, files): &mut (Places, Files)| {
+    let Ok(at) = inbox_path().run(places);
+    let Ok(inbox) = to_inbox(holding);
+    let Ok(said) = crate::reading::serialize(&inbox);
+    let parent = match at.parent() {
+      Some(parent) => parent,
+      None => return Ok(()),
+    };
+
+    create_folders(parent)
+      .run(files)
+      .map_err(|fault| Unwritten::Making(parent.to_path_buf(), fault))?;
+
+    whole(&at, said.as_bytes()).run(files)
+  }
+}
+
 pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
   let waiting: Vec<Notification> = holding
     .waiting
@@ -1057,6 +1080,9 @@ fn call(member: &str) -> Result<Command, Never> {
 mod tests {
   use super::*;
   use console_bus::messages::{Kind, Whom};
+  use console_core_atomic_writes::{LocalFiles, Stored};
+  use std::ffi::OsString;
+  use std::path::Path;
 
   #[derive(Debug, PartialEq)]
   enum NotFound {
@@ -1246,6 +1272,68 @@ mod tests {
     let Ok(after) = to_inbox(&holding);
     assert!(after.waiting.is_empty());
     assert!(after.earlier.is_empty());
+  }
+
+  struct InboxPath(String);
+
+  impl Locations for InboxPath {
+    fn variable(&mut self, _name: &str) -> Result<Option<OsString>, Never> {
+      Ok(None)
+    }
+
+    fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+      assert_eq!(name, WHERE);
+
+      Ok(Some(self.0.clone()))
+    }
+
+    fn user_id(&mut self) -> Result<u32, Never> {
+      Ok(0)
+    }
+
+    fn user_directories(&mut self, _at: &Path) -> Result<Stored, Never> {
+      Ok(Stored::Absent)
+    }
+  }
+
+  #[test]
+  fn saving_the_inbox_uses_the_supplied_path_and_replaces_the_snapshot()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use console_core_atomic_writes::{read, read_text};
+    use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
+
+    let runtime = LocalTemporaryDirectories::run(fresh("notification-inbox"))?;
+    let at = runtime.join("daemon").join(KEPT);
+    let path = at.to_str().ok_or("the inbox path must be UTF-8")?;
+    let mut services = (InboxPath(path.to_owned()), LocalFiles);
+    let mut holding = Holding::default();
+    let Ok(message) = notify("New message", 0, Vec::new(), -1);
+    let Ok(raised) = handle_message(&mut holding, &message);
+    let armed = raised.arm.ok_or("the notification was not raised")?;
+    let save = save_inbox(&holding);
+    let Ok(before) = read(&at).run(&mut services.1);
+    assert!(matches!(before, Stored::Absent));
+
+    save.run(&mut services)?;
+    let waiting_snapshot = read_text(&at).run(&mut services.1)?;
+    let Ok(waiting_inbox) = crate::reading::whole(&waiting_snapshot);
+    assert_eq!(
+      waiting_inbox.waiting.first().map(|notice| notice.id),
+      Some(armed.id)
+    );
+    assert!(waiting_inbox.earlier.is_empty());
+
+    assert_eq!(holding.closed(armed.id), Ok(Closed::Yes));
+    save_inbox(&holding).run(&mut services)?;
+    let archived_snapshot = read_text(&at).run(&mut services.1)?;
+    let Ok(archived_inbox) = crate::reading::whole(&archived_snapshot);
+    assert!(archived_inbox.waiting.is_empty());
+    assert_eq!(
+      archived_inbox.earlier.first().map(|notice| notice.id),
+      Some(armed.id)
+    );
+
+    Ok(())
   }
 
   fn urgently(urgency: u8) -> Result<Vec<Value>, Never> {

@@ -21,14 +21,18 @@
 
 use std::fmt;
 use std::io::{self, BufReader};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, ExitCode, ExitStatus};
+use std::process::{ExitCode, ExitStatus};
+use std::thread::Builder;
 
+use console_core_internal_programs::{LocalInternalPrograms, current_command};
 use console_core_never::Never;
 use console_core_temporary_directories::Unmade;
+use console_operating_system_linux::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::handoff::{self, DrawnBy};
+use console_program_lifetime::threads::{LocalThreads, spawn};
 
 const CHILD: &str = "--stand-in-at";
 
@@ -103,12 +107,9 @@ fn main() -> ExitCode {
 
   let mut asked = every.into_iter();
 
-  let ran = match (asked.next(), asked.next()) {
-    (Some(flag), Some(at)) => match ::core::primitive::bool::then_some(flag == CHILD, ()) {
-      ::core::option::Option::Some(()) => stands_in_and_is_stopped(Path::new(&at)),
-      ::core::option::Option::None => asks_a_child(),
-    },
-    (Some(_), None) | (None, _) => asks_a_child(),
+  let ran = match (asked.next().as_deref(), asked.next()) {
+    (Some(CHILD), Some(at)) => stands_in_and_is_stopped(Path::new(&at)),
+    (Some(_), _) | (None, _) => asks_a_child(),
   };
 
   match ran {
@@ -138,11 +139,11 @@ fn asks_a_child() -> Result<Verdict, Unrun> {
     console_core_temporary_directories::fresh("panel-stand-in-stops"),
   )
   .map_err(Unrun::Folder)?;
-  let me = std::env::current_exe().map_err(Unrun::Myself)?;
+  let mut command = LocalInternalPrograms::run(current_command()).map_err(Unrun::Myself)?;
 
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(me).arg(CHILD).arg(folder.join("host")),
+    command.arg(CHILD).arg(folder.join("host")),
   )
   .map_err(Unrun::Child)?;
 
@@ -157,11 +158,11 @@ fn verdict(done: ExitStatus) -> Result<Verdict, Unrun> {
 }
 
 fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
-  let listening = UnixListener::bind(at).map_err(Unrun::Socket)?;
+  let listening = LocalSocket::run(unix_stream::bind(at)).map_err(Unrun::Socket)?;
 
   let (reported, done) = std::sync::mpsc::sync_channel(1);
-  let hanging_up = std::thread::spawn(move || {
-    let report = match listening.accept() {
+  let hanging_up = LocalThreads::run(spawn(Builder::new(), move || {
+    let report = match LocalSocket::run(unix_stream::accept(&listening)) {
       Ok((asking, _from)) => {
         let received = handoff_request(&asking);
         drop(asking);
@@ -171,10 +172,11 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
       Err(fault) => Err(Unrun::Socket(fault)),
     };
     let _child_may_have_already_reported_failure = reported.try_send(report);
-  });
+  }))
+  .map_err(Unrun::Socket)?;
   let drawn = handoff::LocalHandoff::run(handoff::stood_in_at(at, "launcher", &[]));
   let read = done
-    .recv_timeout(std::time::Duration::from_secs(5))
+    .recv_timeout(console_core_time::Duration::from_secs(5))
     .map_err(|_overdue| Unrun::HungUp)?;
   read?;
 
@@ -201,7 +203,7 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
 }
 
 fn handoff_request(asking: &UnixStream) -> io::Result<()> {
-  asking.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+  asking.set_read_timeout(Some(console_core_time::Duration::from_secs(5)))?;
   let mut input = BufReader::new(asking);
   let Ok(mut line) = console_core_bounded_reads::Line::new(
     handoff::REQUEST_BYTES,

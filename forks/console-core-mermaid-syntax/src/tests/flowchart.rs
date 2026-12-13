@@ -579,7 +579,6 @@ fn flowchart_literal_keyword_boundaries_preserve_ids_classes_and_source_spans() 
     ] {
         for suffix in ["1", "_1", "word", "%", "-tail", "雪"] {
             let id = format!("{keyword}{suffix}");
-            let accepted = matches!(suffix, "1" | "_1" | "word") && keyword != "flowchart-elk";
             for shorthand in [false, true] {
                 let body = if shorthand {
                     format!("A:::{id}-->B")
@@ -588,7 +587,7 @@ fn flowchart_literal_keyword_boundaries_preserve_ids_classes_and_source_spans() 
                 };
                 let source = format!("%% deleted 中文😀\r\nflowchart TD\r\n{body}\r\n");
                 let parsed = engine.parse_diagram_sync(&source, ParseOptions::strict());
-                if accepted {
+                if matches!(suffix, "1" | "_1" | "word") && keyword != "flowchart-elk" {
                     let parsed = parsed.unwrap().unwrap();
                     if shorthand {
                         assert_eq!(parsed.model["nodes"][0]["id"], "A");

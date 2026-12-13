@@ -4,11 +4,12 @@
 //! Keep a router for the interpreter's lifetime and publish external effects
 //! only after calculation succeeds.
 
+use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;

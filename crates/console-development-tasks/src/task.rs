@@ -34,7 +34,7 @@ pub enum Task {
     about = "the crates a change since a tree can reach, as cargo's flags"
   )]
   Reached,
-  #[words(word = "map", about = "draw how the running desktop is connected")]
+  #[words(word = "map", about = "draw the desktop and operating-system maps")]
   Map,
   #[words(
     word = "rules",

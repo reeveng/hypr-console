@@ -1,10 +1,15 @@
 //! Shared controls for the lock screen and update approval.
 
 use console_core_color::palette::Wearing;
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
+use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
+use console_draw_surface::{KeyPressKind, Keysym, PhysicalKeyPress};
 use console_login_greeter::picture::{FONT, from_the_room};
+use console_panel_user_interface::keys::{TabMotion, tab_shortcut};
+use console_panel_user_interface::strip::{self, Stop};
 
 use crate::Method;
 
@@ -67,6 +72,77 @@ impl Style {
       _ => Self::Ordinary,
     })
   }
+}
+
+pub enum TabFocus {
+  Navigation,
+  Password,
+}
+
+pub enum TabInput {
+  Switch(TabMotion),
+  Consumed,
+  Continue,
+}
+
+#[derive(Default)]
+pub struct MethodTabs {
+  shortcut_key: Option<u32>,
+}
+
+impl MethodTabs {
+  pub fn key(&mut self, press: PhysicalKeyPress, focus: TabFocus) -> Result<TabInput, Never> {
+    let same_key = Equality::from(self.shortcut_key == Some(press.code));
+
+    match (press.translated.kind, same_key) {
+      (KeyPressKind::Repeated, Equality::Equal) => return Ok(TabInput::Consumed),
+      (KeyPressKind::Initial, Equality::Equal) => self.shortcut_key = None,
+      (KeyPressKind::Initial | KeyPressKind::Repeated, Equality::Unequal) => {}
+    }
+
+    Ok(match (press.translated.key, focus, press.translated.kind) {
+      (Keysym::Tab | Keysym::Page_Down, _, _) => TabInput::Switch(TabMotion::Next),
+      (Keysym::ISO_Left_Tab | Keysym::Page_Up, _, _) => TabInput::Switch(TabMotion::Previous(1)),
+      (_, TabFocus::Password, _) | (_, TabFocus::Navigation, KeyPressKind::Repeated) => {
+        TabInput::Continue
+      }
+      (_, TabFocus::Navigation, KeyPressKind::Initial) => {
+        let Ok(shortcut) = tab_shortcut(press);
+
+        match shortcut {
+          Some(motion) => {
+            self.shortcut_key = Some(press.code);
+            TabInput::Switch(motion)
+          }
+          None => TabInput::Continue,
+        }
+      }
+    })
+  }
+}
+
+pub fn method_for_tab(
+  mut methods: impl Iterator<Item = Method> + Clone,
+  current: Option<Method>,
+  motion: TabMotion,
+) -> Result<Option<Method>, Never> {
+  let Ok(count) = fitted(methods.clone().count());
+  let from = match methods.clone().position(|method| Some(method) == current) {
+    Some(position) => {
+      let Ok(at) = fitted(position);
+      Stop::Tab(at)
+    }
+    None => Stop::Outside,
+  };
+  let Ok(target) = strip::switched(count, from, motion);
+
+  Ok(match target {
+    Some(tab) => {
+      let Ok(at) = index(tab);
+      methods.nth(at)
+    }
+    None => None,
+  })
 }
 
 pub const fn bounds(origin: Point<i32>, width: i32) -> Result<Rectangle<i32>, Never> {

@@ -12,6 +12,7 @@ use console_core_geometry::Point;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use console_core_computer_concepts::Equality;
 use console_core_directory_listing::Descend;
 use console_core_never::Never;
 use console_core_number_conversion::{toward_zero_i32, toward_zero_u32};
@@ -731,16 +732,12 @@ fn the_pad_is_picked_up_again_when_it_comes_back() -> Result<(), Failure> {
 
 fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBuf>, Never> {
   let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(
-      under,
-      |at| match ::core::primitive::bool::then_some(
-        at.file_name().is_some_and(|name| name == skipping),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Descend::Past,
-        ::core::option::Option::None => Descend::Into,
-      },
-    ),
+    console_core_directory_listing::recursive(under, |at| {
+      match Equality::from(at.file_name().is_some_and(|name| name == skipping)) {
+        Equality::Equal => Descend::Past,
+        Equality::Unequal => Descend::Into,
+      }
+    }),
   );
 
   Ok(
@@ -753,10 +750,7 @@ fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBu
           .is_ok_and(|metadata| !metadata.is_dir());
           let matches = path.to_str().is_some_and(|text| text.contains(only));
 
-          match ::core::primitive::bool::then_some(file && matches, ()) {
-            ::core::option::Option::Some(()) => Some(path),
-            ::core::option::Option::None => None,
-          }
+          (file && matches).then_some(path)
         }
         Err(_unreadable_folder) => None,
       })

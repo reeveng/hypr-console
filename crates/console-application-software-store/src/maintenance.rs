@@ -1,5 +1,6 @@
 //! Package changes and inventory reads run independently and settle through worker replies.
 
+use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
 use std::io;
 
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
@@ -24,16 +25,20 @@ pub struct Pending {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Ticket(u64);
+pub struct ReadTicket(u64);
 
-#[derive(Default)]
-enum Reading {
-  #[default]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ChangeTicket(u64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InventoryRead {
+  Pending,
   Idle,
-  Pending {
-    ticket: Ticket,
-    status: ReadStatus,
-  },
+}
+
+pub enum PackageChange {
+  Pending,
+  Idle,
 }
 
 #[derive(Clone, Copy)]
@@ -42,128 +47,129 @@ enum ReadStatus {
   Superseded,
 }
 
-#[derive(Default)]
 pub struct State {
-  serial: u64,
-  reading: Reading,
-  changing: Option<(Ticket, Pending)>,
+  reading: OperationSlot<ReadStatus>,
+  changing: OperationSlot<Pending>,
+}
+
+impl Default for State {
+  fn default() -> Self {
+    let Ok(reading) = OperationSlot::vacant((), 0);
+    let Ok(changing) = OperationSlot::vacant((), 0);
+
+    Self { reading, changing }
+  }
 }
 
 impl State {
   pub fn pending(&self) -> Result<Option<&Pending>, Never> {
-    Ok(self.changing.as_ref().map(|(_, pending)| pending))
-  }
+    let Ok(entry) = self.changing.entry();
 
-  pub fn reading(&self) -> Result<Option<()>, Never> {
-    Ok(match self.reading {
-      Reading::Idle => None,
-      Reading::Pending { .. } => Some(()),
+    Ok(match entry {
+      SlotEntry::Occupied(pending) => Some(pending),
+      SlotEntry::Vacant(()) => None,
     })
   }
 
-  fn ticket(&mut self) -> Result<Ticket, Never> {
-    self.serial = self.serial.wrapping_add(1);
-    Ok(Ticket(self.serial))
+  pub fn reading(&self) -> Result<InventoryRead, Never> {
+    let Ok(entry) = self.reading.entry();
+
+    Ok(match entry {
+      SlotEntry::Vacant(()) => InventoryRead::Idle,
+      SlotEntry::Occupied(_) => InventoryRead::Pending,
+    })
+  }
+
+  pub fn package_change(&self) -> Result<PackageChange, Never> {
+    let Ok(entry) = self.changing.entry();
+
+    Ok(match entry {
+      SlotEntry::Occupied(_) => PackageChange::Pending,
+      SlotEntry::Vacant(()) => PackageChange::Idle,
+    })
   }
 
   fn refresh(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match self.reading {
-      Reading::Idle => {
-        let Ok(ticket) = self.ticket();
-        self.reading = Reading::Pending {
-          ticket,
-          status: ReadStatus::Current,
-        };
-        effects.offer(Effect::Read(ticket))
-      }
-      Reading::Pending { .. } => Ok(()),
+    match self.reading.insert_with(|_generation| ReadStatus::Current) {
+      Ok(generation) => effects.offer(Effect::Read(ReadTicket(generation))),
+      Err(InsertError::Occupied) => Ok(()),
+      Err(InsertError::Exhausted) => effects.offer(Effect::PresentInventory(Err(
+        io::Error::other("Inventory read tickets are exhausted"),
+      ))),
     }
   }
 
   fn read_finished(
     &mut self,
-    ticket: Ticket,
+    ticket: ReadTicket,
     result: io::Result<sources::Inventory>,
     effects: &mut Queue<Effect>,
   ) -> Result<(), Never> {
-    let (current, status) = match self.reading {
-      Reading::Pending {
-        ticket: current,
-        status,
-      } => (current, status),
-      Reading::Idle => return Ok(()),
-    };
+    let Ok(completed) = self.reading.remove(ticket.0, ());
 
-    match (ticket == current).then_some(()) {
-      Some(()) => self.reading = Reading::Idle,
-      None => return Ok(()),
-    }
-
-    match status {
-      ReadStatus::Current => effects.offer(Effect::PresentInventory(result)),
-      ReadStatus::Superseded => self.refresh(effects),
+    match completed {
+      Some(ReadStatus::Current) => effects.offer(Effect::PresentInventory(result)),
+      Some(ReadStatus::Superseded) => self.refresh(effects),
+      None => Ok(()),
     }
   }
 
   fn apply(&mut self, change: Change, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    match self.changing {
-      Some(_) => return Ok(()),
-      None => {}
-    }
+    let inserted = self.changing.insert_with(|_generation| {
+      let Ok(pending) = change.pending();
 
-    let Ok(ticket) = self.ticket();
-    let (package, operation) = match &change {
-      Change::Install(package) => (package, Operation::Install),
-      Change::Remove(local) => (&local.package, Operation::Remove),
-    };
-    self.changing = Some((
-      ticket,
-      Pending {
-        package: package.clone(),
-        operation,
-      },
-    ));
-    effects.offer(Effect::Change(ticket, change))
+      pending
+    });
+
+    match inserted {
+      Ok(generation) => effects.offer(Effect::Change(ChangeTicket(generation), change)),
+      Err(InsertError::Occupied) => Ok(()),
+      Err(InsertError::Exhausted) => {
+        let Ok(pending) = change.pending();
+        let fault = Failure::Start(io::Error::other("Package change tickets are exhausted"));
+
+        effects.offer(Effect::PresentChange(pending, Err(fault)))
+      }
+    }
   }
 
   fn change_finished(
     &mut self,
-    ticket: Ticket,
+    ticket: ChangeTicket,
     result: Result<(), Failure>,
     effects: &mut Queue<Effect>,
   ) -> Result<(), Never> {
-    let (current, pending) = match self.changing.take() {
+    let Ok(completed) = self.changing.remove(ticket.0, ());
+    let pending = match completed {
       Some(active) => active,
       None => return Ok(()),
     };
-
-    match (ticket == current).then_some(()) {
-      Some(()) => {}
-      None => {
-        self.changing = Some((current, pending));
-        return Ok(());
-      }
-    }
-
     let Ok(()) = effects.offer(Effect::PresentChange(pending, result));
+    let Ok(reading) = self.reading.occupied_mut();
 
-    match self.reading {
-      Reading::Pending {
-        ticket: current_read,
-        ..
-      } => {
-        self.reading = Reading::Pending {
-          ticket: current_read,
-          status: ReadStatus::Superseded,
-        };
+    match reading {
+      Some(status) => {
+        *status = ReadStatus::Superseded;
         Ok(())
       }
-      Reading::Idle => self.refresh(effects),
+      None => self.refresh(effects),
     }
   }
 }
 
 impl Change {
+  fn pending(&self) -> Result<Pending, Never> {
+    let (package, operation) = match self {
+      Self::Install(package) => (package, Operation::Install),
+      Self::Remove(local) => (&local.package, Operation::Remove),
+    };
+
+    Ok(Pending {
+      package: package.clone(),
+      operation,
+    })
+  }
+
   pub fn source(&self) -> Result<&Source, Never> {
     Ok(match self {
       Self::Install(package) => &package.source,
@@ -179,14 +185,14 @@ pub enum Failure {
 
 pub enum Request {
   Refresh,
-  ReadFinished(Ticket, io::Result<sources::Inventory>),
+  ReadFinished(ReadTicket, io::Result<sources::Inventory>),
   Apply(Change),
-  ChangeFinished(Ticket, Result<(), Failure>),
+  ChangeFinished(ChangeTicket, Result<(), Failure>),
 }
 
 pub enum Effect {
-  Read(Ticket),
-  Change(Ticket, Change),
+  Read(ReadTicket),
+  Change(ChangeTicket, Change),
   PresentInventory(io::Result<sources::Inventory>),
   PresentChange(Pending, Result<(), Failure>),
 }

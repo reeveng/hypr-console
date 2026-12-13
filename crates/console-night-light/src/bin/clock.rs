@@ -4,94 +4,46 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use console_core_never::Never;
-use console_core_time::{Effect, UnixTime, WallClock};
-use console_operating_system_linux::calendar::LinuxClock;
-use rustix::io::Errno;
-use rustix::time::{
-  Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
-  timerfd_settime,
-};
+use console_core_time::Effect;
+use console_operating_system_linux::run_shared;
+use console_operating_system_linux::timer::{self, Clock, Deadline, Readiness, Timers};
+use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 
 const SECONDS_PER_MINUTE: i64 = 60;
-
-pub trait Timers: WallClock {
-  fn create(&mut self) -> io::Result<OwnedFd>;
-
-  fn arm(&mut self, descriptor: BorrowedFd<'_>, unix_seconds: i64) -> io::Result<()>;
-
-  fn read(&mut self, descriptor: BorrowedFd<'_>) -> Result<(), Errno>;
-}
-
-pub struct LocalTimers;
-
-impl WallClock for LocalTimers {
-  fn now(&self) -> Result<UnixTime, Never> {
-    LinuxClock.now()
-  }
-}
-
-impl Timers for LocalTimers {
-  fn create(&mut self) -> io::Result<OwnedFd> {
-    let descriptor = timerfd_create(
-      TimerfdClockId::Realtime,
-      TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK,
-    )?;
-
-    Ok(descriptor)
-  }
-
-  fn arm(&mut self, descriptor: BorrowedFd<'_>, unix_seconds: i64) -> io::Result<()> {
-    let _previous = timerfd_settime(
-      descriptor,
-      TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET,
-      &Itimerspec {
-        it_interval: Timespec::default(),
-        it_value: Timespec {
-          tv_sec: unix_seconds,
-          tv_nsec: 0,
-        },
-      },
-    )?;
-
-    Ok(())
-  }
-
-  fn read(&mut self, descriptor: BorrowedFd<'_>) -> Result<(), Errno> {
-    let mut count = [0; 8];
-    let _bytes = rustix::io::read(descriptor, &mut count)?;
-
-    Ok(())
-  }
-}
 
 pub struct MinuteTimer(OwnedFd);
 
 impl MinuteTimer {
   #[must_use]
   pub fn new<Dependency: Timers>() -> impl Effect<Self, io::Error, Dependency> {
-    |timers: &mut Dependency| timers.create().map(Self)
+    |timers: &mut Dependency| timer::open(Clock::Realtime).run(timers).map(Self)
   }
 
   #[must_use]
-  pub fn arm<Dependency: Timers>(&self) -> impl Effect<i64, io::Error, Dependency> {
+  pub fn arm<Dependency: Timers + WallClock>(&self) -> impl Effect<i64, io::Error, Dependency> {
     move |timers: &mut Dependency| {
-      let Ok(reading) = timers.now();
+      let Ok(reading) = run_shared(wall_time(), timers);
       let Ok(now) = seconds(reading);
       let next = now
         .saturating_sub(now.rem_euclid(SECONDS_PER_MINUTE))
         .saturating_add(SECONDS_PER_MINUTE);
-      timers.arm(self.as_fd(), next)?;
+      timer::arm(self.as_fd(), Deadline::AtUnixSecond(next)).run(timers)?;
 
       Ok(now)
     }
   }
 
   #[must_use]
-  pub fn tick<Dependency: Timers>(&self) -> impl Effect<Option<i64>, io::Error, Dependency> {
-    move |timers: &mut Dependency| match timers.read(self.as_fd()) {
-      Ok(()) | Err(Errno::CANCELED) => self.arm().run(timers).map(Some),
-      Err(Errno::AGAIN | Errno::INTR) => Ok(None),
-      Err(fault) => Err(io::Error::from(fault)),
+  pub fn tick<Dependency: Timers + WallClock>(
+    &self,
+  ) -> impl Effect<Option<i64>, io::Error, Dependency> {
+    move |timers: &mut Dependency| {
+      let ready = timer::read(self.as_fd()).run(timers)?;
+
+      match ready {
+        Readiness::Expired | Readiness::ClockChanged => self.arm().run(timers).map(Some),
+        Readiness::Pending => Ok(None),
+      }
     }
   }
 }
@@ -122,7 +74,8 @@ impl AsFd for MinuteTimer {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::time::Duration;
+  use console_core_time::Duration;
+  use console_operating_system_linux::timer::LocalTimers;
 
   #[test]
   fn a_realtime_second_rounds_down_on_both_sides_of_the_epoch() {
@@ -130,5 +83,50 @@ mod tests {
 
     assert_eq!(seconds(UnixTime::SinceEpoch(fraction)), Ok(1));
     assert_eq!(seconds(UnixTime::BeforeEpoch(fraction)), Ok(-2));
+  }
+
+  #[test]
+  fn a_clock_change_rearms_for_the_next_minute_of_the_new_time() -> io::Result<()> {
+    let mut timers = ChangedClock { armed: None };
+    let timer = MinuteTimer::new().run(&mut timers)?;
+    let tick = timer.tick().run(&mut timers)?;
+
+    assert_eq!(tick, Some(127));
+    assert_eq!(timers.armed, Some(180));
+
+    Ok(())
+  }
+
+  struct ChangedClock {
+    armed: Option<i64>,
+  }
+
+  impl WallClock for ChangedClock {
+    fn now(&self) -> Result<UnixTime, Never> {
+      Ok(UnixTime::SinceEpoch(Duration::from_secs(127)))
+    }
+  }
+
+  impl Timers for ChangedClock {
+    fn open(&mut self, clock: Clock) -> io::Result<OwnedFd> {
+      LocalTimers::run(timer::open(clock))
+    }
+
+    fn arm(&mut self, _descriptor: BorrowedFd<'_>, deadline: Deadline) -> io::Result<()> {
+      match deadline {
+        Deadline::AtUnixSecond(seconds) => {
+          self.armed = Some(seconds);
+
+          Ok(())
+        }
+        Deadline::After(_) | Deadline::Disarmed => {
+          Err(io::Error::from(io::ErrorKind::InvalidInput))
+        }
+      }
+    }
+
+    fn read(&mut self, _descriptor: BorrowedFd<'_>) -> io::Result<Readiness> {
+      Ok(Readiness::ClockChanged)
+    }
   }
 }

@@ -55,6 +55,22 @@ enum DctInput {
   LowOdd,
 }
 
+enum DctRange {
+  Full,
+  LowerHalf,
+}
+
+impl DctInput {
+  fn range(self) -> Result<DctRange, Never> {
+    Ok(match self {
+      Self::Full => DctRange::Full,
+      Self::LowHalf => DctRange::LowerHalf,
+      #[cfg(target_arch = "x86_64")]
+      Self::LowOdd => DctRange::LowerHalf,
+    })
+  }
+}
+
 #[inline]
 fn coefficient_offset(stride: NonZeroU32, position: u8) -> Rav1dResult<u32> {
   stride
@@ -146,8 +162,10 @@ fn inv_dct4_1d_internal_c(
     let t2;
     let t3;
 
-    match ::core::primitive::bool::then_some(!matches!(input, DctInput::Full), ()) {
-      ::core::option::Option::Some(()) => {
+    let Ok(range) = input.range();
+
+    match range {
+      DctRange::LowerHalf => {
         t1 = i32::wrapping_shr(i32::wrapping_add(i32::wrapping_mul(in0, 181), 128), 8_u32);
         t0 = t1;
         t2 = i32::wrapping_shr(
@@ -159,7 +177,7 @@ fn inv_dct4_1d_internal_c(
           12_u32,
         );
       }
-      ::core::option::Option::None => {
+      DctRange::Full => {
         let in2 = read_coefficient(c, stride, 2)?;
         let in3 = read_coefficient(c, stride, 3)?;
 
@@ -252,8 +270,10 @@ fn inv_dct8_1d_internal_c(
     let mut t6a;
     let t7a;
 
-    match ::core::primitive::bool::then_some(!matches!(input, DctInput::Full), ()) {
-      ::core::option::Option::Some(()) => {
+    let Ok(range) = input.range();
+
+    match range {
+      DctRange::LowerHalf => {
         t4a = i32::wrapping_shr(i32::wrapping_add(i32::wrapping_mul(in1, 799), 2048), 12_u32);
         t5a = i32::wrapping_shr(
           i32::wrapping_add(i32::wrapping_mul(in3, -2276), 2048),
@@ -268,7 +288,7 @@ fn inv_dct8_1d_internal_c(
           12_u32,
         );
       }
-      ::core::option::Option::None => {
+      DctRange::Full => {
         let in5 = read_coefficient(c, stride, 5)?;
         let in7 = read_coefficient(c, stride, 7)?;
 
@@ -364,8 +384,10 @@ fn rotate_dct16_odd_inputs(
   let t14a;
   let t15a;
 
-  match ::core::primitive::bool::then_some(!matches!(input, DctInput::Full), ()) {
-    ::core::option::Option::Some(()) => {
+  let Ok(range) = input.range();
+
+  match range {
+    DctRange::LowerHalf => {
       t8a = i32::wrapping_shr(i32::wrapping_add(i32::wrapping_mul(in1, 401), 2048), 12_u32);
       t9a = i32::wrapping_shr(
         i32::wrapping_add(i32::wrapping_mul(in7, -2598), 2048),
@@ -396,7 +418,7 @@ fn rotate_dct16_odd_inputs(
         12_u32,
       );
     }
-    ::core::option::Option::None => {
+    DctRange::Full => {
       let in9 = read_coefficient(c, stride, 9)?;
       let in11 = read_coefficient(c, stride, 11)?;
       let in13 = read_coefficient(c, stride, 13)?;
@@ -682,8 +704,10 @@ fn rotate_dct32_odd_inputs(
   let t30a;
   let t31a;
 
-  match ::core::primitive::bool::then_some(!matches!(input, DctInput::Full), ()) {
-    ::core::option::Option::Some(()) => {
+  let Ok(range) = input.range();
+
+  match range {
+    DctRange::LowerHalf => {
       t16a = round_shift(in1.wrapping_mul(201), 12);
       t17a = round_shift(in15.wrapping_mul(-2751), 12);
       t18a = round_shift(in9.wrapping_mul(1751), 12);
@@ -701,7 +725,7 @@ fn rotate_dct32_odd_inputs(
       t30a = round_shift(in15.wrapping_mul(3035), 12);
       t31a = round_shift(in1.wrapping_mul(4091), 12);
     }
-    ::core::option::Option::None => {
+    DctRange::Full => {
       let in17 = read_coefficient(c, stride, 17)?;
       let in19 = read_coefficient(c, stride, 19)?;
       let in21 = read_coefficient(c, stride, 21)?;
@@ -2084,12 +2108,26 @@ fn apply_strided<const N: usize>(
   transform_strided(coefficients, step, kernel).map_err(Rav1dError::from)
 }
 
+enum OutputOrder {
+  Forward,
+  Reversed,
+}
+
+impl From<bool> for OutputOrder {
+  fn from(reversed: bool) -> Self {
+    match reversed {
+      true => Self::Reversed,
+      false => Self::Forward,
+    }
+  }
+}
+
 fn adst_output<const N: usize, const REVERSED: bool>(
   mut samples: [i32; N],
 ) -> Result<[i32; N], Never> {
-  match ::core::primitive::bool::then_some(REVERSED, ()) {
-    ::core::option::Option::Some(()) => samples.reverse(),
-    ::core::option::Option::None => {}
+  match OutputOrder::from(REVERSED) {
+    OutputOrder::Reversed => samples.reverse(),
+    OutputOrder::Forward => {}
   }
 
   Ok(samples)

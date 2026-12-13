@@ -38,14 +38,9 @@ use std::ffi::c_int;
 
 #[inline]
 fn smooth(m: u8) -> core::result::Result<c_int, console_core_never::Never> {
-  Ok({
-    match ::core::primitive::bool::then_some(
-      m == SMOOTH_PRED || m == SMOOTH_H_PRED || m == SMOOTH_V_PRED,
-      (),
-    ) {
-      ::core::option::Option::Some(()) => 512,
-      ::core::option::Option::None => 0,
-    }
+  Ok(match m {
+    SMOOTH_PRED | SMOOTH_H_PRED | SMOOTH_V_PRED => 512,
+    _ => 0,
   })
 }
 
@@ -307,18 +302,18 @@ fn prepare_left<BD: BitDepth>(
     .ok_or(Rav1dError::EINVAL)?;
   let left = edge_range(output.samples, left_start..output.center)?;
 
-  match config.has_left.then_some(()) {
-    Some(()) => {
+  match EdgeAvailability::from(config.has_left) {
+    EdgeAvailability::Present => {
       let Ok(column) = source.at(-1);
       read_left_column::<BD>(&column, left, length.min(geometry.available))?;
     }
-    None => {
-      let fill = match (!matches!(&config.above, AboveEdge::Absent)).then_some(()) {
-        Some(()) => {
+    EdgeAvailability::Absent => {
+      let fill = match &config.above {
+        AboveEdge::Reconstructed | AboveEdge::Prefiltered(_) => {
           let sample = edge_sample(input.above)?;
           sample
         }
-        None => input.midpoint.wrapping_add(1).as_::<BD::Pixel>(),
+        AboveEdge::Absent => input.midpoint.wrapping_add(1).as_::<BD::Pixel>(),
       };
       left.fill(fill);
     }
@@ -354,8 +349,8 @@ fn extend_left<BD: BitDepth>(
       Ok(EdgeAvailability::Present)
     );
 
-  match present.then_some(()) {
-    Some(()) => {
+  match EdgeAvailability::from(present) {
+    EdgeAvailability::Present => {
       let Ok(pitch) = fixed_pixel_pitch::<BD>(source);
       let Ok(rows) = wrapped::<_, i64>(geometry.output);
       let Ok(offset) = wrapped_offset(rows.wrapping_mul(pitch).wrapping_sub(1));
@@ -363,7 +358,7 @@ fn extend_left<BD: BitDepth>(
       let available = geometry.available.wrapping_sub(geometry.output);
       read_left_column::<BD>(&column, bottom_left, geometry.output.min(available))
     }
-    None => {
+    EdgeAvailability::Absent => {
       bottom_left.fill(repeat);
       Ok(())
     }
@@ -383,20 +378,20 @@ fn prepare_top<BD: BitDepth>(
   let top = edge_range(output.samples, start..end)?;
   let shift = u64::from(u8::from(config.has_left));
 
-  match (!matches!(&config.above, AboveEdge::Absent)).then_some(()) {
-    Some(()) => {
+  match &config.above {
+    AboveEdge::Reconstructed | AboveEdge::Prefiltered(_) => {
       let count = geometry.output.min(geometry.available);
       let Ok(visible) = indices(shift..shift.wrapping_add(count));
       let above = input.above.get(visible).ok_or(Rav1dError::EINVAL)?;
       copy_padded_row(top, above)?;
     }
-    None => {
-      let fill = match config.has_left.then_some(()) {
-        Some(()) => {
+    AboveEdge::Absent => {
+      let fill = match EdgeAvailability::from(config.has_left) {
+        EdgeAvailability::Present => {
           let sample = left_source::<BD>(source)?;
           sample
         }
-        None => input.midpoint.wrapping_sub(1).as_::<BD::Pixel>(),
+        EdgeAvailability::Absent => input.midpoint.wrapping_sub(1).as_::<BD::Pixel>(),
       };
       top.fill(fill);
     }
@@ -429,8 +424,8 @@ fn extend_top<Pixel: Copy>(
       Ok(EdgeAvailability::Present)
     );
 
-  match present.then_some(()) {
-    Some(()) => {
+  match EdgeAvailability::from(present) {
+    EdgeAvailability::Present => {
       let available = geometry.available.wrapping_sub(geometry.output);
       let count = geometry.output.min(available);
       let start = geometry
@@ -440,9 +435,23 @@ fn extend_top<Pixel: Copy>(
       let above = input.above.get(visible).ok_or(Rav1dError::EINVAL)?;
       copy_padded_row(top_right, above)
     }
-    None => {
+    EdgeAvailability::Absent => {
       top_right.fill(repeat);
       Ok(())
+    }
+  }
+}
+
+enum CornerFilter {
+  Apply,
+  Preserve,
+}
+
+impl From<bool> for CornerFilter {
+  fn from(apply: bool) -> Self {
+    match apply {
+      true => Self::Apply,
+      false => Self::Preserve,
     }
   }
 }
@@ -459,24 +468,24 @@ fn prepare_corner<BD: BitDepth>(
   let corner: &mut [BD::Pixel; 3] = neighborhood.try_into().map_err(|_| Rav1dError::EINVAL)?;
   let [left, center, right] = corner;
 
-  *center = match (!matches!(&config.above, AboveEdge::Absent), config.has_left) {
-    (true, _) => {
+  *center = match (&config.above, EdgeAvailability::from(config.has_left)) {
+    (AboveEdge::Reconstructed | AboveEdge::Prefiltered(_), _) => {
       let above = edge_sample(input.above)?;
       above
     }
-    (false, true) => {
+    (AboveEdge::Absent, EdgeAvailability::Present) => {
       let adjacent = left_source::<BD>(source)?;
       adjacent
     }
-    (false, false) => input.midpoint.as_::<BD::Pixel>(),
+    (AboveEdge::Absent, EdgeAvailability::Absent) => input.midpoint.as_::<BD::Pixel>(),
   };
 
   let filter = mode == Z2_PRED
     && config.transform.width.wrapping_add(config.transform.height) >= 6
     && config.filter_corner != 0;
 
-  match filter.then_some(()) {
-    Some(()) => {
+  match CornerFilter::from(filter) {
+    CornerFilter::Apply => {
       let ends = (*left).as_::<c_int>().wrapping_add((*right).as_::<c_int>());
       let sides = ends.wrapping_mul(5);
       let center_weighted = (*center).as_::<c_int>().wrapping_mul(6);
@@ -486,7 +495,7 @@ fn prepare_corner<BD: BitDepth>(
         .wrapping_shr(4);
       *center = filtered.as_::<BD::Pixel>();
     }
-    None => {}
+    CornerFilter::Preserve => {}
   }
 
   Ok(())
@@ -502,10 +511,9 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
 ) -> Rav1dResult<IntraPredMode> {
   let Point { x, y } = config.position;
 
-  match (x < config.frame.width && y < config.frame.height).then_some(()) {
-    Some(()) => {}
-    None => return Err(Rav1dError::EINVAL),
-  }
+  (x < config.frame.width && y < config.frame.height)
+    .then_some(())
+    .ok_or_else(|| Rav1dError::EINVAL)?;
 
   let Ok(refined_mode) = prepare_intra_mode(&config, mode, angle);
   let Ok(required) = edge_requirements(refined_mode);
@@ -519,8 +527,8 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
     && (required & (TOP_EDGE | CORNER_EDGE) != 0
       || required & LEFT_EDGE != 0 && !config.has_left);
   let reconstructed_samples;
-  let dst_top: &[BD::Pixel] = match need_top.then_some(()) {
-    Some(()) => {
+  let dst_top: &[BD::Pixel] = match EdgeAvailability::from(need_top) {
+    EdgeAvailability::Present => {
       let shift = u64::from(u8::from(config.has_left));
       let Ok(count) = index(width.wrapping_mul(2).min(available_x).wrapping_add(shift));
 
@@ -546,7 +554,7 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
         AboveEdge::Absent => return Err(Rav1dError::EINVAL),
       }
     }
-    None => &[],
+    EdgeAvailability::Absent => &[],
   };
   let Ok(bits) = wrapped::<_, u32>(bd.bitdepth());
   let input = EdgeSamples {

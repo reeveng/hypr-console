@@ -7,7 +7,8 @@
 //! they are read here too.
 
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
-use console_core_byte_streams::{FlagBit, ReadBitsLtr};
+use console_core_byte_streams::ReadBitsLtr;
+use console_core_computer_concepts::Bit;
 use console_core_number_conversion::index;
 
 use super::frame::{BlockType, FrameData, Granule, GranuleChannel, ScaleFactorGroup, Switches};
@@ -76,8 +77,8 @@ fn switched_regions<B: ReadBitsLtr>(
   let block_type = match (block_type_code, mixed) {
     (0b00, _) => return decode_error("mpa: invalid block_type"),
     (0b01, _) => BlockType::Start,
-    (0b10, FlagBit::One) => BlockType::Mixed,
-    (0b10, FlagBit::Zero) => BlockType::Short,
+    (0b10, Bit::One) => BlockType::Mixed,
+    (0b10, Bit::Zero) => BlockType::Short,
     (0b11, _) => BlockType::End,
     (_, _) => return decode_error("mpa: invalid block_type"),
   };
@@ -146,9 +147,9 @@ fn granule_channel<B: ReadBitsLtr>(
   let part2_3_length = bs.field::<u16>(12)?;
   let big_values = bs.field::<u16>(9)?;
 
-  match ::core::primitive::bool::then_some(big_values > 288, ()) {
-    ::core::option::Option::Some(()) => return decode_error("mpa: granule big_values > 288"),
-    ::core::option::Option::None => {}
+  match ::core::cmp::PartialOrd::partial_cmp(&(big_values), &(288)) {
+    Some(::core::cmp::Ordering::Greater) => return decode_error("mpa: granule big_values > 288"),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
   let global_gain = bs.field::<u8>(8)?;
@@ -163,8 +164,8 @@ fn granule_channel<B: ReadBitsLtr>(
   let window_switching = bs.read_flag()?;
 
   let regions = match window_switching {
-    FlagBit::One => switched_regions(bs, header.version, bands),
-    FlagBit::Zero => long_regions(bs, bands),
+    Bit::One => switched_regions(bs, header.version, bands),
+    Bit::Zero => long_regions(bs, bands),
   }?;
 
   let preflag = match header.version {
@@ -493,9 +494,9 @@ pub fn read_scale_factors_mpeg2<B: ReadBitsLtr>(
     Switch::On => {}
     Switch::Off => {
       channel.preflag =
-        match ::core::primitive::bool::then_some(channel.scalefac_compress >= 500, ()) {
-          ::core::option::Option::Some(()) => Switch::On,
-          ::core::option::Option::None => Switch::Off,
+        match ::core::cmp::PartialOrd::partial_cmp(&(channel.scalefac_compress), &(500)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Switch::On,
+          Some(::core::cmp::Ordering::Less) | None => Switch::Off,
         }
     }
   }

@@ -64,9 +64,9 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
   let Ok(sigma) = nearest_f32_from_f64(deviation);
   let sigma_variance = 12.0 * sigma * sigma;
 
-  match (sigma > 0.0).then_some(()) {
-    Some(()) => {}
-    None => return Ok([0; 5]),
+  match ::core::cmp::PartialOrd::partial_cmp(&(sigma), &(0.0)) {
+    Some(::core::cmp::Ordering::Greater) => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => return Ok([0; 5]),
   }
 
   const PASSES: f32 = 5.0;
@@ -87,12 +87,12 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
   let short_radius = ::core::primitive::u32::wrapping_div(lower.saturating_sub(1), 2);
   let long_radius = ::core::primitive::u32::wrapping_div(upper.saturating_sub(1), 2);
 
-  Ok(
-    [0_u8, 1, 2, 3, 4].map(|pass| match (pass < short_passes).then_some(()) {
-      Some(()) => short_radius,
-      None => long_radius,
-    }),
-  )
+  Ok([0_u8, 1, 2, 3, 4].map(|pass| {
+    match ::core::cmp::PartialOrd::partial_cmp(&(pass), &(short_passes)) {
+      Some(::core::cmp::Ordering::Less) => short_radius,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => long_radius,
+    }
+  }))
 }
 
 fn blur_axis(
@@ -155,9 +155,11 @@ struct LineWindow {
 
 impl LineWindow {
   fn pixel(&self, source: &[Rgba8], offset: u64) -> Result<Option<Rgba8>, Never> {
-    match (offset < self.length).then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match ::core::cmp::PartialOrd::partial_cmp(&(offset), &(self.length)) {
+      Some(::core::cmp::Ordering::Less) => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        return Ok(None);
+      }
     }
 
     let Ok(location) = index(self.origin.saturating_add(offset.saturating_mul(self.step)));

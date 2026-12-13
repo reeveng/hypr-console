@@ -137,10 +137,9 @@ impl SingleEffectMachine for ReleaseSwitch {
         (State::Finished(Err(fault)), None)
       }
       (State::Verifying(Verification::Restoration(original)), Report::Verified(Ok(()))) => {
-        let finalize = match &original {
-          Some(_) => Finalize::FailedActivation,
-          None => Finalize::Restored,
-        };
+        let finalize = original
+          .as_ref()
+          .map_or(Finalize::Restored, |_| Finalize::FailedActivation);
 
         (
           State::Finalizing(original),

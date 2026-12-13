@@ -145,9 +145,11 @@ fn slide(memory: &mut [f32], by: u32) -> Result<(), Never> {
   let Ok(from) = index(by);
   let Ok(end) = index(DECODE_BUFFER_SIZE.wrapping_add(OVERLAP.wrapping_shr(1)));
 
-  match memory.get(from..end) {
-    Some(_) => memory.copy_within(from..end, 0),
-    None => {}
+  match (from.cmp(&end), end.cmp(&memory.len())) {
+    (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
+      memory.copy_within(from..end, 0);
+    }
+    (Ordering::Greater, _) | (Ordering::Less | Ordering::Equal, Ordering::Greater) => {}
   }
 
   Ok(())
@@ -530,10 +532,16 @@ impl CeltDecoder {
       inversion: self.inversion,
     };
     let (first, second) = x.split_at_mut(size.min(spectrum).min(1920));
-    let y = bool::then_some(self.stream_channels == 2, second);
+    let spectra = match self.stream_channels {
+      2 => Spectra::Stereo {
+        left: first,
+        right: second,
+      },
+      _ => Spectra::Mono(first),
+    };
     let Ok(()) = quant_all_bands(
       &self.mode,
-      Spectra { x: first, y },
+      spectra,
       &mut collapse_masks,
       &frame,
       dec,

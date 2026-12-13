@@ -16,12 +16,12 @@ impl<'a> Cvar<'a> {
     let header_data = self.raw_tuple_header_data()?;
 
     let (shared_point_numbers, serialized_data) =
-      match ::core::primitive::bool::then_some(count.shared_point_numbers(), ()) {
-        ::core::option::Option::Some(()) => {
-          let (packed, data_2) = PackedPointNumbers::split_off_front(data);
-          (Some(packed), data_2)
+      match Presence::from(count.shared_point_numbers()) {
+        Presence::Present => {
+          let (packed, remaining) = PackedPointNumbers::split_off_front(data);
+          (Some(packed), remaining)
         }
-        ::core::option::Option::None => (None, data),
+        Presence::Absent => (None, data),
       };
     Ok(CvtVariationData {
       tuple_count: count,

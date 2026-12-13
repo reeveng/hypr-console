@@ -12,8 +12,9 @@ pub use console_core_highlight::Activation;
 pub use console_core_pointer::{Hover, RepaintHover};
 pub use standing::{
   Anchor, Closed, Damage, DmaBufView, Drawing, KeyPress, KeyPressKind, Keyboard, KeyboardEvent,
-  KeyboardFocus, Keysym, LayerSupport, Lock, Margin, Part, PhysicalKeyPress, PointerCursor,
-  PointerEvent, Room, ShortcutPress, Surface, SurfaceError, Under, Unlocked, Visible, Wanted,
-  Window, on_the_device,
+  KeyboardFocus, Keysym, LayerSupport, Lock, Margin, Part, PhysicalKeyPress, PointerCapture,
+  PointerCursor, PointerEvent, PresentationFeedback, RelativePointerSupport, Room, SeatEvent,
+  ShortcutPress, Surface, SurfaceError, Under, Unlocked, Visible, Wanted, Window,
+  WindowCloseRequest, on_the_device,
 };
 pub use text_input::{Composition, InputContent, Surrounding, TextInputChange, TextInputState};

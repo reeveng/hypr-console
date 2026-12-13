@@ -20,6 +20,7 @@
 //! middle of a sentence leaves a desktop that is not listening rather than one
 //! that thinks it still is.
 
+use console_core_computer_concepts::Equality;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -39,10 +40,13 @@ use console_input_dictation::{
   detect_speech, fetching, languages, making, model, recording_path, serialize_note, taking,
   tidy, told_by, typing, whisper, whisper_arguments, whisper_binary,
 };
+use console_operating_system_files::transactions::{
+  descriptor_metadata, open_path_descriptor, open_readable_directory,
+};
 use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
 use console_program_lifetime::let_go;
 use console_response_times::{LocalTiming, Wait, Waiting};
-use rustix::fs::{FileType, FlockOperation, Mode, OFlags, flock, fstat, open};
+use rustix::fs::{FileType, FlockOperation, flock};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
@@ -228,11 +232,11 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
   match note.split_whitespace().nth(2) {
     Some(inode) => {
       let recorded = inode.parse::<u64>().map_err(io::Error::other)?;
-      let named = fstat(&process)?;
+      let named = descriptor_metadata(&process)?;
 
-      match bool::then_some(named.st_ino == recorded, ()) {
-        Some(()) => {}
-        None => return Ok(None),
+      match Equality::from(named.st_ino == recorded) {
+        Equality::Equal => {}
+        Equality::Unequal => return Ok(None),
       }
     }
     None => {}
@@ -281,7 +285,7 @@ fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
   let pid =
     Pid::from_raw(raw).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
   let process = pidfd_open(pid, PidfdFlags::empty())?;
-  let named = fstat(&process)?;
+  let named = descriptor_metadata(&process)?;
   let Ok(record) = serialize_note(note);
   let identified = format!("{record} {}", named.st_ino);
 
@@ -419,7 +423,12 @@ fn transcribe(recorded: &Path) -> Result<String, DictationError> {
 
   let answered = console_program_lifetime::Effect::run(
     capture_stdout(COMMAND_BUDGET),
-    Command::new(program).args(rest).stdin(Stdio::null()),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest)
+    .stdin(Stdio::null()),
   )
   .map_err(DictationError::Machine)?;
 
@@ -459,7 +468,11 @@ fn write(words: &str) -> Result<(), Never> {
 
   match console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(program).args(rest),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
   ) {
     Err(why) => {
       let Ok(()) = report(
@@ -470,9 +483,9 @@ fn write(words: &str) -> Result<(), Never> {
         },
       );
     }
-    Ok(status) => match ::core::primitive::bool::then_some(status.success(), ()) {
-      ::core::option::Option::Some(()) => (),
-      ::core::option::Option::None => {
+    Ok(status) => match status.code() {
+      Some(0) => (),
+      Some(_) | None => {
         let Ok(()) = report(
           "typing",
           Failure {
@@ -519,17 +532,22 @@ enum Artifact {
 }
 
 fn artifact(at: &Path) -> io::Result<Artifact> {
-  let file = match open(at, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()) {
+  let file = match open_path_descriptor(at) {
     Ok(file) => file,
     Err(Errno::NOENT) => return Ok(Artifact::Absent),
     Err(fault) => return Err(io::Error::from(fault)),
   };
-  let facts = fstat(&file)?;
-  let ordinary = FileType::from_raw_mode(facts.st_mode) == FileType::RegularFile;
+  let facts = descriptor_metadata(&file)?;
 
-  match bool::then_some(ordinary, ()) {
-    Some(()) => Ok(Artifact::Ready),
-    None => Err(io::Error::new(
+  match FileType::from_raw_mode(facts.st_mode) {
+    FileType::RegularFile => Ok(Artifact::Ready),
+    FileType::Directory
+    | FileType::Symlink
+    | FileType::Fifo
+    | FileType::Socket
+    | FileType::CharacterDevice
+    | FileType::BlockDevice
+    | FileType::Unknown => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       format!("{} is not a regular file", at.display()),
     )),
@@ -539,11 +557,7 @@ fn artifact(at: &Path) -> io::Result<Artifact> {
 fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
 
-  let directory = open(
-    at,
-    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-    Mode::empty(),
-  )?;
+  let directory = open_readable_directory(at)?;
 
   match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
     Ok(()) => Ok(Some(directory)),
@@ -553,9 +567,9 @@ fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
 }
 
 fn missing_is_gone(fault: io::Error) -> io::Result<()> {
-  match bool::then_some(fault.kind() == io::ErrorKind::NotFound, ()) {
-    Some(()) => Ok(()),
-    None => Err(fault),
+  match fault.kind().cmp(&io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
   }
 }
 
@@ -684,19 +698,19 @@ fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
 
     let answered = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      Command::new(program)
-        .args(rest)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null()),
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
+      }
+      .args(rest)
+      .stdin(Stdio::null())
+      .stdout(Stdio::null()),
     )
     .map_err(|why| BuildError::NoProgram(program.clone(), why))?;
 
-    match ::core::primitive::bool::then_some(answered.success(), ()) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => {
-        return Err(BuildError::CommandFailed(program.clone(), answered));
-      }
-    }
+    (answered.success())
+      .then_some(())
+      .ok_or_else(|| BuildError::CommandFailed(program.clone(), answered))?;
   }
 
   let coming = ours.with_extension("coming");
@@ -778,16 +792,17 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
 
   let answered = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
-    Command::new(program).args(rest),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
   )
   .map_err(DictationError::Machine)?;
 
-  match ::core::primitive::bool::then_some(answered.success(), ()) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => {
-      return Err(DictationError::CommandFailed("curl", answered));
-    }
-  }
+  (answered.success())
+    .then_some(())
+    .ok_or_else(|| DictationError::CommandFailed("curl", answered))?;
 
   LocalFiles::run(console_core_atomic_writes::filesystem::rename(
     coming, model,
@@ -856,7 +871,7 @@ mod tests {
   fn recorder_notes_accept_the_existing_format_and_refuse_a_reused_identity() -> io::Result<()> {
     let pid = rustix::process::getpid();
     let process = pidfd_open(pid, PidfdFlags::empty())?;
-    let named = fstat(&process)?;
+    let named = descriptor_metadata(&process)?;
     let legacy = format!("{} 42", pid.as_raw_pid());
     let matching = format!("{legacy} {}", named.st_ino);
     let different = format!("{legacy} {}", named.st_ino ^ 1);

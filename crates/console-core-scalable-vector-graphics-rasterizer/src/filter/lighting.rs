@@ -2,6 +2,7 @@
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use super::{Error, ImageRef, ImageRefMut, PixelPosition, pixel_offset};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_u64, toward_zero_u8};
@@ -11,6 +12,7 @@ use console_core_scalable_vector_graphics::filter::{
   DiffuseLighting, LightSource, SpecularLighting,
 };
 use console_core_scalable_vector_graphics::{ApproxEqUlps, ApproxZeroUlps, Color, ZeroProximity};
+use std::cmp::Ordering;
 
 const HALF: f32 = 1.0 / 2.0;
 const THIRD: f32 = 1.0 / 3.0;
@@ -221,11 +223,15 @@ impl Light {
     };
     let Ok(alignment) = direction.dot(axis);
     let cosine = -alignment;
-    let outside_cone = cone_limit.is_some_and(|minimum| cosine < minimum);
 
-    match (cosine <= 0.0 || outside_cone).then_some(()) {
-      Some(()) => return Color::black(),
-      None => {}
+    match (
+      cosine.partial_cmp(&0.0),
+      cone_limit.and_then(|minimum| cosine.partial_cmp(&minimum)),
+    ) {
+      (Some(Ordering::Less | Ordering::Equal), _) | (_, Some(Ordering::Less)) => {
+        return Color::black();
+      }
+      _ => {}
     }
 
     let dimming = Intensity(cosine.powf(exponent));
@@ -362,14 +368,10 @@ impl Shade<'_> {
       f32::from(vertical.saturating_neg()),
     ];
     let [x, y] = gradient;
-    let flat = matches!(
-      (x.zero_proximity(4), y.zero_proximity(4)),
-      (ZeroProximity::NearZero, ZeroProximity::NearZero)
-    );
 
-    match flat.then_some(()) {
-      Some(()) => Ok(Normal::Flat),
-      None => {
+    match (x.zero_proximity(4), y.zero_proximity(4)) {
+      (ZeroProximity::NearZero, ZeroProximity::NearZero) => Ok(Normal::Flat),
+      _ => {
         let SurfaceHeight(surface) = self.surface;
         let scale = surface / 255.0;
         let [gx, gy] = stencil.scale;
@@ -414,9 +416,9 @@ impl LightingModel {
 
         let Ok(surface_angle) = surface_cosine(normal, halfway);
         let cosine = surface_angle / length;
-        let factor = match shininess.approx_eq_ulps(&1.0, 4).then_some(()) {
-          Some(()) => cosine,
-          None => cosine.powf(shininess),
+        let factor = match Equality::from(shininess.approx_eq_ulps(&1.0, 4)) {
+          Equality::Equal => cosine,
+          Equality::Unequal => cosine.powf(shininess),
         };
 
         Ok(Intensity(strength * factor))

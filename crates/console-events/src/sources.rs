@@ -22,9 +22,8 @@
 //! group here is one watcher for the whole machine; a path is a watcher per
 //! path, and that fits the same shape because an `EventGroup::Path` names its
 //! folder: two folders are two event groups, held once each like any other.
-//! `watching` is the watcher. A path that is not absolute is not a folder
-//! anyone can mean, and is refused rather than read against wherever the pool
-//! was started.
+//! The `path_changes` module relays changes from each watched folder.
+//! Subscriptions require an absolute path.
 //!
 //! Nothing a program says is passed on. There was one event group a program
 //! could publish on, a download finishing, and it was a program speaking for
@@ -92,6 +91,7 @@
 //! pool killed with `-9` leaves nothing behind, which was the thing to check
 //! rather than assume.
 
+use console_core_time::Duration;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufReader};
@@ -99,7 +99,6 @@ use std::ops::ControlFlow;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::SyncSender;
-use std::time::Duration;
 
 use console_bus::cli;
 use console_bus::connection::Effect;
@@ -113,10 +112,10 @@ use console_core_never::Never;
 use console_core_reconnect::{Round, retry_with};
 use console_core_text_encodings::decode;
 use console_operating_system_linux::latch::{self, Ready, Wakeups};
-use console_operating_system_linux::program_lifetime::{
+use console_operating_system_linux::unix_stream::Transfer;
+use console_operating_system_process_supervision_local::{
   BoundToParent, alongside, read_line_until,
 };
-use console_operating_system_linux::unix_stream::Transfer;
 use console_program_contract::{Change, EventGroup};
 
 use crate::serving::Publisher;
@@ -241,7 +240,7 @@ pub fn hold<Dependency: SourceStarter>(
 }
 
 #[must_use]
-pub(crate) fn hold_at<Dependency: SourceStarter>(
+pub fn hold_at<Dependency: SourceStarter>(
   clock: LiveClock,
   event_group: &EventGroup,
   say: Publisher,
@@ -321,7 +320,7 @@ pub(crate) fn hold_with(
     EventGroup::Units => Ok(Subscribed::No),
     EventGroup::Path(folder) => match folder.is_absolute().then_some(folder) {
       Some(absolute) => {
-        latch::LocalWakeups::run(crate::watching::watch(clock, absolute.clone(), say))
+        latch::LocalWakeups::run(crate::path_changes::watch(clock, absolute.clone(), say))
           .map(Subscribed::Worker)
       }
       None => Ok(Subscribed::No),
@@ -532,9 +531,8 @@ fn command(
     let Ok(resource) = acquire_release(
       |_: &mut Outage| Ok(running),
       |mut child: BoundToParent, _exit: &Exit<Round, io::Error>| {
-        let _status = console_operating_system_linux::program_lifetime::LiveClock::run(
-          child.terminate_within(CHILD_CLEANUP_TIME),
-        )?;
+        let _status =
+          console_waiting::clock::LiveClock::run(child.terminate_within(CHILD_CLEANUP_TIME))?;
 
         Ok(())
       },

@@ -11,22 +11,23 @@
 //! nothing in it. A node that is a touchscreen is asked its axes when it is
 //! opened, and a finger on it wakes the wait the way a press does.
 
+use console_core_time::Duration;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use console_core_iteration::Step;
 use console_core_logging::warn;
 use console_core_never::Never;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+use rustix::fs::inotify::WatchFlags;
 
 use crate::EMPTY_BATCH;
 use crate::device::{Device, INPUT};
 use crate::directory::{InputDirectory, ReadMode};
+use crate::hotplug::watch_directory;
 use crate::kernel::AbsInfo;
 use console_input_event_devices::presses::{ButtonPress, decode_presses};
 use console_input_event_devices::touches::{ScreenTouch, Span, Touchscreen};
@@ -50,6 +51,15 @@ pub enum Ready {
   No,
 }
 
+impl From<bool> for Ready {
+  fn from(ready: bool) -> Self {
+    match ready {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Woke {
   pub presses: Vec<ButtonPress>,
@@ -66,12 +76,8 @@ impl Devices {
 
   pub(super) fn watch() -> io::Result<Devices> {
     let directory = InputDirectory::grant()?;
-    let notification = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-    inotify::add_watch(
-      &notification,
-      INPUT,
-      WatchFlags::CREATE | WatchFlags::ATTRIB,
-    )?;
+    let notification =
+      watch_directory(Path::new(INPUT), WatchFlags::CREATE | WatchFlags::ATTRIB)?;
     let told = File::from(notification);
 
     let mut devices = Devices {
@@ -98,9 +104,9 @@ impl Devices {
     for name in names {
       let path = Path::new(INPUT).join(&name);
 
-      match known.contains(&path).then_some(()) {
-        Some(()) => continue,
-        None => {}
+      match Membership::from(known.contains(&path)) {
+        Membership::Included => continue,
+        Membership::Excluded => {}
       }
 
       match self
@@ -191,23 +197,12 @@ impl Devices {
         .map_err(io::Error::other)?;
       let timed_out = poll(&mut waiting, timeout.as_ref()).map(|ready| ready == 0)?;
       let mut waiting_2 = waiting.into_iter();
-      let plugged = match ::core::primitive::bool::then_some(
-        waiting_2.next().is_some_and(|fd| !fd.revents().is_empty()),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::No,
+      let plugged = Ready::from(waiting_2.next().is_some_and(|fd| !fd.revents().is_empty()));
+      let also_poll = match also {
+        Some(_descriptor) => waiting_2.next(),
+        None => None,
       };
-      let also_ready = match also {
-        ::core::option::Option::Some(_) => match ::core::primitive::bool::then_some(
-          waiting_2.next().is_some_and(|fd| !fd.revents().is_empty()),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => Ready::Yes,
-          ::core::option::Option::None => Ready::No,
-        },
-        ::core::option::Option::None => Ready::No,
-      };
+      let also_ready = Ready::from(also_poll.is_some_and(|fd| !fd.revents().is_empty()));
       let readable = (0..)
         .zip(waiting_2)
         .filter_map(|(index, fd)| (!fd.revents().is_empty()).then_some(index))
@@ -264,9 +259,9 @@ impl Devices {
     let mut buffer = EMPTY_BATCH;
 
     for (at, mut device) in (0..).zip(std::mem::take(&mut self.held)) {
-      match readable.contains(&at).then_some(()) {
-        Some(()) => {}
-        None => {
+      match Membership::from(readable.contains(&at)) {
+        Membership::Included => {}
+        Membership::Excluded => {
           kept.push(device);
           continue;
         }
@@ -417,5 +412,19 @@ mod tests {
     assert!(devices.held.is_empty());
 
     Ok(())
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

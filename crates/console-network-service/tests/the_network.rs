@@ -164,11 +164,9 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
     signals: &WakeSignals,
     plan: Wait,
   ) -> Result<Observation, TestFault> {
-    match { ::core::primitive::bool::then_some(self.client_state == Client::Finished, ()) } {
-      ::core::option::Option::Some(()) => {
-        return Ok(Observation::Shutdown);
-      }
-      ::core::option::Option::None => {}
+    match self.client_state {
+      Client::Finished => return Ok(Observation::Shutdown),
+      Client::Starting | Client::Connecting | Client::Reading => {}
     }
 
     match (&self.client_state, &device.transmit_capacity, plan) {
@@ -209,10 +207,10 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
       .server_sockets
       .get_mut::<Socket<'_>>(self.server_socket);
 
-    match { ::core::primitive::bool::then_some(socket.can_receive(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match socket.can_receive().then_some(socket) {
+      Some(readable) => {
         let mut received = [0; REQUEST.len()];
-        let complete_request = socket
+        let complete_request = readable
           .receive_slice(&mut received)
           .map(|length| length == REQUEST.len())
           .map_err(|_receive| TestFault::ServerReceive)?;
@@ -221,7 +219,7 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
           .then_some(())
           .ok_or(TestFault::WrongPayload)?;
 
-        let complete_response = socket
+        let complete_response = readable
           .send_slice(RESPONSE)
           .map(|length| length == RESPONSE.len())
           .map_err(|_send| TestFault::ServerSend)?;
@@ -236,15 +234,16 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
           &mut self.server_sockets,
         );
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
-    match { ::core::primitive::bool::then_some(!self.server_device.outgoing.is_empty(), ()) } {
-      ::core::option::Option::Some(()) => {
+    match self.server_device.outgoing.pop_front() {
+      Some(first) => {
+        device.incoming.push_back(first);
         device.incoming.append(&mut self.server_device.outgoing);
         let Ok(()) = signals.device_ready();
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     Ok(Observation::Ready(observed_at))
@@ -275,12 +274,11 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
         self.client_state = Client::Connecting;
       }
       Client::Connecting => {
-        match socket.can_send().then_some(()) {
-          Some(()) => {}
+        let writable = match socket.can_send().then_some(socket) {
+          Some(ready) => ready,
           None => return Ok(ApplicationWork::Drained),
-        }
-
-        let complete_request = socket
+        };
+        let complete_request = writable
           .send_slice(REQUEST)
           .map(|length| length == REQUEST.len())
           .map_err(|_send| TestFault::ClientSend)?;
@@ -292,13 +290,12 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
         self.client_state = Client::Reading;
       }
       Client::Reading => {
-        match socket.can_receive().then_some(()) {
-          Some(()) => {}
+        let readable = match socket.can_receive().then_some(socket) {
+          Some(ready) => ready,
           None => return Ok(ApplicationWork::Drained),
-        }
-
+        };
         let mut received = [0; RESPONSE.len()];
-        let complete_response = socket
+        let complete_response = readable
           .receive_slice(&mut received)
           .map(|length| length == RESPONSE.len())
           .map_err(|_receive| TestFault::ClientReceive)?;
@@ -307,7 +304,7 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
           .then_some(())
           .ok_or(TestFault::WrongPayload)?;
 
-        socket.close();
+        readable.close();
         self.client_state = Client::Finished;
       }
       Client::Finished => {}

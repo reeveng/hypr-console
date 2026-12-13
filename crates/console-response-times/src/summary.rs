@@ -13,9 +13,9 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_u32};
+use console_core_time::Duration;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use crate::line::{Entry, LoadAverage, milliseconds};
 
@@ -73,13 +73,13 @@ pub fn spread(mut took: Vec<Duration>) -> Result<Spread, Never> {
   let Ok(middle) = at_share(&took, Quantile(0.5));
   let Ok(many) = fitted::<_, u32>(took.len());
 
-  let high = match ::core::primitive::bool::then_some(many >= ENOUGH, ()) {
-    ::core::option::Option::Some(()) => {
+  let high = match ::core::cmp::PartialOrd::partial_cmp(&(many), &(ENOUGH)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       let Ok(high) = at_share(&took, Quantile(0.9));
 
       Some(high)
     }
-    ::core::option::Option::None => None,
+    Some(::core::cmp::Ordering::Less) | None => None,
   };
 
   let worst = match took.last().copied() {
@@ -166,12 +166,12 @@ pub fn summarize(about: &About) -> Result<String, Never> {
     about.who, about.what, about.waited.many,
   );
 
-  match ::core::primitive::bool::then_some(about.worst_load.0 >= BUSY, ()) {
-    ::core::option::Option::Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(about.worst_load.0), &(BUSY)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
       said.pop();
       said.push_str(&format!(", on a machine at {:.1}\n", about.worst_load.0));
     }
-    ::core::option::Option::None => {}
+    Some(::core::cmp::Ordering::Less) | None => {}
   }
 
   for (name, spread) in &about.marks {
@@ -180,13 +180,13 @@ pub fn summarize(about: &About) -> Result<String, Never> {
       Some(over) => {
         let Ok(over_2) = milliseconds(over);
 
-        match ::core::primitive::bool::then_some(over_2 >= 1.0, ()) {
-          ::core::option::Option::Some(()) => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(over_2), &(1.0)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
             let Ok(worst_2) = milliseconds(spread.worst);
 
             format!("   worst {worst:.0}ms", worst = worst_2)
           }
-          ::core::option::Option::None => String::new(),
+          Some(::core::cmp::Ordering::Less) | None => String::new(),
         }
       }
       None => String::new(),

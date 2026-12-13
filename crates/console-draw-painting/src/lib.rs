@@ -293,6 +293,20 @@ fn paint(
   Ok(())
 }
 
+enum FastPath {
+  Available,
+  Fallback,
+}
+
+impl From<bool> for FastPath {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Available,
+      false => Self::Fallback,
+    }
+  }
+}
+
 fn clear_ground<'a>(
   canvas: &mut Canvas<'_>,
   frame: Frame,
@@ -310,19 +324,19 @@ fn clear_ground<'a>(
       }),
       rest,
     )) => {
-      match (origin == Point::default()
-        && *at == origin
-        && *size == frame.points
-        && size.width != 0
-        && size.height != 0)
-        .then_some(())
-      {
-        Some(()) => {
+      match FastPath::from(
+        origin == Point::default()
+          && *at == origin
+          && *size == frame.points
+          && size.width != 0
+          && size.height != 0,
+      ) {
+        FastPath::Available => {
           let Ok(ink) = color(*fill);
           let Ok(pixel) = raster::buffer_color(ink);
           (pixel, rest)
         }
-        None => (Color::TRANSPARENT, shapes),
+        FastPath::Fallback => (Color::TRANSPARENT, shapes),
       }
     }
     Some(_) | None => (Color::TRANSPARENT, shapes),
@@ -516,6 +530,20 @@ fn draw_picture(canvas: &mut Canvas<'_>, picture: Picture<&Pixels>) -> Result<()
   )
 }
 
+enum Drawable {
+  Yes,
+  No,
+}
+
+impl From<bool> for Drawable {
+  fn from(drawable: bool) -> Self {
+    match drawable {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 fn cropped(canvas: &mut Canvas<'_>, crop: Cropped<&Pixels>) -> Result<(), Cannot> {
   let Cropped {
     picture,
@@ -523,28 +551,27 @@ fn cropped(canvas: &mut Canvas<'_>, crop: Cropped<&Pixels>) -> Result<(), Cannot
     seen,
   } = crop;
 
-  match ::core::primitive::bool::then_some(
+  match Drawable::from(
     picture.pixels.width > 0
       && picture.pixels.height > 0
       && seen.width > 0.0
       && seen.height > 0.0,
-    (),
   ) {
-    ::core::option::Option::Some(()) => {}
-    ::core::option::Option::None => return Ok(()),
+    Drawable::Yes => {}
+    Drawable::No => return Ok(()),
   }
 
   let Ok(bounds) = picture.bounds();
   let Ok(size) = bounds.size();
 
-  match (bounds.x0.is_finite()
-    && bounds.y0.is_finite()
-    && size.width.is_finite()
-    && size.height.is_finite())
-  .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(()),
+  match Drawable::from(
+    bounds.x0.is_finite()
+      && bounds.y0.is_finite()
+      && size.width.is_finite()
+      && size.height.is_finite(),
+  ) {
+    Drawable::Yes => {}
+    Drawable::No => return Ok(()),
   }
 
   let Ok(x) = narrow_f32(bounds.x0);
@@ -617,14 +644,14 @@ fn fill_picture(
 }
 
 fn triangle_path(triangle: Triangle<f64>) -> Result<Option<Path>, Never> {
-  match triangle
-    .vertices
-    .iter()
-    .all(|point| point.x.is_finite() && point.y.is_finite())
-    .then_some(())
-  {
-    Some(()) => {}
-    None => return Ok(None),
+  match Drawable::from(
+    triangle
+      .vertices
+      .iter()
+      .all(|point| point.x.is_finite() && point.y.is_finite()),
+  ) {
+    Drawable::Yes => {}
+    Drawable::No => return Ok(None),
   }
 
   let [start, second, third] = triangle.vertices.map(|point| {

@@ -6,8 +6,8 @@
 //! after Drawn, and Gone confirms the host finished releasing the panel.
 
 use console_core_geometry::Point;
+use console_core_time::Duration;
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use console_response_times::FELT;
 
@@ -140,10 +140,7 @@ pub fn drew(stage: &mut Desktop) -> CheckResult {
       .iter()
       .any(|name| wanted.get(*name).is_some_and(|color| down.contains(color)));
 
-    match ::core::primitive::bool::then_some(any, ()) {
-      ::core::option::Option::Some(()) => Ready::Yes,
-      ::core::option::Option::None => Ready::NotYet,
-    }
+    Ready::from(any)
   };
 
   expect_ready(any_of(&["panel", "ground"]), || {

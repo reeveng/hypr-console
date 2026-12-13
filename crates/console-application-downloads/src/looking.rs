@@ -9,7 +9,7 @@
 //! asks a person to pick a format anyway, and which file is fetched is decided
 //! in `getting` by a rule that never changes.
 
-use std::time::Duration;
+use console_core_time::Duration;
 
 use console_core_external_programs::Program;
 use console_core_localization::positional;

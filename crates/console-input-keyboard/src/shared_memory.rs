@@ -1,39 +1,35 @@
 //! A sealed keymap descriptor is passed to `zwp_virtual_keyboard_v1_keymap`.
 //! The compositor maps the file and expects a NUL after the xkb source.
 
-use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::FileExt;
 
-use console_core_number_conversion::fitted;
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
+use console_core_interprocess_communication::shared_memory::{
+  SealedMemory, SealedMemoryProvider, sealed_bytes,
+};
+use console_core_time::Effect;
 
-pub fn keymap_file(text: &str) -> io::Result<(OwnedFd, u64)> {
-  let Ok(written) = fitted::<_, u64>(text.len());
-  let long = written.saturating_add(1);
-  let held = memfd_create(
-    "console-keyboard-keymap",
-    MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-  )?;
+#[must_use]
+pub fn keymap_file<Dependency: SealedMemoryProvider>(
+  text: &str,
+) -> impl Effect<(OwnedFd, u64), io::Error, Dependency> {
+  move |memory: &mut Dependency| {
+    let chunks = [text.as_bytes(), &[0]];
+    let SealedMemory { file, length } =
+      sealed_bytes("console-keyboard-keymap", &chunks).run(memory)?;
 
-  ftruncate(&held, long)?;
-
-  let file = File::from(held);
-
-  file.write_all_at(text.as_bytes(), 0)?;
-  file.write_all_at(&[0], written)?;
-
-  let seals = SealFlags::SEAL | SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE;
-
-  fcntl_add_seals(&file, seals)?;
-
-  Ok((OwnedFd::from(file), long))
+    Ok((OwnedFd::from(file), length))
+  }
 }
 
 #[cfg(test)]
 mod tests {
+  use std::fs::File;
+  use std::os::unix::fs::FileExt;
+
+  use console_operating_system_linux::shared_memory::LocalMemory;
   use console_wayland::memory::Shared;
+  use rustix::fs::ftruncate;
   use rustix::io::Errno;
 
   use super::*;
@@ -43,7 +39,7 @@ mod tests {
   #[test]
   fn a_keymap_is_written_and_reads_back_with_its_terminator() -> Result<(), Failure> {
     let text = "xkb_keymap { }";
-    let (held, long) = keymap_file(text)?;
+    let (held, long) = LocalMemory::run(keymap_file(text))?;
     let file = File::from(held);
     let mut bytes = [0; 15];
 
@@ -61,7 +57,7 @@ mod tests {
 
   #[test]
   fn a_keymap_that_has_been_handed_over_cannot_be_rewritten() -> Result<(), Failure> {
-    let (held, _long) = keymap_file("xkb_keymap { }")?;
+    let (held, _long) = LocalMemory::run(keymap_file("xkb_keymap { }"))?;
     let file = File::from(held);
     let refused = file.write_all_at(b"bad", 0);
 

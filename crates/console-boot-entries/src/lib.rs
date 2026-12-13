@@ -354,10 +354,11 @@ impl Snapshot {
       .filter_map(|comment| comment.strip_prefix(APPLY))
       .find(|after| matches!(after.chars().next(), None | Some(' ')));
 
-    Ok(match applied {
-      Some(_) => TakenBy::Apply,
-      None => TakenBy::SomethingElse,
-    })
+    Ok(
+      applied
+        .as_ref()
+        .map_or(TakenBy::SomethingElse, |_| TakenBy::Apply),
+    )
   }
 }
 

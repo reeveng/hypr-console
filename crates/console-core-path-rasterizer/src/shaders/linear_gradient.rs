@@ -2,13 +2,13 @@ use alloc::vec::Vec;
 use core::num::FpCategory;
 
 use console_core_never::Never;
-use console_core_paths::{Scalar, ScalarProximity, ScaleFactors, StrictNum};
+use console_core_paths::{IsFiniteAnswer, Scalar, ScalarProximity, ScaleFactors, StrictNum};
 use console_core_single_instruction_multiple_data::Float32x4;
 
 use crate::pipeline::RasterPipelineBuilder;
 use crate::{Color, ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 
-use super::gradient::{DEGENERATE_THRESHOLD, Gradient};
+use super::gradient::{DEGENERATE_THRESHOLD, Gradient, GradientTransform, SingularTransform};
 
 type GradientLanes = Float32x4<{ cfg!(feature = "simd") }>;
 
@@ -37,9 +37,9 @@ impl LinearGradient {
     let mut direction = end - start;
     let Ok(length) = direction.length();
 
-    match length.is_finite().then_some(()) {
-      Some(()) => {}
-      None => return Ok(None),
+    match IsFiniteAnswer::from(length.is_finite()) {
+      IsFiniteAnswer::Yes => {}
+      IsFiniteAnswer::No => return Ok(None),
     }
 
     match length.is_nearly_zero_within_tolerance(DEGENERATE_THRESHOLD) {
@@ -54,12 +54,10 @@ impl LinearGradient {
       ScalarProximity::OutsideTolerance => {}
     }
 
-    let Ok(inverse) = transform.invert();
-
-    match inverse {
-      Some(_) => {}
-      None => return Ok(None),
-    }
+    let valid_transform = match GradientTransform::checked(transform) {
+      Ok(invertible) => invertible,
+      Err(SingularTransform) => return Ok(None),
+    };
 
     let reciprocal = match length.classify() {
       FpCategory::Zero => 0.0,
@@ -87,7 +85,7 @@ impl LinearGradient {
       x: reciprocal,
       y: reciprocal,
     });
-    let Ok(gradient) = Gradient::new(stops, mode, transform, unit);
+    let Ok(gradient) = Gradient::new(stops, mode, valid_transform, unit);
 
     Ok(gradient.map(|base| Shader::LinearGradient(Self { base })))
   }
@@ -130,23 +128,23 @@ fn average_gradient_color(points: &[GradientStop]) -> Result<Option<Color>, Neve
     blend += half * width * (end_color + start_color);
   }
 
-  match (first.position.get() > 0.0).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(first.position.get()), &(0.0)) {
+    Some(::core::cmp::Ordering::Greater) => {
       let Ok(color) = load_color(first.color);
       let Ok(coverage) = GradientLanes::splat(first.position.get());
       blend += coverage * color;
     }
-    None => {}
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
-  match (last.position.get() < 1.0).then_some(()) {
-    Some(()) => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(last.position.get()), &(1.0)) {
+    Some(::core::cmp::Ordering::Less) => {
       let Ok(color) = load_color(last.color);
       let Ok(one) = GradientLanes::splat(1.0);
       let Ok(coverage) = GradientLanes::splat(last.position.get());
       blend += (one - coverage) * color;
     }
-    None => {}
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
   let [red, green, blue, alpha]: [f32; 4] =

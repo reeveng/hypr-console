@@ -23,17 +23,19 @@
 //! machine to sleep or stops it. What a press on it asks for is run here, as
 //! the person whose session is locked.
 
+use console_palette::spent;
 use std::process::ExitCode;
-use std::time::Instant;
 
-use console_core_color::palette::LocalPalette;
-use console_core_color::palette::{self, Wearing, WearingError};
+use console_compositor::native::Protection;
+use console_core_color::palette::{Wearing, WearingError};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_geometry::Size;
+use console_core_internal_programs::LOCK_RECOVER;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_shapes::{Edge, Panel, Round, Shape};
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{Machine, Transition, portable::Effect};
 use console_core_time::MonotonicClock;
 use console_draw_painting::{Rendered, painter};
 use console_draw_surface::{Closed, Lock, Surface, SurfaceError, Unlocked};
@@ -46,14 +48,15 @@ use console_login_greeter::picture::{Worn, over_a_session};
 use console_login_greeter::session::{heard, press};
 use console_login_window::Availability;
 use console_login_window::stored_pattern::{Hash, PatternAttempts, StoredPattern};
-use console_program_contract::{Effect, Event, Exit};
+use console_program_contract::{Event, Exit};
 use console_status_bar::clock::{self, Standing};
 use console_status_bar::showing;
-use console_waiting::clock::SystemMonotonicClock;
 
 const WHO: &str = "lock-screen";
 const NO_UNLOCK_METHOD: u8 = 78;
 
+#[path = "lock-screen/host.rs"]
+mod host;
 #[path = "lock-screen/idle_daemon/mod.rs"]
 mod idle_daemon;
 #[path = "lock-screen/preparation.rs"]
@@ -61,6 +64,7 @@ mod preparation;
 #[path = "lock-screen/unlock.rs"]
 mod unlock;
 
+use host::{LocalHost, RecoverySocket, Services};
 use unlock::{Confirmation, InputDisposition, Unlock};
 
 const UNLOCK: &str = "Unlock";
@@ -99,16 +103,40 @@ enum Welcomed {
   No,
 }
 
+enum Request {
+  Lock,
+  Recover,
+}
+
+enum PatternState {
+  Present,
+  Absent,
+  Unreadable,
+}
+
 fn main() -> ExitCode {
+  const RECOVER: &str = LOCK_RECOVER.spelling;
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
   let options = arguments.split_first();
   let command = options.map(|(mode, rest)| (mode.to_str(), rest));
   let result = match command {
     None => {
-      let Ok(status) = show_lock();
+      let _installed = install_journal();
+      let Ok(status) = show_lock(Request::Lock).run(&mut LocalHost::default());
       return status;
     }
-    Some((Some("idle"), [])) => idle_daemon::run(),
+    Some((Some(RECOVER), [])) => {
+      let _installed = install_journal();
+      let Ok(status) = show_lock(Request::Recover).run(&mut LocalHost::default());
+      return status;
+    }
+    Some((Some("idle"), [])) => install_journal()
+      .map_err(|_installed| {
+        Box::<dyn std::error::Error>::from(std::io::Error::other(
+          "a log destination is already installed",
+        ))
+      })
+      .and_then(|()| idle_daemon::run().run(&mut idle_daemon::LocalServices::default())),
     Some(_) => {
       eprintln!("Usage: {WHO} [idle]");
       return ExitCode::FAILURE;
@@ -124,80 +152,136 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
-fn show_lock() -> core::result::Result<ExitCode, Never> {
+fn install_journal() -> Result<(), console_core_logging::AlreadyInstalled> {
   static JOURNAL: console_core_logging::LogDestination = console_core_logging::LogDestination {
     minimum: console_core_logging::Severity::Info,
     write: |record| eprintln!("{}", record.message),
   };
-  let _installed =
-    console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
-  let Ok(ran) = ran();
 
-  Ok(match ran {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(why) => {
-      eprintln!("{WHO}: {why}");
-
-      match why {
-        LockScreenError::NoUnlockMethod => ExitCode::from(NO_UNLOCK_METHOD),
-        LockScreenError::Denied
-        | LockScreenError::Palette(_)
-        | LockScreenError::Surface(_)
-        | LockScreenError::Ready(_) => ExitCode::FAILURE,
-      }
-    }
-  })
+  console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL))
 }
 
-fn ran() -> Result<Result<(), LockScreenError>, Never> {
-  let Ok(stored) = console_lock_screen::session_pattern();
-  let Ok(preferred) = console_lock_screen::preferred();
-  let Ok(chosen) = console_lock_screen::for_method(&stored, preferred);
+#[must_use]
+fn show_lock<Dependency: Services>(request: Request) -> impl Effect<ExitCode, Never, Dependency> {
+  move |services: &mut Dependency| {
+    Ok(match lock_session(request, services) {
+      Ok(()) => ExitCode::SUCCESS,
+      Err(why) => {
+        eprintln!("{WHO}: {why}");
 
-  match chosen {
-    LockScreen::Off => {
-      return Ok(
-        console_readiness::LocalServiceManager::run(console_readiness::ready())
-          .map_err(LockScreenError::Ready),
-      );
+        match why {
+          LockScreenError::NoUnlockMethod => ExitCode::from(NO_UNLOCK_METHOD),
+          LockScreenError::Denied
+          | LockScreenError::Palette(_)
+          | LockScreenError::Surface(_)
+          | LockScreenError::Ready(_) => ExitCode::FAILURE,
+        }
+      }
+    })
+  }
+}
+
+#[doc = "During recovery, claim the inherited Wayland descriptor before starting helpers. The connector marks it close-on-exec."]
+fn lock_session(request: Request, services: &mut impl Services) -> Result<(), LockScreenError> {
+  let inherited = match request {
+    Request::Lock => {
+      let Ok(protection) = services.protection();
+
+      match protection {
+        Some(Protection::Locked) => {
+          return console_readiness::ready()
+            .run(services.manager())
+            .map_err(LockScreenError::Ready);
+        }
+        Some(Protection::Securing | Protection::Unlocked) | None => None,
+      }
     }
-    LockScreen::On => {}
+    Request::Recover => {
+      let Ok(socket) = services.recovery_socket();
+
+      match socket {
+        RecoverySocket::Inherited => {
+          let recovered = Surface::connect()
+            .run(services.wayland())
+            .map_err(LockScreenError::Surface)?;
+
+          Some(recovered)
+        }
+        RecoverySocket::Missing => return Err(LockScreenError::Denied),
+      }
+    }
+  };
+  let Ok(stored) = console_lock_screen::session_pattern().run(services.preferences());
+  let Ok(preferred) = console_lock_screen::preferred().run(services.preferences());
+  let Ok(chosen) =
+    console_lock_screen::for_method(&stored, preferred).run(services.preferences());
+
+  match (chosen, &inherited) {
+    (LockScreen::Off, None) => {
+      return console_readiness::ready()
+        .run(services.manager())
+        .map_err(LockScreenError::Ready);
+    }
+    (LockScreen::On, _) | (LockScreen::Off, Some(_)) => {}
   }
 
-  let (hash, opening, pattern) = match &stored {
-    Ok(StoredPattern::Hash(hash)) => (Some(hash), Status::Waiting, Availability::Available),
-    Ok(StoredPattern::Absent) => (None, Status::Waiting, Availability::Unavailable),
+  let (hash, opening, pattern, pattern_state) = match &stored {
+    Ok(StoredPattern::Hash(hash)) => (
+      Some(hash),
+      Status::Waiting,
+      Availability::Available,
+      PatternState::Present,
+    ),
+    Ok(StoredPattern::Absent) => (
+      None,
+      Status::Waiting,
+      Availability::Unavailable,
+      PatternState::Absent,
+    ),
     Err(fault) => {
       eprintln!("{WHO}: {fault}");
       (
         None,
         Status::Message(PATTERN_UNAVAILABLE.to_owned()),
         Availability::Unavailable,
+        PatternState::Unreadable,
       )
     }
   };
-  let Ok(unlock) = Unlock::prepare(preferred, pattern);
+  let Ok(unlock) = Unlock::prepare(preferred, pattern).run(services.credentials());
   let Ok(first) = unlock.first_method();
-  let pattern_absent = matches!(stored, Ok(StoredPattern::Absent));
 
-  Ok(match (first, pattern_absent) {
-    (None, true) => Err(LockScreenError::NoUnlockMethod),
-    (Some(_), _) | (None, false) => lock(hash, opening, unlock),
-  })
+  match (first, pattern_state) {
+    (None, PatternState::Absent) => Err(LockScreenError::NoUnlockMethod),
+    (Some(_), _) | (None, PatternState::Present | PatternState::Unreadable) => {
+      lock(inherited, hash, opening, unlock, services)
+    }
+  }
 }
 
-fn worn() -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = LocalPalette::run(palette::spent())?;
+fn worn(
+  palette: &mut impl console_palette::Sources,
+) -> Result<(Wearing, showing::Wearing), WearingError> {
+  let spent = spent().run(palette)?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
   Ok((ring, bar))
 }
 
-fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), LockScreenError> {
-  let connected = Surface::run(Surface::connect());
-  let mut surface = connected.map_err(LockScreenError::Surface)?;
+fn lock(
+  inherited: Option<Surface>,
+  hash: Option<&Hash>,
+  opening: Status,
+  unlock: Unlock,
+  services: &mut impl Services,
+) -> Result<(), LockScreenError> {
+  let mut surface = match inherited {
+    Some(surface) => surface,
+    None => Surface::connect()
+      .run(services.wayland())
+      .map_err(LockScreenError::Surface)?,
+  };
   let locking = surface.perform(Surface::lock(WHO));
   let lock = locking.map_err(LockScreenError::Surface)?;
 
@@ -206,15 +290,15 @@ fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), Lock
     Lock::Waiting | Lock::Acquired => {}
   }
 
-  let (ring, bar) = worn().map_err(LockScreenError::Palette)?;
+  let (ring, bar) = worn(services.palette()).map_err(LockScreenError::Palette)?;
   let worn_2 = Worn {
     ring: &ring,
     bar: &bar,
   };
   let Ok(Transition { state, effects: _ }) = Greeter::initial_transition(&opening, None);
-  let Ok(standing) = clock::LocalClock::run(clock::current());
-  let Ok(read_out) = bar::LocalBar::run(bar::read_all());
-  let Ok(greeting) = SystemMonotonicClock::run(answered(
+  let Ok(standing) = clock::current().run(services.clock());
+  let Ok(read_out) = bar::read_all().run(services.bar());
+  let Ok(greeting) = answered(
     Answering {
       state,
       welcomed: Welcomed::No,
@@ -222,7 +306,8 @@ fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), Lock
     },
     read_out,
     hash,
-  ));
+  )
+  .run(services);
   let nothing_drawn = showing::Rendered {
     shapes: Vec::new(),
     room: Size {
@@ -241,9 +326,9 @@ fn lock(hash: Option<&Hash>, opening: Status, unlock: Unlock) -> Result<(), Lock
     unlock,
   };
 
-  let ended = iterate(locked, |locked_2| {
-    Ok(match round(locked_2, worn_2, hash) {
-      Ok(Step::Again(locked_3)) => Step::Again(locked_3),
+  let ended = iterate((locked, services), |(locked_2, host)| {
+    Ok(match round(locked_2, worn_2, hash, host) {
+      Ok(Step::Again(locked_3)) => Step::Again((locked_3, host)),
       Ok(Step::Halt(())) => Step::Halt(Ok(())),
       Err(fault) => Step::Halt(Err(fault)),
     })
@@ -269,6 +354,7 @@ fn round(
   locked: LockBehavior,
   worn: Worn<'_>,
   hash: Option<&Hash>,
+  services: &mut impl Services,
 ) -> Result<Step<LockBehavior, ()>, LockScreenError> {
   let LockBehavior {
     mut surface,
@@ -293,7 +379,7 @@ fn round(
 
   match (lock, notified) {
     (Lock::Acquired, Notified::No) => {
-      let readied = console_readiness::LocalServiceManager::run(console_readiness::ready());
+      let readied = console_readiness::ready().run(services.manager());
 
       readied.map_err(LockScreenError::Ready)?;
 
@@ -318,7 +404,7 @@ fn round(
     | (Lock::Waiting | Lock::Denied, Welcomed::Yes | Welcomed::No) => {}
   }
 
-  let Ok(patience) = clock::LocalClock::run(clock::until_the_minute_turns());
+  let Ok(patience) = clock::until_the_minute_turns().run(services.clock());
   let waited = surface.perform(Surface::wait(
     &({
       let Ok(explicit_value) = unlock.descriptors();
@@ -336,31 +422,29 @@ fn round(
     Closed::No => {}
   }
 
-  let Ok(keys) = surface.key_presses();
+  let Ok(keys) = surface.physical_key_presses();
   let Ok(pointer) = surface.pointer_events();
   let Ok(logical) = surface.logical();
   let mut events = Vec::new();
   let Ok(held) = surface.locked();
 
-  match {
-    ::core::primitive::bool::then_some(notified == Notified::Yes && held == Lock::Acquired, ())
-  } {
-    ::core::option::Option::Some(()) => {
+  match (notified, held) {
+    (Notified::Yes, Lock::Acquired) => {
       let Ok(method) = unlock.method();
       let state = &mut greeting.state;
 
       for key in keys {
-        let Ok(disposition) = match state.bar.focus {
-          Some(_) => Ok(InputDisposition::ForwardToGreeter),
-          None => {
+        let Ok(disposition) = match Equality::from(state.bar.focus.is_some()) {
+          Equality::Equal => Ok(InputDisposition::ForwardToGreeter),
+          Equality::Unequal => {
             let Ok(focus) = state.pattern_focus();
-            unlock.key(key, focus)
+            unlock.key(key, focus, services.credentials())
           }
         };
 
         match disposition {
           InputDisposition::ForwardToGreeter => {
-            let Ok(pressed) = press(key.key);
+            let Ok(pressed) = press(key.translated.key);
             events.extend(pressed.map(GreeterEvent::Pressed));
           }
           InputDisposition::Handled => {}
@@ -374,7 +458,7 @@ fn round(
           Some(
             GreeterEvent::Touched(_) | GreeterEvent::Pressed(_) | GreeterEvent::Received(_),
           )
-          | None => unlock.pointer(event, logical),
+          | None => unlock.pointer(event, logical, services.credentials()),
         };
 
         match disposition {
@@ -385,22 +469,15 @@ fn round(
         }
       }
 
-      match {
-        ::core::primitive::bool::then_some(
-          method
-            != ({
-              let Ok(explicit_value) = unlock.method();
-              explicit_value
-            }),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
+      let Ok(selected) = unlock.method();
+
+      match Equality::from(method == selected) {
+        Equality::Unequal => {
           let Ok(pattern) = state.greeting.pattern.cleared();
           state.greeting.pattern = pattern;
           events.retain(|event| matches!(event, GreeterEvent::Bar(_)));
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
       let Ok(confirmation) = unlock.verified();
@@ -412,12 +489,12 @@ fn round(
         Confirmation::AwaitingInput => {}
       }
     }
-    ::core::option::Option::None => {}
+    (Notified::No, _) | (Notified::Yes, Lock::Waiting | Lock::Denied) => {}
   }
 
-  let Ok((standing_2, read_out)) = bar::LocalBar::run(bar::again(standing));
+  let Ok((standing_2, read_out)) = bar::again(standing).run(services.bar());
   events.extend(read_out);
-  let Ok(greeting_2) = SystemMonotonicClock::run(answered(greeting, events, hash));
+  let Ok(greeting_2) = answered(greeting, events, hash).run(services);
 
   Ok(Step::Again(LockBehavior {
     surface,
@@ -438,24 +515,32 @@ struct Answering {
 }
 
 #[must_use]
-fn answered<'clock, Dependency: MonotonicClock<Instant = Instant>>(
+fn answered<Dependency: Services>(
   answering: Answering,
   events: Vec<GreeterEvent>,
   hash: Option<&Hash>,
-) -> impl console_core_time::Effect<Answering, Never, &'clock Dependency> {
-  move |clock: &mut &'clock Dependency| answered_with(answering, events, hash, *clock)
+) -> impl Effect<Answering, Never, Dependency> {
+  move |services: &mut Dependency| answered_with(answering, events, hash, services)
 }
 
 fn answered_with(
   answering: Answering,
   events: Vec<GreeterEvent>,
   hash: Option<&Hash>,
-  clock: &impl MonotonicClock<Instant = Instant>,
+  services: &mut impl Services,
 ) -> Result<Answering, Never> {
   let unanswered = answering.clone();
-  let ended = iterate((answering, events), |(answering_2, events_2)| {
-    answering_round(answering_2, events_2, hash, clock)
-  });
+  let ended = iterate(
+    (answering, events, services),
+    |(answering_2, events_2, host)| {
+      let Ok(step) = answering_round(answering_2, events_2, hash, host);
+
+      Ok(match step {
+        Step::Again((next, replies)) => Step::Again((next, replies, host)),
+        Step::Halt(answer) => Step::Halt(answer),
+      })
+    },
+  );
 
   Ok(match ended {
     Ok(answered) => answered,
@@ -469,10 +554,10 @@ fn answering_round(
   answering: Answering,
   events: Vec<GreeterEvent>,
   hash: Option<&Hash>,
-  clock: &impl MonotonicClock<Instant = Instant>,
+  services: &mut impl Services,
 ) -> Result<AnsweringRound, Never> {
-  let (answering_2, replies) = events.into_iter().fold(
-    (answering, Vec::new()),
+  let (answering_2, replies, _host) = events.into_iter().fold(
+    (answering, Vec::new(), services),
     |(
       Answering {
         state,
@@ -480,6 +565,7 @@ fn answering_round(
         mut attempts,
       },
       mut replies,
+      host,
     ),
      event| {
       let Ok(Transition {
@@ -489,30 +575,30 @@ fn answering_round(
 
       for effect in effects {
         match effect {
-          Effect::Custom(GreeterEffect::Send(said)) => {
-            let Ok(now) = clock.now();
+          console_program_contract::Effect::Custom(GreeterEffect::Send(said)) => {
+            let Ok(now) = host.monotonic().now();
             let Ok(reply) = respond(&said, hash, &mut attempts, now);
 
             replies.extend(reply.map(GreeterEvent::Received));
           }
-          Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) = bar::LocalBar::run(bar::carried(asked));
+          console_program_contract::Effect::Custom(GreeterEffect::Bar(asked)) => {
+            let Ok(heard) = bar::carried(asked).run(host.bar());
 
             replies.extend(heard);
           }
-          Effect::Stop(Exit::Success) => welcomed = Welcomed::Yes,
-          Effect::Stop(Exit::Failure(_)) => {}
-          Effect::Run(_)
-          | Effect::Stream(_)
-          | Effect::Fork(_)
-          | Effect::Interrupt(_)
-          | Effect::Prompt(_)
-          | Effect::Spawn(_)
-          | Effect::Subscribe(_)
-          | Effect::Unsubscribe(_)
-          | Effect::Write(_)
-          | Effect::Notify(_)
-          | Effect::Print(_) => {}
+          console_program_contract::Effect::Stop(Exit::Success) => welcomed = Welcomed::Yes,
+          console_program_contract::Effect::Stop(Exit::Failure(_)) => {}
+          console_program_contract::Effect::Run(_)
+          | console_program_contract::Effect::Stream(_)
+          | console_program_contract::Effect::Fork(_)
+          | console_program_contract::Effect::Interrupt(_)
+          | console_program_contract::Effect::Prompt(_)
+          | console_program_contract::Effect::Spawn(_)
+          | console_program_contract::Effect::Subscribe(_)
+          | console_program_contract::Effect::Unsubscribe(_)
+          | console_program_contract::Effect::Write(_)
+          | console_program_contract::Effect::Notify(_)
+          | console_program_contract::Effect::Print(_) => {}
         }
       }
 
@@ -523,6 +609,7 @@ fn answering_round(
           attempts,
         },
         replies,
+        host,
       )
     },
   );
@@ -572,20 +659,13 @@ fn draw(surface: &mut Surface, drawing: Drawing<'_>) -> Result<showing::Rendered
     }
   };
   let Ok(()) = unlock.paint(logical_3, worn.ring, &mut shapes);
+  let Ok(method) = unlock.method();
 
-  match {
-    ::core::primitive::bool::then_some(
-      ({
-        let Ok(explicit_value) = unlock.method();
-        explicit_value
-      }) != Method::Pattern,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
+  match method {
+    Method::Fingerprint | Method::Password => {
       shapes.extend(bar_2.shapes.iter().cloned());
     }
-    ::core::option::Option::None => {}
+    Method::Pattern => {}
   }
 
   let Ok(wanted) = rendered.wanted(shapes);

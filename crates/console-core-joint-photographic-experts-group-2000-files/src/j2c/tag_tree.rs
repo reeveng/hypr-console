@@ -74,12 +74,14 @@ impl TagTree {
     limit: u32,
     nodes: &mut [TagNode],
   ) -> core::result::Result<Option<u32>, Never> {
-    match ::core::primitive::bool::then_some(
-      position.x < self.size.width && position.y < self.size.height,
-      (),
+    use core::cmp::Ordering::Less;
+
+    match (
+      position.x.cmp(&self.size.width),
+      position.y.cmp(&self.size.height),
     ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return Ok(None),
+      (Less, Less) => {}
+      _ => return Ok(None),
     }
 
     let Ok(root_level) = root_level(self.size);

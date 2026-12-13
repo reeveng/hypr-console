@@ -17,4 +17,5 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
+console-core-internal-programs = { workspace = true, features = ["std"] }
 console-program-lifetime.workspace = true

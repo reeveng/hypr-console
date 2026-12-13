@@ -21,18 +21,18 @@ pub struct OpusAtom {
 
 impl Atom for OpusAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
-    match ::core::primitive::bool::then_some(header.data_len < MIN_DOPS_SIZE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(header.data_len), &(MIN_DOPS_SIZE)) {
+      Some(::core::cmp::Ordering::Less) => {
         return decode_error("isomp4 (opus): opus identification header too short");
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
-    match ::core::primitive::bool::then_some(header.data_len > MAX_DOPS_SIZE, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(header.data_len), &(MAX_DOPS_SIZE)) {
+      Some(::core::cmp::Ordering::Greater) => {
         return decode_error("isomp4 (opus): opus identification header too large");
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let dops = reader.read_boxed_slice_exact(header.data_len)?;

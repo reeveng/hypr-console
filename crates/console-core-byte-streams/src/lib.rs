@@ -39,14 +39,6 @@ pub use bit::{
 };
 pub use buf_reader::BufReader;
 pub use console_core_checksums::Checksum;
-#[cfg_attr(
-  dylint_lib = "explicit106_no_import_alias",
-  expect(
-    explicit106_no_import_alias,
-    reason = "preserves the public FlagBit name for the shared Bit type"
-  )
-)]
-pub use console_core_computer_concepts::Bit as FlagBit;
 pub use media_source_stream::{MediaSourceStream, MediaSourceStreamOptions};
 pub use monitor_stream::MonitorStream;
 pub use scoped_stream::ScopedStream;
@@ -76,14 +68,14 @@ pub trait MediaSource: io::Read + io::Seek + Send + Sync {
 
 impl MediaSource for std::fs::File {
   fn seeking(&self) -> Seeking {
-    match self.metadata() {
+    match console_operating_system_files::metadata(self) {
       Ok(metadata) => Seeking::from(metadata.is_file()),
       Err(_unknown) => Seeking::ForwardOnly,
     }
   }
 
   fn byte_len(&self) -> Option<u64> {
-    match self.metadata() {
+    match console_operating_system_files::metadata(self) {
       Ok(metadata) => Some(metadata.len()),
       Err(_unknown) => None,
     }

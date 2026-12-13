@@ -26,14 +26,14 @@ impl<T> KeyStorage<T> {
       None => 0,
     };
 
-    match ::core::primitive::bool::then_some(max > DENSE_KEYCODE_LIMIT, ()) {
-      ::core::option::Option::Some(()) => {
+    match ::core::cmp::PartialOrd::partial_cmp(&(max), &(DENSE_KEYCODE_LIMIT)) {
+      Some(::core::cmp::Ordering::Greater) => {
         map.shrink_to_fit();
         return Ok(Self {
           storage: Storage::Map(map),
         });
       }
-      ::core::option::Option::None => {}
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
     let Ok(slots) = index(max.saturating_add(1));

@@ -11,6 +11,15 @@ pub(super) enum Eligibility {
   Offer,
 }
 
+impl From<bool> for Eligibility {
+  fn from(suppressed: bool) -> Self {
+    match suppressed {
+      true => Self::Suppressed,
+      false => Self::Offer,
+    }
+  }
+}
+
 pub(super) enum Delivery {
   Posted,
   Deferred,

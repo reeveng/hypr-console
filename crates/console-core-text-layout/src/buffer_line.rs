@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use core::mem;
 
 use crate::{
@@ -76,11 +77,10 @@ impl BufferLine {
       let text_2 = text.as_ref();
 
       Ok(
-        match ::core::primitive::bool::then_some(
-          text_2 != self.text || ending != self.ending || attrs_list != self.attrs_list,
-          (),
+        match Equality::from(
+          text_2 == self.text && ending == self.ending && attrs_list == self.attrs_list,
         ) {
-          ::core::option::Option::Some(()) => {
+          Equality::Unequal => {
             self.text.clear();
             self.text.push_str(text_2);
             self.ending = ending;
@@ -90,7 +90,7 @@ impl BufferLine {
 
             crate::Modification::Different
           }
-          ::core::option::Option::None => crate::Modification::Unchanged,
+          Equality::Equal => crate::Modification::Unchanged,
         },
       )
     }
@@ -109,18 +109,16 @@ impl BufferLine {
     ending: LineEnding,
   ) -> Result<crate::Modification, console_core_never::Never> {
     {
-      Ok(
-        match ::core::primitive::bool::then_some(ending != self.ending, ()) {
-          ::core::option::Option::Some(()) => {
-            self.ending = ending;
+      Ok(match Equality::from(ending == self.ending) {
+        Equality::Unequal => {
+          self.ending = ending;
 
-            let Ok(()) = self.reset_shaping();
+          let Ok(()) = self.reset_shaping();
 
-            crate::Modification::Different
-          }
-          ::core::option::Option::None => crate::Modification::Unchanged,
-        },
-      )
+          crate::Modification::Different
+        }
+        Equality::Equal => crate::Modification::Unchanged,
+      })
     }
   }
 
@@ -133,18 +131,16 @@ impl BufferLine {
     attrs_list: AttrsList,
   ) -> Result<crate::Modification, console_core_never::Never> {
     {
-      Ok(
-        match ::core::primitive::bool::then_some(attrs_list != self.attrs_list, ()) {
-          ::core::option::Option::Some(()) => {
-            self.attrs_list = attrs_list;
+      Ok(match Equality::from(attrs_list == self.attrs_list) {
+        Equality::Unequal => {
+          self.attrs_list = attrs_list;
 
-            let Ok(()) = self.reset_shaping();
+          let Ok(()) = self.reset_shaping();
 
-            crate::Modification::Different
-          }
-          ::core::option::Option::None => crate::Modification::Unchanged,
-        },
-      )
+          crate::Modification::Different
+        }
+        Equality::Equal => crate::Modification::Unchanged,
+      })
     }
   }
 
@@ -157,18 +153,16 @@ impl BufferLine {
     align: Option<Align>,
   ) -> Result<crate::Modification, console_core_never::Never> {
     {
-      Ok(
-        match ::core::primitive::bool::then_some(align != self.align, ()) {
-          ::core::option::Option::Some(()) => {
-            self.align = align;
+      Ok(match Equality::from(align == self.align) {
+        Equality::Unequal => {
+          self.align = align;
 
-            let Ok(()) = self.reset_layout();
+          let Ok(()) = self.reset_layout();
 
-            crate::Modification::Different
-          }
-          ::core::option::Option::None => crate::Modification::Unchanged,
-        },
-      )
+          crate::Modification::Different
+        }
+        Equality::Equal => crate::Modification::Unchanged,
+      })
     }
   }
 
@@ -184,8 +178,8 @@ impl BufferLine {
       let Ok(defaults) = other.attrs_list.defaults();
       let Ok(own_defaults) = self.attrs_list.defaults();
 
-      match ::core::primitive::bool::then_some(defaults != own_defaults, ()) {
-        ::core::option::Option::Some(()) => {
+      match Equality::from(defaults == own_defaults) {
+        Equality::Unequal => {
           let Ok(()) = self.attrs_list.add_span(
             (match console_core_number_conversion::fitted::<_, u32>(len) {
               Ok(value) => value,
@@ -208,7 +202,7 @@ impl BufferLine {
             },
           );
         }
-        ::core::option::Option::None => {}
+        Equality::Equal => {}
       }
 
       let Ok(spans_iter) = other.attrs_list.spans_iter();
@@ -340,6 +334,25 @@ impl BufferLine {
         | (Cached::Used(_), Cached::Unused(_))
         | (Cached::Unused(_), Cached::Unused(_)) => crate::Reshaping::Needed,
       })
+    }
+  }
+
+  pub(crate) fn reset_cached_tabs(&mut self) -> Result<(), console_core_never::Never> {
+    match self.shape_opt {
+      Cached::Unused(_) => Ok(()),
+      Cached::Used(_) => match crate::Presence::from(self.text.contains('\t')) {
+        crate::Presence::Present => self.reset_shaping(),
+        crate::Presence::Absent => Ok(()),
+      },
+    }
+  }
+
+  pub(crate) fn reset_layout_for_cached_shape(
+    &mut self,
+  ) -> Result<(), console_core_never::Never> {
+    match self.shape_opt {
+      Cached::Used(_) => self.reset_layout(),
+      Cached::Unused(_) => Ok(()),
     }
   }
 

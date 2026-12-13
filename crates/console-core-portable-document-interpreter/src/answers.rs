@@ -7,6 +7,15 @@ pub enum CffProgram {
   NotCff,
 }
 
+impl From<bool> for CffProgram {
+  fn from(is_cff: bool) -> Self {
+    match is_cff {
+      true => Self::Cff,
+      false => Self::NotCff,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CidKeying {
   CidKeyed,
@@ -31,6 +40,15 @@ pub enum ImageSize {
   TooLarge,
 }
 
+impl From<bool> for ImageSize {
+  fn from(fits: bool) -> Self {
+    match fits {
+      true => Self::Decodable,
+      false => Self::TooLarge,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexedSpace {
   Indexed,
@@ -53,6 +71,15 @@ pub enum LabProfile {
 pub enum Masking {
   Masked,
   Unmasked,
+}
+
+impl From<bool> for Masking {
+  fn from(masked: bool) -> Self {
+    match masked {
+      true => Self::Masked,
+      false => Self::Unmasked,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +116,15 @@ pub enum PatternSpace {
 pub enum Serifs {
   Serif,
   SansSerif,
+}
+
+impl From<bool> for Serifs {
+  fn from(serif: bool) -> Self {
+    match serif {
+      true => Self::Serif,
+      false => Self::SansSerif,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,10 +169,28 @@ pub enum Symbolism {
   Symbolic,
 }
 
+impl From<bool> for Symbolism {
+  fn from(symbolic: bool) -> Self {
+    match symbolic {
+      true => Self::Symbolic,
+      false => Self::NonSymbolic,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type1Program {
   Type1,
   NotType1,
+}
+
+impl From<bool> for Type1Program {
+  fn from(is_type1: bool) -> Self {
+    match is_type1 {
+      true => Self::Type1,
+      false => Self::NotType1,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

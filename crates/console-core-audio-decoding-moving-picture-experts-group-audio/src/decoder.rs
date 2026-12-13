@@ -18,6 +18,7 @@ use console_core_audio_decoding_interfaces::formats::Packet;
 use console_core_audio_decoding_interfaces::io::FiniteStream;
 use console_core_audio_decoding_interfaces::support_codec;
 use console_core_byte_streams::BufReader;
+use console_core_computer_concepts::Equality;
 
 use crate::common::{FrameHeader, Infallible, Layer, spec};
 use crate::header::read_frame_header;
@@ -91,12 +92,9 @@ impl MpaDecoder {
     let Ok(mut reader) = packet.as_buf_reader();
     let header = read_frame_header(&mut reader)?;
 
-    match ::core::primitive::bool::then_some(
-      u64::from(header.frame_size) == reader.bytes_available(),
-      (),
-    ) {
-      ::core::option::Option::Some(()) => {}
-      ::core::option::Option::None => return decode_error("mpa: invalid packet length"),
+    match Equality::from(u64::from(header.frame_size) == reader.bytes_available()) {
+      Equality::Equal => {}
+      Equality::Unequal => return decode_error("mpa: invalid packet length"),
     }
 
     let Ok(frame_spec) = spec(&header);

@@ -10,6 +10,7 @@
 //! The CLI supplies observations and carries out effects. A check must answer
 //! before the machine asks for the next one, and its reply names the check.
 
+use console_core_computer_concepts::Equality;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -232,11 +233,10 @@ fn next_check(completion: Completion, mut remaining: VecDeque<Step>) -> Turn {
 }
 
 fn reviewed(before: Before, after: Checkout) -> Turn {
-  let same =
-    match ::core::primitive::bool::then_some(before.checkout.tree_id == after.tree_id, ()) {
-      Some(()) => Same::Yes,
-      None => Same::No,
-    };
+  let same = match Equality::from(before.checkout.tree_id == after.tree_id) {
+    Equality::Equal => Same::Yes,
+    Equality::Unequal => Same::No,
+  };
   let Ok(record) = record(before.checkout.tree, after.tree, same);
 
   match record {
@@ -303,14 +303,12 @@ pub fn earlier(tree: Tree, now: &str, recorded: Option<&str>) -> Result<Earlier,
     .filter(|tree_3| !tree_3.is_empty());
 
   Ok(match (tree, since) {
-    (Tree::Committed, Some(since_2)) => {
-      match ::core::primitive::bool::then_some(since_2 == now, ()) {
-        ::core::option::Option::Some(()) => Earlier::Passed,
-        ::core::option::Option::None => Earlier::Ask {
-          since: Some(since_2),
-        },
-      }
-    }
+    (Tree::Committed, Some(since_2)) => match Equality::from(since_2 == now) {
+      Equality::Equal => Earlier::Passed,
+      Equality::Unequal => Earlier::Ask {
+        since: Some(since_2),
+      },
+    },
     (Tree::Committed, None) | (Tree::Loose, None) => Earlier::Ask { since: None },
     (Tree::Loose, Some(since_3)) => Earlier::Ask {
       since: Some(since_3),

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-computer-concepts.workspace = true
 console-core-color.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
@@ -18,6 +19,7 @@ console-draw-surface.workspace = true
 console-input-event-devices.workspace = true
 console-panel-user-interface-canvas = { path = "../console-panel-user-interface-canvas" }
 console-panel-user-interface-icons = { path = "../console-panel-user-interface-icons" }
+console-panel-user-interface-layout = { path = "../console-panel-user-interface-layout" }
 console-panel-user-interface-theme = { path = "../console-panel-user-interface-theme" }
 
 [lints]

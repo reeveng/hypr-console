@@ -354,6 +354,21 @@ impl Rgba {
     })
   }
 
+  pub fn from_unit_rgb(channels: [f64; 3]) -> Result<Option<Self>, Never> {
+    let in_range = channels.iter().all(|value| (0.0..=1.0).contains(value));
+    Ok(in_range.then(|| {
+      let [Ok(red), Ok(green), Ok(blue)] =
+        channels.map(|value| toward_zero_u8((value * 255.0).round()));
+
+      Self {
+        red,
+        green,
+        blue,
+        alpha: Self::OPAQUE,
+      }
+    }))
+  }
+
   pub fn argb(self) -> Result<u32, Never> {
     Ok(u32::from_be_bytes([
       self.alpha, self.red, self.green, self.blue,
@@ -543,7 +558,7 @@ fn bytes(code: &str) -> Result<[u8; 3], Never> {
     let two = match code_2.get(offset..offset.saturating_add(2)) {
       Some(two) => two,
       None => {
-        eprintln!("a color is too short to hold three channels; read as zero");
+        console_core_logging::warn!("a color is too short to hold three channels; read as zero");
         *channel = 0;
         continue;
       }
@@ -552,7 +567,7 @@ fn bytes(code: &str) -> Result<[u8; 3], Never> {
     let pair = match std::str::from_utf8(two) {
       Ok(said) => said,
       Err(_not_text) => {
-        eprintln!("a color holds bytes that are not text; read as zero");
+        console_core_logging::warn!("a color holds bytes that are not text; read as zero");
         *channel = 0;
         continue;
       }
@@ -561,7 +576,7 @@ fn bytes(code: &str) -> Result<[u8; 3], Never> {
     *channel = match u8::from_str_radix(pair, 16) {
       Ok(number) => number,
       Err(_not_hex) => {
-        eprintln!("{pair:?} in a color is not a hex number; read as zero");
+        console_core_logging::warn!("{pair:?} in a color is not a hex number; read as zero");
         0
       }
     };

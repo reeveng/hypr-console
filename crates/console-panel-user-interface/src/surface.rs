@@ -46,18 +46,17 @@
 //! `console-core-shapes`. Drawing is a match, and 016 makes a shape added later
 //! announce itself everywhere it matters.
 
+use console_core_time::Duration;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use console_actor::Actor;
 use console_concurrency::{Worker, Workers};
 use console_core_atomic_writes::LocalFiles;
 use console_core_color::Oklch;
-use console_core_color::palette::LocalPalette;
 use console_core_color::palette::{ThemeSettings, Wearing};
 use console_core_controls::{Choice, Lettering, Picker, Press, Slider, Switch};
 use console_core_fonts::{EM, TextStyle};
@@ -78,10 +77,8 @@ pub use console_draw_surface::standing::{DrawingSender, drawing_notifications};
 use console_events::again::Worth;
 use console_events::subscription::{self, Delivery, Endpoint, Received, Subscriptions};
 use console_input_text::{InputDeletion, TextField, Typed};
-use console_operating_system_linux::program_lifetime::BoundToParent;
-use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_panel_user_interface_theme::theme::{self, LocalPalette, current_settings};
 use console_program_contract::EventGroup;
-use console_program_runtime::commands::{Invocation, Streams};
 
 use console_draw_surface::{
   Anchor, Composition, Hover, InputContent, KeyPress, KeyPressKind, Keyboard, KeyboardFocus,
@@ -313,9 +310,9 @@ fn sized_as(said: &str, weight: Weight, style: TextStyle) -> Result<Size<u32>, N
 }
 
 fn weight_of(row: &Row) -> Result<Weight, Never> {
-  Ok(match ::core::primitive::bool::then_some(row.naming, ()) {
-    ::core::option::Option::Some(()) => Weight::Bold,
-    ::core::option::Option::None => Weight::Plain,
+  Ok(match row.naming.then_some(Weight::Bold) {
+    Some(heading) => heading,
+    None => Weight::Plain,
   })
 }
 
@@ -431,10 +428,7 @@ fn same_measurements(old: &Row, new: &Row) -> Result<crate::page::Same, Never> {
           .map(|press| press.face),
       );
 
-  Ok(match same.then_some(()) {
-    Some(()) => crate::page::Same::Yes,
-    None => crate::page::Same::No,
-  })
+  Ok(crate::page::Same::from(same))
 }
 
 fn measure_marks() -> Result<MeasuredMarks, Never> {
@@ -522,15 +516,9 @@ fn editing_line(
 
 #[must_use]
 fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>, Never> {
-  match { ::core::primitive::bool::then_some(state.sure.is_some(), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Ok(None);
-    }
-    ::core::option::Option::None => {}
-  }
-
-  let (field, at, wide, sensitive, identity) = match state.asking.as_ref() {
-    Some(prompt) => {
+  let (field, at, wide, sensitive, identity) = match (&state.sure, state.asking.as_ref()) {
+    (Some(_), _) => return Ok(None),
+    (None, Some(prompt)) => {
       let Ok(at) = asked_at(card);
       let Ok(wide) = asked_wide(card);
       let at_2 = Point {
@@ -545,7 +533,7 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
         ::core::primitive::u64::wrapping_shl(1_u64, 32_u32) | u64::from(prompt.identity),
       )
     }
-    None => {
+    (None, None) => {
       let Ok(mode) = driving(state);
 
       match mode {
@@ -557,8 +545,8 @@ fn text_input_state(state: &State, card: &Card) -> Result<Option<TextInputState>
       (&state.typed, at, wide, false, u64::from(state.here))
     }
   };
-  let content = match sensitive.then_some(()) {
-    Some(()) => InputContent::Password,
+  let content = match sensitive.then_some(InputContent::Password) {
+    Some(password) => password,
     None => {
       let Ok(text) = field.text();
       let Ok(before) = field.before_caret();
@@ -610,11 +598,11 @@ fn apply_text_input(
     (Driving::Search, _) => {
       let Ok(typed) = state.typed.apply_input(deletion, composed);
 
-      match { ::core::primitive::bool::then_some(typed == Typed::Edited, ()) } {
-        ::core::option::Option::Some(()) => {
+      match typed {
+        Typed::Edited => {
           let Ok(()) = narrowed(&mut state.model, &state.rows);
         }
-        ::core::option::Option::None => {}
+        Typed::Moved | Typed::None => {}
       }
 
       typed
@@ -624,12 +612,7 @@ fn apply_text_input(
       Typed::None
     }
   };
-  Ok(
-    match { ::core::primitive::bool::then_some(edited == Typed::Edited || changed, ()) } {
-      ::core::option::Option::Some(()) => Dirty::Yes,
-      ::core::option::Option::None => Dirty::No,
-    },
-  )
+  Ok(Dirty::from(edited == Typed::Edited || changed))
 }
 
 fn measured_now<'a>(
@@ -682,13 +665,13 @@ fn preedit_underline(state: &State, preedit: &Composition) -> Result<(u32, u32),
   let Ok(before) = field.before_caret();
   let through = format!("{before}{}", preedit.text);
   let width = |text: &str| -> Result<u32, Never> {
-    let display = match ::core::primitive::bool::then_some(masked, ()) {
-      ::core::option::Option::Some(()) => {
+    let display = match masked.then_some(marks::HIDDEN) {
+      Some(mark) => {
         let Ok(many) = console_input_text::grapheme_count(text);
         let Ok(many_2) = index(many);
-        marks::HIDDEN.repeat(many_2)
+        mark.repeat(many_2)
       }
-      ::core::option::Option::None => text.to_owned(),
+      None => text.to_owned(),
     };
     let Ok(measured) = sized_as(&display, Weight::Plain, TextStyle::Body);
     Ok(measured.width)
@@ -974,8 +957,8 @@ fn arrow_shapes(
   ];
 
   for (available, at_x, said, said_size, lands) in arrows {
-    let look = match available.then_some(()) {
-      Some(()) => strip::Control::Ready,
+    let look = match available.then_some(strip::Control::Ready) {
+      Some(ready) => ready,
       None => strip::Control::Unavailable,
     };
     let Ok((panel, words)) = strip::control(
@@ -1193,6 +1176,15 @@ enum Highlight {
   No,
 }
 
+impl From<bool> for Highlight {
+  fn from(highlight: bool) -> Self {
+    match highlight {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Standing {
   at: u32,
@@ -1209,6 +1201,15 @@ pub(crate) struct Standing {
 pub(crate) enum Selected {
   Yes,
   No,
+}
+
+impl From<bool> for Selected {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 fn beside_the_words(picture: &Picture) -> Result<i32, Never> {
@@ -1558,9 +1559,9 @@ fn repainted(
       let Ok(caption_shapes) = said_over(moving, &picture, caption);
       let mut said = Vec::new();
 
-      match caption_shapes.is_empty().then_some(()) {
-        Some(()) => {}
-        None => {
+      match caption_shapes.as_slice() {
+        [] => {}
+        [_, ..] => {
           said.push(Shape::Clip(Clip::To {
             at: part.at,
             size: part.size,
@@ -1617,8 +1618,8 @@ fn stage(rows: &[Row], room: i32, layout: &RowLayout) -> Result<i32, Never> {
   let Ok(height) = layout.height(many);
   let left_over = room.saturating_sub(height).max(0);
 
-  match &first.headline {
-    Some(_) => return Ok(left_over),
+  match first.headline.as_ref().map(|_| left_over) {
+    Some(headline_room) => return Ok(headline_room),
     None => {}
   }
 
@@ -1725,10 +1726,10 @@ fn row_shapes(
     Wears::None => {}
   }
 
-  match ::core::primitive::bool::then_some(row.opens, ()) {
-    ::core::option::Option::Some(()) => {
-      let Ok(into_wide) = fitted::<u32, i32>(measured.marks.into.width);
-      let Ok(down) = middle(Band { top, height: tall }, measured.marks.into);
+  match row.opens.then_some(measured.marks.into) {
+    Some(arrow) => {
+      let Ok(into_wide) = fitted::<u32, i32>(arrow.width);
+      let Ok(down) = middle(Band { top, height: tall }, arrow);
 
       let Ok(face_body) = font(TextStyle::Body);
 
@@ -1737,7 +1738,7 @@ fn row_shapes(
           x: far.saturating_sub(into_wide),
           y: down,
         },
-        width: measured.marks.into.width.saturating_add(2),
+        width: arrow.width.saturating_add(2),
         said: marks::INTO.to_string(),
         weight: Weight::Plain,
         font: face_body,
@@ -1748,7 +1749,7 @@ fn row_shapes(
         .saturating_sub(into_wide)
         .saturating_sub(strip::GAP.saturating_mul(3));
     }
-    ::core::option::Option::None => {}
+    None => {}
   }
 
   let Ok(far_2) = selected_mark(
@@ -2933,16 +2934,17 @@ fn bar_shapes(
   );
   let Ok(shapes) = slider.shapes(frame, inks);
 
-  let touching = match ::core::primitive::bool::then_some(row.seek.is_some(), ()) {
-    ::core::option::Option::Some(()) => {
+  let seek = row.seek.as_ref().map(|_| Lands::Seek {
+    row: line.row,
+    frame,
+  });
+  let touching = match seek {
+    Some(lands) => {
       let Ok(tall) = width(line.height);
       let Ok(across) = width(wide);
 
       vec![HitRegion {
-        lands: Lands::Seek {
-          row: line.row,
-          frame,
-        },
+        lands,
         panel: console_core_shapes::Panel {
           at: Point {
             x: track.from,
@@ -2958,7 +2960,7 @@ fn bar_shapes(
         },
       }]
     }
-    ::core::option::Option::None => Vec::new(),
+    None => Vec::new(),
   };
 
   Ok((shapes, touching))
@@ -3051,13 +3053,13 @@ fn cell_shapes(
       fill: inked.wearing.pink,
       edge: Edge::None,
     };
-    let ink = match ::core::primitive::bool::then_some(cell.now, ()) {
-      ::core::option::Option::Some(()) => {
+    let ink = match cell.now {
+      crate::page::Active::Yes => {
         shapes.push(Shape::Panel(within));
 
         inked.wearing.night
       }
-      ::core::option::Option::None => inked.ink,
+      crate::page::Active::No => inked.ink,
     };
     let Ok(words) = centred(&cell.says, said, &within, inked.weight, face.clone(), ink);
 
@@ -3496,8 +3498,10 @@ fn aside_label(
   face: &Font,
   width: u32,
 ) -> Result<Option<(String, Size<u32>)>, Never> {
-  match (natural.width <= width && !said.contains(['\n', '\r'])).then_some(()) {
-    Some(()) => return Ok(Some((said.to_owned(), natural))),
+  match (natural.width <= width && !said.contains(['\n', '\r']))
+    .then(|| (said.to_owned(), natural))
+  {
+    Some(label) => return Ok(Some(label)),
     None => {}
   }
 
@@ -3658,11 +3662,17 @@ pub(crate) enum Leaving {
   No,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowPresentation {
+  Rows,
+  Loading,
+}
+
 pub(crate) struct State {
   rows: Vec<Row>,
   row_layout: LayoutCache,
   model: CardModel,
-  loading: bool,
+  row_presentation: RowPresentation,
   navigation: Navigation,
   wheel: scrolling::Position,
   scrollbar_drag: crate::ui::list::scrollbar::Drag,
@@ -4136,9 +4146,13 @@ pub(crate) fn shapes(
           .saturating_add(sought_tall),
       };
 
-      match &page_2.sought {
-        Some(_) => {
-          let Ok((at, wide)) = search_line(card, state.opened);
+      let search = page_2.sought.as_ref().map(|_| {
+        let Ok(line) = search_line(card, state.opened);
+        line
+      });
+
+      match search {
+        Some((at, wide)) => {
           let Ok(line) = line_shapes(state, measured.typed, at, wide, wearing);
 
           shapes.extend(line);
@@ -4182,8 +4196,8 @@ pub(crate) fn shapes(
         },
       }));
 
-      match { ::core::primitive::bool::then_some(state.loading, ()) } {
-        ::core::option::Option::Some(()) => {
+      match state.row_presentation {
+        RowPresentation::Loading => {
           let Ok(face) = font(TextStyle::Body);
           shapes.push(Shape::Text(Text {
             at: Point {
@@ -4197,7 +4211,7 @@ pub(crate) fn shapes(
             ink: wearing.soft,
           }));
         }
-        ::core::option::Option::None => {}
+        RowPresentation::Rows => {}
       }
 
       let Ok(count) = fitted::<_, u64>(rows.len());
@@ -4355,10 +4369,7 @@ fn list_scrollbar(
 }
 
 pub(crate) fn asked_about(page: &Page) -> Result<i32, Never> {
-  Ok(match page.sought {
-    Some(_) => fitting::ROW,
-    None => 0,
-  })
+  Ok(page.sought.as_ref().map_or(0, |_| fitting::ROW))
 }
 
 fn asked_at(card: &Card) -> Result<Point<i32>, Never> {
@@ -4520,10 +4531,7 @@ fn sure_shapes(
         said: says,
         measured: said,
         lands: Lands::Answer(which_2),
-        stood: match ::core::primitive::bool::then_some(which_2 == sure.at, ()) {
-          ::core::option::Option::Some(()) => Highlight::Yes,
-          ::core::option::Option::None => Highlight::No,
-        },
+        stood: Highlight::from(which_2 == sure.at),
       },
       wearing,
     )?;
@@ -4606,10 +4614,7 @@ pub(crate) fn stepped_onto(
   before: Option<u32>,
   state: &State,
 ) -> Result<Option<u32>, Never> {
-  let moved = match ::core::primitive::bool::then_some(state.at == before, ()) {
-    ::core::option::Option::Some(()) => None,
-    ::core::option::Option::None => state.at,
-  };
+  let moved = state.at.filter(|at| Some(*at) != before);
 
   Ok(match meaning {
     Meaning::Step(_) => moved,
@@ -4658,10 +4663,9 @@ pub(crate) fn apply_meaning(
         (Selecting::No, Opened::No) => {
           let Ok(page) = nth(&state.pages, state.here);
 
-          match page.and_then(|page_2| page_2.back.as_ref()) {
-            Some(_) => Outcome::Back,
-            None => Outcome::Closing,
-          }
+          page
+            .and_then(|page_2| page_2.back.as_ref())
+            .map_or(Outcome::Closing, |_| Outcome::Back)
         }
       }
     }
@@ -4773,19 +4777,20 @@ pub(crate) fn apply_meaning(
       }
     }
     Meaning::Choose => {
-      let selection = match (state.beside == Beside::Yes).then_some(()) {
-        ::core::option::Option::Some(()) => Selection::Else,
-        ::core::option::Option::None => Selection::Chose,
+      let selection = match state.beside {
+        Beside::Yes => Selection::Else,
+        Beside::No => Selection::Chose,
       };
 
-      match state.at.is_some().then_some(()) {
-        ::core::option::Option::Some(()) => {
+      let at = match state.at {
+        Some(index) => {
           state.beside = Beside::No;
+          Some(index)
         }
-        ::core::option::Option::None => {}
-      }
+        None => None,
+      };
 
-      return row_action(Activation::Focused, state.at, selection);
+      return row_action(Activation::Focused, at, selection);
     }
     Meaning::More => return row_action(Activation::Focused, state.at, Selection::Else),
   })
@@ -4810,10 +4815,12 @@ fn scrolled(at: Option<u32>, viewport: Viewport, layout: &RowLayout) -> Result<i
 
   match (stacked, (height > viewport.room).then_some(())) {
     (Some(_), Some(())) => {
-      return Ok(match (top < end && under > viewport.y).then_some(()) {
-        Some(()) => viewport.y,
-        None => top,
-      });
+      return Ok(
+        match (top < end && under > viewport.y).then_some(viewport.y) {
+          Some(visible) => visible,
+          None => top,
+        },
+      );
     }
     (Some(_), None) | (None, _) => {}
   }
@@ -4989,14 +4996,14 @@ fn pressed_here(
 fn search_key(state: &mut CardModel, rows: &[Row], press: KeyPress) -> Result<(), Never> {
   let Ok(search) = state.search();
 
-  match search {
-    Some(_) => {}
+  let search_focus = match search.map(|_| state.search_focus) {
+    Some(current) => current,
     None => return Ok(()),
-  }
+  };
 
   let command_modifiers = press.modifiers & COMMAND_MODIFIERS;
 
-  match (state.search_focus, press.key, press.kind, command_modifiers) {
+  match (search_focus, press.key, press.kind, command_modifiers) {
     (focus, Keysym::Tab | Keysym::ISO_Left_Tab, KeyPressKind::Initial, 0) => {
       let next = match focus {
         SearchFocus::Input => SearchFocus::Rows,
@@ -5058,10 +5065,7 @@ fn stood_on(state: &mut CardModel, which: u32) -> Result<(), Never> {
   state.here = which;
   state.at = restored.at;
   state.scroll = restored.scroll;
-  state.reveal = match restored.at {
-    Some(_) => Reveal::Scrolled,
-    None => Reveal::Focus,
-  };
+  state.reveal = restored.at.map_or(Reveal::Focus, |_| Reveal::Scrolled);
   state.beside = Beside::No;
   state.selected = Vec::new();
   let Ok(()) = state.focus_search(SearchFocus::Input);
@@ -5073,6 +5077,114 @@ fn stood_on(state: &mut CardModel, which: u32) -> Result<(), Never> {
 enum TabGrowth {
   Grew,
   Unchanged,
+}
+
+enum TabSelection {
+  Stayed,
+  Moved(u32),
+  Replaced,
+}
+
+fn update_tabs(state: &mut CardModel) -> Result<TabGrowth, Never> {
+  let update = match state
+    .pages
+    .first()
+    .and_then(|page| page.tab_updates.as_ref())
+  {
+    Some(update) => update,
+    None => return Ok(TabGrowth::Unchanged),
+  };
+  let Ok(pending) = update();
+  let changes = match pending {
+    Some(crate::page::TabUpdate { pages }) => pages,
+    None => return Ok(TabGrowth::Unchanged),
+  };
+  let former = (0_u32..)
+    .zip(&changes)
+    .find_map(|(slot, (_, previous))| (*previous == Some(state.here)).then_some(slot));
+  let selection = match former {
+    Some(slot) => match slot.cmp(&state.here) {
+      core::cmp::Ordering::Equal => TabSelection::Stayed,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => TabSelection::Moved(slot),
+    },
+    None => TabSelection::Replaced,
+  };
+  let (mut pages, viewports): (Vec<_>, Vec<_>) = changes
+    .into_iter()
+    .map(|(page, previous)| {
+      let Ok(viewport) = tab_viewport(state, previous);
+
+      (page, viewport)
+    })
+    .unzip();
+
+  match pages.first_mut() {
+    Some(first) => {
+      first.tab_updates = state
+        .pages
+        .first_mut()
+        .and_then(|page| page.tab_updates.take())
+    }
+    None => return Ok(TabGrowth::Unchanged),
+  }
+
+  match selection {
+    TabSelection::Stayed => {}
+    TabSelection::Moved(next) => state.here = next,
+    TabSelection::Replaced => {
+      let viewport = match viewports.first() {
+        Some(home) => *home,
+        None => PageViewport::default(),
+      };
+      state.here = 0;
+      state.typed = TextField::default();
+      state.zoom = None;
+      state.shown = None;
+      state.at = viewport.at;
+      state.scroll = viewport.scroll;
+      state.reveal = viewport.at.map_or(Reveal::Focus, |_| Reveal::Scrolled);
+      state.beside = Beside::No;
+      state.selected.clear();
+      let Ok(()) = state.focus_search(SearchFocus::Input);
+    }
+  }
+
+  match selection {
+    TabSelection::Stayed => {}
+    TabSelection::Moved(_) | TabSelection::Replaced => {
+      state.asking = None;
+      state.sure = None;
+      state.pressing = None;
+    }
+  }
+
+  state.from_tab = 0;
+  state.pages = pages;
+  state.page_viewports = viewports;
+
+  Ok(TabGrowth::Grew)
+}
+
+fn tab_viewport(state: &CardModel, previous: Option<u32>) -> Result<PageViewport, Never> {
+  let slot = match previous {
+    Some(slot) => slot,
+    None => return Ok(PageViewport::default()),
+  };
+
+  match slot.cmp(&state.here) {
+    core::cmp::Ordering::Equal => Ok(PageViewport {
+      at: state.at,
+      scroll: state.scroll,
+    }),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+      let Ok(remembered) = nth(&state.page_viewports, slot);
+
+      Ok(match remembered {
+        Some(saved) => *saved,
+        None => PageViewport::default(),
+      })
+    }
+  }
 }
 
 fn extend_tabs(state: &mut CardModel, shown: Option<u32>) -> Result<TabGrowth, Never> {
@@ -5503,14 +5615,22 @@ pub(crate) enum Selecting {
   No,
 }
 
+impl From<bool> for Selecting {
+  fn from(selecting: bool) -> Self {
+    match selecting {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 fn selected_of(state: &CardModel, row: &Row) -> Result<Selected, Never> {
-  Ok(match &row.key {
-    Some(key) => match ::core::primitive::bool::then_some(state.selected.contains(key), ()) {
-      ::core::option::Option::Some(()) => Selected::Yes,
-      ::core::option::Option::None => Selected::No,
-    },
-    None => Selected::No,
-  })
+  Ok(Selected::from(
+    row
+      .key
+      .as_ref()
+      .is_some_and(|key| state.selected.contains(key)),
+  ))
 }
 
 fn still_selected(state: &CardModel, rows: &[Row]) -> Result<Vec<String>, Never> {
@@ -5532,18 +5652,13 @@ fn selecting(state: &CardModel, rows: &[Row]) -> Result<Selecting, Never> {
   let acts = page.is_some_and(|page_2| !page_2.selecting.is_empty());
   let Ok(still) = still_selected(state, rows);
 
-  Ok(
-    match ::core::primitive::bool::then_some(acts && !still.is_empty(), ()) {
-      ::core::option::Option::Some(()) => Selecting::Yes,
-      ::core::option::Option::None => Selecting::No,
-    },
-  )
+  Ok(Selecting::from(acts && !still.is_empty()))
 }
 
 fn toggled(state: &mut CardModel, key: &str) -> Result<(), Never> {
-  match ::core::primitive::bool::then_some(state.selected.iter().any(|held| held == key), ()) {
-    ::core::option::Option::Some(()) => state.selected.retain(|held| held != key),
-    ::core::option::Option::None => state.selected.push(key.to_string()),
+  match Selected::from(state.selected.iter().any(|held| held == key)) {
+    Selected::Yes => state.selected.retain(|held| held != key),
+    Selected::No => state.selected.push(key.to_string()),
   }
 
   Ok(())
@@ -5824,7 +5939,7 @@ fn opened_on(
   Ok(State {
     rows: Vec::new(),
     row_layout: LayoutCache::Unmeasured,
-    loading: false,
+    row_presentation: RowPresentation::Rows,
     navigation: Navigation::Ready,
     wheel: scrolling::Position::default(),
     scrollbar_drag: crate::ui::list::scrollbar::Drag::Idle,
@@ -6074,50 +6189,10 @@ fn decorate_hover(
   surface.set_pointer_cursor(cursor)
 }
 
-fn sync_watch(watching: &mut Option<(u32, BoundToParent)>, state: &State) -> Result<(), Never> {
-  let already = watching.as_ref().map(|(on, _)| *on);
-
-  match ::core::primitive::bool::then_some(already == Some(state.here), ()) {
-    ::core::option::Option::Some(()) => return Ok(()),
-    ::core::option::Option::None => {}
-  }
-
-  *watching = None;
-
-  let Ok(page) = nth(&state.pages, state.here);
-  let arguments = match page.and_then(|page_2| page_2.watch.as_ref()) {
-    Some(watch) => &watch.arguments,
-    None => return Ok(()),
-  };
-
-  let (program, rest) = match arguments.split_first() {
-    Some((program, rest)) => (program, rest),
-    None => return Ok(()),
-  };
-
-  let invocation = Invocation {
-    program: std::path::PathBuf::from(program),
-    arguments: rest.to_vec(),
-  };
-  let Ok(mut platform) = Linux::new(Timing::Background);
-
-  let alongside = console_operating_system_linux::program_runtime::commands::alongside_process(
-    &invocation,
-    Streams::QUIET,
-  );
-
-  match console_program_runtime::Effect::run(alongside, &mut platform) {
-    Ok(running) => *watching = Some((state.here, running)),
-    Err(fault) => console_core_logging::warn!("console-panel: {program}: {fault}"),
-  }
-
-  Ok(())
-}
-
 const FRONT_EVENTS: u16 = 32;
 
 struct InFront {
-  watching: Option<(u32, BoundToParent)>,
+  watching: crate::watch::Watches,
   subscriptions: Subscriptions,
   now: BTreeSet<EventGroup>,
   events: mpsc::Receiver<Received>,
@@ -6144,38 +6219,36 @@ impl InFront {
     ));
 
     Ok(InFront {
-      watching: None,
+      watching: crate::watch::Watches::default(),
       subscriptions,
       now: BTreeSet::new(),
       events,
     })
   }
 
-  fn follow(&mut self, state: &State, page: Option<&Page>) -> Result<(), Never> {
-    let Ok(()) = sync_watch(&mut self.watching, state);
-
-    self.listen(page)
-  }
-
   fn listen(&mut self, page: Option<&Page>) -> Result<(), Never> {
-    self.now.retain(
-      |group| match page.filter(|current| current.listens.contains_key(group)) {
-        Some(_) => true,
-        None => {
-          let Ok(()) = self.subscriptions.unsubscribe(group);
+    self.now.retain(|group| {
+      page
+        .and_then(|current| current.listens.get(group))
+        .map_or_else(
+          || {
+            let Ok(()) = self.subscriptions.unsubscribe(group);
 
-          false
-        }
-      },
-    );
+            false
+          },
+          |_| true,
+        )
+    });
 
     for group in page.into_iter().flat_map(|current| current.listens.keys()) {
-      match self.now.get(group) {
-        Some(_) => {}
-        None => {
-          let Ok(()) = self.subscriptions.subscribe(group);
-          let _ = self.now.insert(group.clone());
+      let new_group = (!self.now.contains(group)).then_some(group);
+
+      match new_group {
+        Some(add) => {
+          let Ok(()) = self.subscriptions.subscribe(add);
+          let _ = self.now.insert(add.clone());
         }
+        None => {}
       }
     }
 
@@ -6201,8 +6274,8 @@ impl InFront {
     }
 
     Ok(
-      match (count == FRONT_EVENTS && !self.now.is_empty()).then_some(()) {
-        Some(()) => Worth::Querying,
+      match (count == FRONT_EVENTS && !self.now.is_empty()).then_some(Worth::Querying) {
+        Some(drained_a_batch) => drained_a_batch,
         None => changed,
       },
     )
@@ -6211,8 +6284,8 @@ impl InFront {
 
 fn worth(event: &Received, page: &Page) -> Result<Worth, Never> {
   match event {
-    Received::Connected => Ok(match page.listens.is_empty().then_some(()) {
-      Some(()) => Worth::Ignoring,
+    Received::Connected => Ok(match page.listens.is_empty().then_some(Worth::Ignoring) {
+      Some(ignoring) => ignoring,
       None => Worth::Querying,
     }),
     Received::Event(change) => match page.listens.get(&change.event_group) {
@@ -6363,6 +6436,15 @@ enum Dirty {
   No,
 }
 
+impl From<bool> for Dirty {
+  fn from(changed: bool) -> Self {
+    match changed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stale {
   Yes,
@@ -6444,9 +6526,9 @@ fn scrolled_to(state: &mut State, viewport: Viewport) -> Result<Dirty, Never> {
   let Ok(layout) = state.layout();
   let Ok(y) = clamped_scroll(layout, viewport, count);
 
-  match (y == state.scroll).then_some(()) {
-    Some(()) => return Ok(Dirty::No),
-    None => {}
+  match y.cmp(&state.scroll) {
+    std::cmp::Ordering::Equal => return Ok(Dirty::No),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   let Ok((first, last)) = scroll_focus(layout, Viewport { y, ..viewport }, count);
@@ -6873,8 +6955,8 @@ fn serving(
     },
     (mode, _) => mode,
   };
-  let Ok(theme) = LocalPalette::run(ThemeSettings::current());
-  let wearing = match LocalPalette::run(Wearing::for_theme(&theme)) {
+  let Ok(theme) = LocalPalette::run(current_settings());
+  let wearing = match theme::LocalPalette::run(theme::current()) {
     Ok(wearing) => wearing,
     Err(why) => {
       console_core_logging::warn!("console-panel: no palette: {why}");
@@ -7174,6 +7256,42 @@ fn turned<'a>(
   })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageVisit {
+  Entering,
+  Continuing,
+}
+
+impl From<bool> for PageVisit {
+  fn from(entered: bool) -> Self {
+    match entered {
+      true => Self::Entering,
+      false => Self::Continuing,
+    }
+  }
+}
+
+fn update_row_presentation(
+  state: &mut State,
+  reading: Option<&Reading>,
+  dirty: &mut Dirty,
+) -> Result<(), Never> {
+  let presentation = match (reading, state.rows.as_slice()) {
+    (Some(_), []) => RowPresentation::Loading,
+    (None, _) | (Some(_), [_, ..]) => RowPresentation::Rows,
+  };
+
+  match Dirty::from(state.row_presentation != presentation) {
+    Dirty::Yes => {
+      state.row_presentation = presentation;
+      *dirty = Dirty::Yes;
+    }
+    Dirty::No => {}
+  }
+
+  Ok(())
+}
+
 fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcome, Never> {
   let Ok(readiness) = surface_readiness(turning, still);
   let logical = match readiness {
@@ -7214,34 +7332,42 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     ..
   } = turning;
 
-  let entering = growth == TabGrowth::Grew || *rows_of != Some(state.here);
+  let visit = PageVisit::from(growth == TabGrowth::Grew || *rows_of != Some(state.here));
 
-  match ::core::primitive::bool::then_some(entering, ()) {
-    ::core::option::Option::Some(()) => {
+  match visit {
+    PageVisit::Entering => {
       let Ok(outcome) = entered(&mut state.model);
 
-      match { ::core::primitive::bool::then_some(outcome == ActionOutcome::Close, ()) } {
-        ::core::option::Option::Some(()) => {
-          return Ok(outcome);
-        }
-        ::core::option::Option::None => {}
+      match outcome {
+        ActionOutcome::Close => return Ok(outcome),
+        ActionOutcome::Stay => {}
       }
     }
-    ::core::option::Option::None => {}
+    PageVisit::Continuing => {}
   }
 
   let Ok(page) = nth(&state.model.pages, state.model.here);
-  let Ok(()) = front.follow(state, page);
+  let Ok(()) = front.listen(page);
   let Ok(changed) = front.changed(page);
 
   match changed {
-    Worth::Querying => *stale = Stale::Yes,
+    Worth::Querying => {
+      match page.and_then(|shown| shown.subscription_refresh.as_ref()) {
+        Some(refresh) => refresh(),
+        None => {}
+      }
+
+      *stale = Stale::Yes;
+    }
     Worth::Ignoring => {}
   }
 
-  match ::core::primitive::bool::then_some(entering, ()) {
-    ::core::option::Option::None => {}
-    ::core::option::Option::Some(()) => {
+  match visit {
+    PageVisit::Continuing => {}
+    PageVisit::Entering => {
+      let Ok(()) = front
+        .watching
+        .select(page.and_then(|shown| shown.watch.as_ref()));
       let Ok(()) = in_front(page);
       let Ok(first) = meanwhile(page);
       let Ok(running) = tasks::running_now(&state.tasks);
@@ -7250,13 +7376,10 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
       state.rows = first_2;
       state.row_layout = LayoutCache::Unmeasured;
 
-      match state.at {
-        None => {
-          let Ok(first_focus) = first_selectable_row(&state.rows);
-          state.model.at = first_focus;
-        }
-        Some(_) => {}
-      }
+      state.model.at = state.at.or_else(|| {
+        let Ok(first_focus) = first_selectable_row(&state.rows);
+        first_focus
+      });
 
       measured_rows.get_mut().clear();
       *rows_of = Some(state.here);
@@ -7270,30 +7393,17 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   let Ok(defer_rows) = DeferredRows::for_page(state.framing, visible, page);
   let Ok(()) = refresh_rows(state, (asked, row_reader), (stale, dirty), defer_rows);
 
-  match { ::core::primitive::bool::then_some(shut.stop() == Ok(StopRequest::Requested), ()) } {
-    ::core::option::Option::Some(()) => {
-      return Ok(ActionOutcome::Close);
-    }
-    ::core::option::Option::None => {}
+  let Ok(stop) = shut.stop();
+
+  match stop {
+    StopRequest::Requested => return Ok(ActionOutcome::Close),
+    StopRequest::Open => {}
   }
 
   let Ok(room) = scroll_room(state, &card);
   let Ok(()) = state.measure_rows(&card, marks_measured);
   let mut accessibility_changed = accessibility::ViewChange::Unchanged;
-  let loading = asked.is_some() && state.rows.is_empty();
-
-  match {
-    ::core::cmp::Ord::cmp(
-      &::core::convert::identity(state.loading),
-      &::core::convert::identity(loading),
-    )
-  } {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      state.loading = loading;
-      *dirty = Dirty::Yes;
-    }
-    ::core::cmp::Ordering::Equal => {}
-  }
+  let Ok(()) = update_row_presentation(state, asked.as_ref(), dirty);
 
   let Ok(pointer) = observe_hover(
     surface,
@@ -7306,18 +7416,18 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   match dirty {
     Dirty::No => {}
     Dirty::Yes => {
-      let Ok(current) = LocalPalette::run(ThemeSettings::current());
+      let Ok(current) = LocalPalette::run(current_settings());
+      let updated = (current != *theme).then_some(current);
 
-      match { ::core::primitive::bool::then_some(current != *theme, ()) } {
-        ::core::option::Option::Some(()) => match LocalPalette::run(Wearing::for_theme(&current))
-        {
+      match updated {
+        Some(settings) => match theme::LocalPalette::run(theme::current()) {
           Ok(colors) => {
-            *theme = current;
+            *theme = settings;
             *wearing = colors;
           }
           Err(fault) => console_core_logging::warn!("console-panel: loading theme: {fault}"),
         },
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       match finger.as_ref().map(|finger_2| finger_2.dragged) {
@@ -7339,19 +7449,21 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
       let Ok(()) = decorate_hover(&mut drawn, surface, (next_hover, wearing));
       let Ok(()) = state.edit_menu.paint(&mut drawn.shapes, wearing);
       let Ok(_painted_in_this_frame) = hover.observe(next_hover);
-      let scene = match (panelled.shapes == drawn.shapes).then_some(()) {
-        Some(()) => frame_target::Scene::Same,
+      let scene = match (panelled.shapes == drawn.shapes).then_some(frame_target::Scene::Same) {
+        Some(unchanged) => unchanged,
         None => frame_target::Scene::Different,
       };
       let Ok(drawing) =
         frame_target::Frame::handle(*frame, frame_target::Request::Display(target, scene));
       let already_drawn = drawing.effect.is_none();
 
-      match { ::core::primitive::bool::then_some(panelled.moving != drawn.moving, ()) } {
-        ::core::option::Option::Some(()) => {
-          let Ok(()) = surface.perform(Surface::clear_layer());
+      let clear = (panelled.moving != drawn.moving).then(Surface::clear_layer);
+
+      match clear {
+        Some(clear_layer) => {
+          let Ok(()) = surface.perform(clear_layer);
         }
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       *panelled = drawn;
@@ -7404,30 +7516,27 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         }
       }
 
-      match asked.as_ref() {
-        None => {
-          let Ok(()) = record_position(state);
-        }
-        Some(_) => {}
-      }
+      let Ok(()) = asked
+        .as_ref()
+        .map_or_else(|| record_position(state), |_| Ok(()));
 
       let Ok(keyboard) = surface.keyboard_focus();
       reported.keyboard = keyboard;
 
-      let presses = match asked {
-        Some(_) => reported.told_presses,
-        None => reported.presses,
-      };
+      let presses = asked
+        .as_ref()
+        .map_or(reported.presses, |_| reported.told_presses);
       let told_already =
         (presses, reported.keyboard) == (reported.told_presses, reported.told_keyboard);
 
-      match {
-        ::core::primitive::bool::then_some(entering || !already_drawn || !told_already, ())
-      } {
-        ::core::option::Option::Some(()) => {
-          let Ok(()) = tell(state, panelled, drawn_size, presses, reported);
+      let notification = (visit == PageVisit::Entering || !already_drawn || !told_already)
+        .then_some((drawn_size, presses));
+
+      match notification {
+        Some((size, press_count)) => {
+          let Ok(()) = tell(state, panelled, size, press_count, reported);
         }
-        ::core::option::Option::None => {}
+        None => {}
       }
 
       *dirty = Dirty::No;
@@ -7450,7 +7559,6 @@ fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLay
     surface,
     state,
     frame,
-    front,
     rows_of,
     dirty,
     sized_for,
@@ -7466,8 +7574,8 @@ fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLay
     frame_target::Request::Display(target, frame_target::Scene::Same),
   );
 
-  match geometry.effect {
-    Some(_) => *dirty = Dirty::Yes,
+  match geometry.effect.map(|_| Dirty::Yes) {
+    Some(redraw) => *dirty = redraw,
     None => {}
   }
 
@@ -7475,12 +7583,16 @@ fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLay
   let Ok(card) = card_taking(surface, &surface_size, state.opened, state.framing);
   let card_wide_u32 = fitted::<i32, u32>(card.width)?;
 
-  let Ok(growth) = extend_tabs(&mut state.model, *rows_of);
+  let Ok(changed) = update_tabs(&mut state.model);
+  let Ok(growth) = match changed {
+    TabGrowth::Grew => Ok(changed),
+    TabGrowth::Unchanged => extend_tabs(&mut state.model, *rows_of),
+  };
   let sizing = (logical, card_wide_u32);
 
-  match (*sized_for != Some(sizing) || growth == TabGrowth::Grew).then_some(()) {
+  match (*sized_for != Some(sizing) || growth == TabGrowth::Grew).then_some(sizing) {
     None => {}
-    Some(()) => {
+    Some(measured_size) => {
       let Ok(spent) = spent();
       let room = strip::room(strip::Card {
         width: card.width,
@@ -7491,15 +7603,10 @@ fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLay
       let Ok(cell) = widest_tab(&tabs);
       let Ok(fitting_tabs) = strip::fits(room, cell);
 
-      match growth {
-        TabGrowth::Grew => front.watching = None,
-        TabGrowth::Unchanged => {}
-      }
-
       *measured_tabs = tabs;
       *fits = fitting_tabs;
       measured_rows.get_mut().clear();
-      *sized_for = Some(sizing);
+      *sized_for = Some(measured_size);
       *dirty = Dirty::Yes;
     }
   }
@@ -7737,10 +7844,8 @@ fn redraw_card(
   };
 
   let preparation = reported.preparation.take();
-  let Ok(appearance) = match hover {
-    Some(_) => Ok(None),
-    None => fixed_appearance(state, points, wearing),
-  };
+  let Ok(appearance) =
+    hover.map_or_else(|| fixed_appearance(state, points, wearing), |_| Ok(None));
   let Ok(rows) = fitted::<_, u64>(state.rows.len());
   let fixed = appearance.map(|appearance_2| prepared::Fixed {
     appearance: appearance_2,
@@ -7867,31 +7972,33 @@ fn apply_rows(state: &mut State, read: Vec<Row>) -> Result<(), Never> {
     None => Ok(None),
   };
 
-  match focus {
-    Some(_) => {}
+  let (at, beside) = match focus.map(|_| (state.at, state.beside)) {
+    Some(current) => current,
     None => {
       let Ok(first) = first_selectable_row(&state.rows);
-      state.at = first;
-      state.beside = Beside::No;
+      (first, Beside::No)
     }
-  }
+  };
+  state.at = at;
+  state.beside = beside;
 
   Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+  use console_core_atomic_writes::LocalFiles;
   use console_core_color::palette::{self, Wearing};
   use console_core_geometry::Size;
   use console_core_never::Never;
 
-  use super::stage;
+  use super::{RowPresentation, stage};
   use crate::page::{ActionOutcome, Aside, Handler, Page, Picture, Row, Rows};
   use crate::surface::{HitRegion, Panelled, what_it_drew};
   use console_core_number_conversion::{fitted, index};
   use console_core_shapes::{Clip, Shape};
+  use console_core_time::Duration;
   use std::path::PathBuf;
-  use std::time::Duration;
 
   use std::sync::mpsc;
 
@@ -7951,6 +8058,39 @@ mod tests {
   }
 
   #[test]
+  fn removing_the_active_tab_falls_back_and_keeps_other_tab_viewports() -> Result<(), Failure> {
+    let Ok(home) = page("Home", &["Documents"]);
+    let Ok(first) = home.updating_tabs(|| {
+      let Ok(kept_home) = page("Home", &["Documents"]);
+      let Ok(other) = page("Other drive", &["Photos"]);
+
+      Ok(Some(crate::page::TabUpdate {
+        pages: vec![(kept_home, Some(0)), (other, Some(2))],
+      }))
+    });
+    let Ok(removed) = page("Removed drive", &["Videos"]);
+    let Ok(other) = page("Other drive", &["Photos"]);
+    let mut state = state_of(vec![first, removed, other])?;
+    state.model.at = Some(0);
+    state.model.scroll = 37;
+    let Ok(()) = super::stood_on(&mut state.model, 2);
+    state.model.scroll = 72;
+    let Ok(()) = super::stood_on(&mut state.model, 1);
+
+    assert_eq!(
+      super::update_tabs(&mut state.model),
+      Ok(super::TabGrowth::Grew)
+    );
+    assert_eq!(state.model.here, 0);
+    assert_eq!(state.model.at, Some(0));
+    assert_eq!(state.model.scroll, 37);
+    let Ok(()) = super::stood_on(&mut state.model, 1);
+    assert_eq!(state.model.scroll, 72);
+
+    Ok(())
+  }
+
+  #[test]
   fn choosing_an_edge_tab_extends_its_neighbor_without_changing_the_selection()
   -> Result<(), Failure> {
     use crate::page::Neighbor;
@@ -8005,7 +8145,7 @@ mod tests {
     let mut state = state_of(vec![sound, battery])?;
     state.here = 1;
     state.rows.clear();
-    state.loading = true;
+    state.row_presentation = RowPresentation::Loading;
     let wearing = sample_palette()?;
     let Ok(card) = card();
     let Ok(panelled) = drawn(&state, &card, &wearing);
@@ -8258,8 +8398,8 @@ mod tests {
   #[test]
   #[ignore = "synthetic focus benchmark through one million rows"]
   fn focus_scaling() -> Result<(), Failure> {
+    use console_waiting::clock::SystemMonotonicClock;
     use std::hint::black_box;
-    use std::time::Instant;
 
     let size = Card {
       x: 0,
@@ -8294,14 +8434,14 @@ mod tests {
 
       for _ in 0..9 {
         state.at = Some(middle);
-        let started = Instant::now();
+        let Ok(started) = SystemMonotonicClock::observe();
         let Ok(driving) = driving(&state);
         let Ok(meaning) = crate::keys::meaning(Keysym::Down, driving);
         let Ok(press) = super::KeyPress::unmodified(Keysym::Down);
         let Ok(_outcome) = pressed_here(&mut state.model, &state.rows, press, meaning, driving);
         let Ok(measured) = super::measured_now(&state, &tabs, &measurements, marks);
         let Ok(panel) = shapes(&state, &size, fits, &measured, &wearing);
-        let elapsed = started.elapsed();
+        let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
         assert_eq!(
           state.at,
           Some(::core::primitive::u32::wrapping_add(middle, 1))
@@ -8344,7 +8484,8 @@ mod tests {
   #[test]
   #[ignore = "measures scroll layout and painting on the host CPU"]
   fn scroll_update_timing() -> Result<(), Failure> {
-    use std::time::{Duration, Instant};
+    use console_core_time::Duration;
+    use console_waiting::clock::SystemMonotonicClock;
 
     let card = Card {
       x: 0,
@@ -8385,7 +8526,7 @@ mod tests {
     let mut samples = [Vec::new(), Vec::new(), Vec::new()];
 
     for step in 0_i32..500 {
-      let started = Instant::now();
+      let Ok(started) = SystemMonotonicClock::observe();
       let Ok(_dirty) = super::scrolled_to(
         &mut state,
         super::Viewport {
@@ -8393,13 +8534,12 @@ mod tests {
           y: step.saturating_mul(4),
         },
       );
-      let Ok(_theme) =
-        std::hint::black_box(super::LocalPalette::run(super::ThemeSettings::current()));
+      let Ok(_theme) = std::hint::black_box(super::LocalPalette::run(super::current_settings()));
       let Ok(measured) = super::measured_now(&state, &tabs, &measurements, marks);
       let Ok(panel) = shapes(&state, &card, fits, &measured, &wearing);
-      let laid_out = started.elapsed();
+      let Ok(laid_out) = SystemMonotonicClock::elapsed_since(started);
       console_draw_painting::onto(&mut pixels, frame, &panel.shapes)?;
-      let elapsed = started.elapsed();
+      let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
       std::hint::black_box(&pixels);
 
       match ::core::cmp::Ord::cmp(
@@ -8552,7 +8692,7 @@ mod tests {
       clipboard: super::clipboard::Clipboard::default(),
       edit_menu: super::menu::Menu::default(),
       selection: super::gesture::Gesture::default(),
-      loading: false,
+      row_presentation: RowPresentation::Rows,
       navigation: super::Navigation::Ready,
       model: super::CardModel {
         leaving: super::Leaving::No,
@@ -9086,21 +9226,19 @@ mod tests {
   struct Door(PathBuf);
 
   impl Drop for Door {
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "a fifo is opened for writing so the reader held at it is let past, and nothing is written into it"
-      )
-    )]
     fn drop(&mut self) {
-      let at = self.0.clone();
-      let opening = std::thread::spawn(move || {
-        let opened = std::fs::OpenOptions::new().write(true).open(&at);
-
-        drop(opened);
-      });
-      let Ok(()) = console_program_lifetime::threads::let_go(opening);
+      match self.0.parent() {
+        Some(room) => match LocalFiles::run(
+          console_core_atomic_writes::filesystem::remove_folder_tree(room),
+        ) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!(
+            "could not remove panel fixture {}: {fault}",
+            room.display()
+          ),
+        },
+        None => {}
+      }
     }
   }
 
@@ -9108,11 +9246,15 @@ mod tests {
     door: Door,
     tasks: &console_actor::Actor<crate::tasks::Tasks>,
     waking: &crate::frames::WakeReceiver,
-  ) -> Result<(), Never> {
-    drop(door);
-
+  ) -> Result<(), Failure> {
+    let Ok(mut launch) = console_core_external_programs::Program::Sh.command();
+    launch.args(["-c", ": > \"$1\"", "sh"]).arg(&door.0);
+    let opening = console_operating_system_linux::Effect::run(
+      console_operating_system_process_supervision_local::alongside(),
+      &mut launch,
+    )?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(_ended) =
+    let Ok(ended) =
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
         let Ok(running) = crate::tasks::running_now(tasks);
 
@@ -9121,8 +9263,17 @@ mod tests {
           1.. => console_waiting::Ready::NotYet,
         })
       }));
+    drop(opening);
+
+    match ended {
+      console_waiting::Outcome::Happened => {}
+      console_waiting::Outcome::RanOut => {
+        return Err(Failure::from("the panel task stayed at the fixture FIFO"));
+      }
+    }
+
     let Ok(patience_2) = console_waiting::Schedule::of(Duration::from_secs(10));
-    let Ok(_told) =
+    let Ok(told) =
       console_waiting::clock::LiveClock::run(console_waiting::until(patience_2, || {
         let Ok(woken) = waking.state();
 
@@ -9132,24 +9283,29 @@ mod tests {
         })
       }));
 
-    Ok(())
+    match told {
+      console_waiting::Outcome::Happened => Ok(()),
+      console_waiting::Outcome::RanOut => Err(Failure::from(
+        "the panel was not notified when the fixture task exited",
+      )),
+    }
   }
 
   fn a_door_held_shut(named: &str) -> Result<Door, Box<dyn std::error::Error>> {
     let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(named),
     )?;
-    let at = room.join("held");
+    let door = Door(room.join("held"));
     let Ok(mut making) = console_core_external_programs::Program::Sh.command();
     let made = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&at),
+      making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&door.0),
     )?;
 
     match (made).code() {
-      ::core::option::Option::Some(0) => Ok(Door(at)),
+      ::core::option::Option::Some(0) => Ok(door),
       ::core::option::Option::Some(_) | ::core::option::Option::None => {
-        Err(Failure::from(format!("no fifo at {}", at.display())))
+        Err(Failure::from(format!("no fifo at {}", door.0.display())))
       }
     }
   }
@@ -9217,7 +9373,7 @@ mod tests {
       ("Pairing", crate::page::YET, true)
     );
 
-    let Ok(()) = ended_quietly(door, &state.tasks, &waking);
+    ended_quietly(door, &state.tasks, &waking)?;
 
     Ok(())
   }
@@ -9273,7 +9429,7 @@ mod tests {
       "the pairing ran on behind a door nobody opened"
     );
 
-    let Ok(()) = ended_quietly(door, &state.tasks, &waking);
+    ended_quietly(door, &state.tasks, &waking)?;
 
     Ok(())
   }
@@ -9326,7 +9482,7 @@ mod tests {
       "the row the PIN was typed for is not in progress"
     );
 
-    let Ok(()) = ended_quietly(door, &state.tasks, &waking);
+    ended_quietly(door, &state.tasks, &waking)?;
 
     Ok(())
   }
@@ -9586,12 +9742,7 @@ mod tests {
       }
     });
     let words = panelled.shapes.iter().find_map(|shape| match shape {
-      Shape::Text(text) => {
-        match ::core::primitive::bool::then_some(text.said == "Where are we?", ()) {
-          ::core::option::Option::Some(()) => Some(text.clone()),
-          ::core::option::Option::None => None,
-        }
-      }
+      Shape::Text(text) => (text.said == "Where are we?").then(|| text.clone()),
       Shape::Panel(_)
       | Shape::Picture(_)
       | Shape::Cropped(_)
@@ -9674,7 +9825,7 @@ mod tests {
           | Shape::Clip(_) => None,
         }))
       }));
-    std::fs::remove_file(&at)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_file(&at))?;
 
     let drawn_picture = looked_at.ok_or("the picture being looked at was never drawn")?;
     let Ok(row_tall) = fitted::<i32, u32>(crate::fitting::ROW);
@@ -10242,12 +10393,7 @@ mod tests {
       .shapes
       .iter()
       .find_map(|shape| match shape {
-        super::Shape::Text(text) => {
-          match ::core::primitive::bool::then_some(text.said == "34", ()) {
-            ::core::option::Option::Some(()) => Some(text),
-            ::core::option::Option::None => None,
-          }
-        }
+        super::Shape::Text(text) => (text.said == "34").then_some(text),
         super::Shape::Panel(_)
         | super::Shape::Picture(_)
         | super::Shape::Cropped(_)
@@ -10907,12 +11053,7 @@ mod tests {
       .shapes
       .iter()
       .find_map(|shape| match shape {
-        super::Shape::Panel(panel) => {
-          match ::core::primitive::bool::then_some(panel.fill == wearing.soft, ()) {
-            ::core::option::Option::Some(()) => Some(*panel),
-            ::core::option::Option::None => None,
-          }
-        }
+        super::Shape::Panel(panel) => (panel.fill == wearing.soft).then_some(*panel),
         super::Shape::Text(_)
         | super::Shape::Picture(_)
         | super::Shape::Cropped(_)
@@ -11011,10 +11152,7 @@ mod tests {
 
   fn knob_of(panelled: &Panelled, ink: console_core_color::Oklch) -> Result<Option<i32>, Never> {
     Ok(panelled.shapes.iter().rev().find_map(|shape| match shape {
-      Shape::Panel(panel) => match ::core::primitive::bool::then_some(panel.fill == ink, ()) {
-        ::core::option::Option::Some(()) => Some(panel.at.x),
-        ::core::option::Option::None => None,
-      },
+      Shape::Panel(panel) => (panel.fill == ink).then_some(panel.at.x),
       Shape::Text(_)
       | Shape::Picture(_)
       | Shape::Cropped(_)
@@ -11250,7 +11388,7 @@ mod tests {
       running.started.first().map(|task_2| &task_2.command),
       Some(&command)
     );
-    let Ok(()) = ended_quietly(door, &state.tasks, &waking);
+    ended_quietly(door, &state.tasks, &waking)?;
 
     Ok(())
   }
@@ -11606,12 +11744,7 @@ mod tests {
       .shapes
       .iter()
       .find_map(|shape| match shape {
-        super::Shape::Panel(panel) => {
-          match ::core::primitive::bool::then_some(panel.fill == wearing.soft, ()) {
-            ::core::option::Option::Some(()) => Some(*panel),
-            ::core::option::Option::None => None,
-          }
-        }
+        super::Shape::Panel(panel) => (panel.fill == wearing.soft).then_some(*panel),
         super::Shape::Text(_)
         | super::Shape::Picture(_)
         | super::Shape::Cropped(_)
@@ -12176,41 +12309,64 @@ mod tests {
 
   #[test]
   fn a_tabs_watch_runs_while_the_tab_is_in_front_and_not_after() -> Result<(), Failure> {
-    let Ok(watch) = crate::page::Watch::command(&["sleep", "60"]);
-    let Ok(looking) = page("Bluetooth", &["Search for Devices"]);
-    let Ok(looking_2) = looking.with_watch(watch);
-    let Ok(wifi) = page("Wi-Fi", &["Home"]);
-    let mut state = state_of(vec![looking_2, wifi])?;
-    let mut watching = None;
+    use console_core_atomic_writes::filesystem;
+    use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until, until_some};
 
-    let Ok(()) = super::sync_watch(&mut watching, &state);
-
-    let held_watch = match &watching {
-      Some((0, running)) => Some(running),
-      Some(_) | None => None,
-    };
-    let running =
-      held_watch.ok_or("the Bluetooth tab is in front and nothing it watches is running")?;
-    let Ok(id) = running.id();
+    let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("panel-tab-watch"),
+    )?;
+    let pid_file = Door(room.join("pid"));
+    let argument = pid_file
+      .0
+      .to_str()
+      .ok_or("the test directory is not UTF-8")?;
+    let Ok(watch) = crate::page::Watch::command(&[
+      "sh",
+      "-c",
+      "printf '%s\n' \"$$\" > \"$1\"; exec sleep 60",
+      "sh",
+      argument,
+    ]);
+    let mut watching = crate::watch::Watches::default();
+    let Ok(()) = watching.select(Some(&watch));
+    let Ok(patience) = Schedule::of(Duration::from_secs(5));
+    let Ok(process) = LiveClock::run(until_some(patience, || {
+      Ok(match LocalFiles::run(filesystem::read_text(&pid_file.0)) {
+        Ok(text) => match text.trim().parse::<u32>() {
+          Ok(pid) => Some(pid),
+          Err(_writing_pid) => None,
+        },
+        Err(_starting) => None,
+      })
+    }));
+    let id = process.ok_or("the selected watch did not start")?;
     let at = PathBuf::from(format!("/proc/{id}"));
+    let _running = LocalFiles::run(filesystem::metadata(&at))?;
 
-    let _watch_is_running = std::fs::metadata(&at)?;
+    let Ok(()) = watching.select(None);
+    let Ok(stopped) = LiveClock::run(until(patience, || {
+      Ok(match LocalFiles::run(filesystem::metadata(&at)) {
+        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => Ready::Yes,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Ready::NotYet,
+        },
+        Ok(_running) => Ready::NotYet,
+      })
+    }));
 
-    state.here = 1;
-
-    let Ok(()) = super::sync_watch(&mut watching, &state);
-
-    assert!(
-      watching.is_none(),
-      "a tab with nothing to watch is holding a watch"
-    );
-    let observed = std::fs::metadata(&at);
-    assert!(matches!(observed, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound));
+    assert_eq!(stopped, Outcome::Happened);
 
     Ok(())
   }
 
-  fn a_pool_watching(folder: &str) -> Result<(PathBuf, PathBuf), Failure> {
+  fn with_watched_pool(
+    folder: &str,
+    worth: console_events::again::Worthwhile,
+  ) -> Result<crate::frames::FrameReceived, Failure> {
+    use console_operating_system_linux::latch;
+    use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
+    use std::os::fd::AsFd;
+
     let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(&format!("panel-{folder}-socket")),
     )?;
@@ -12220,24 +12376,55 @@ mod tests {
     )?;
 
     let serving = at.clone();
-    let Ok(()) = console_program_lifetime::threads::let_go(std::thread::spawn(move || {
-      let _unserved = console_events::serving::LocalSocket::run(console_events::serving::serve(
+    let stop = latch::LocalWakeups::run(latch::pipe())?;
+    let relay = LocalThreads::run(Fiber::start(stop.saying, move || {
+      let Ok(clock) = console_waiting::clock::LiveClock::started();
+
+      match console_events::serving::LocalRelay::run(console_events::serving::serve_until(
         &serving,
         |group, say| {
           console_events::sources::LocalSources::run(console_events::sources::hold(group, say))
         },
-      ));
-    }));
+        console_events::ipc::Trace::Quiet,
+        &clock,
+        stop.waiting.as_fd(),
+      )) {
+        Ok(()) => Exit::Success(()),
+        Err(cause) => Exit::Failure(cause),
+      }
+    }))?;
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(5));
-    let Ok(_up) =
+    let Ok(ready) =
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
-        Ok(match std::fs::metadata(&at) {
-          Ok(_socket_is_named) => console_waiting::Ready::Yes,
-          Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
-        })
+        Ok(
+          match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&at)) {
+            Ok(_socket_is_named) => console_waiting::Ready::Yes,
+            Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
+          },
+        )
       }));
+    let observed = match ready {
+      console_waiting::Outcome::Happened => told_after_writing(&at, &into, worth),
+      console_waiting::Outcome::RanOut => Err(Failure::from(
+        "the test event relay did not open its socket",
+      )),
+    };
+    let stopped = match relay.interrupt() {
+      Exit::Success(()) | Exit::Failure(Cause::Interrupt) => Ok(()),
+      Exit::Failure(fault) => Err(Failure::from(fault.to_string())),
+    };
+    let files = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &into,
+    ));
+    let listener = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &socket,
+    ));
 
-    Ok((at, into))
+    match (observed, stopped, files, listener) {
+      (Ok(told), Ok(()), Ok(()), Ok(())) => Ok(told),
+      (Err(fault), _, _, _) | (_, Err(fault), _, _) => Err(fault),
+      (_, _, Err(fault), _) | (_, _, _, Err(fault)) => Err(Failure::from(fault)),
+    }
   }
 
   fn poll_wakes(
@@ -12329,7 +12516,7 @@ mod tests {
 
         Ok(match (written, woke) {
           (Ok(()), Ok(_woken)) => match front.changed(Some(&looking_3)) {
-            Ok(console_events::again::Worth::Querying) => Some(()),
+            Ok(console_events::again::Worth::Querying) => Some(crate::frames::FrameReceived::Yes),
             Ok(console_events::again::Worth::Ignoring) => None,
           },
           (Err(_unwritten), _) => None,
@@ -12338,7 +12525,7 @@ mod tests {
       }));
 
     Ok(match told {
-      Some(()) => crate::frames::FrameReceived::Yes,
+      Some(received) => received,
       None => crate::frames::FrameReceived::No,
     })
   }
@@ -12347,12 +12534,7 @@ mod tests {
   fn a_tab_in_front_is_read_again_when_the_pool_says_its_event_group_changed()
   -> Result<(), Failure> {
     let Ok(_turn) = crate::frames::serial_fixture();
-    let (at, into) = a_pool_watching("listening")?;
-    let told = told_after_writing(&at, &into, console_events::again::always)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&into),
-    )?;
-    std::fs::remove_file(&at)?;
+    let told = with_watched_pool("listening", console_events::again::always)?;
 
     assert_eq!(
       told,
@@ -12370,12 +12552,7 @@ mod tests {
     }
 
     let Ok(_turn) = crate::frames::serial_fixture();
-    let (at, into) = a_pool_watching("ignoring")?;
-    let told = told_after_writing(&at, &into, ignore_all)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&into),
-    )?;
-    std::fs::remove_file(&at)?;
+    let told = with_watched_pool("ignoring", ignore_all)?;
 
     assert_eq!(
       told,

@@ -31,15 +31,16 @@
 //! EXPLICIT047 is about. The halves are three lines apart in one function body,
 //! and what `ended` hands back is what `Going` keeps for the line.
 
-use console_core_atomic_writes::{Effect, LocalFiles, Reader};
-use std::fs::OpenOptions;
+use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
+use console_core_time::Duration;
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_core_never::Never;
-use console_core_time::{MonotonicClock, monotonic_time, wall_time};
-use console_operating_system_linux::calendar::LinuxClock;
+use console_core_time::{MonotonicClock, monotonic_time};
+use console_operating_system_wall_clock::wall_time;
+use console_operating_system_wall_clock_local::SystemWallClock;
 use console_response_times::LocalTiming;
 use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
 use console_response_times::measuring::{self, Measuring};
@@ -58,6 +59,15 @@ const COLUMN: u32 = 20;
 pub enum Confirmed {
   Yes,
   No,
+}
+
+impl From<bool> for Confirmed {
+  fn from(confirmed: bool) -> Self {
+    match confirmed {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
 }
 
 pub trait ConfirmationServices: MonotonicClock<Instant = Instant> + Reader {
@@ -98,10 +108,7 @@ impl ConfirmationServices for LocalConfirmation {
   fn requested(&mut self) -> Result<Confirmed, Never> {
     let Ok(value) = console_response_times::TimingSources::environment(&mut LocalTiming, ASKED);
 
-    Ok(match value {
-      None => Confirmed::No,
-      Some(_) => Confirmed::Yes,
-    })
+    Ok(Confirmed::from(value.is_some()))
   }
 
   fn print_stage(&mut self, label: &str, took: Duration) -> Result<(), Never> {
@@ -116,14 +123,10 @@ impl ConfirmationServices for LocalConfirmation {
   }
 
   fn append(&mut self, text: &str) -> io::Result<()> {
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      allow(
-        explicit040_no_torn_write,
-        reason = "this append preserves earlier measurements and the deployed apply holds the process lock"
-      )
-    )]
-    let mut file = OpenOptions::new().create(true).append(true).open(APPLIED)?;
+    let mut file = LocalFiles::run(filesystem::open_append(
+      APPLIED,
+      filesystem::AppendFile::CreateIfMissing,
+    ))?;
 
     file.write_all(text.as_bytes())
   }
@@ -223,7 +226,7 @@ pub fn entry(
 }
 
 fn observed_moment() -> Result<Moment, Never> {
-  let Ok(wall) = wall_time().run(&mut &LinuxClock);
+  let Ok(wall) = wall_time().run(&mut &SystemWallClock);
   let Ok(since_epoch) = wall.since_epoch_or_zero();
   let at = since_epoch.as_secs();
   let Ok(up) = console_response_times::LocalTiming::run(console_response_times::uptime());

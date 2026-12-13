@@ -10,7 +10,7 @@ let
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C target-cpu=x86-64";
     CARGO_PROFILE_DEV_DEBUG = "0";
     CARGO_PROFILE_TEST_DEBUG = "0";
-    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_linux";
+    RUSTC_BOOTSTRAP = "console_core_path_rasterizer,console_core_single_instruction_multiple_data,console_operating_system_process_supervision_linux";
     doCheck = false;
     auditable = false;
     buildPhase = ''
@@ -46,7 +46,7 @@ let
     cargo check --offline --locked -p console-core-path-rasterizer --no-default-features --features no-std-float
   '';
   compute = build "gpu-compute" ''
-    cargo build --offline --locked --release -p console-kernel --features hosted-compute --example gpu-checksums
+    cargo build --offline --locked --release -p console-operating-system-kernel-compute --features hosted-compute --example gpu-checksums
     cargo build --offline --locked --release -p console-operating-system-linux --example gpu-image-mask
     install -m755 target/release/examples/{gpu-checksums,gpu-image-mask} "$out/bin/"
   '';

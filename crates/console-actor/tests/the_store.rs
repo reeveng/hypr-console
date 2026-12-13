@@ -1,6 +1,7 @@
 //! A key in, the bytes it was last set to out, and nothing outside the folder.
 
 use console_actor::{KeyValueStore, PlatformError};
+use console_core_atomic_writes::LocalFiles;
 use console_core_temporary_directories::fresh;
 
 type Failure = Box<dyn std::error::Error>;
@@ -11,19 +12,20 @@ fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
     console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("store-round"))?;
   let Ok(store) = KeyValueStore::file_system(directory.join("kept"));
 
-  let unset = store.get("books")?;
+  let write = store.set("books", b"page 412");
+  let unset = LocalFiles::run(store.get("books"))?;
 
   assert_eq!(unset, None, "a key nobody set answered something");
 
-  store.set("books", b"page 412")?;
+  LocalFiles::run(write)?;
 
-  let set = store.get("books")?;
+  let set = LocalFiles::run(store.get("books"))?;
 
   assert_eq!(set.as_deref(), Some(b"page 412".as_slice()));
 
-  store.remove("books")?;
+  LocalFiles::run(store.remove("books"))?;
 
-  let removed = store.get("books")?;
+  let removed = LocalFiles::run(store.get("books"))?;
 
   assert_eq!(removed, None, "a removed key still answered");
 
@@ -46,15 +48,24 @@ fn a_key_is_a_name_and_never_a_path() -> Result<(), Failure> {
     "trailing/",
   ] {
     assert!(
-      matches!(store.set(key, b"x"), Err(PlatformError::BadArgument(_))),
+      matches!(
+        LocalFiles::run(store.set(key, b"x")),
+        Err(PlatformError::BadArgument(_))
+      ),
       "{key:?} was taken as a key"
     );
     assert!(
-      matches!(store.get(key), Err(PlatformError::BadArgument(_))),
+      matches!(
+        LocalFiles::run(store.get(key)),
+        Err(PlatformError::BadArgument(_))
+      ),
       "{key:?} was read as a key"
     );
     assert!(
-      matches!(store.remove(key), Err(PlatformError::BadArgument(_))),
+      matches!(
+        LocalFiles::run(store.remove(key)),
+        Err(PlatformError::BadArgument(_))
+      ),
       "{key:?} was removed as a key"
     );
   }
@@ -68,14 +79,17 @@ fn a_key_that_will_not_be_read_is_a_fault_and_not_an_empty_store() -> Result<(),
     "store-unreadable",
   ))?;
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(directory.join("books")),
-  )?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    directory.join("books"),
+  ))?;
 
   let Ok(store) = KeyValueStore::file_system(directory);
 
   assert!(
-    matches!(store.get("books"), Err(PlatformError::Get(_, _))),
+    matches!(
+      LocalFiles::run(store.get("books")),
+      Err(PlatformError::Get(_, _))
+    ),
     "an unreadable key read as one nobody set"
   );
 

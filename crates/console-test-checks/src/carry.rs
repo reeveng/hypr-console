@@ -112,9 +112,9 @@ fn half_there(stage: &mut Device) -> CheckResult {
 pub fn something_open(stage: &mut Device) -> CheckResult {
   let Ok(here) = stage.windows_here();
 
-  match ::core::primitive::bool::then_some(here > 0, ()) {
-    ::core::option::Option::Some(()) => Ok(()),
-    ::core::option::Option::None => {
+  match ::core::cmp::PartialOrd::partial_cmp(&(here), &(0)) {
+    Some(::core::cmp::Ordering::Greater) => Ok(()),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
       let Ok(waited) = stage.open("alacritty", OPENING);
 
       happened(waited, || "nothing would open on the device".to_string())

@@ -1,0 +1,15 @@
+[package]
+name = "console-operating-system-calculator"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-application-calculator-configuration.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-linux.workspace = true
+
+[lints]
+workspace = true

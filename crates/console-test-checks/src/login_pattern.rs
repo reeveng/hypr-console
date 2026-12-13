@@ -109,7 +109,7 @@ fn by_hand(stage: &mut Desktop) -> CheckResult {
   stage.drag_in(SCREEN, *first, rest)?;
   stage.windows()?;
 
-  let checked = match stored_pattern::stored(&home) {
+  let checked = match console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(&home)) {
     Ok(StoredPattern::Hash(_)) => Ok(()),
     Ok(StoredPattern::Absent) => failed(format!(
       "a stroke across dots {STROKE:?} was drawn twice at {places:?} and no pattern was kept, \

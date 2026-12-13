@@ -1,36 +1,34 @@
 //! Apply one wallpaper with --now, or follow the sky using the shared runtime.
 //! The --run-scene command runs a user-enrolled executable from wallpaper-scenes.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_time::UnixTime;
-use console_operating_system_linux::calendar::LinuxClock;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
-use std::time::Duration;
+#[path = "console-wallpaper/host.rs"]
+mod host;
+
+use std::path::Path;
+use std::process::ExitCode;
 
 use console_core_arguments::{Presence, read};
-use console_core_external_programs::{Effect, Program, replace_process};
+use console_core_atomic_writes::Reader;
+use console_core_external_programs::Effect;
 use console_core_never::Never;
 use console_core_time::monotonic_time;
-use console_location::timezone::{CachedLocation, LocalTimezone};
-use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
+use console_location::timezone::CachedLocation;
 use console_operating_system_linux::program_runtime::{self, Clock, Interpreter};
+use console_operating_system_linux::run_shared;
+use console_operating_system_wall_clock::UnixTime;
 use console_paper::{Motion, Request};
 use console_program_contract::{Answer, Event, ExitStatus};
+use console_repository::WorkingDirectory;
 use console_wallpaper::choose::{Selection, Set, Wanted};
 use console_wallpaper::keeping::{
-  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, Sun, WallpaperEffect,
-  WallpaperEvent,
+  self, Chosen, Going, Input, Observation, PinnedFile, Rendered, SceneOutcome, Sun,
+  WallpaperEffect, WallpaperEvent,
 };
+use console_wallpaper::place::WallpaperFiles;
 use console_wallpaper::{covered, place, rules, scene};
 use console_weather_client::conditions::{self, Weather};
 
-const SCENE_SERVICE_BUDGET: CaptureBudget = CaptureBudget {
-  time: Duration::from_secs(30),
-  stdout_bytes: 64 * 1024,
-  stderr_bytes: 64 * 1024,
-};
+use host::{Host, LocalHost};
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
@@ -44,10 +42,11 @@ fn main() -> ExitCode {
     }
   };
   let Ok(launch) = line.presence(keeping::RUN_SCENE);
+  let mut host = LocalHost::default();
 
   match launch {
     Presence::Present => {
-      let Ok(code) = run_scene();
+      let Ok(code) = run_scene().run(&mut host);
 
       return code;
     }
@@ -57,7 +56,7 @@ fn main() -> ExitCode {
   let Ok(now) = line.presence(keeping::NOW);
   let Ok(going) = Going::of(now);
 
-  match run(going) {
+  match run(going).run(&mut host) {
     Ok(code) => code,
     Err(fault) => {
       console_core_logging::warn!("{fault}");
@@ -67,19 +66,19 @@ fn main() -> ExitCode {
 }
 
 #[must_use]
-fn run_scene() -> Result<ExitCode, Never> {
-  let Ok(wanted) = place::LocalWallpaperFiles::run(Wanted::load());
-  let Ok(scene) = place::LocalWallpaperFiles::run(scene::selected(&wanted));
-  let path = match scene {
-    Some(path) => path,
-    None => return Ok(ExitCode::SUCCESS),
-  };
-  let mut command = std::process::Command::new(&path);
-  command.env("CONSOLE_LIVE_WALLPAPER", "1");
-  let Err(fault) = replace_process().run(&mut command);
+fn run_scene<Dependency: Host>() -> impl Effect<ExitCode, Never, Dependency> {
+  |host: &mut Dependency| {
+    let Ok(wanted) = Wanted::load().run(host.storage());
+    let Ok(scene) = scene::selected(&wanted).run(host.storage());
+    let path = match scene {
+      Some(path) => path,
+      None => return Ok(ExitCode::SUCCESS),
+    };
+    let Err(fault) = host.replace_with_scene(&path);
 
-  console_core_logging::error!("could not run live wallpaper {}: {fault}", path.display());
-  Ok(ExitCode::FAILURE)
+    console_core_logging::error!("could not run live wallpaper {}: {fault}", path.display());
+    Ok(ExitCode::FAILURE)
+  }
 }
 
 #[derive(Debug)]
@@ -103,32 +102,31 @@ impl std::fmt::Display for Untabled {
 
 impl std::error::Error for Untabled {}
 
-fn run(going: Going) -> Result<ExitCode, Untabled> {
-  let table = read_table()?;
-  let Ok(rule_directory) = place::LocalPlaces::run(rules::directory());
-  let input = Input {
-    going,
-    pictures: &table.pictures,
-    rule_directory: rule_directory.as_deref(),
-  };
-  let Ok(mut desktop) = Desktop::new(going);
-  let Ok(code) = console_operating_system_linux::Effect::run(
-    program_runtime::run::<Sun, _>("console-wallpaper", &input),
-    &mut desktop,
-  );
+#[must_use]
+fn run<Dependency: Host>(going: Going) -> impl Effect<ExitCode, Untabled, Dependency> {
+  move |host: &mut Dependency| {
+    let table = read_table(host.storage().files())?;
+    let Ok(rule_directory) = rules::directory().run(host.storage().places());
+    let input = Input {
+      going,
+      pictures: &table.pictures,
+      rule_directory: rule_directory.as_deref(),
+    };
+    let Ok(mut desktop) = Desktop::new(host);
+    let Ok(code) = program_runtime::run::<Sun, _>("console-wallpaper", &input).run(&mut desktop);
 
-  Ok(code)
+    Ok(code)
+  }
 }
 
-struct Desktop {
-  going: Going,
+struct Desktop<'host, Dependency> {
+  host: &'host mut Dependency,
   location: CachedLocation,
   compositor: covered::Notified,
   forecast: conditions::Notified,
-  scene: Option<PathBuf>,
 }
 
-impl Interpreter for Desktop {
+impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
   type Event = WallpaperEvent;
   type Effect = WallpaperEffect;
   type Error = Never;
@@ -140,7 +138,7 @@ impl Interpreter for Desktop {
   fn interpret(
     &mut self,
     acts: &WallpaperEffect,
-    mut clock: &Clock,
+    clock: &Clock,
   ) -> Result<Vec<Event<WallpaperEvent>>, Never> {
     let event = match acts {
       WallpaperEffect::Observe => {
@@ -153,22 +151,28 @@ impl Interpreter for Desktop {
         elapsed,
         covered,
       } => {
-        let Ok(found) = place::LocalWallpaperFiles::run(place::picture(name));
+        let Ok(found) = place::picture(name).run(self.host.storage());
+        let chosen = match found {
+          Some((moving, still)) => {
+            let Ok(status) = place::file_status(&still).run(self.host.storage().files());
+
+            Some(Chosen {
+              still: (status == place::FileStatus::File).then_some(still),
+              moving,
+            })
+          }
+          None => None,
+        };
 
         WallpaperEvent::Looked {
           elapsed: *elapsed,
           covered: *covered,
-          chosen: found.map(|(moving, still)| Chosen {
-            still: (place::LocalFiles::run(place::file_status(&still))
-              == Ok(place::FileStatus::File))
-            .then_some(still),
-            moving,
-          }),
+          chosen,
         }
       }
       WallpaperEffect::WeatherLocation => {
-        let Ok(now) = console_core_time::Effect::run(monotonic_time(), &mut clock);
-        let Ok(at) = LocalTimezone::run(self.location.here(now));
+        let Ok(now) = run_shared(monotonic_time(), clock);
+        let Ok(at) = self.host.coordinates(&mut self.location, now);
 
         WallpaperEvent::WeatherLocation(at)
       }
@@ -178,12 +182,24 @@ impl Interpreter for Desktop {
         WallpaperEvent::Weather(said)
       }
       WallpaperEffect::Paint(picture) => {
-        let Ok(event) = paint(picture, Motion::Play);
+        let Ok(event) = self.paint(picture, Motion::Play);
         event
       }
       WallpaperEffect::Freeze(picture) => {
-        let Ok(event) = paint(picture, Motion::Freeze);
+        let Ok(event) = self.paint(picture, Motion::Freeze);
         event
+      }
+      WallpaperEffect::ChangeScene { id, action } => {
+        let Ok(action_word) = action.argument();
+        let outcome = match self.host.change_scene(*action) {
+          Ok(()) => SceneOutcome::Applied,
+          Err(fault) => {
+            console_core_logging::warn!("could not {action_word} the live wallpaper: {fault}");
+            SceneOutcome::Failed
+          }
+        };
+
+        WallpaperEvent::SceneChanged { id: *id, outcome }
       }
     };
 
@@ -191,20 +207,19 @@ impl Interpreter for Desktop {
   }
 }
 
-impl Desktop {
+impl<'host, Dependency: Host> Desktop<'host, Dependency> {
   #[must_use]
-  fn new(going: Going) -> Result<Self, Never> {
+  fn new(host: &'host mut Dependency) -> Result<Self, Never> {
     Ok(Self {
-      going,
+      host,
       location: CachedLocation::default(),
       compositor: covered::Notified::default(),
       forecast: conditions::Notified::default(),
-      scene: None,
     })
   }
 
   fn observe(&mut self, clock: &Clock) -> Result<Observation, Never> {
-    let Ok(time) = console_core_time::Effect::run(clock.sample(), &mut &LinuxClock);
+    let Ok(time) = run_shared(clock.sample(), self.host.calendar());
     let seconds = match time.wall {
       UnixTime::SinceEpoch(since) => since.as_secs_f64(),
       UnixTime::BeforeEpoch(before) => {
@@ -215,30 +230,26 @@ impl Desktop {
         0.0
       }
     };
-    let Ok(at) = LocalTimezone::run(self.location.here(time.monotonic));
-    let Ok(wanted) = place::LocalWallpaperFiles::run(Wanted::load());
-    let Ok(scene) = place::LocalWallpaperFiles::run(scene::selected(&wanted));
-    let covered = match scene {
-      Some(installed) => {
-        let Ok(()) = self.sync_scene(Some(installed));
-
-        covered::Covered::Yes
-      }
+    let Ok(at) = self.host.coordinates(&mut self.location, time.monotonic);
+    let Ok(wanted) = Wanted::load().run(self.host.storage());
+    let Ok(selected_scene) = scene::selected(&wanted).run(self.host.storage());
+    let (scene, covered) = match selected_scene {
+      Some(path) => (Some(path), covered::Covered::Yes),
       None => {
-        let Ok(covered) = covered::now(&mut self.compositor);
-        let Ok(()) = self.sync_scene(None);
-        covered
+        let Ok(covered) = covered::now(&mut self.compositor).run(self.host.compositor());
+
+        (None, covered)
       }
     };
     let pinned_file = match wanted.selection {
       Selection::Following => PinnedFile::Missing,
       Selection::Still | Selection::Live(_) => {
-        let Ok(found) = place::LocalWallpaperFiles::run(place::picture(&wanted.picture));
+        let Ok(found) = place::picture(&wanted.picture).run(self.host.storage());
 
         PinnedFile::from(found.is_some())
       }
     };
-    let Ok(rules) = place::LocalWallpaperFiles::run(rules::installed());
+    let Ok(rules) = rules::installed().run(self.host.storage());
 
     Ok(Observation {
       seconds: console_wallpaper::units::UnixSeconds(seconds),
@@ -248,26 +259,8 @@ impl Desktop {
       pinned_file,
       rules,
       covered,
+      scene,
     })
-  }
-
-  fn sync_scene(&mut self, desired: Option<PathBuf>) -> Result<(), Never> {
-    let action = match (self.going, self.scene.as_deref(), desired.as_deref()) {
-      (Going::Once, _, _) | (Going::KeepGoing, None, None) => return Ok(()),
-      (Going::KeepGoing, None, Some(_)) => "start",
-      (Going::KeepGoing, Some(_), None) => "stop",
-      (Going::KeepGoing, Some(previous), Some(next)) => match previous.cmp(next) {
-        std::cmp::Ordering::Equal => return Ok(()),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => "restart",
-      },
-    };
-
-    match scene_service(action) {
-      Ok(()) => self.scene = desired,
-      Err(fault) => console_core_logging::warn!("could not {action} the live wallpaper: {fault}"),
-    }
-
-    Ok(())
   }
 
   fn read_weather(&mut self, answer: &Answer) -> Result<Option<Weather>, Never> {
@@ -302,52 +295,38 @@ impl Desktop {
       }
     }
   }
-}
 
-fn scene_service(action: &str) -> io::Result<()> {
-  let Ok(mut systemctl) = Program::Systemctl.command();
-  systemctl
-    .args(["--user", action, "console-wallpaper-live.service"])
-    .stdin(Stdio::null());
-  let output = capture_command(SCENE_SERVICE_BUDGET).run(&mut systemctl)?;
+  fn paint(&mut self, picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
+    let displayed = match self.host.absolute(picture) {
+      Ok(path) => console_paper::ask(&Request::Show(path, motion)).run(self.host.renderer()),
+      Err(fault) => Err(fault),
+    };
 
-  match output.status.code() {
-    Some(0) => Ok(()),
-    Some(_) | None => {
-      let Ok(error) = console_wallpaper::diagnostic(&output.stderr);
-      Err(io::Error::other(error))
-    }
+    let went = match displayed {
+      Ok(_) => Rendered::Yes,
+      Err(fault) => {
+        console_core_logging::warn!(
+          "the wallpaper would not take {}: {fault}",
+          picture.display()
+        );
+
+        Rendered::No
+      }
+    };
+
+    Ok(WallpaperEvent::Rendered {
+      at: picture.to_path_buf(),
+      went,
+    })
   }
 }
 
-fn read_table() -> Result<Set, Untabled> {
-  let Ok(at) = place::LocalFiles::run(place::table());
+fn read_table(files: &mut (impl WorkingDirectory + Reader)) -> Result<Set, Untabled> {
+  let Ok(at) = place::table().run(files);
 
-  let held = LocalFiles::run(console_core_atomic_writes::read_text(&at))
+  let held = console_core_atomic_writes::read_text(&at)
+    .run(files)
     .map_err(|fault| Untabled::Read(at.clone(), fault))?;
 
   toml::from_str(&held).map_err(|fault| Untabled::Unparsed(at, fault))
-}
-
-#[must_use]
-fn paint(picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
-  let result = std::path::absolute(picture).and_then(|path| {
-    console_paper::LocalWallpaper::run(console_paper::ask(&Request::Show(path, motion)))
-  });
-
-  let went = match result {
-    Ok(_) => Rendered::Yes,
-    Err(fault) => {
-      console_core_logging::warn!(
-        "the wallpaper would not take {}: {fault}",
-        picture.display()
-      );
-      Rendered::No
-    }
-  };
-
-  Ok(WallpaperEvent::Rendered {
-    at: picture.to_path_buf(),
-    went,
-  })
 }

@@ -159,19 +159,23 @@ impl Frame {
 
   pub fn publication(&self, r: u64) -> Result<Publication, Never> {
     let Ok(at) = index(r);
-    Ok(match self.rows.get(at).and_then(OnceLock::get) {
-      Some(_) => Publication::Published,
-      None => Publication::Pending,
-    })
+    Ok(
+      self
+        .rows
+        .get(at)
+        .and_then(OnceLock::get)
+        .as_ref()
+        .map_or(Publication::Pending, |_| Publication::Published),
+    )
   }
 
   pub fn completeness(&self) -> Result<Completeness, Never> {
     Ok(match self.rows.last() {
       None => Completeness::Complete,
-      Some(row) => match row.get() {
-        Some(_) => Completeness::Complete,
-        None => Completeness::Pending,
-      },
+      Some(row) => row
+        .get()
+        .as_ref()
+        .map_or(Completeness::Pending, |_| Completeness::Complete),
     })
   }
 

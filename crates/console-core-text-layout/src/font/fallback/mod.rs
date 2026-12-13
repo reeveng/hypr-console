@@ -2,55 +2,12 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 use core::{mem, ops::Range};
 use fontdb::Family;
 use unicode_script::Script;
 
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
-
-#[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
-#[path = "other.rs"]
-mod platform;
-
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
-
-#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
-#[path = "unix.rs"]
-mod platform;
-
-#[cfg(target_os = "windows")]
-#[path = "windows.rs"]
-mod platform;
-
-#[cfg(all(unix, not(target_os = "android")))]
-fn mapped_fallback(
-  script: Script,
-  locale: &str,
-  unified: &[Script],
-  han: fn(&str) -> &'static [&'static str],
-  fonts: &[(Script, &'static [&'static str])],
-) -> Result<&'static [&'static str], console_core_never::Never> {
-  {
-    Ok(
-      match ::core::primitive::bool::then_some(unified.contains(&script), ()) {
-        ::core::option::Option::Some(()) => han(locale),
-        ::core::option::Option::None => match (
-          script == Script::Hangul,
-          script == Script::Hiragana || script == Script::Katakana,
-        ) {
-          (true, _) => han("ko"),
-          (false, true) => han("ja"),
-          (false, false) => match fonts.iter().find(|(named, _fonts)| *named == script) {
-            Some((_named, fonts_2)) => fonts_2,
-            None => &[],
-          },
-        },
-      },
-    )
-  }
-}
 
 pub trait Fallback: Send + Sync {
   fn common_fallback(&self) -> &[&'static str];
@@ -125,12 +82,9 @@ impl Fallbacks {
     self.lists.reserve(scripts.len());
 
     for &script in scripts {
-      match ::core::primitive::bool::then_some(
-        self.script_fallback_ranges.contains_key(&script),
-        (),
-      ) {
-        ::core::option::Option::Some(()) => {}
-        ::core::option::Option::None => {
+      match Membership::from(self.script_fallback_ranges.contains_key(&script)) {
+        Membership::Included => {}
+        Membership::Excluded => {
           let names = fallbacks.script_fallback(script, &self.locale);
           let Ok(range) = Self::appended(&mut self.lists, names);
 
@@ -205,7 +159,25 @@ impl Fallbacks {
   }
 }
 
-pub use platform::PlatformFallback;
+#[derive(Debug)]
+pub struct PlatformFallback;
+
+impl Fallback for PlatformFallback {
+  fn common_fallback(&self) -> &'static [&'static str] {
+    let Ok(families) = console_operating_system_fonts::common();
+    families
+  }
+
+  fn forbidden_fallback(&self) -> &'static [&'static str] {
+    let Ok(families) = console_operating_system_fonts::forbidden();
+    families
+  }
+
+  fn script_fallback(&self, script: Script, locale: &str) -> &'static [&'static str] {
+    let Ok(families) = console_operating_system_fonts::for_script(script, locale);
+    families
+  }
+}
 
 #[cfg_attr(
   dylint_lib = "explicit080_macro_budget",
@@ -357,15 +329,9 @@ impl<'a> FontFallbackIter<'a> {
       let Ok(db) = self.font_system.db();
       let Ok(db_face) = db.face(id);
 
-      Ok(
-        match ::core::primitive::bool::then_some(
-          db_face.is_some_and(|face| face.families.iter().any(|(name, _)| name == family_name)),
-          (),
-        ) {
-          ::core::option::Option::Some(()) => crate::Presence::Present,
-          ::core::option::Option::None => crate::Presence::Absent,
-        },
-      )
+      Ok(crate::Presence::from(db_face.is_some_and(|face| {
+        face.families.iter().any(|(name, _)| name == family_name)
+      })))
     }
   }
 
@@ -521,9 +487,9 @@ impl<'a> FontFallbackIter<'a> {
     let default_id = preferred.map(|key| key.id);
 
     for &key in self.font_match_keys.iter() {
-      match (Some(key.id) == default_id).then_some(()) {
-        Some(()) => continue,
-        None => {}
+      match Equality::from(Some(key.id) == default_id) {
+        Equality::Equal => continue,
+        Equality::Unequal => {}
       }
 
       let Ok(spacing) = monospace_spacing(self.font_system, &scripts, key.id);
@@ -679,13 +645,13 @@ impl<'a> FontFallbackIter<'a> {
     for key in self.font_match_keys.iter().skip(start) {
       let id = key.id;
       self.other_i = self.other_i.saturating_add(1);
-      let allowed = forbidden
+      let eligible = forbidden
         .iter()
         .all(|family| self.face_contains_family(id, family) == Ok(crate::Presence::Absent));
 
-      match allowed.then_some(()) {
-        Some(()) => {}
-        None => continue,
+      match crate::Compatibility::from(eligible) {
+        crate::Compatibility::Compatible => {}
+        crate::Compatibility::Incompatible => continue,
       }
 
       let Ok(candidate) = self.font_system.get_font(id, self.ideal_weight);
@@ -719,13 +685,29 @@ fn monospace_info(
   }))
 }
 
+enum CandidateInsertion {
+  Inserted,
+  Duplicate,
+}
+
+impl From<bool> for CandidateInsertion {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::Inserted,
+      false => Self::Duplicate,
+    }
+  }
+}
+
 fn queue_monospace(
   system: &mut FontSystem,
   info: MonospaceFallbackInfo,
 ) -> Result<(), console_core_never::Never> {
-  match system.monospace_fallbacks_buffer.insert(info).then_some(()) {
-    Some(()) => {}
-    None => console_core_logging::trace!("Monospace fallback candidate was already present"),
+  match CandidateInsertion::from(system.monospace_fallbacks_buffer.insert(info)) {
+    CandidateInsertion::Inserted => {}
+    CandidateInsertion::Duplicate => {
+      console_core_logging::trace!("Monospace fallback candidate was already present");
+    }
   }
 
   Ok(())
@@ -760,5 +742,19 @@ impl Iterator for FontFallbackIter<'_> {
     let Ok(item) = self.next_item(&fallbacks);
     mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
     item
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }

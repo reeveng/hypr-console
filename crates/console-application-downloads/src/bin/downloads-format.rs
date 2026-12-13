@@ -21,7 +21,7 @@ use console_core_atomic_writes::LocalFiles;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output};
+use std::process::{ExitCode, Output};
 
 use console_core_arguments::{Flag, Operands, Presence, Takes, read};
 use console_core_directory_listing::Descend;
@@ -33,6 +33,7 @@ use console_application_downloads::same::{self, Threads, Wants};
 use console_application_downloads::store::{self, Kind};
 use console_applications::service;
 use console_core_never::Never;
+use console_core_places::LocalPlaces;
 use console_music_service::selection::Selection;
 use console_notifications::saying::Content;
 use console_operating_system_linux::gio::Gio;
@@ -140,7 +141,7 @@ fn main() -> ExitCode {
       return ExitCode::from(2);
     }
     (Presence::Present, None) => {
-      let Ok(library) = getting::into(Kind::Sound);
+      let Ok(library) = getting::into(Kind::Sound).run(&mut (LocalPlaces, LocalFiles));
       let Ok(status) = music::format(&library);
 
       return status;
@@ -159,7 +160,7 @@ fn format(folder: Option<&Path>) -> Result<(), Never> {
     None => Kind::BOTH
       .iter()
       .map(|kind| {
-        let Ok(into) = getting::into(*kind);
+        let Ok(into) = getting::into(*kind).run(&mut (LocalPlaces, LocalFiles));
 
         into
       })
@@ -481,7 +482,8 @@ fn put_in_place(
 fn replace_original(files: &Conversion<'_>, purpose: Purpose) -> std::io::Result<()> {
   match purpose {
     Purpose::MusicLibrary => {
-      Selection::copy_decision(files.original, files.destination)?;
+      Selection::copy_decision(files.original, files.destination)
+        .run(&mut (LocalPlaces, LocalFiles))?;
     }
     Purpose::Folder => {}
   }
@@ -525,7 +527,11 @@ fn invoke(arguments: &[OsString]) -> std::io::Result<Output> {
 
   console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    Command::new(program).args(rest),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest),
   )
 }
 

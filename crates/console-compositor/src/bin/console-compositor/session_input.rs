@@ -1,4 +1,5 @@
 use console_core_atomic_writes::LocalFiles;
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::io;
 use std::path::Path;
 
@@ -103,10 +104,7 @@ pub(super) fn script() -> Result<String, Never> {
 }
 
 fn read_preferences(directory: &Path) -> Result<Vec<String>, Never> {
-  let Ok(cores) = console_operating_system_linux::Effect::run(
-    console_operating_system_linux::cpu::cores(),
-    &mut console_operating_system_linux::cpu::LocalTopology,
-  );
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let results = match for_each(cores, &PREFERENCES, |preference| preference.read(directory)) {
     Ok(results) => results,
     Err(fault) => {

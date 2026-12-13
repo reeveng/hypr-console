@@ -65,16 +65,20 @@
 //! for anything else the one up stands down for it. `alone_as` is that, and it
 //! is `choosing` over a different file.
 
+use console_core_atomic_writes::filesystem::{self, LockRecord};
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_places::LocalPlaces;
+use console_core_time::Duration;
+use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const NO_ONE_NAMED: &str = "";
 
@@ -143,7 +147,8 @@ struct Stopwatch(Instant);
 
 impl Drop for Stopwatch {
   fn drop(&mut self) {
-    let Ok(whole) = fitted(self.0.elapsed().as_nanos());
+    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(self.0);
+    let Ok(whole) = fitted(elapsed.as_nanos());
     WAITED.store(whole, Ordering::SeqCst);
   }
 }
@@ -244,9 +249,9 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
     console_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
       let Ok(took) = take(handle_2);
 
-      match ::core::primitive::bool::then_some(took == Took::It, ()) {
-        ::core::option::Option::Some(()) => return Ok(Some(Meanwhile::Free)),
-        ::core::option::Option::None => {}
+      match took {
+        Took::It => return Ok(Some(Meanwhile::Free)),
+        Took::Not => {}
       }
 
       let Ok(said) = read(handle_2);
@@ -266,17 +271,17 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
 
 fn read(handle: &mut File) -> Result<String, Never> {
   let mut said = String::new();
-  let metadata = match handle.metadata() {
+  let metadata = match filesystem::file_metadata().run(&mut &*handle) {
     Ok(information) => information,
     Err(_the_lock_is_gone) => return Ok(said),
   };
 
-  match metadata.is_file().then_some(()) {
-    Some(()) => {}
+  let regular = match metadata.is_file().then_some(handle) {
+    Some(file) => file,
     None => return Ok(said),
-  }
+  };
 
-  match handle.seek(SeekFrom::Start(0)) {
+  match regular.seek(SeekFrom::Start(0)) {
     Ok(_start) => {}
     Err(_the_lock_cannot_be_read) => return Ok(said),
   }
@@ -288,7 +293,8 @@ fn read(handle: &mut File) -> Result<String, Never> {
       reason = "this is a regular local lock file and reads at most 4096 bytes"
     )
   )]
-  let _a_short_lock_record_can_still_name_its_owner = handle.take(4096).read_to_string(&mut said);
+  let _a_short_lock_record_can_still_name_its_owner =
+    regular.take(4096).read_to_string(&mut said);
 
   Ok(said)
 }
@@ -305,10 +311,7 @@ fn write_owner(handle: &mut File, name: &str) -> Result<(), Never> {
 }
 
 fn write_lock_record(handle: &mut File, name: &str) -> std::io::Result<()> {
-  let _start = handle.seek(SeekFrom::Start(0))?;
-  handle.set_len(0)?;
-  write!(handle, "{} {name}", std::process::id())?;
-  handle.flush()
+  filesystem::write_lock_record(format_args!("{} {name}", std::process::id())).run(&mut &*handle)
 }
 
 const RESIDENT_OWNER: &str = "resident ";
@@ -337,10 +340,7 @@ impl ResidentLease {
   }
 
   pub fn visible(&mut self, door: &str) -> std::io::Result<()> {
-    let _start = self.0.seek(SeekFrom::Start(0))?;
-    self.0.set_len(0)?;
-    write!(self.0, "{RESIDENT_OWNER}{door}")?;
-    self.0.flush()
+    filesystem::write_lock_record(format_args!("{RESIDENT_OWNER}{door}")).run(&mut &self.0)
   }
 }
 
@@ -361,42 +361,39 @@ pub fn console_put_away() -> Result<Away, Never> {
 }
 
 fn told_to_go(where_: &Path) -> Result<Away, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "the lock, whose whole point is the open file and not its bytes: a rename would give the next process a different file to take the lock on, which is the one thing this must never do"
-    )
-  )]
-  let mut handle = match OpenOptions::new().read(true).write(true).open(where_) {
-    Ok(handle) => handle,
-    Err(_unreadable) => return Ok(Away::None),
-  };
+  let mut handle =
+    match LocalFiles::run(filesystem::open_lock_record(where_, LockRecord::Existing)) {
+      Ok(handle) => handle,
+      Err(_unreadable) => return Ok(Away::None),
+    };
 
   let Ok(took) = take(&handle);
 
-  match ::core::primitive::bool::then_some(took == Took::It, ()) {
-    ::core::option::Option::Some(()) => return Ok(Away::None),
-    ::core::option::Option::None => {}
+  match took {
+    Took::It => return Ok(Away::None),
+    Took::Not => {}
   }
 
   let Ok(said) = read(&mut handle);
   let Ok(resident) = resident_door(&said);
 
-  match resident {
-    Some(_) => return dismiss_resident(),
+  match resident.map(|_| dismiss_resident()) {
+    Some(dismissed) => return dismissed,
     None => {}
   }
 
   let Ok((pid, _door)) = holder(&said);
 
-  match ::core::primitive::bool::then_some(pid <= 0, ()) {
-    ::core::option::Option::Some(()) => return Ok(Away::None),
-    ::core::option::Option::None => {}
+  match pid {
+    ..=0 => return Ok(Away::None),
+    1.. => {}
   }
 
-  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM),
+  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
+    console_operating_system_process_supervision_local::signal(
+      pid,
+      rustix::process::Signal::TERM,
+    ),
   );
 
   Ok(Away::Notified)
@@ -478,20 +475,14 @@ pub fn alone_as(app: &str, asked: &[String]) -> Result<Alone, Never> {
 }
 
 fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result<Alone, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit039_no_reading_the_clock",
-    allow(
-      explicit039_no_reading_the_clock,
-      reason = "the stopwatch over taking the screen, which is this function measuring its own waiting rather than deciding anything from the clock; every way out of here is a return and the drop is what makes the measurement whole"
-    )
-  )]
-  let _asking = Stopwatch(Instant::now());
+  let Ok(started) = SystemMonotonicClock::observe();
+  let _asking = Stopwatch(started);
   let Ok(door_name) = door(name);
   let Ok(mut held) = lock();
 
-  match ::core::primitive::bool::then_some(held.is_some(), ()) {
-    ::core::option::Option::Some(()) => return Ok(Alone::Yes),
-    ::core::option::Option::None => {}
+  match held.as_ref().map(|_| Alone::Yes) {
+    Some(alone) => return Ok(alone),
+    None => {}
   }
 
   let mut handle = match open_picker(path) {
@@ -520,18 +511,18 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
 
   let Ok(ours) = fitted::<u32, i32>(std::process::id());
 
-  match ::core::primitive::bool::then_some(pid == 0 || pid == ours, ()) {
-    ::core::option::Option::Some(()) => return Ok(Alone::No),
-    ::core::option::Option::None => {}
+  match (pid, pid.cmp(&ours)) {
+    (0, _) | (_, std::cmp::Ordering::Equal) => return Ok(Alone::No),
+    (_, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {}
   }
 
-  match ::core::primitive::bool::then_some(holding == door_name && again == Again::Keeps, ()) {
-    ::core::option::Option::Some(()) => {
+  match (holding.cmp(door_name), again) {
+    (std::cmp::Ordering::Equal, Again::Keeps) => {
       console_core_logging::warn!("{door_name}: {pid} is showing it, and this door only opens");
 
       return Ok(Alone::No);
     }
-    ::core::option::Option::None => {}
+    (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) | (_, Again::Closes) => {}
   }
 
   match holding.len() {
@@ -567,8 +558,8 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     Outcome::RanOut => return Ok(Alone::No),
   }
 
-  match ::core::primitive::bool::then_some(holding == door_name, ()) {
-    ::core::option::Option::Some(()) => {
+  match holding.cmp(door_name) {
+    std::cmp::Ordering::Equal => {
       let Ok(()) =
         crate::left_open::LocalNotes::run(crate::left_open::remember_directly(None, move || {
           drop(handle)
@@ -576,27 +567,22 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
 
       return Ok(Alone::No);
     }
-    ::core::option::Option::None => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
   take_ownership(&mut held, handle, door_name)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "a rename would replace the inode on which the current picker holds flock"
-  )
-)]
 fn open_picker(path: &Path) -> std::io::Result<File> {
-  let _parents = path.parent().map(std::fs::create_dir_all).transpose()?;
-  OpenOptions::new()
-    .read(true)
-    .write(true)
-    .create(true)
-    .truncate(false)
-    .open(path)
+  let _parents = path
+    .parent()
+    .map(|parent| LocalFiles::run(filesystem::create_folders(parent)))
+    .transpose()?;
+
+  LocalFiles::run(filesystem::open_lock_record(
+    path,
+    LockRecord::CreateIfMissing,
+  ))
 }
 
 fn choosing_after_resident(
@@ -645,8 +631,11 @@ fn freed_from_resident(handle: &File) -> Result<Outcome, Never> {
 }
 
 fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
-  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::TERM),
+  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
+    console_operating_system_process_supervision_local::signal(
+      pid,
+      rustix::process::Signal::TERM,
+    ),
   );
 
   let Ok(asked) = given_up(handle, PATIENCE);
@@ -658,8 +647,11 @@ fn freed_from(handle: &File, pid: i32, name: &str) -> Result<Outcome, Never> {
 
   console_core_logging::warn!("{name}: {pid} would not give the screen up, and is taken off it");
 
-  let Ok(()) = console_operating_system_linux::program_lifetime::LocalSignals::run(
-    console_operating_system_linux::program_lifetime::signal(pid, rustix::process::Signal::KILL),
+  let Ok(()) = console_operating_system_process_supervision_local::LocalSignals::run(
+    console_operating_system_process_supervision_local::signal(
+      pid,
+      rustix::process::Signal::KILL,
+    ),
   );
 
   let Ok(taken) = given_up(handle, COMING);
@@ -703,12 +695,10 @@ fn given_up(handle: &File, patience: Duration) -> Result<Outcome, Never> {
   console_waiting::clock::LiveClock::run(until(patience_2, || {
     let Ok(got) = take(handle);
 
-    Ok(
-      match ::core::primitive::bool::then_some(got == Took::It, ()) {
-        ::core::option::Option::Some(()) => Ready::Yes,
-        ::core::option::Option::None => Ready::NotYet,
-      },
-    )
+    Ok(match got {
+      Took::It => Ready::Yes,
+      Took::Not => Ready::NotYet,
+    })
   }))
 }
 

@@ -105,10 +105,12 @@
 //! `quietly`, which wipes before it prints: a `println!` beside the strip is a
 //! line drawn on top of it.
 
+use console_core_computer_concepts::Equality;
+use console_core_time::Duration;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread::{Builder, ScopedJoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use console_concurrency::Effect;
 use console_core_never::Never;
@@ -291,9 +293,9 @@ impl Watching {
 
     let Ok(far) = ahead.along(now.saturating_duration_since(self.started));
 
-    match ::core::primitive::bool::then_some(far == self.said, ()) {
-      ::core::option::Option::Some(()) => return Ok(None),
-      ::core::option::Option::None => {}
+    match Equality::from(far == self.said) {
+      Equality::Equal => return Ok(None),
+      Equality::Unequal => {}
     }
 
     self.said = far;

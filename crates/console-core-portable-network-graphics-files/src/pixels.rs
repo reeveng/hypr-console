@@ -17,6 +17,7 @@
 //! often both, and is a third of the bytes before anything is deflated.
 
 use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -285,9 +286,9 @@ fn colored(read: &Read, channels: [u16; 4], reduction: Reduction) -> Result<[u8;
   match read.header.color {
     Color::Grey => {
       let alpha = match read.key {
-        Some(Key::Grey(clear)) => match ::core::primitive::bool::then_some(clear == first, ()) {
-          ::core::option::Option::Some(()) => CLEAR,
-          ::core::option::Option::None => OPAQUE,
+        Some(Key::Grey(clear)) => match Equality::from(clear == first) {
+          Equality::Equal => CLEAR,
+          Equality::Unequal => OPAQUE,
         },
         Some(Key::Rgb(_)) | None => OPAQUE,
       };
@@ -296,12 +297,10 @@ fn colored(read: &Read, channels: [u16; 4], reduction: Reduction) -> Result<[u8;
     }
     Color::Rgb => {
       let alpha = match read.key {
-        Some(Key::Rgb(clear)) => {
-          match ::core::primitive::bool::then_some(clear == [first, second, third], ()) {
-            ::core::option::Option::Some(()) => CLEAR,
-            ::core::option::Option::None => OPAQUE,
-          }
-        }
+        Some(Key::Rgb(clear)) => match Equality::from(clear == [first, second, third]) {
+          Equality::Equal => CLEAR,
+          Equality::Unequal => OPAQUE,
+        },
         Some(Key::Grey(_)) | None => OPAQUE,
       };
 

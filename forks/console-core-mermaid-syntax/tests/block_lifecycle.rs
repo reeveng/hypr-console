@@ -4,7 +4,8 @@
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use console_core_time::Duration;
 use {
     merman_core::{MermaidEngine, ParseOptions},
     merman_model::presentation::RenderSemanticModel,

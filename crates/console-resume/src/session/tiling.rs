@@ -1,11 +1,14 @@
 //! Reapply a Dwindle split from the rectangles the compositor reported.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use console_compositor::setup::{WorkspaceLocation, WorkspaceLocations};
+use console_compositor::socket::Connection;
 use console_compositor::{DispatchResult, Filling, Floating, Operation, Window, WindowAction};
 use console_core_never::Never;
 use console_core_number_conversion::Float;
+use console_core_time::Effect;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Axis {
@@ -22,59 +25,51 @@ struct Split<'a> {
 }
 
 fn split<'a>(one: &'a Window, other: &'a Window) -> Result<Option<Split<'a>>, Never> {
-  match {
-    ::core::primitive::bool::then_some(
-      one.at.1 == other.at.1 && one.size.1 == other.size.1 && one.at.0 != other.at.0,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      let (first, second) =
-        match { ::core::primitive::bool::then_some(one.at.0 < other.at.0, ()) } {
-          ::core::option::Option::Some(()) => (one, other),
-          ::core::option::Option::None => (other, one),
-        };
-      return Ok(Some(Split {
-        axis: Axis::Horizontal,
-        first,
-        first_size: first.size.0,
-        second_size: second.size.0,
-        gap: second
-          .at
-          .0
-          .saturating_sub(first.at.0.saturating_add(first.size.0)),
-      }));
-    }
-    ::core::option::Option::None => {}
-  }
+  let across = (one.at.1, one.size.1).cmp(&(other.at.1, other.size.1));
+  let down = (one.at.0, one.size.0).cmp(&(other.at.0, other.size.0));
 
-  match {
-    ::core::primitive::bool::then_some(
-      one.at.0 == other.at.0 && one.size.0 == other.size.0 && one.at.1 != other.at.1,
-      (),
-    )
-  } {
-    ::core::option::Option::Some(()) => {
-      let (first, second) =
-        match { ::core::primitive::bool::then_some(one.at.1 < other.at.1, ()) } {
-          ::core::option::Option::Some(()) => (one, other),
-          ::core::option::Option::None => (other, one),
+  Ok(
+    match (
+      across,
+      down,
+      one.at.0.cmp(&other.at.0),
+      one.at.1.cmp(&other.at.1),
+    ) {
+      (Ordering::Equal, _, order @ (Ordering::Less | Ordering::Greater), _) => {
+        let (first, second) = match order {
+          Ordering::Less => (one, other),
+          Ordering::Equal | Ordering::Greater => (other, one),
         };
-      return Ok(Some(Split {
-        axis: Axis::Vertical,
-        first,
-        first_size: first.size.1,
-        second_size: second.size.1,
-        gap: second
-          .at
-          .1
-          .saturating_sub(first.at.1.saturating_add(first.size.1)),
-      }));
-    }
-    ::core::option::Option::None => {}
-  }
-
-  Ok(None)
+        Some(Split {
+          axis: Axis::Horizontal,
+          first,
+          first_size: first.size.0,
+          second_size: second.size.0,
+          gap: second
+            .at
+            .0
+            .saturating_sub(first.at.0.saturating_add(first.size.0)),
+        })
+      }
+      (_, Ordering::Equal, _, order @ (Ordering::Less | Ordering::Greater)) => {
+        let (first, second) = match order {
+          Ordering::Less => (one, other),
+          Ordering::Equal | Ordering::Greater => (other, one),
+        };
+        Some(Split {
+          axis: Axis::Vertical,
+          first,
+          first_size: first.size.1,
+          second_size: second.size.1,
+          gap: second
+            .at
+            .1
+            .saturating_sub(first.at.1.saturating_add(first.size.1)),
+        })
+      }
+      _ => None,
+    },
+  )
 }
 
 #[derive(PartialEq, Eq)]
@@ -84,18 +79,16 @@ enum Placement {
 }
 
 fn placement(window: &Window) -> Result<Placement, Never> {
-  Ok(
-    match (window.floating == Floating::No && window.filling != Filling::Screen).then_some(()) {
-      Some(()) => Placement::Tiled,
-      None => Placement::Other,
-    },
-  )
+  Ok(match (window.floating, window.filling) {
+    (Floating::No, Filling::None | Filling::Maximized) => Placement::Tiled,
+    (Floating::Yes, _) | (_, Filling::Screen) => Placement::Other,
+  })
 }
 
-fn apply(operations: &[Operation<'_>]) -> Result<(), Never> {
+fn apply(operations: &[Operation<'_>], compositor: &mut impl Connection) -> Result<(), Never> {
   let Ok(script) = console_compositor::Script::operations(operations);
 
-  match console_compositor::LocalCompositor::run(script.run()) {
+  match script.run().run(compositor) {
     Ok(DispatchResult::Success) => {}
     Ok(DispatchResult::Failure(why)) => {
       console_core_logging::warn!("console-resume: tile split: {why}");
@@ -133,18 +126,23 @@ struct Windows<'a> {
   bound: &'a BTreeMap<String, String>,
 }
 
-pub(super) fn restore(saved: &[Window], bound: &BTreeMap<String, String>) -> Result<(), Never> {
-  match (bound.len() < 2).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
+pub(super) fn restore(
+  saved: &[Window],
+  bound: &BTreeMap<String, String>,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
+  match bound.len() {
+    0 | 1 => return Ok(()),
+    2.. => {}
   }
 
-  let (locations, open) = match console_compositor::LocalCompositor::run(
-    console_compositor::ask_together(WorkspaceLocations, console_compositor::Clients),
-  ) {
-    Ok(observed) => observed,
-    Err(_layout_unavailable) => return Ok(()),
-  };
+  let (locations, open) =
+    match console_compositor::ask_together(WorkspaceLocations, console_compositor::Clients)
+      .run(compositor)
+    {
+      Ok(observed) => observed,
+      Err(_layout_unavailable) => return Ok(()),
+    };
   let windows = Windows {
     saved,
     open: &open,
@@ -154,7 +152,7 @@ pub(super) fn restore(saved: &[Window], bound: &BTreeMap<String, String>) -> Res
   for location in locations {
     match location.layout.as_deref() {
       Some("dwindle") => {
-        let Ok(()) = restore_workspace(&location, &windows);
+        let Ok(()) = restore_workspace(&location, &windows, compositor);
       }
       Some(_) | None => {}
     }
@@ -163,7 +161,11 @@ pub(super) fn restore(saved: &[Window], bound: &BTreeMap<String, String>) -> Res
   Ok(())
 }
 
-fn restore_workspace(location: &WorkspaceLocation, windows: &Windows<'_>) -> Result<(), Never> {
+fn restore_workspace(
+  location: &WorkspaceLocation,
+  windows: &Windows<'_>,
+  compositor: &mut impl Connection,
+) -> Result<(), Never> {
   let Ok(selector) = console_compositor::setup::workspace_selector(
     location.workspace.id,
     &location.workspace.named,
@@ -184,16 +186,18 @@ fn restore_workspace(location: &WorkspaceLocation, windows: &Windows<'_>) -> Res
   };
   let [one, other] = wanted.windows;
   let [first, second] = current.windows;
-  let addresses = [&first.address, &second.address];
 
   match (
     windows.bound.get(&one.address),
     windows.bound.get(&other.address),
   ) {
     (Some(address), Some(neighbor)) => {
-      match (addresses.contains(&address) && addresses.contains(&neighbor)).then_some(()) {
-        Some(()) => {}
-        None => return Ok(()),
+      match (
+        (address, neighbor).cmp(&(&first.address, &second.address)),
+        (address, neighbor).cmp(&(&second.address, &first.address)),
+      ) {
+        (Ordering::Equal, _) | (_, Ordering::Equal) => {}
+        (Ordering::Less | Ordering::Greater, Ordering::Less | Ordering::Greater) => return Ok(()),
       }
     }
     (None, _) | (_, None) => return Ok(()),
@@ -210,6 +214,7 @@ fn restore_workspace(location: &WorkspaceLocation, windows: &Windows<'_>) -> Res
       wanted: &wanted.split,
       current: &current.split,
     },
+    compositor,
   )
 }
 
@@ -221,15 +226,16 @@ struct SplitChange<'a, 'b> {
 fn change_split(
   focus: &str,
   SplitChange { wanted, current }: SplitChange<'_, '_>,
+  compositor: &mut impl Connection,
 ) -> Result<(), Never> {
+  match (wanted.first_size, wanted.second_size, wanted.gap) {
+    (1.., 1.., 0..) => {}
+    (..=0, _, _) | (_, ..=0, _) | (_, _, ..=-1) => return Ok(()),
+  }
+
   let Ok(first_size) = wanted.first_size.float();
   let Ok(second_size) = wanted.second_size.float();
   let Ok(gap) = wanted.gap.float();
-
-  match (first_size <= 0.0 || second_size <= 0.0 || gap < 0.0).then_some(()) {
-    Some(()) => return Ok(()),
-    None => {}
-  }
 
   let ratio = ((2.0 * first_size + gap) / (first_size + second_size + gap)).clamp(0.1, 1.9);
   let ratio_command = format!("splitratio {ratio:.4} exact");
@@ -238,17 +244,19 @@ fn change_split(
     action: WindowAction::Focus,
   }];
 
-  match (wanted.axis != current.axis).then_some(()) {
-    Some(()) => operations.push(Operation::Layout("togglesplit")),
-    None => {}
+  match (&wanted.axis, &current.axis) {
+    (Axis::Horizontal, Axis::Vertical) | (Axis::Vertical, Axis::Horizontal) => {
+      operations.push(Operation::Layout("togglesplit"));
+    }
+    (Axis::Horizontal, Axis::Horizontal) | (Axis::Vertical, Axis::Vertical) => {}
   }
 
-  match (focus != current.first.address).then_some(()) {
-    Some(()) => operations.push(Operation::Layout("swapsplit")),
-    None => {}
+  match focus.cmp(current.first.address.as_str()) {
+    Ordering::Less | Ordering::Greater => operations.push(Operation::Layout("swapsplit")),
+    Ordering::Equal => {}
   }
 
   operations.push(Operation::Layout(&ratio_command));
 
-  apply(&operations)
+  apply(&operations, compositor)
 }

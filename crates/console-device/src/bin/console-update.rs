@@ -1624,9 +1624,9 @@ fn switch_effect(
     ))),
     SwitchEffect::Verify => {
       let Ok(console) = InternalProgram::Console.path();
-      Ok(Report::Verified(desktop_command().and_then(
-        |mut command| LocalUpdates::run(checked(command.args([console, "health"]))),
-      )))
+      Ok(Report::Verified(desktop_command().and_then(|mut command| {
+        check_desktop_health(command.args([console, "health"]))
+      })))
     }
     SwitchEffect::ReadLiveRevision => {
       let current = checkout_revision(live)?;
@@ -1669,6 +1669,32 @@ fn switch_effect(
       finalize_switch(releases, other, change, outcome)?;
 
       Ok(Report::Finalized)
+    }
+  }
+}
+
+fn check_desktop_health(command: &mut Command) -> Result<(), UpdateError> {
+  command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+  let child = console_operating_system_linux::Effect::run(forked(), command)?;
+  let health = finished(child, None)?;
+
+  match health.status {
+    ExitStatus::Success => {
+      print!("{}", health.output);
+      eprint!("{}", health.error_output);
+
+      Ok(())
+    }
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      let output = health.output.replace("\x1b[31m", "").replace("\x1b[0m", "");
+      let detail = match (output.trim(), health.error_output.trim()) {
+        ("", "") => "The desktop health check gave no details.".to_owned(),
+        ("", error) => error.to_owned(),
+        (report, "") => report.to_owned(),
+        (report, error) => format!("{report}\n{error}"),
+      };
+
+      Err(UpdateError::from(format!("The desktop health check failed.\n{detail}")))
     }
   }
 }
@@ -1989,6 +2015,22 @@ mod tests {
     let shared = serde_json::to_vec(&metadata)?;
     let release = parse_response(&shared, Some(supported))?;
     check_release_layout(root, &release, None)
+  }
+
+  #[test]
+  fn an_unhealthy_release_explains_why_verification_failed() -> Result<(), UpdateError> {
+    let Ok(mut shell) = Program::Sh.command();
+    let result = check_desktop_health(shell.args([
+      "-c",
+      "printf '\\033[31mSomething did not start\\033[0m\\nNot running: console-example.service.\\n'; exit 1",
+    ]));
+
+    assert!(matches!(
+      result,
+      Err(fault) if fault.to_string() == "The desktop health check failed.\nSomething did not start\nNot running: console-example.service."
+    ));
+
+    Ok(())
   }
 
   #[test]

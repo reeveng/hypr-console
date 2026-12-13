@@ -154,8 +154,6 @@ impl From<bool> for BacklightRule {
 
 const RELEASE_ROOT: &str = console_repository::RELEASE_ROOT;
 
-const DECLINED: &str = "exec-condition";
-
 const GREEN: &str = "\x1b[32m";
 const RED: &str = "\x1b[31m";
 const YELLOW: &str = "\x1b[33m";
@@ -1236,12 +1234,17 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
 
     match active.out.as_str() {
       "active" => {}
-      _ => {
-        let Ok(result) = machine::mine(&["show", "-p", "Result", "--value", unit]);
+      state => {
+        let Ok(properties) = machine::mine(&[
+          "show",
+          "--property=LoadState,Result,ConditionResult,ConditionTimestampMonotonic",
+          unit,
+        ]);
+        let Ok(inactive) = health::UnitProperties(&properties.out).inactive(state);
 
-        match result.out.trim() {
-          DECLINED => continue,
-          _ => {}
+        match inactive {
+          health::InactiveUnit::Skipped => continue,
+          health::InactiveUnit::Unhealthy => {}
         }
 
         let Ok(piece) = described(unit);

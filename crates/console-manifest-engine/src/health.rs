@@ -49,6 +49,41 @@
 
 use console_core_never::Never;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InactiveUnit {
+  Skipped,
+  Unhealthy,
+}
+
+pub struct UnitProperties<'a>(pub &'a str);
+
+impl UnitProperties<'_> {
+  pub fn inactive(&self, activation: &str) -> Result<InactiveUnit, Never> {
+    let property = |name| {
+      self.0.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+
+        (key == name).then_some(value)
+      })
+    };
+    let checked = property("ConditionTimestampMonotonic").map(str::parse::<u64>);
+
+    Ok(match (
+      activation,
+      property("LoadState"),
+      property("Result"),
+      property("ConditionResult"),
+      checked,
+    ) {
+      ("inactive", Some("loaded"), Some("exec-condition"), _, _)
+      | ("inactive", Some("loaded"), Some("success") | None, Some("no"), Some(Ok(1..))) => {
+        InactiveUnit::Skipped
+      }
+      _ => InactiveUnit::Unhealthy,
+    })
+  }
+}
+
 enum PieceLabel {
   UnitName,
   FriendlyName,
@@ -291,6 +326,33 @@ impl Standing {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_unmet_start_condition_allows_a_loaded_unit_to_stay_inactive() -> Result<(), Never> {
+    let properties = concat!(
+      "LoadState=loaded\nResult=success\nConditionResult=no\n",
+      "ConditionTimestampMonotonic=326071482069\n"
+    );
+    let Ok(skipped) = UnitProperties(properties).inactive("inactive");
+    let Ok(failed) = UnitProperties(properties).inactive("failed");
+    let unchecked = properties.replace("326071482069", "0");
+    let Ok(never_started) = UnitProperties(&unchecked).inactive("inactive");
+    let normal = properties.replace("ConditionResult=no", "ConditionResult=yes");
+    let Ok(ordinary_stop) = UnitProperties(&normal).inactive("inactive");
+    let missing = properties.replace("LoadState=loaded", "LoadState=not-found");
+    let Ok(not_installed) = UnitProperties(&missing).inactive("inactive");
+    let declined = properties.replace("Result=success", "Result=exec-condition");
+    let Ok(exec_condition) = UnitProperties(&declined).inactive("inactive");
+
+    assert_eq!(skipped, InactiveUnit::Skipped);
+    assert_eq!(exec_condition, InactiveUnit::Skipped);
+    assert_eq!(failed, InactiveUnit::Unhealthy);
+    assert_eq!(never_started, InactiveUnit::Unhealthy);
+    assert_eq!(ordinary_stop, InactiveUnit::Unhealthy);
+    assert_eq!(not_installed, InactiveUnit::Unhealthy);
+
+    Ok(())
+  }
 
   type Failure = Box<dyn std::error::Error>;
 

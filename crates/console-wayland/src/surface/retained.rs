@@ -111,6 +111,35 @@ impl Area {
     Ok(self.bottom.saturating_sub(self.top))
   }
 
+  #[doc = "Copy this area between two pixel buffers with the same full-frame layout."]
+  pub fn copy_from(self, size: Size<u32>, source: &[u8], target: &mut [u8]) -> io::Result<()> {
+    require_size(size, source)?;
+    require_size(size, target)?;
+    let rows = self.rows(size)?;
+    let Ok(stride) = index(rows.stride);
+    let Ok(top) = index(rows.top);
+    let Ok(height) = index(rows.height);
+    let lines = target
+      .chunks_exact_mut(stride.max(1))
+      .zip(source.chunks_exact(stride.max(1)));
+
+    for (target_line, source_line) in lines.skip(top).take(height) {
+      let output = rows.span_mut(target_line)?;
+      let input = rows.span(source_line)?;
+
+      #[cfg_attr(
+        dylint_lib = "explicit056_no_hidden_panic_api",
+        expect(
+          explicit056_no_hidden_panic_api,
+          reason = "Both spans come from the same checked area on equal full-frame layouts, so they have identical lengths."
+        )
+      )]
+      output.copy_from_slice(input);
+    }
+
+    Ok(())
+  }
+
   fn rows(self, size: Size<u32>) -> io::Result<Rows> {
     let bounds = AreaBounds::from(
       self.left < self.right

@@ -6,11 +6,20 @@
 //! front of you: it looks under everything below it as well, and the row says
 //! where what it found is.
 
-use std::ops::ControlFlow;
+use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use console_core_iteration::{Endless, Step, iterate};
+use console_concurrency::Cores;
+use console_content_types::Table;
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
+use console_core_number_conversion::{fitted, index};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
+use console_core_time::{Duration, MonotonicClock};
+use console_response_times::LocalTiming;
 
 use crate::listing::{self, Entry};
 use crate::paths::{ChildName, InvalidName, RelativePath};
@@ -53,11 +62,22 @@ impl Found {
 pub struct Word<'a>(pub &'a str);
 
 pub fn answers(name: &str, word: Word<'_>) -> Result<Answers, Never> {
-  Ok(Answers::from(
-    name
-      .to_lowercase()
-      .contains(word.0.trim().to_lowercase().as_str()),
-  ))
+  let Ok(folded) = FoldedWord::of(word);
+
+  folded.matches(name)
+}
+
+#[derive(Clone)]
+struct FoldedWord(String);
+
+impl FoldedWord {
+  fn of(Word(word): Word<'_>) -> Result<Self, Never> {
+    Ok(Self(word.trim().to_lowercase()))
+  }
+
+  fn matches(&self, name: &str) -> Result<Answers, Never> {
+    Ok(Answers::from(name.to_lowercase().contains(&self.0)))
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +88,11 @@ pub enum Answers {
 
 const ENOUGH: u32 = 120;
 const FAR: u32 = 600;
+const FOLDERS_PER_READ: u32 = 16;
+const DIRECTORY_WORKERS: NonZeroU32 = match NonZeroU32::new(4) {
+  Some(workers) => workers,
+  None => NonZeroU32::MIN,
+};
 
 impl From<bool> for Answers {
   fn from(matching: bool) -> Self {
@@ -83,106 +108,294 @@ pub fn under(
   word: &str,
   read: &dyn Fn(&Path) -> Result<Vec<Entry>, Never>,
 ) -> Result<Vec<Found>, Never> {
-  match word.trim().as_bytes() {
-    [] => return Ok(Vec::new()),
-    [_, ..] => {}
+  let Ok(searched) = run_search(word, 1, |ReadFolders(folders)| {
+    let directories = folders
+      .into_iter()
+      .map(|within| {
+        let Ok(opened) = directory(here, within, read);
+
+        opened
+      })
+      .collect();
+
+    ReadBatch::Serial(directories)
+  });
+
+  Ok(searched.found)
+}
+
+#[must_use]
+pub(crate) fn search<'search>(
+  here: &'search Path,
+  word: &'search str,
+) -> impl Effect<Searched, Never, LocalFiles> + 'search {
+  move |files: &mut LocalFiles| match word.trim().as_bytes() {
+    [] => Ok(Searched::default()),
+    [_, ..] => {
+      let Ok(started) = LocalTiming.now();
+      let Ok(types) = listing::file_types().run(files);
+      let Ok(loaded) = LocalTiming.now();
+      let Ok(mut searched) = search_with_types(here, word, &types);
+      searched.types = loaded.saturating_duration_since(started);
+
+      Ok(searched)
+    }
   }
+}
 
-  let looking = Looking {
-    here,
-    word: Word(word),
-    read,
-  };
+fn search_with_types(here: &Path, word: &str, types: &Table) -> Result<Searched, Never> {
+  run_search(word, FOLDERS_PER_READ, |ReadFolders(folders)| {
+    let read = |within: &PathBuf| {
+      let Ok(started) = LocalTiming.now();
+      let Ok(mut opened) = directory(here, within.clone(), |at| {
+        LocalFiles::run(listing::read_entries(at, Some(types)))
+      });
+      let Ok(read) = LocalTiming.now();
+      let Ok(entries) = listing::sorted(opened.entries);
+      let Ok(sorted) = LocalTiming.now();
+      opened.entries = entries;
+      opened.read = read.saturating_duration_since(started);
+      opened.sort = sorted.saturating_duration_since(read);
 
-  let looked = iterate(
-    Walked {
-      found: Vec::new(),
-      opened: 0,
-      deeper: vec![PathBuf::new()],
-    },
-    |walked| looking.level(walked),
-  );
+      opened
+    };
 
-  Ok(match looked {
-    Ok(found) => found,
-    Err(Endless) => Vec::new(),
+    match folders.len() {
+      0..=7 => ReadBatch::Serial(folders.iter().map(read).collect()),
+      _ => {
+        let Ok(cores) = Cores::limited(DIRECTORY_WORKERS);
+
+        match console_concurrency::map(cores, &folders, read) {
+          Ok(directories) => ReadBatch::Parallel(directories),
+          Err(fault) => {
+            console_core_logging::warn!("files: reading folders in parallel: {fault}");
+
+            ReadBatch::Serial(folders.iter().map(read).collect())
+          }
+        }
+      }
+    }
   })
 }
 
-struct Looking<'a> {
-  here: &'a Path,
-  word: Word<'a>,
-  read: &'a dyn Fn(&Path) -> Result<Vec<Entry>, Never>,
+fn directory(
+  here: &Path,
+  within: PathBuf,
+  read: impl FnOnce(&Path) -> Result<Vec<Entry>, Never>,
+) -> Result<Directory, Never> {
+  let entries = match RelativePath::new(&within) {
+    Ok(relative) => {
+      let at = match within.as_os_str().as_encoded_bytes() {
+        [] => here.to_path_buf(),
+        [_, ..] => here.join(relative),
+      };
+      let Ok(entries) = read(&at);
+
+      entries
+    }
+    Err(InvalidName) => Vec::new(),
+  };
+
+  Ok(Directory {
+    within,
+    entries,
+    read: Duration::ZERO,
+    sort: Duration::ZERO,
+  })
+}
+
+fn run_search(
+  word: &str,
+  per_read: u32,
+  mut read: impl FnMut(ReadFolders) -> ReadBatch,
+) -> Result<Searched, Never> {
+  match word.trim().as_bytes() {
+    [] => return Ok(Searched::default()),
+    [_, ..] => {}
+  }
+
+  let Ok(folded) = FoldedWord::of(Word(word));
+  let Ok(first) = Search::initialize(&(folded, per_read), None);
+  let state = match Search::run_effects(first, FAR, &mut read, |reader, folders| reader(folders))
+  {
+    Ok(state) | Err(SingleTransition { state, .. }) => state,
+  };
+
+  Ok(match state {
+    SearchState::Done(searched) => searched,
+    SearchState::Reading(walked) => walked.searched,
+  })
+}
+
+struct ReadFolders(Vec<PathBuf>);
+
+enum ReadBatch {
+  Serial(Vec<Directory>),
+  Parallel(Vec<Directory>),
+}
+
+impl EffectDependencies for ReadFolders {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::FileSystem])
+  }
+}
+
+struct Directory {
+  within: PathBuf,
+  entries: Vec<Entry>,
+  read: Duration,
+  sort: Duration,
+}
+
+#[derive(Default)]
+pub(crate) struct Searched {
+  pub found: Vec<Found>,
+  pub directories: u64,
+  pub entries: u64,
+  pub parallel_batches: u64,
+  pub worker_limit: u64,
+  pub directory_work: Duration,
+  pub sort_work: Duration,
+  pub types: Duration,
+  pub limit: Limit,
+}
+
+#[derive(Default)]
+pub(crate) enum Limit {
+  #[default]
+  None,
+  Directories,
+  Matches,
+  Both,
+}
+
+struct Search;
+
+enum SearchState {
+  Reading(Walked),
+  Done(Searched),
 }
 
 struct Walked {
-  found: Vec<Found>,
+  folded: FoldedWord,
+  per_read: u32,
+  searched: Searched,
   opened: u32,
-  deeper: Vec<PathBuf>,
+  pending: VecDeque<PathBuf>,
 }
 
-impl Looking<'_> {
-  fn level(&self, walked: Walked) -> Result<Step<Walked, Vec<Found>>, Never> {
-    let Walked {
-      found,
-      opened,
-      deeper,
-    } = walked;
-    let begun = Walked {
-      found,
-      opened,
-      deeper: Vec::new(),
-    };
+type Turn = SingleTransition<SearchState, ReadFolders>;
 
-    let walked_4 = deeper.into_iter().try_fold(begun, |walked_2, within| {
-      let Ok(many) = console_core_number_conversion::fitted::<_, u32>(walked_2.found.len());
+impl SingleEffectMachine for Search {
+  type Input = (FoldedWord, u32);
+  type State = SearchState;
+  type Request = ReadBatch;
+  type Effect = ReadFolders;
 
-      match (many.cmp(&ENOUGH), walked_2.opened.cmp(&FAR)) {
-        (core::cmp::Ordering::Equal | core::cmp::Ordering::Greater, _)
-        | (_, core::cmp::Ordering::Equal | core::cmp::Ordering::Greater) => {
-          ControlFlow::Break(walked_2)
-        }
-        (core::cmp::Ordering::Less, core::cmp::Ordering::Less) => {
-          let Ok(walked_3) = self.opened(walked_2, within);
-
-          ControlFlow::Continue(walked_3)
-        }
-      }
-    });
-
-    Ok(match walked_4 {
-      ControlFlow::Break(walked_5) => Step::Halt(walked_5.found),
-      ControlFlow::Continue(walked_6) => match walked_6.deeper.len() {
-        0 => Step::Halt(walked_6.found),
-        1.. => Step::Again(walked_6),
-      },
-    })
+  fn initialize(
+    (folded, per_read): &Self::Input,
+    _previous: Option<SearchState>,
+  ) -> Result<Turn, Never> {
+    Walked {
+      folded: folded.clone(),
+      per_read: *per_read,
+      searched: Searched::default(),
+      opened: 0,
+      pending: VecDeque::from([PathBuf::new()]),
+    }
+    .next()
   }
 
-  fn opened(&self, walked: Walked, within: PathBuf) -> Result<Walked, Never> {
-    let Walked {
-      mut found,
-      opened,
-      mut deeper,
-    } = walked;
-    let relative = match RelativePath::new(&within) {
-      Ok(relative) => relative,
-      Err(InvalidName) => {
-        return Ok(Walked {
-          found,
-          opened,
-          deeper,
-        });
+  fn handle(state: SearchState, read: ReadBatch) -> Result<Turn, Never> {
+    match state {
+      SearchState::Reading(mut walked) => {
+        let directories = match read {
+          ReadBatch::Serial(directories) => {
+            walked.searched.worker_limit = walked.searched.worker_limit.max(1);
+
+            directories
+          }
+          ReadBatch::Parallel(directories) => {
+            walked.searched.parallel_batches = walked.searched.parallel_batches.saturating_add(1);
+            walked.searched.worker_limit = u64::from(DIRECTORY_WORKERS.get());
+
+            directories
+          }
+        };
+
+        for directory in directories {
+          let Ok(entries) = fitted::<_, u64>(directory.entries.len());
+          walked.searched.entries = walked.searched.entries.saturating_add(entries);
+          walked.searched.directory_work = walked
+            .searched
+            .directory_work
+            .saturating_add(directory.read);
+          walked.searched.sort_work = walked.searched.sort_work.saturating_add(directory.sort);
+          let Ok(enough) = walked.enough();
+
+          match enough {
+            Answers::Yes => {}
+            Answers::No => {
+              let Ok(()) = walked.record(directory);
+            }
+          }
+        }
+
+        walked.next()
       }
-    };
-    let at = match within.as_os_str().as_encoded_bytes() {
-      [] => self.here.to_path_buf(),
-      [_, ..] => self.here.join(relative),
+      SearchState::Done(found) => Ok(SingleTransition {
+        state: SearchState::Done(found),
+        effect: None,
+      }),
+    }
+  }
+}
+
+impl Walked {
+  fn enough(&self) -> Result<Answers, Never> {
+    let Ok(many) = fitted::<_, u32>(self.searched.found.len());
+
+    Ok(Answers::from(many >= ENOUGH))
+  }
+
+  fn next(mut self) -> Result<Turn, Never> {
+    let remaining = FAR.saturating_sub(self.opened).min(self.per_read);
+    let Ok(slots) = index(remaining);
+    let Ok(count) = fitted::<_, u32>(self.pending.len().min(slots));
+    let Ok(enough) = self.enough();
+    self.searched.limit = match (self.opened.cmp(&FAR), enough) {
+      (std::cmp::Ordering::Less, Answers::No) => Limit::None,
+      (std::cmp::Ordering::Less, Answers::Yes) => Limit::Matches,
+      (_, Answers::No) => Limit::Directories,
+      (_, Answers::Yes) => Limit::Both,
     };
 
-    let things = (self.read)(&at)?;
+    match (count, enough) {
+      (0, _) | (_, Answers::Yes) => Ok(SingleTransition {
+        state: SearchState::Done(self.searched),
+        effect: None,
+      }),
+      (_, Answers::No) => {
+        let Ok(end) = index(count);
+        let folders = self.pending.drain(..end).collect();
+        self.opened = self.opened.saturating_add(count);
+        self.searched.directories = u64::from(self.opened);
 
-    for thing in things {
+        Ok(SingleTransition {
+          state: SearchState::Reading(self),
+          effect: Some(ReadFolders(folders)),
+        })
+      }
+    }
+  }
+
+  fn record(
+    &mut self,
+    Directory {
+      within, entries, ..
+    }: Directory,
+  ) -> Result<(), Never> {
+    for thing in entries {
       let name = match ChildName::new(&thing.name) {
         Ok(name) => name,
         Err(InvalidName) => continue,
@@ -191,14 +404,14 @@ impl Looking<'_> {
       let Ok(location) = thing.kind();
 
       match location {
-        crate::places::Is::AFolder => deeper.push(within.join(name)),
+        crate::places::Is::AFolder => self.pending.push_back(within.join(name)),
         crate::places::Is::AFile => {}
       }
 
-      let answers = answers(&thing.name, self.word)?;
+      let Ok(answers) = self.folded.matches(&thing.name);
 
       match answers {
-        Answers::Yes => found.push(Found {
+        Answers::Yes => self.searched.found.push(Found {
           thing,
           within: within.clone(),
         }),
@@ -206,11 +419,7 @@ impl Looking<'_> {
       }
     }
 
-    Ok(Walked {
-      found,
-      opened: opened.saturating_add(1),
-      deeper,
-    })
+    Ok(())
   }
 }
 
@@ -371,5 +580,92 @@ mod tests {
     assert!(many <= ENOUGH);
 
     Ok(())
+  }
+
+  #[test]
+  fn parallel_folder_reads_keep_breadth_first_order_and_share_file_types()
+  -> Result<(), Box<dyn Error>> {
+    use console_core_temporary_directories::LocalTemporaryDirectories;
+
+    let root = LocalTemporaryDirectories::run(console_core_temporary_directories::private(
+      "files-search-types",
+    ))?;
+    let folders = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+    for folder in folders.into_iter().rev().chain(["a/deeper"]) {
+      let relative = RelativePath::new(Path::new(folder))?;
+      let file = root.join(relative).join("preview.search-test");
+      LocalFiles::run(console_core_atomic_writes::whole_with_folders(&file, b""))?;
+    }
+
+    let Ok(types) = Table::parse("50:image/png:*.search-test\n");
+    let Ok(searched) = search_with_types(&root, "preview", &types);
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      root,
+    ))?;
+
+    let paths: Vec<_> = searched
+      .found
+      .iter()
+      .map(|result| result.within.as_path())
+      .collect();
+    let expected: Vec<_> = folders
+      .into_iter()
+      .chain(["a/deeper"])
+      .map(Path::new)
+      .collect();
+    let kinds = searched
+      .found
+      .iter()
+      .map(|result| result.thing.worth_a_picture())
+      .collect::<Result<Vec<_>, _>>();
+
+    assert_eq!(paths, expected);
+    assert_eq!(kinds, Ok(vec![listing::Worth::APicture; expected.len()]));
+    assert_eq!(searched.directories, 10);
+    assert_eq!(searched.entries, 18);
+    assert_eq!(searched.parallel_batches, 1);
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_full_queue_never_reads_beyond_the_directory_limit() {
+    let opened = std::cell::Cell::new(0_u32);
+    let Ok(searched) = run_search("absent", FOLDERS_PER_READ, |ReadFolders(folders)| {
+      let Ok(many) = fitted::<_, u32>(folders.len());
+      assert!(many <= FOLDERS_PER_READ);
+      opened.set(opened.get().saturating_add(many));
+
+      let directories = folders
+        .into_iter()
+        .map(|within| {
+          let entries = match within.as_os_str().as_encoded_bytes() {
+            [] => (0..FAR)
+              .map(|name| {
+                let Ok(folder) = Entry::folder(&name.to_string());
+
+                folder
+              })
+              .collect(),
+            [_, ..] => Vec::new(),
+          };
+
+          Directory {
+            within,
+            entries,
+            read: Duration::ZERO,
+            sort: Duration::ZERO,
+          }
+        })
+        .collect();
+
+      ReadBatch::Serial(directories)
+    });
+
+    assert!(searched.found.is_empty());
+    assert_eq!(opened.get(), FAR);
+    assert_eq!(searched.directories, u64::from(FAR));
+    assert!(matches!(searched.limit, Limit::Directories));
   }
 }

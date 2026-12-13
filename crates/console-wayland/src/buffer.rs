@@ -77,7 +77,7 @@ pub struct ShmBuffer {
   stride: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PaintScratch(Vec<u8>);
 
 pub enum PaintStart {
@@ -85,6 +85,8 @@ pub enum PaintStart {
   Blank,
   #[doc = "Begin with the last pixels painted into this buffer, or transparent pixels for a new buffer."]
   Previous,
+  #[doc = "Use the scratch space as-is. The painter must write every pixel."]
+  Overwrite,
 }
 
 enum ScratchContents {
@@ -92,10 +94,12 @@ enum ScratchContents {
   Published,
 }
 
+#[derive(Clone, Copy)]
 enum ScratchInput<'a> {
   Blank,
   Heap(&'a [u8]),
   Shared,
+  Overwrite,
 }
 
 impl PaintScratch {
@@ -117,6 +121,7 @@ impl PaintScratch {
       ScratchInput::Shared => {
         crate::memory::LocalSharedMemory::run(memory.read_pixels_at(&mut self.0, 0))?
       }
+      ScratchInput::Overwrite => {}
     }
 
     let Ok(()) = paint(state, &mut self.0);
@@ -276,6 +281,7 @@ impl ShmBuffer {
       }
       (PaintStart::Previous, Some(pixels), _) => ScratchInput::Heap(pixels),
       (PaintStart::Previous, None, ScratchContents::Published) => ScratchInput::Shared,
+      (PaintStart::Overwrite, _, _) => ScratchInput::Overwrite,
     };
 
     scratch.paint(&self.memory, input, state, paint)?;
@@ -310,6 +316,13 @@ impl ShmBuffer {
     Ok(&self.memory)
   }
 
+  #[cfg(feature = "surface")]
+  pub(crate) fn retained_written(&mut self) -> Result<(), Never> {
+    self.scratch_contents = ScratchContents::Published;
+
+    Ok(())
+  }
+
   pub fn painted_buffer(&self) -> io::Result<&wl_buffer::WlBuffer> {
     match self.pixels.as_deref() {
       Some(pixels) => crate::memory::LocalSharedMemory::run(self.memory.write_pixels(pixels))?,
@@ -341,6 +354,44 @@ impl ShmBuffer {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  #[ignore = "opt-in Criterion benchmark of frame writes to Wayland shared memory"]
+  fn benchmark_frame_overwrite() -> io::Result<()> {
+    use crate::memory::LocalSharedMemory;
+    use criterion::{BenchmarkId, Criterion};
+    use std::hint::black_box;
+
+    let mut criterion = Criterion::default().without_plots().sample_size(50);
+    let mut group = criterion.benchmark_group("wayland_shm_repaint");
+
+    for (size, bytes) in [("800x480", 1_536_000), ("2000x1200", 9_600_000)] {
+      let shared = LocalSharedMemory::run(Shared::of(bytes))?;
+      let mut scratch = PaintScratch::default();
+      let paint = |(): &mut (), pixels: &mut [u8]| {
+        black_box(pixels).fill(42);
+        Ok(())
+      };
+      scratch.paint(&shared, ScratchInput::Overwrite, &mut (), paint)?;
+
+      for (name, input) in [
+        ("previous", ScratchInput::Shared),
+        ("blank", ScratchInput::Blank),
+        ("overwrite", ScratchInput::Overwrite),
+      ] {
+        let _result = group.bench_function(BenchmarkId::new(name, size), |bench| {
+          bench.iter_batched(
+            || scratch.clone(),
+            |mut scratch_2| scratch_2.paint(&shared, input, &mut (), paint),
+            criterion::BatchSize::SmallInput,
+          );
+        });
+      }
+    }
+
+    group.finish();
+    Ok(())
+  }
 
   #[test]
   fn one_workspace_paints_separate_buffers_without_mixing_their_pixels() -> io::Result<()> {

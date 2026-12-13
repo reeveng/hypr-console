@@ -53,6 +53,7 @@ serde_json = "1"
 console-compositor.workspace = true
 console-waiting.workspace = true
 console-core-temporary-directories.workspace = true
+criterion.workspace = true
 
 [lints]
 workspace = true

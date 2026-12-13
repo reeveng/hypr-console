@@ -267,7 +267,7 @@ fn search_row(looking: &Navigation) -> Result<console_panel_user_interface::page
   let Ok(says) = engine_says(&engine);
   let Ok(opens) = open(looking, Destination::Search);
   let Ok(row) =
-    console_panel_user_interface::page::Row::new("Search Engine", Aside(&says), opens);
+    console_panel_user_interface::page::Row::new("Launcher search", Aside(&says), opens);
 
   row.opening()
 }

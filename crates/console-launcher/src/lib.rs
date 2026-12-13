@@ -12,9 +12,8 @@
 //! in wofi. They are one fact: the menu was the only surface on this machine
 //! that was not ours.
 //!
-//! What is typed is a name to the machine and a question to the browser, and
-//! it does not stop being the second because it was the first. The last row of
-//! the list offers to ask it, under everything the machine answered with.
+//! While searching, installed apps come first, followed by settings, files,
+//! the web search action, and folders.
 //!
 //! ## And it is where the home screen is filled from
 //!
@@ -52,6 +51,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, TryLockError};
 
 use console_actor::{Actor, SendError};
+use console_application_settings::search_sources::{self, Source, Sources, State};
 use console_applications::found::{DiscoveryServices, LocalDiscovery};
 use console_applications::{counts, entry, found, narrow};
 use console_compositor::socket::Connection;
@@ -73,6 +73,8 @@ use console_panel_user_interface::page::{
 };
 use console_panel_user_interface::picker::Again;
 use console_program_contract::EventGroup;
+
+mod search;
 
 pub const WHO: &str = "launcher";
 
@@ -120,7 +122,7 @@ fn command_line(arguments: &[String]) -> Result<Option<CommandLine<NoSubcommand>
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
   let Ok(going) = asked_for(arguments);
 
-  Card::supervised::<Menu, _>((), move |typed| {
+  Card::supervised::<Menu, _>(going, move |typed| {
     let Ok(page) = menu_page(typed, going);
 
     Ok(vec![page])
@@ -144,43 +146,57 @@ enum Catalog {
 
 #[derive(Clone, Default)]
 struct View {
+  going: For,
   word: String,
   catalog: Catalog,
   catalog_revision: u64,
+  search: search::Results,
+  sources: Sources,
 }
 
 enum Request {
   Typed(String),
   PreviewShown,
   CatalogChanged,
+  ReadSearch {
+    path_revision: Option<u64>,
+    sources: Sources,
+  },
+  Found(search::Answer),
 }
 
 #[derive(PartialEq, Eq)]
 enum MenuEffect {
   FocusFirst,
   RefreshRows,
+  Find(search::Source),
 }
 
 impl EffectDependencies for MenuEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::FocusFirst | Self::RefreshRows => &[Service::Panels],
+      Self::Find(search::Source::Settings) => &[Service::Configuration],
+      Self::Find(search::Source::Paths) => &[Service::FileSystem],
     })
   }
 }
 
 impl Machine for Menu {
-  type Input = ();
+  type Input = For;
   type State = View;
   type Request = Request;
   type Effect = MenuEffect;
 
   fn initialize(
-    _input: &(),
+    going: &For,
     _previous: Option<View>,
     _effects: &mut Queue<MenuEffect>,
   ) -> Result<View, Never> {
-    Ok(View::default())
+    Ok(View {
+      going: *going,
+      ..View::default()
+    })
   }
 
   fn handle(
@@ -192,6 +208,7 @@ impl Machine for Menu {
       Request::Typed(word) => match view.word.cmp(&word) {
         Ordering::Less | Ordering::Greater => {
           view.word = word;
+          let Ok(()) = view.search.clear();
           let Ok(()) = effects.offer(MenuEffect::FocusFirst);
         }
         Ordering::Equal => {}
@@ -204,9 +221,85 @@ impl Machine for Menu {
         Catalog::Live => {}
       },
       Request::CatalogChanged => view.catalog_revision = view.catalog_revision.wrapping_add(1),
+      Request::ReadSearch {
+        path_revision,
+        sources,
+      } => {
+        match view.sources.cmp(&sources) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => {
+            view.sources = sources;
+            let Ok(()) = view.search.clear();
+          }
+        }
+
+        let Ok(()) = view.request_search(path_revision, effects);
+      }
+      Request::Found(answer) => {
+        let Ok(reply) = view.search.apply(answer);
+
+        match reply {
+          search::Reply::Applied => {
+            let Ok(()) = effects.offer(MenuEffect::RefreshRows);
+          }
+          search::Reply::Stale => {}
+        }
+      }
     }
 
     Ok(view)
+  }
+}
+
+impl View {
+  fn request_search(
+    &mut self,
+    path_revision: Option<u64>,
+    effects: &mut Queue<MenuEffect>,
+  ) -> Result<(), Never> {
+    match (self.going, self.word.as_str()) {
+      (For::Opening, "") | (For::Placing(_), _) => return Ok(()),
+      (For::Opening, _) => {}
+    }
+
+    for source in [search::Source::Settings, search::Source::Paths] {
+      let Ok(state) = source.state(self.sources);
+
+      match state {
+        State::Excluded => continue,
+        State::Included => {}
+      }
+
+      let job = match (source, path_revision) {
+        (search::Source::Settings, _) => search::Job::Settings,
+        (search::Source::Paths, Some(revision)) => search::Job::Paths(revision),
+        (search::Source::Paths, None) => continue,
+      };
+      let Ok(pending) = self.search.request(job);
+
+      match pending {
+        search::SearchWork::Find => {
+          let Ok(()) = effects.offer(MenuEffect::Find(source));
+        }
+        search::SearchWork::Current => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn query_rows(&self, applications: Vec<Row>) -> Result<Vec<Row>, Never> {
+    let Ok(web) = self.sources.state(Source::Web);
+    let web_row = match web {
+      State::Included => {
+        let Ok(row) = looking_up_row(&self.word);
+
+        Some(row)
+      }
+      State::Excluded => None,
+    };
+
+    self.search.sections(self.sources, applications, web_row)
   }
 }
 
@@ -216,8 +309,9 @@ const ABOUT: &str = "Type to narrow the list";
 
 const ON: &str = "on the home screen";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum For {
+  #[default]
   Opening,
   Placing(Spot),
 }
@@ -420,10 +514,7 @@ fn application_row(
       };
       let switching = name.to_string();
 
-      let Ok(starts) = Handler::call(move |_| {
-        let Ok(()) = start(application.as_ref(), &named);
-        ActionOutcome::Close
-      });
+      let Ok(starts) = Handler::after_close(move || start(application.as_ref(), &named));
       let Ok(row) = Row::new(name, Aside(aside), starts);
       let Ok(pictured) = row.picturing(picture);
 
@@ -439,42 +530,32 @@ fn application_row(
 
 fn looking_up_row(said: &str) -> Result<Row, Never> {
   let word = said.to_string();
-  let Ok(looks) = Handler::call(move |_| {
-    let Ok(()) = looked_up(&word);
-    ActionOutcome::Close
-  });
+  let Ok(looks) = Handler::after_close(move || looked_up(&word));
   let Ok(row) = Row::new(&format!("Look up {said:?}"), Aside(""), looks);
 
   row.picturing(Picture::Space)
 }
 
-fn rows(word: &str, all: &Everything, going: For) -> Result<Vec<Row>, Never> {
+fn rows(view: &View, all: &Everything) -> Result<Vec<Row>, Never> {
   let Ok(on) = home_with(&all.applications).run(&mut (
     LocalPlaces,
     LocalFiles,
     console_screen::LocalCompositor::default(),
   ));
-  let standing = narrow::matching(&all.order, word)?;
-  let mut rows: Vec<Row> = standing
+  let standing = narrow::matching(&all.order, &view.word)?;
+  let applications: Vec<Row> = standing
     .iter()
     .map(|name| {
-      let Ok(row) = application_row(all, name, going, &on);
+      let Ok(row) = application_row(all, name, view.going, &on);
 
       row
     })
     .collect();
-  let said = word.trim();
 
-  match (going, said) {
-    (For::Opening, "") | (For::Placing(_), _) => {}
-    (For::Opening, query) => {
-      let Ok(row) = looking_up_row(query);
-
-      rows.push(row);
-    }
+  match (view.going, view.word.as_str()) {
+    (For::Opening, "") | (For::Placing(_), _) => Ok(applications),
+    (For::Opening, _) => view.query_rows(applications),
   }
-
-  Ok(rows)
 }
 
 fn title(going: For) -> Result<&'static str, Never> {
@@ -502,37 +583,64 @@ impl Catalogs {
     Ok((!remembered.order.is_empty()).then_some(remembered))
   }
 
-  fn live_rows(&self, revision: u64, word: &str, going: For) -> Result<Vec<Row>, Never> {
+  fn live_rows(&self, view: &View) -> Result<Vec<Row>, Never> {
     let mut live = match self.live.try_lock() {
       Ok(live) => live,
       Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
       Err(TryLockError::WouldBlock) => {
         let Ok(all) = everything();
-        return rows(word, &all, going);
+        return rows(view, &all);
       }
     };
 
     match live.as_ref() {
-      Some((cached_revision, catalog)) => match cached_revision.cmp(&revision) {
-        Ordering::Equal => return rows(word, catalog, going),
+      Some((cached_revision, catalog)) => match cached_revision.cmp(&view.catalog_revision) {
+        Ordering::Equal => return rows(view, catalog),
         Ordering::Less | Ordering::Greater => {}
       },
       None => {}
     }
 
     let Ok(all) = everything();
-    let Ok(listed) = rows(word, &all, going);
-    *live = Some((revision, all));
+    let Ok(listed) = rows(view, &all);
+    *live = Some((view.catalog_revision, all));
 
     Ok(listed)
   }
 }
 
-fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<LoadedRows, Never> {
-  let view = match held.get() {
+fn menu_rows(
+  held: &MenuActor,
+  catalogs: &Catalogs,
+  searches: &search::Workers,
+) -> Result<LoadedRows, Never> {
+  let mut view = match held.get() {
     Ok(view) => view,
     Err(_closed) => View::default(),
   };
+
+  match (view.going, view.word.as_str()) {
+    (For::Opening, "") | (For::Placing(_), _) => {}
+    (For::Opening, _) => {
+      let Ok(sources) = search_sources::LocalDefaults::run(search_sources::current());
+      let Ok(()) = searches.read(held, sources);
+      view = match held.get() {
+        Ok(updated) => updated,
+        Err(_closed) => view,
+      };
+      let Ok(apps) = view.sources.state(Source::Apps);
+
+      match apps {
+        State::Included => {}
+        State::Excluded => {
+          let Ok(listed) = view.query_rows(Vec::new());
+
+          return LoadedRows::new(listed);
+        }
+      }
+    }
+  }
+
   let cache = match view.catalog {
     Catalog::Cached => {
       let Ok(cached) = catalogs.cached();
@@ -542,11 +650,11 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
   };
   let (listed, source) = match cache {
     Some(cached) => {
-      let Ok(listed) = rows(&view.word, cached, going);
+      let Ok(listed) = rows(&view, cached);
       (listed, Catalog::Cached)
     }
     None => {
-      let Ok(listed) = catalogs.live_rows(view.catalog_revision, &view.word, going);
+      let Ok(listed) = catalogs.live_rows(&view);
       (listed, Catalog::Live)
     }
   };
@@ -567,7 +675,7 @@ fn menu_rows(held: &MenuActor, catalogs: &Catalogs, going: For) -> Result<Loaded
 
                 break;
               }
-              MenuEffect::FocusFirst => {}
+              MenuEffect::FocusFirst | MenuEffect::Find(_) => {}
             }
           }
         }
@@ -585,6 +693,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   let typing = typed.clone();
   let changing = typed.clone();
   let catalogs = Catalogs::default();
+  let searches = search::Workers::default();
 
   let Ok(heading) = title(going);
   let identity = match going {
@@ -593,7 +702,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   };
 
   let Ok(asked) = Rows::with_completion(move || {
-    let Ok(loaded) = menu_rows(&listing, &catalogs, going);
+    let Ok(loaded) = menu_rows(&listing, &catalogs, &searches);
 
     loaded
   });
@@ -615,9 +724,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   }
 
   watching.searching(ABOUT, move |showing, word| {
-    let narrowed = typing.send(Request::Typed(word.to_string()));
-
-    match narrowed {
+    match typing.send(Request::Typed(word.trim().to_owned())) {
       Ok(effects) => match effects.as_slice() {
         [MenuEffect::FocusFirst] => showing.replace(0),
         _ => {}
@@ -691,7 +798,6 @@ fn looked_up(said: &str) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  console_core_logging::warn!("the menu was asked {said:?}: {address}");
   let Ok(opening) = console_default_applications::opening::arguments(&address);
   let Ok(()) = console_panel_user_interface::running::pressed(
     console_panel_user_interface::running::left_running(&opening),
@@ -822,7 +928,7 @@ mod tests {
 
   #[test]
   fn presenting_the_cache_requests_the_live_catalog_once() {
-    let Ok(initial) = Menu::initial_transition(&(), None);
+    let Ok(initial) = Menu::initial_transition(&For::Opening, None);
     let Ok(changed) = Menu::transition(initial.state, Request::CatalogChanged);
     assert_eq!(changed.state.catalog_revision, 1);
     assert!(changed.effects.is_empty());
@@ -835,6 +941,86 @@ mod tests {
     ));
     let Ok(refresh) = Menu::transition(first.state, Request::PreviewShown);
     assert!(refresh.effects.is_empty());
+  }
+
+  #[test]
+  fn only_the_regular_launcher_requests_other_sources_for_a_query() {
+    let sources = Sources::default();
+    let Ok(opening) = Menu::initial_transition(&For::Opening, None);
+    let Ok(blank) = Menu::transition(
+      opening.state,
+      Request::ReadSearch {
+        path_revision: Some(0),
+        sources,
+      },
+    );
+    assert!(blank.effects.is_empty());
+
+    let Ok(typed) = Menu::transition(blank.state, Request::Typed("sound".to_owned()));
+    let Ok(search) = Menu::transition(
+      typed.state,
+      Request::ReadSearch {
+        path_revision: Some(0),
+        sources,
+      },
+    );
+    assert!(matches!(
+      search.effects.as_slice(),
+      [
+        MenuEffect::Find(search::Source::Settings),
+        MenuEffect::Find(search::Source::Paths)
+      ]
+    ));
+
+    let spot = Spot {
+      pane: 0,
+      row: 0,
+      column: 0,
+    };
+    let Ok(placing) = Menu::initial_transition(&For::Placing(spot), None);
+    let Ok(placement_query) = Menu::transition(placing.state, Request::Typed("sound".to_owned()));
+    let Ok(placement_read) = Menu::transition(
+      placement_query.state,
+      Request::ReadSearch {
+        path_revision: Some(0),
+        sources,
+      },
+    );
+    assert!(placement_read.effects.is_empty());
+  }
+
+  #[test]
+  fn excluded_sources_emit_no_search_effects_or_web_rows() {
+    let Ok(sources) = Sources::default().with(Source::Settings, State::Excluded);
+    let Ok(no_files) = sources.with(Source::Files, State::Excluded);
+    let Ok(no_web) = no_files.with(Source::Web, State::Excluded);
+    let Ok(opening) = Menu::initial_transition(&For::Opening, None);
+    let Ok(typed) = Menu::transition(opening.state, Request::Typed("sound".to_owned()));
+    let Ok(folders) = Menu::transition(
+      typed.state,
+      Request::ReadSearch {
+        path_revision: Some(0),
+        sources: no_web,
+      },
+    );
+
+    assert!(matches!(
+      folders.effects.as_slice(),
+      [MenuEffect::Find(search::Source::Paths)]
+    ));
+
+    let Ok(no_local_search) = no_web.with(Source::Folders, State::Excluded);
+    let Ok(excluded) = Menu::transition(
+      folders.state,
+      Request::ReadSearch {
+        path_revision: Some(0),
+        sources: no_local_search,
+      },
+    );
+    let Ok(rows) = excluded.state.query_rows(Vec::new());
+
+    assert!(excluded.effects.is_empty());
+    assert!(matches!(rows.as_slice(), [row] if row.says == "No results"));
   }
 
   const GRID: Shape = Shape::USUAL;

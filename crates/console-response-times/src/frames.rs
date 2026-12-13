@@ -15,10 +15,9 @@
 //! this panel runs at. Only when the compositor will not say how long a refresh
 //! is does `FELT` stand in for it.
 //!
-//! Input also has a fixed budget. When a surface handles an input batch and
-//! commits a frame in the same turn, measure from handling the batch to
-//! presentation. A turn with no commit can be a no-op or a handoff to another
-//! surface, so it is counted separately.
+//! Timed input has a one millisecond feedback budget up to the first commit or
+//! surface dismissal in its turn. Presentation is measured separately. A turn
+//! that produces neither is counted separately.
 //!
 //! **The compositor's instant is the one that counts.** When the frame was
 //! shown comes back as a time on the compositor's clock, and it is compared
@@ -44,6 +43,7 @@ use crate::{Effect, FELT, Record, TimingSources, written_down};
 
 const MONOTONIC: u32 = 1;
 pub const RESPONSE_BUDGET: Duration = Duration::from_millis(50);
+pub const INPUT_FEEDBACK_BUDGET: Duration = Duration::from_millis(1);
 pub const FIRST_PRESENTATION: &str = "first presentation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,11 +95,38 @@ pub struct Frames {
   slowest_paint: Duration,
   slowest: Duration,
   input: Option<Duration>,
+  feedback: Feedback,
   responses: u64,
   over_budget: u64,
   without_frame: u64,
   discarded_responses: u64,
   slowest_response: Duration,
+}
+
+enum InputState {
+  Pending(Duration),
+  None,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Feedback {
+  commits: u64,
+  over_budget: u64,
+  slowest: Duration,
+}
+
+impl Feedback {
+  fn committed(&mut self, elapsed: Duration) -> Result<(), Never> {
+    self.commits = self.commits.saturating_add(1);
+    self.slowest = self.slowest.max(elapsed);
+
+    match elapsed.cmp(&INPUT_FEEDBACK_BUDGET) {
+      std::cmp::Ordering::Greater => self.over_budget = self.over_budget.saturating_add(1),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+    }
+
+    Ok(())
+  }
 }
 
 impl Frames {
@@ -123,6 +150,7 @@ impl Frames {
       slowest_paint: Duration::ZERO,
       slowest: Duration::ZERO,
       input: None,
+      feedback: Feedback::default(),
       responses: 0,
       over_budget: 0,
       without_frame: 0,
@@ -177,20 +205,61 @@ impl Frames {
     Ok(())
   }
 
+  #[doc = "Record input feedback when the surface has sent its dismissal to the compositor."]
+  #[must_use]
+  pub fn dismissed<Dependency: TimingSources>(&mut self) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let input = self.input.map_or(InputState::None, InputState::Pending);
+
+      match input {
+        InputState::Pending(_started) => {
+          let Ok(now) = services.monotonic();
+
+          match now {
+            Some(at) => {
+              let Ok(_input) = self.feedback_at(at);
+            }
+            None => {}
+          }
+        }
+        InputState::None => {}
+      }
+
+      Ok(())
+    }
+  }
+
+  fn feedback_at(&mut self, at: Duration) -> Result<Option<Duration>, Never> {
+    let input = self.input.take();
+
+    match input {
+      Some(dispatch) => {
+        let Ok(()) = self.feedback.committed(at.saturating_sub(dispatch));
+      }
+      None => {}
+    }
+
+    Ok(input)
+  }
+
   #[must_use]
   pub fn committed<Dependency: TimingSources>(
     &mut self,
     painting: Painting,
     buffer: Buffer,
   ) -> impl Effect<Option<Committed>, Never, Dependency> {
-    move |services: &mut Dependency| self.committed_with(painting, buffer, services)
+    move |services: &mut Dependency| {
+      let Ok(now) = services.monotonic();
+
+      self.committed_at(painting, buffer, now)
+    }
   }
 
-  fn committed_with(
+  fn committed_at(
     &mut self,
     painting: Painting,
     buffer: Buffer,
-    services: &mut impl TimingSources,
+    now: Option<Duration>,
   ) -> Result<Option<Committed>, Never> {
     self.frames = self.frames.saturating_add(1);
 
@@ -199,19 +268,14 @@ impl Frames {
       Buffer::Released => {}
     }
 
-    let Ok(now) = services.monotonic();
-
     Ok(match (painting.0, now) {
       (Some(began), Some(at)) => {
         let painted = at.saturating_sub(began);
 
         self.slowest_paint = self.slowest_paint.max(painted);
+        let Ok(input) = self.feedback_at(at);
 
-        Some(Committed {
-          painted,
-          at,
-          input: self.input.take(),
-        })
+        Some(Committed { painted, at, input })
       }
       (None, _) | (_, None) => None,
     })
@@ -274,14 +338,31 @@ impl Frames {
         let response = presented.at.saturating_sub(input);
         self.responses = self.responses.saturating_add(1);
         self.slowest_response = self.slowest_response.max(response);
+        let comparison = response.cmp(&RESPONSE_BUDGET);
 
-        match ::core::cmp::PartialOrd::partial_cmp(&(response), &(RESPONSE_BUDGET)) {
-          Some(::core::cmp::Ordering::Greater) => {
+        match comparison {
+          std::cmp::Ordering::Greater => {
             self.over_budget = self.over_budget.saturating_add(1);
+          }
+          std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
+        }
+
+        match (comparison, self.who.as_str()) {
+          (std::cmp::Ordering::Greater, _) | (_, "files") => {
             let handling = committed
               .at
               .saturating_sub(input)
               .saturating_sub(timed.painted);
+            let Ok(context) = crate::observation::at_time(Some(presented.at)).run(services);
+            let Ok(input_at) = fitted::<_, u64>(input.as_nanos());
+            let Ok(committed_at) = fitted::<_, u64>(committed.at.as_nanos());
+            let Ok(refresh) = microseconds(timed.refresh);
+            let mut notes = context.notes;
+            notes.extend([
+              ("input_monotonic_ns".to_owned(), Value::Count(input_at)),
+              ("commit_monotonic_ns".to_owned(), Value::Count(committed_at)),
+              ("refresh_microseconds".to_owned(), Value::Count(refresh)),
+            ]);
             let Ok(()) = written_down(Record {
               who: self.who.clone(),
               what: "interaction".to_owned(),
@@ -291,11 +372,11 @@ impl Frames {
                 ("painting".to_owned(), timed.painted),
                 ("compositing".to_owned(), timed.composited),
               ],
-              notes: Vec::new(),
+              notes,
             })
             .run(services);
           }
-          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+          (std::cmp::Ordering::Less | std::cmp::Ordering::Equal, _) => {}
         }
       }
       ::core::option::Option::None => {}
@@ -329,6 +410,7 @@ impl Frames {
     let Ok(slowest_paint) = microseconds(self.slowest_paint);
     let Ok(slowest) = microseconds(self.slowest);
     let Ok(slowest_response) = microseconds(self.slowest_response);
+    let Ok(slowest_feedback) = fitted::<_, u64>(self.feedback.slowest.as_nanos());
 
     written_down(Record {
       who: self.who,
@@ -340,6 +422,18 @@ impl Frames {
         ("late".to_string(), Value::Count(self.late)),
         ("discarded".to_string(), Value::Count(self.discarded)),
         ("held".to_string(), Value::Count(self.held)),
+        (
+          "input_feedback_commits".to_string(),
+          Value::Count(self.feedback.commits),
+        ),
+        (
+          "input_feedback_over_1_ms".to_string(),
+          Value::Count(self.feedback.over_budget),
+        ),
+        (
+          "slowest_input_feedback_ns".to_string(),
+          Value::Count(slowest_feedback),
+        ),
         ("responses".to_string(), Value::Count(self.responses)),
         ("over_50_ms".to_string(), Value::Count(self.over_budget)),
         (
@@ -378,6 +472,13 @@ fn first_presentation(
     .saturating_sub(started)
     .saturating_sub(timed.painted);
   let feedback = arrived.map_or(Duration::ZERO, |now| now.saturating_sub(presented));
+  let Ok(context) = crate::observation::at_time(Some(presented)).run(services);
+  let mut notes = context.notes;
+  let Ok(started_ns) = fitted::<_, u64>(started.as_nanos());
+  let Ok(committed_ns) = fitted::<_, u64>(committed.as_nanos());
+  notes.push(("surface_monotonic_ns".to_owned(), Value::Count(started_ns)));
+  notes.push(("commit_monotonic_ns".to_owned(), Value::Count(committed_ns)));
+  notes.push(("refresh_microseconds".to_owned(), Value::Count(refresh)));
 
   written_down(Record {
     who: who.to_string(),
@@ -389,7 +490,7 @@ fn first_presentation(
       ("compositing".to_owned(), timed.composited),
       ("feedback".to_owned(), feedback),
     ],
-    notes: vec![("refresh_microseconds".to_owned(), Value::Count(refresh))],
+    notes,
   })
   .run(services)
 }
@@ -551,5 +652,37 @@ mod tests {
     let Ok(()) = LocalTiming::run(frames.presented(committed, late));
     assert_eq!((frames.responses, frames.over_budget), (2, 1));
     assert_eq!(frames.slowest_response, Duration::from_millis(63));
+  }
+
+  #[test]
+  fn feedback_budget_counts_the_first_commit_even_without_presentation() {
+    let Ok(mut frames) = Frames::shown_at("test-panel", None);
+    let painting = Painting(Some(Duration::from_micros(500)));
+    let late = INPUT_FEEDBACK_BUDGET.saturating_add(Duration::from_nanos(1));
+
+    for at in [INPUT_FEEDBACK_BUDGET, late] {
+      frames.input = Some(Duration::ZERO);
+      let Ok(first) = frames.committed_at(painting, Buffer::Released, Some(at));
+      let Ok(repeated) = frames.committed_at(painting, Buffer::Released, Some(at));
+      assert_eq!(first.and_then(|frame| frame.input), Some(Duration::ZERO));
+      assert_eq!(repeated.and_then(|frame| frame.input), None);
+    }
+
+    assert_eq!(frames.feedback.commits, 2);
+    assert_eq!(frames.feedback.over_budget, 1);
+    assert_eq!(frames.feedback.slowest, late);
+  }
+
+  #[test]
+  fn dismissing_a_panel_counts_input_feedback_without_adding_a_frame() {
+    let Ok(mut frames) = Frames::shown_at("test-panel", None);
+    let Ok(()) = LocalTiming::run(frames.handled_input());
+    let Ok(()) = LocalTiming::run(frames.dismissed());
+    let Ok(()) = LocalTiming::run(frames.dismissed());
+    let Ok(()) = frames.end_input_turn();
+
+    assert_eq!(frames.feedback.commits, 1);
+    assert_eq!(frames.frames, 0);
+    assert_eq!(frames.without_frame, 0);
   }
 }

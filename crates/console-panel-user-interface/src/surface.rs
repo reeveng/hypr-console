@@ -93,8 +93,9 @@ use crate::frame_target;
 use crate::keys::{Driving, Meaning, Navigation, NavigationInput, NavigationKeys};
 use crate::marks;
 use crate::page::{
-  Action, ActionOutcome, Answer, Bare, Beside, Choices, Confirmation, Control, Handler, Heading,
-  Holds, Nudged, Page, Picture, Progress, Row, Step, WakeOutcome, Wears, walked,
+  Action, ActionOutcome, Answer, AnswerError, Bare, Beside, Choices, Confirmation, Control,
+  Handler, Heading, Holds, Nudged, Page, Picture, Progress, Row, Step, ValidatedAnswer,
+  WakeOutcome, Wears, walked,
 };
 use crate::scrolling;
 use crate::shape;
@@ -103,6 +104,7 @@ use crate::tasks::{self, Tasks};
 
 mod accessibility;
 mod effects;
+mod feedback;
 mod input;
 mod prepared;
 mod rows;
@@ -1411,12 +1413,10 @@ fn stirred(state: &State) -> Result<WakeOutcome, Never> {
   })
 }
 
-fn wait_for_frame(
+fn wait_for_turn(
   waking: &crate::frames::WakeReceiver,
   clipboard: Option<std::os::fd::BorrowedFd<'_>>,
   surface: &mut Surface,
-  panelled: &Panelled,
-  logical: Size<u32>,
   was: (Dirty, Stale),
   pending: &mut crate::frames::FrameReceived,
 ) -> Result<(Dirty, Stale), console_draw_surface::SurfaceError> {
@@ -1444,9 +1444,7 @@ fn wait_for_frame(
     crate::frames::FrameReceived::No => {}
   }
 
-  let frame = paint_animation(surface, panelled, logical, dirty, pending)?;
-
-  Ok((frame, stale))
+  Ok((dirty, stale))
 }
 
 fn paint_animation(
@@ -3670,6 +3668,7 @@ enum RowPresentation {
 
 pub(crate) struct State {
   rows: Vec<Row>,
+  task_rows: tasks::TaskRows,
   row_layout: LayoutCache,
   model: CardModel,
   row_presentation: RowPresentation,
@@ -3739,6 +3738,28 @@ impl State {
     self.row_layout.measure(&self.rows, card, marks)
   }
 
+  fn install_rows(&mut self, rows: Vec<Row>) -> Result<(), Never> {
+    let Ok(()) = self.task_rows.track(&rows);
+    self.rows = rows;
+    self.row_layout = LayoutCache::Unmeasured;
+    let Ok(_installed) = self.refresh_task_rows();
+
+    Ok(())
+  }
+
+  fn refresh_task_rows(&mut self) -> Result<Dirty, Never> {
+    let Ok(changes) = self.task_rows.update(&mut self.rows, &self.model.tasks);
+
+    Ok(match changes {
+      tasks::RowChanges::Unchanged => Dirty::No,
+      tasks::RowChanges::Paint => Dirty::Yes,
+      tasks::RowChanges::Layout => {
+        self.row_layout = LayoutCache::Unmeasured;
+        Dirty::Yes
+      }
+    })
+  }
+
   fn reveal_focus(&mut self) -> Result<(), Never> {
     self.reveal = Reveal::Focus;
     self.wheel = scrolling::Position::default();
@@ -3781,9 +3802,52 @@ pub(crate) struct CardModel {
   selected: Vec<String>,
   framing: Framing,
   tasks: Actor<Tasks>,
+  after_close: Option<AfterClose>,
+}
+
+enum AfterClose {
+  Command(Vec<String>),
+  Work(crate::page::Handoff),
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  allow(
+    explicit081_no_shared_ownership,
+    reason = "the page keeps its handler for a future opening while the close effect owns a separate callback to run after this surface is gone"
+  )
+)]
+fn after_close(work: &crate::page::Handoff) -> Result<AfterClose, Never> {
+  Ok(AfterClose::Work(work.clone()))
+}
+
+impl AfterClose {
+  fn run(self) -> Result<(), Never> {
+    match self {
+      Self::Command(arguments) => {
+        crate::running::pressed(crate::running::left_running(&arguments))
+      }
+      Self::Work(work) => work(),
+    }
+  }
+}
+
+enum RowActivation {
+  Outcome(ActionOutcome),
+  Handoff(Result<AfterClose, Never>),
 }
 
 impl CardModel {
+  fn dismiss<Dependency>(
+    &mut self,
+    dependency: &mut Dependency,
+    hide: impl FnOnce(&mut Dependency) -> Result<(), Never>,
+  ) -> Result<Option<AfterClose>, Never> {
+    let Ok(()) = hide(dependency);
+
+    Ok(self.after_close.take())
+  }
+
   fn search(&self) -> Result<Option<&crate::page::Sought>, Never> {
     let Ok(page) = nth(&self.pages, self.here);
     Ok(page.and_then(|current| current.sought.as_ref()))
@@ -4585,8 +4649,25 @@ pub(crate) struct Prompt {
   question: String,
   typed: TextField,
   secret: Secret,
-  then: Answer,
+  then: PromptAnswer,
   identity: u32,
+}
+
+enum PromptAnswer {
+  Plain(Answer),
+  Validated(ValidatedAnswer),
+}
+
+impl Prompt {
+  fn hidden(question: &str, then: PromptAnswer) -> Result<Self, Never> {
+    Ok(Self {
+      question: question.to_string(),
+      typed: TextField::default(),
+      secret: Secret::Hidden,
+      then,
+      identity: 0,
+    })
+  }
 }
 
 pub(crate) struct Sure {
@@ -5521,10 +5602,29 @@ fn submit_answer(state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
   };
 
   let Ok(typed) = asking.typed.text();
+  let Ok(answered) =
+    effects::dispatch(
+      state,
+      rows,
+      effects::Source::Focused,
+      |showing, _| match &asking.then {
+        PromptAnswer::Plain(then) => {
+          then(showing, typed);
 
-  effects::dispatch(state, rows, effects::Source::Focused, |showing, _| {
-    (asking.then)(showing, typed);
-  })
+          Ok(())
+        }
+        PromptAnswer::Validated(then) => then(showing, typed),
+      },
+    );
+
+  match answered {
+    Ok(()) => {}
+    Err(AnswerError(question)) => {
+      let _ = state.asking.get_or_insert(Prompt { question, ..asking });
+    }
+  }
+
+  Ok(())
 }
 
 fn narrowed(state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
@@ -5738,27 +5838,35 @@ fn acted(
     across.presses.get(which_2).map(|press| &press.does)
   });
 
-  effects::dispatch(
+  let Ok(activation) = effects::dispatch(
     state,
     rows,
     effects::Source::Row(row_3),
     |showing, _| match (what, press) {
-      (Selection::Chose, Some(does)) => does(showing),
+      (Selection::Chose, Some(does)) => RowActivation::Outcome(does(showing)),
       (Selection::Chose, None) => match &row_3.does {
-        Some(Handler::Call(act)) => act(showing),
+        Some(Handler::Call(act)) => RowActivation::Outcome(act(showing)),
         Some(Handler::Run(arguments)) => {
-          let Ok(()) = crate::running::pressed(crate::running::left_running(&arguments));
-
-          ActionOutcome::Close
+          RowActivation::Handoff(Ok(AfterClose::Command(arguments.clone())))
         }
-        None => ActionOutcome::Stay,
+        Some(Handler::AfterClose(work)) => RowActivation::Handoff(after_close(work)),
+        None => RowActivation::Outcome(ActionOutcome::Stay),
       },
       (Selection::Else, _) => match &row_3.more {
-        Some(more) => more(showing),
-        None => ActionOutcome::Stay,
+        Some(more) => RowActivation::Outcome(more(showing)),
+        None => RowActivation::Outcome(ActionOutcome::Stay),
       },
     },
-  )
+  );
+
+  Ok(match activation {
+    RowActivation::Outcome(outcome) => outcome,
+    RowActivation::Handoff(Ok(work)) => {
+      state.after_close = Some(work);
+      ActionOutcome::Close
+    }
+    RowActivation::Handoff(Err(never)) => match never {},
+  })
 }
 
 pub struct HostedDrawing {
@@ -5829,6 +5937,7 @@ pub fn run<'drawing, Dependency: Workers>(
         Reported {
           first_frame: FirstFrame::Hosted(first_frame),
           preparation: Some(preparation),
+          backdrop: feedback::Backdrop::default(),
           tells,
           presses: 0,
           told_presses: 0,
@@ -5870,6 +5979,7 @@ pub fn show(
       Reported {
         first_frame: FirstFrame::LocalPicker,
         preparation: None,
+        backdrop: feedback::Backdrop::default(),
         tells,
         presses: 0,
         told_presses: 0,
@@ -5902,6 +6012,7 @@ pub fn app(who: &str, card: crate::card::Card) -> Result<(), Never> {
       Reported {
         first_frame: FirstFrame::Reported,
         preparation: None,
+        backdrop: feedback::Backdrop::default(),
         tells,
         presses: 0,
         told_presses: 0,
@@ -5938,6 +6049,7 @@ fn opened_on(
 
   Ok(State {
     rows: Vec::new(),
+    task_rows: tasks::TaskRows::default(),
     row_layout: LayoutCache::Unmeasured,
     row_presentation: RowPresentation::Rows,
     navigation: Navigation::Ready,
@@ -5972,6 +6084,7 @@ fn opened_on(
       selected: Vec::new(),
       framing,
       tasks,
+      after_close: None,
     },
   })
 }
@@ -6866,6 +6979,7 @@ impl FirstFrame {
 struct Reported {
   first_frame: FirstFrame,
   preparation: Option<Preparing>,
+  backdrop: feedback::Backdrop,
   tells: Option<String>,
   presses: u64,
   told_presses: u64,
@@ -7057,7 +7171,10 @@ fn serving(
   };
 
   match console_core_iteration::iterate(turning, |turning_2| turned(turning_2, still)) {
-    Ok(()) => {}
+    Ok(Some(work)) => {
+      let Ok(()) = work.run();
+    }
+    Ok(None) => {}
     Err(fault) => console_core_logging::warn!("console-panel: the event loop stopped: {fault:?}"),
   }
 
@@ -7247,11 +7364,19 @@ struct Still<'a> {
 fn turned<'a>(
   mut turning: Turning<'a>,
   still: Still<'_>,
-) -> Result<console_core_iteration::Step<Turning<'a>, ()>, Never> {
+) -> Result<console_core_iteration::Step<Turning<'a>, Option<AfterClose>>, Never> {
   let Ok(outcome) = turn_once(&mut turning, still);
 
   Ok(match outcome {
-    ActionOutcome::Close => console_core_iteration::Step::Halt(()),
+    ActionOutcome::Close => {
+      let Ok(work) = turning
+        .state
+        .model
+        .dismiss(&mut turning.surface, |surface| {
+          surface.perform(Surface::hide())
+        });
+      console_core_iteration::Step::Halt(work)
+    }
     ActionOutcome::Stay => console_core_iteration::Step::Again(turning),
   })
 }
@@ -7362,6 +7487,9 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     Worth::Ignoring => {}
   }
 
+  let Ok(visible) = frame.visible();
+  let Ok(defer_rows) = DeferredRows::for_page(state.framing, visible, page);
+
   match visit {
     PageVisit::Continuing => {}
     PageVisit::Entering => {
@@ -7370,11 +7498,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         .select(page.and_then(|shown| shown.watch.as_ref()));
       let Ok(()) = in_front(page);
       let Ok(first) = meanwhile(page);
-      let Ok(running) = tasks::running_now(&state.tasks);
-      let Ok(first_2) = tasks::shown(first, &running);
-
-      state.rows = first_2;
-      state.row_layout = LayoutCache::Unmeasured;
+      let Ok(()) = state.install_rows(first);
 
       state.model.at = state.at.or_else(|| {
         let Ok(first_focus) = first_selectable_row(&state.rows);
@@ -7389,9 +7513,13 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     }
   }
 
-  let Ok(visible) = frame.visible();
-  let Ok(defer_rows) = DeferredRows::for_page(state.framing, visible, page);
   let Ok(()) = refresh_rows(state, (asked, row_reader), (stale, dirty), defer_rows);
+  let Ok(task_change) = state.refresh_task_rows();
+
+  match task_change {
+    Dirty::Yes => *dirty = Dirty::Yes,
+    Dirty::No => {}
+  }
 
   let Ok(stop) = shut.stop();
 
@@ -7405,31 +7533,56 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
   let mut accessibility_changed = accessibility::ViewChange::Unchanged;
   let Ok(()) = update_row_presentation(state, asked.as_ref(), dirty);
 
-  let Ok(pointer) = observe_hover(
-    surface,
-    panelled,
-    &state.rows,
-    finger.as_ref(),
-    (hover, dirty),
-  );
+  let Ok((pointer, feedback)) =
+    observe_hover(surface, panelled, &state.rows, finger.as_ref(), hover);
+  let Ok(palette_changed) = match (*dirty, feedback) {
+    (Dirty::No, None) => Ok(Dirty::No),
+    (Dirty::Yes, _) | (Dirty::No, Some(RepaintHover)) => refresh_palette(theme, wearing),
+  };
+  let Ok(cached_marker) = reported.backdrop.reusable_marker();
 
-  match dirty {
-    Dirty::No => {}
-    Dirty::Yes => {
-      let Ok(current) = LocalPalette::run(current_settings());
-      let updated = (current != *theme).then_some(current);
+  match (*dirty, palette_changed, feedback, cached_marker) {
+    (Dirty::No, Dirty::No, None, _) => {}
+    (Dirty::No, Dirty::No, Some(RepaintHover), Some(marker)) => {
+      let Ok(offset) = index(marker);
+      let before = match panelled.shapes.get(offset..) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+      };
+      let damage = reported.backdrop.marker_area(before);
+      panelled.shapes.truncate(offset);
+      let Ok(next_hover) = hover.target();
+      let Ok(()) = decorate_hover(panelled, surface, (next_hover, wearing));
+      let indicator = match panelled.shapes.get(offset..) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+      };
+      let drawn = match reported.backdrop.update(surface, damage, indicator) {
+        Ok(Visible::Yes) => Ok(()),
+        Ok(Visible::NotYet) => redraw_card(
+          surface,
+          state,
+          panelled,
+          (logical, *wearing, next_hover),
+          &card,
+          reported,
+        ),
+        Err(fault) => Err(fault),
+      };
 
-      match updated {
-        Some(settings) => match theme::LocalPalette::run(theme::current()) {
-          Ok(colors) => {
-            *theme = settings;
-            *wearing = colors;
-          }
-          Err(fault) => console_core_logging::warn!("console-panel: loading theme: {fault}"),
-        },
-        None => {}
+      match drawn {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!(
+            "console-panel: the pointer feedback could not be drawn: {fault}"
+          );
+          return Ok(ActionOutcome::Close);
+        }
       }
-
+    }
+    (Dirty::Yes, _, _, _)
+    | (Dirty::No, Dirty::Yes, _, _)
+    | (Dirty::No, Dirty::No, Some(RepaintHover), None) => {
       match finger.as_ref().map(|finger_2| finger_2.dragged) {
         Some(Dragged::Yes) => {}
         Some(Dragged::No) | None => {
@@ -7446,7 +7599,9 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
       let Ok(mut drawn) = shapes(state, &card, *fits, &measured, wearing);
       let Ok(next_hover) = pointer_feedback(&drawn, &state.rows, pointer, finger.as_ref());
+      let Ok(marker) = hover_marker_start(&drawn);
       let Ok(()) = decorate_hover(&mut drawn, surface, (next_hover, wearing));
+      let Ok(marker_end) = console_core_number_conversion::fixed_index(drawn.shapes.len());
       let Ok(()) = state.edit_menu.paint(&mut drawn.shapes, wearing);
       let Ok(_painted_in_this_frame) = hover.observe(next_hover);
       let scene = match (panelled.shapes == drawn.shapes).then_some(frame_target::Scene::Same) {
@@ -7456,6 +7611,20 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
       let Ok(drawing) =
         frame_target::Frame::handle(*frame, frame_target::Request::Display(target, scene));
       let already_drawn = drawing.effect.is_none();
+      let Ok(drawn_count) = console_core_number_conversion::fixed_index(drawn.shapes.len());
+      let marker_2 = marker.filter(|_| drawn_count == marker_end);
+
+      let scene_update = match (
+        FeedbackSubmissionStatus::from(drawing.effect.is_some()),
+        cached_marker,
+      ) {
+        (FeedbackSubmissionStatus::Submitted, _) => FeedbackScene::Submitted,
+        (FeedbackSubmissionStatus::Unsubmitted, Some(previous)) => {
+          FeedbackScene::Reused(previous)
+        }
+        (FeedbackSubmissionStatus::Unsubmitted, None) => FeedbackScene::Uncached,
+      };
+      let Ok(()) = update_feedback_scene(&mut reported.backdrop, scene_update, marker_2);
 
       let clear = (panelled.moving != drawn.moving).then(Surface::clear_layer);
 
@@ -7545,6 +7714,41 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
 
   let Ok(()) = defer_rows.read(state, (asked, row_reader), stale);
   handle_input(turning, &card, logical, room, accessibility_changed, waking)
+}
+
+enum FeedbackScene {
+  Submitted,
+  Reused(u32),
+  Uncached,
+}
+
+enum FeedbackSubmissionStatus {
+  Submitted,
+  Unsubmitted,
+}
+
+impl From<bool> for FeedbackSubmissionStatus {
+  fn from(submitted: bool) -> Self {
+    match submitted {
+      true => Self::Submitted,
+      false => Self::Unsubmitted,
+    }
+  }
+}
+
+fn update_feedback_scene(
+  backdrop: &mut feedback::Backdrop,
+  status: FeedbackScene,
+  next: Option<u32>,
+) -> Result<(), Never> {
+  match status {
+    FeedbackScene::Submitted => backdrop.scene(next),
+    FeedbackScene::Reused(previous) => match crate::page::Same::from(Some(previous) == next) {
+      crate::page::Same::Yes => Ok(()),
+      crate::page::Same::No => backdrop.scene(next),
+    },
+    FeedbackScene::Uncached => Ok(()),
+  }
 }
 
 struct TurnLayout {
@@ -7709,8 +7913,8 @@ fn observe_hover(
   panelled: &Panelled,
   rows: &[Row],
   finger: Option<&Touch>,
-  (hover, dirty): (&mut Hover<PointerFeedback>, &mut Dirty),
-) -> Result<Option<Point<i32>>, Never> {
+  hover: &mut Hover<PointerFeedback>,
+) -> Result<(Option<Point<i32>>, Option<RepaintHover>), Never> {
   let Ok(position) = surface.pointer_pixel();
   let pointer = match finger {
     Some(touch) => match touch.dragged {
@@ -7726,12 +7930,41 @@ fn observe_hover(
   let Ok(hovered) = pointer_feedback(panelled, rows, pointer, finger);
   let Ok(feedback) = hover.observe(hovered);
 
-  match feedback {
-    Some(RepaintHover) => *dirty = Dirty::Yes,
-    None => {}
-  }
+  Ok((pointer, feedback))
+}
 
-  Ok(pointer)
+fn refresh_palette(theme: &mut ThemeSettings, wearing: &mut Wearing) -> Result<Dirty, Never> {
+  let Ok(current) = LocalPalette::run(current_settings());
+
+  match (current != *theme).then_some(current) {
+    Some(settings) => {
+      match theme::LocalPalette::run(theme::current()) {
+        Ok(colors) => {
+          *theme = settings;
+          *wearing = colors;
+        }
+        Err(fault) => console_core_logging::warn!("console-panel: loading theme: {fault}"),
+      }
+
+      Ok(Dirty::Yes)
+    }
+    None => Ok(Dirty::No),
+  }
+}
+
+fn hover_marker_start(drawn: &Panelled) -> Result<Option<u32>, Never> {
+  let clip = drawn.shapes.iter().rev().find_map(|shape| match shape {
+    Shape::Clip(clip) => Some(clip),
+    Shape::Panel(_) | Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) => {
+      None
+    }
+  });
+  let Ok(length) = fitted::<_, u32>(drawn.shapes.len());
+
+  Ok(match (clip, &drawn.moving) {
+    (Some(Clip::Lifted) | None, None) => Some(length),
+    (Some(Clip::To { .. }), _) | (_, Some(_)) => None,
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -7851,17 +8084,19 @@ fn redraw_card(
     appearance: appearance_2,
     rows,
   });
+  let mut context = (surface, &mut reported.backdrop);
   let drawn = reported.first_frame.draw(
-    surface,
-    |place, finished| {
+    &mut context,
+    |(surface_2, backdrop), finished| {
       paint_card(
-        place,
+        surface_2,
         panelled,
         (points, part),
         (finished, preparation, fixed),
+        backdrop,
       )
     },
-    |_| crate::picker::mark_drawn(),
+    |(_surface, _backdrop)| crate::picker::mark_drawn(),
   );
   drawn?;
   let Ok(()) = first_drawn(rows);
@@ -7878,16 +8113,33 @@ fn paint_card(
     Option<Preparing>,
     Option<prepared::Fixed>,
   ),
+  backdrop: &mut feedback::Backdrop,
 ) -> Result<(), console_draw_surface::standing::SurfaceError> {
   match part {
     Some(region) => {
       let visible = match preparation {
         Some(ready) => ready.draw(surface, (region, panelled, fixed), &mut finished)?,
-        None => surface.perform(Surface::draw_layer_on_backdrop(
-          region,
-          &mut finished,
-          |pixels, device, _scale| paint_region(pixels, device, (region, &panelled.shapes)),
-        ))?,
+        None => {
+          let draw = Surface::replace_layer_on_backdrop_with(
+            region,
+            &mut finished,
+            |backdrop_2: &mut feedback::Backdrop, pixels, device, _scale| {
+              let frame = Frame {
+                device,
+                points: region.size,
+              };
+              paint_with_feedback(
+                backdrop_2,
+                pixels,
+                frame,
+                feedback::Place::Layer(region),
+                &panelled.shapes,
+              )
+            },
+          );
+
+          console_draw_surface::Effect::run(draw, &mut (surface, backdrop))?
+        }
       };
 
       match visible {
@@ -7898,21 +8150,39 @@ fn paint_card(
     None => {}
   }
 
-  let paint = |pixels: &mut [u8], device, _scale| {
+  let paint = |backdrop_3: &mut feedback::Backdrop, pixels: &mut [u8], device, _scale| {
     let frame = Frame { device, points };
 
-    match console_draw_painting::onto(pixels, frame, &panelled.shapes) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("console-panel: painting the card: {fault}"),
-    }
-
-    Ok(())
+    paint_with_feedback(
+      backdrop_3,
+      pixels,
+      frame,
+      feedback::Place::Window,
+      &panelled.shapes,
+    )
   };
 
-  match finished {
-    Some(report) => surface.perform(Surface::redraw_notifying(report, paint)),
-    None => surface.perform(Surface::redraw(paint)),
+  let draw = Surface::replace_with(finished, paint);
+
+  console_draw_surface::Effect::run(draw, &mut (surface, backdrop))
+}
+
+fn paint_with_feedback(
+  backdrop: &mut feedback::Backdrop,
+  pixels: &mut [u8],
+  frame: Frame,
+  place: feedback::Place,
+  shapes: &[Shape],
+) -> Result<(), Never> {
+  match backdrop.paint(pixels, frame, place, shapes) {
+    Ok(()) => {}
+    Err(fault) => {
+      pixels.fill(0);
+      console_core_logging::warn!("console-panel: painting the card: {fault}");
+    }
   }
+
+  Ok(())
 }
 
 fn paint_region(
@@ -7934,11 +8204,7 @@ fn paint_region(
 }
 
 fn apply_rows(state: &mut State, read: Vec<Row>) -> Result<(), Never> {
-  let Ok(running) = tasks::running_now(&state.tasks);
-  let Ok(read_2) = tasks::shown(read, &running);
-
-  state.rows = read_2;
-  state.row_layout = LayoutCache::Unmeasured;
+  let Ok(()) = state.install_rows(read);
 
   let Ok(()) = asked_for(&state.rows);
 
@@ -8016,6 +8282,283 @@ mod tests {
     Viewport, apply_meaning, beside_the_words, carried_out, driving, measure_tabs, pressed_here,
     scrolled, shapes, stepped_onto, wanted_of,
   };
+
+  #[test]
+  #[ignore = "opt-in Criterion feedback benchmark"]
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion Bencher callbacks have no fixture argument; this opt-in benchmark owns the buffers and retained raster state it measures"
+    )
+  )]
+  fn benchmark_panel_feedback() -> Result<(), Failure> {
+    use criterion::Criterion;
+    use std::hint::black_box;
+
+    let Ok(choose) = Handler::and_stay(|_| {});
+    let files = (1..=64)
+      .map(|id| format!("Document {id}"))
+      .map(|name| {
+        let Ok(row) = Row::new(&name, Aside(""), choose.clone());
+        row
+      })
+      .collect();
+    let Ok(files_2) = Page::new("Files", Rows::Fixed(files));
+    let Ok(recent) = page("Recent", &["Today", "Yesterday"]);
+    let mut state = state_of(vec![files_2, recent])?;
+    let wearing = sample_palette()?;
+    let Ok(card) = card();
+    let Ok(marks) = super::measure_marks();
+    let Ok(()) = state.measure_rows(&card, marks);
+    let Ok(wide) = wide_of(&card);
+    let Ok(tabs) = measure_tabs(&state.pages, wide);
+    let measured_rows = super::RefCell::new(super::BTreeMap::new());
+    let Ok(measured) = super::measured_now(&state, &tabs, &measured_rows, marks);
+    let Ok(fits) = fits_for(&card);
+    let Ok(mut view) = shapes(&state, &card, fits, &measured, &wearing);
+    let Ok(marker_start) = super::hover_marker_start(&view);
+    let start = marker_start.ok_or("fixture must support retained pointer feedback")?;
+    let target = view
+      .touching
+      .iter()
+      .find(|region| region.lands == Lands::Row(1));
+    let row = target.ok_or("benchmark row must be visible")?;
+    let Ok(marker) =
+      super::hover_indicator(row.panel.at, row.panel.size, (wearing.text, wearing.night));
+    view.shapes.extend(marker);
+    let origin = super::Point {
+      x: card.x,
+      y: card.y,
+    };
+    let Ok(points) = Size {
+      width: card.width,
+      height: card.height,
+    }
+    .map(|side| {
+      let Ok(unsigned) = fitted::<i32, u32>(side);
+      unsigned
+    });
+    let Ok(place) = benchmark_feedback_place(origin, points);
+    let mut criterion = Criterion::default()
+      .without_plots()
+      .sample_size(50)
+      .warm_up_time(console_core_time::Duration::from_secs(1))
+      .measurement_time(console_core_time::Duration::from_secs(3));
+    let mut group = criterion.benchmark_group("panel_feedback");
+
+    let _layout = group.bench_function("warm_layout", |bench| {
+      bench.iter(|| shapes(black_box(&state), &card, fits, &measured, &wearing));
+    });
+
+    for (name, numerator, denominator) in [("1x", 1, 1), ("2_5x", 5, 2)] {
+      benchmark_feedback_scale(
+        &mut group,
+        (name, numerator, denominator),
+        &view,
+        points,
+        origin,
+        place,
+        start,
+      )?;
+    }
+
+    group.finish();
+
+    Ok(())
+  }
+
+  fn benchmark_feedback_place(
+    origin: super::Point<i32>,
+    points: Size<u32>,
+  ) -> Result<super::feedback::Place, Never> {
+    Ok(super::feedback::Place::Layer(super::Part {
+      at: origin,
+      size: points,
+    }))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion Bencher callbacks have no fixture argument; this helper owns the pixel buffers and retained raster state it measures"
+    )
+  )]
+  fn benchmark_feedback_scale<M: criterion::measurement::Measurement>(
+    group: &mut criterion::BenchmarkGroup<'_, M>,
+    (name, numerator, denominator): (&str, u32, u32),
+    view: &Panelled,
+    points: Size<u32>,
+    origin: super::Point<i32>,
+    place: super::feedback::Place,
+    start: u32,
+  ) -> Result<(), Failure> {
+    use console_draw_painting::{Frame, onto_region};
+    use criterion::BenchmarkId;
+    use std::hint::black_box;
+
+    let Ok(device) = points.map(|side| side.saturating_mul(numerator).div_ceil(denominator));
+    let frame = Frame { device, points };
+    let Ok(bytes) = index(
+      u64::from(device.width)
+        .saturating_mul(u64::from(device.height))
+        .saturating_mul(4),
+    );
+    let mut pixels = vec![0; bytes.min(16_384_000)];
+    let mut backdrop = super::feedback::Backdrop::default();
+    let (damage, strokes) = feedback_damage(
+      &view,
+      &mut pixels,
+      frame,
+      origin,
+      place,
+      start,
+      &mut backdrop,
+    )?;
+    let _raster = group.bench_function(BenchmarkId::new("held_feedback_raster", name), |bench| {
+      bench.iter(|| onto_region(black_box(&mut pixels), frame, &view.shapes, origin));
+    });
+    let _feedback =
+      group.bench_function(BenchmarkId::new("held_feedback_retained", name), |bench| {
+        bench.iter(|| backdrop.paint(black_box(&mut pixels), frame, place, &view.shapes));
+      });
+    let _partial =
+      group.bench_function(BenchmarkId::new("held_feedback_damage", name), |bench| {
+        bench.iter(|| backdrop.paint_damage(black_box(&mut pixels), damage, strokes));
+      });
+    let Ok(shared_len) = console_core_number_conversion::fixed_index(bytes);
+    benchmark_feedback_memory(
+      group,
+      name,
+      FeedbackMemory {
+        view: &view,
+        pixels: &mut pixels,
+        backdrop: &mut backdrop,
+        device,
+        frame,
+        place,
+        damage,
+        strokes,
+        start,
+        shared_len,
+      },
+    )?;
+
+    Ok(())
+  }
+
+  struct FeedbackMemory<'a> {
+    view: &'a Panelled,
+    pixels: &'a mut Vec<u8>,
+    backdrop: &'a mut super::feedback::Backdrop,
+    device: Size<u32>,
+    frame: console_draw_painting::Frame,
+    place: super::feedback::Place,
+    damage: console_draw_surface::retained::Area,
+    strokes: &'a [Shape],
+    start: u32,
+    shared_len: u64,
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion Bencher callbacks have no fixture argument; this helper owns the measured retained buffer and feedback backdrop"
+    )
+  )]
+  fn benchmark_feedback_memory<M: criterion::measurement::Measurement>(
+    group: &mut criterion::BenchmarkGroup<'_, M>,
+    name: &str,
+    fixture: FeedbackMemory<'_>,
+  ) -> Result<(), Failure> {
+    use console_draw_surface::memory::{LocalSharedMemory, Shared};
+    use console_draw_surface::retained::{BufferRevision, Retained};
+    use criterion::BenchmarkId;
+    use std::hint::black_box;
+    use std::io;
+
+    let FeedbackMemory {
+      view,
+      pixels,
+      backdrop,
+      device,
+      frame,
+      place,
+      damage,
+      strokes,
+      start,
+      shared_len,
+    } = fixture;
+    let shared = LocalSharedMemory::run(Shared::of(shared_len))?;
+    let mut revision = BufferRevision::default();
+    let mut retained = Retained::default();
+    retained.replace(device, pixels.clone())?;
+    retained.copy_to(&shared, &mut revision)?;
+    let _upload =
+      group.bench_function(BenchmarkId::new("held_feedback_full_shm", name), |bench| {
+        bench.iter(|| -> io::Result<()> {
+          let mut painted = Ok(());
+          retained.repaint(device, |output| {
+            painted = backdrop.paint(output, frame, place, &view.shapes);
+            Ok(())
+          })?;
+          painted.map_err(io::Error::other)?;
+          retained.copy_to(&shared, &mut revision)
+        });
+      });
+    let _damage_upload = group.bench_function(
+      BenchmarkId::new("held_feedback_damage_shm", name),
+      |bench| {
+        bench.iter(|| -> io::Result<()> {
+          let mut painted = Ok(());
+          retained.paint(damage, |output| {
+            painted = backdrop.paint_damage(output, damage, strokes);
+            Ok(())
+          })?;
+          painted?;
+          retained.copy_to(&shared, &mut revision)
+        });
+      },
+    );
+    let _rebuild =
+      group.bench_function(BenchmarkId::new("held_feedback_rebuild", name), |bench| {
+        bench.iter(|| {
+          let Ok(()) = backdrop.scene(Some(start));
+          backdrop.paint(black_box(pixels), frame, place, &view.shapes)
+        });
+      });
+
+    Ok(())
+  }
+
+  fn feedback_damage<'a>(
+    view: &'a Panelled,
+    pixels: &mut [u8],
+    frame: console_draw_painting::Frame,
+    origin: super::Point<i32>,
+    place: super::feedback::Place,
+    start: u32,
+    backdrop: &mut super::feedback::Backdrop,
+  ) -> Result<(console_draw_surface::retained::Area, &'a [Shape]), Failure> {
+    use console_draw_painting::onto_region;
+
+    onto_region(pixels, frame, &view.shapes, origin)?;
+    let Ok(()) = backdrop.scene(Some(start));
+    backdrop.paint(pixels, frame, place, &view.shapes)?;
+    let Ok(start_index) = index(start);
+    let strokes = view
+      .shapes
+      .get(start_index..)
+      .ok_or("missing feedback strokes")?;
+    let area = backdrop
+      .marker_area(strokes)
+      .map_err(|_| "feedback stroke has no bounds")?;
+    let damage = area.ok_or("feedback stroke must touch the panel")?;
+
+    Ok((damage, strokes))
+  }
 
   #[test]
   fn a_local_picker_is_marked_open_after_its_first_frame() {
@@ -8684,8 +9227,9 @@ mod tests {
       console_actor::HostWorkers::run(console_actor::boot::<crate::tasks::Tasks, _>(()))?;
     let page_viewports = vec![super::PageViewport::default(); pages.len()];
 
-    Ok(State {
-      rows,
+    let mut state = State {
+      rows: Vec::new(),
+      task_rows: crate::tasks::TaskRows::default(),
       row_layout: super::LayoutCache::Unmeasured,
       wheel: super::scrolling::Position::default(),
       scrollbar_drag: crate::ui::list::scrollbar::Drag::Idle,
@@ -8717,8 +9261,12 @@ mod tests {
         selected: Vec::new(),
         framing: super::Framing::Card,
         tasks: booted.actor,
+        after_close: None,
       },
-    })
+    };
+    let Ok(()) = state.install_rows(rows);
+
+    Ok(state)
   }
 
   fn page(title: &str, says: &[&str]) -> Result<Page, Never> {
@@ -9223,6 +9771,96 @@ mod tests {
     Ok(())
   }
 
+  #[test]
+  fn an_application_handoff_runs_after_the_panel_is_dismissed() -> Result<(), Failure> {
+    let (observed, events) = mpsc::sync_channel(2);
+    let launched = observed.clone();
+    let Ok(handler) = Handler::after_close(move || {
+      assert_eq!(launched.try_send("launch"), Ok(()));
+      Ok(())
+    });
+    let Ok(row) = Row::new("Open", Aside(""), handler);
+    let rows = vec![row];
+    let Ok(page) = Page::new("Menu", Rows::Fixed(rows.clone()));
+    let mut state = state_of(vec![page])?;
+    state.at = Some(0);
+
+    let Ok(outcome) = pressed(&mut state, &rows, Keysym::Return);
+    assert_eq!(outcome, ActionOutcome::Close);
+    assert_eq!(events.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+    let mut dependency = ();
+    let Ok(work) = state.model.dismiss(&mut dependency, |_| {
+      assert_eq!(observed.try_send("hidden"), Ok(()));
+      Ok(())
+    });
+    let Ok(()) = {
+      let checked_value_3 = work.ok_or("the panel dropped the launch request")?;
+      checked_value_3
+    }
+    .run();
+
+    assert_eq!(events.try_recv(), Ok("hidden"));
+    assert_eq!(events.try_recv(), Ok("launch"));
+    let Ok(repeated) = state.model.dismiss(&mut dependency, |_| Ok(()));
+    assert!(repeated.is_none());
+
+    Ok(())
+  }
+
+  #[test]
+  fn touching_a_command_row_carries_its_words_out_of_the_panel() -> Result<(), Failure> {
+    let words = vec![String::from("viewer"), String::from("a file")];
+    let Ok(row) = Row::new("Open", Aside(""), Handler::Run(words.clone()));
+    let Ok(page) = Page::new("Files", Rows::Fixed(vec![row]));
+    let mut state = state_of(vec![page])?;
+    let Ok(card) = card();
+
+    let Ok(outcome) = super::tapped(
+      &mut state,
+      Some(Lands::Row(0)),
+      super::Point::default(),
+      &card,
+    );
+    assert_eq!(outcome, ActionOutcome::Close);
+    let mut dependency = ();
+    let Ok(work) = state.model.dismiss(&mut dependency, |_| Ok(()));
+    assert!(matches!(work, Some(super::AfterClose::Command(arguments)) if arguments == words));
+
+    Ok(())
+  }
+
+  #[test]
+  #[ignore = "opt-in Criterion benchmark of panel launch acceptance"]
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion Bencher callbacks have no fixture argument; the launch benchmark owns its local panel state"
+    )
+  )]
+  fn benchmark_panel_launch_acceptance() -> Result<(), Failure> {
+    use std::hint::black_box;
+
+    let Ok(handler) = Handler::run(&["viewer", "a file"]);
+    let Ok(row) = Row::new("Open", Aside(""), handler);
+    let rows = vec![row];
+    let Ok(page) = Page::new("Files", Rows::Fixed(rows.clone()));
+    let mut state = state_of(vec![page])?;
+    state.at = Some(0);
+    let mut dependency = ();
+    let mut criterion = criterion::Criterion::default().without_plots();
+    let _elapsed = criterion.bench_function("panel_launch_acceptance", |bench| {
+      bench.iter(|| {
+        let Ok(outcome) = pressed(black_box(&mut state), &rows, Keysym::Return);
+        let Ok(work) = state.model.dismiss(&mut dependency, |_| Ok(()));
+        black_box((outcome, work))
+      });
+    });
+
+    Ok(())
+  }
+
   struct Door(PathBuf);
 
   impl Drop for Door {
@@ -9337,6 +9975,68 @@ mod tests {
     let Ok(row) = Row::new("Pair", Aside(""), does);
 
     row.while_running(names, "Pairing")
+  }
+
+  #[test]
+  fn an_active_task_row_updates_while_a_new_listing_is_still_pending() -> Result<(), Failure> {
+    let Ok(_turn) = crate::frames::serial_fixture();
+    let waking = crate::frames::WakeReceiver::open()?;
+    let door = a_door_held_shut("progress-during-row-read")?;
+    let named = waiting_at(&door.0, "row")?;
+    let pairing = waiting_at(&door.0, "process")?;
+    let Ok(row) = pairing_row(&named, &pairing);
+    let catalogue = vec![row.clone()];
+    let Ok(computed) = Rows::computed(move || catalogue.clone());
+    let Ok(page) = Page::new("Bluetooth", computed);
+    let mut state = state_of(vec![page])?;
+    let (_unfinished, arrived) = mpsc::sync_channel(1);
+    let mut reading = Some(super::Reading { arrived });
+    let Ok(card) = card();
+    let Ok(marks) = super::measure_marks();
+    let Ok(()) = state.measure_rows(&card, marks);
+    let Ok(outcome) = super::tapped(
+      &mut state,
+      Some(Lands::Row(0)),
+      super::Point::default(),
+      &card,
+    );
+    assert_eq!(outcome, ActionOutcome::Stay);
+
+    let Ok(started) = waking.state();
+    assert_eq!(started.rows, crate::frames::FrameReceived::Yes);
+    let Ok(read_changed) = super::read_completed(&mut state, &mut reading, super::Stale::No);
+    assert_eq!(read_changed, super::Dirty::No);
+    assert_eq!(state.refresh_task_rows(), Ok(super::Dirty::Yes));
+    assert!(matches!(
+      state.row_layout,
+      super::LayoutCache::Measured { .. }
+    ));
+    assert_eq!(
+      state
+        .rows
+        .first()
+        .map(|visible_row| visible_row.says.as_str()),
+      Some("Pairing")
+    );
+    assert!(
+      matches!(state.rows.first(), Some(action_row) if action_row.does.is_none() && action_row.more.is_some())
+    );
+    let wearing = sample_palette()?;
+    let Ok(active) = drawn(&state, &card, &wearing);
+    let Ok(words) = visible_words(&active.shapes);
+    assert!(words.contains(&"Pairing"));
+    assert_eq!(state.refresh_task_rows(), Ok(super::Dirty::No));
+
+    ended_quietly(door, &state.tasks, &waking)?;
+    assert_eq!(state.refresh_task_rows(), Ok(super::Dirty::Yes));
+    let ended_row = state.rows.first();
+    assert_eq!(ended_row.map(|row_2| row_2.says.as_str()), Some("Pair"));
+    let completed =
+      matches!(ended_row, Some(row_3) if row_3.does.is_some() && row_3.more.is_none());
+    assert!(completed);
+    assert!(reading.is_some());
+
+    Ok(())
   }
 
   #[test]
@@ -11506,6 +12206,7 @@ mod tests {
     Ok(super::Reported {
       first_frame: super::FirstFrame::Reported,
       preparation: None,
+      backdrop: super::feedback::Backdrop::default(),
       tells: None,
       presses: 0,
       told_presses: 0,
@@ -11937,6 +12638,52 @@ mod tests {
 
     assert_eq!(said, "hi", "what was typed is what the row was told");
     assert_eq!(now, Driving::Panel, "and the question is gone");
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_rejected_answer_keeps_the_field_open_for_correction() -> Result<(), Failure> {
+    let (report, heard) = mpsc::sync_channel(1);
+    let Ok(asks) = Handler::and_stay(move |showing| {
+      let reporting = report.clone();
+      let Ok(answer) = crate::page::validated_answer(move |_, typed| match typed {
+        "" | "1" => Err(crate::page::AnswerError("Enter two digits".to_string())),
+        _ => {
+          let _test_checks_the_answer = reporting.try_send(typed.to_string());
+
+          Ok(())
+        }
+      });
+
+      showing.ask_with_validation("PIN", answer);
+    });
+    let Ok(row) = Row::new("Pair", Aside(""), asks);
+    let rows = vec![row];
+    let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
+    let mut state = state_of(vec![page])?;
+
+    let Ok(_) = carried_out(&mut state, &rows, Outcome::Chose(0));
+    let Ok(_) = pressed(&mut state, &rows, Keysym::Return);
+    let prompt = state
+      .asking
+      .as_ref()
+      .ok_or("the prompt closed on an empty answer")?;
+    assert_eq!(prompt.question, "Enter two digits");
+
+    let Ok(_) = pressed(&mut state, &rows, Keysym::_1);
+    let Ok(_) = pressed(&mut state, &rows, Keysym::Return);
+    let short = state
+      .asking
+      .as_ref()
+      .ok_or("the prompt closed on a short answer")?;
+    assert_eq!(short.typed.text(), Ok("1"));
+    assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+    let Ok(_) = pressed(&mut state, &rows, Keysym::_2);
+    let Ok(_) = pressed(&mut state, &rows, Keysym::Return);
+    assert_eq!(heard.try_recv(), Ok("12".to_string()));
+    assert_eq!(driving(&state), Ok(Driving::Panel));
 
     Ok(())
   }

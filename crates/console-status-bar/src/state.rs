@@ -26,11 +26,14 @@
 use console_compositor::{Workspace, WorkspaceKind};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 
+use crate::arrangement::Widget;
 use crate::panels::{Panel, PanelEffect, PanelEvent, Panels};
+use crate::preferences::BatteryDisplay;
 use crate::preferences::{Item, Placement, Preferences, Visibility};
 use crate::reading::{Reading, StatusItem, Tone};
+use crate::resources::ResourceReadings;
 use crate::settings::SettingsTab;
 use crate::showing::{BarAction, Face, Filling, Layout, Lit, Slot, Span};
 
@@ -62,6 +65,7 @@ pub struct BarState {
   pub workspaces: Vec<Workspace>,
   pub front: Option<i64>,
   pub panels: Panels,
+  pub resources: ResourceReadings,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -172,23 +176,23 @@ impl BarState {
     Ok(())
   }
 
-  pub fn told(&mut self, event: PanelEvent) -> Result<Vec<PanelEffect>, Never> {
+  pub fn told(&mut self, event: PanelEvent) -> Result<Option<PanelEffect>, Never> {
     let panels = std::mem::take(&mut self.panels);
-    let Ok(Transition { state, effects }) = Panels::transition(panels, event);
+    let Ok(SingleTransition { state, effect }) = Panels::handle(panels, event);
 
     self.panels = state;
 
-    Ok(effects)
+    Ok(effect)
   }
 
-  pub fn pressed(&mut self, action: BarAction) -> Result<Vec<PressEffect>, Never> {
-    let Ok(panel) = Panel::of(action);
+  pub fn pressed(&mut self, action: BarAction) -> Result<PressEffect, Never> {
+    let Ok(target) = Panel::of(action);
 
-    match panel {
-      Some(panel_2) => {
-        let Ok(effects) = self.told(PanelEvent::Pressed(panel_2));
+    match target {
+      Some(panel) => {
+        let Ok(effect) = self.panels.press(panel);
 
-        Ok(effects.into_iter().map(PressEffect::Panel).collect())
+        Ok(PressEffect::Panel(effect))
       }
       None => {
         let Ok(()) = match action {
@@ -210,7 +214,7 @@ impl BarState {
           | BarAction::Power(_) => Ok::<(), Never>(()),
         };
 
-        Ok(vec![PressEffect::Action(action)])
+        Ok(PressEffect::Action(action))
       }
     }
   }
@@ -334,6 +338,15 @@ impl BarState {
   }
 
   pub fn configured(&self, preferences: &Preferences, filling: Filling) -> Result<Layout, Never> {
+    self.configured_with(preferences, filling, &[])
+  }
+
+  pub fn configured_with(
+    &self,
+    preferences: &Preferences,
+    filling: Filling,
+    applets: &[(Widget, Slot)],
+  ) -> Result<Layout, Never> {
     let (clock, face) = match preferences.placement {
       Placement::Top | Placement::Bottom => (self.clock.as_str(), Face::Clock),
       Placement::Left | Placement::Right => {
@@ -342,27 +355,48 @@ impl BarState {
         (time, Face::SideClock)
       }
     };
-    let Ok(mut layout) = self.layout_with_clock(filling, clock, face);
-
-    for group in [&mut layout.left, &mut layout.middle, &mut layout.right] {
-      group.retain(|slot| match slot.action {
-        Some(action) => {
-          let Ok(item) = item(action);
-
-          item.is_none_or(|one| preferences.visibility(one) == Ok(Visibility::Shown))
-        }
-        None => true,
-      });
-    }
-
+    let Ok(layout) = self.layout_with_clock(filling, clock, face);
+    let built_in = layout
+      .left
+      .into_iter()
+      .chain(layout.middle)
+      .chain(layout.right);
+    let Ok(shortcuts) = self.settings_applets(preferences);
+    let Ok(resources) = crate::resources::slots(self.resources, preferences);
     let Ok(progress) = preferences.visibility(Item::UpdateProgress);
+    let visible_filling = match progress {
+      Visibility::Hidden => Filling::None,
+      Visibility::Shown => filling,
+    };
+    let slots = built_in.chain(shortcuts).filter_map(|mut slot| {
+      let action = slot.action?;
+      let Ok(identified) = widget(action);
+      let widget = identified?;
+      let Ok(visible) = preferences.widget_visibility(&widget);
 
-    match progress {
-      Visibility::Hidden => layout.filling = Filling::None,
-      Visibility::Shown => {}
-    }
+      match visible {
+        Visibility::Hidden => return None,
+        Visibility::Shown => {}
+      }
 
-    Ok(layout)
+      match widget {
+        Widget::BuiltIn(Item::Battery) => {
+          let Ok(()) = battery_display(&mut slot.spans, preferences);
+        }
+        Widget::BuiltIn(_) | Widget::Settings(_) | Widget::Applet(_) | Widget::Resource(_) => {}
+      }
+
+      Some((widget, slot))
+    });
+    let Ok([left, middle, right]) =
+      preferences.arrange(slots.chain(applets.iter().cloned()).chain(resources));
+
+    Ok(Layout {
+      left,
+      middle,
+      right,
+      filling: visible_filling,
+    })
   }
 
   pub fn settings_applets(&self, preferences: &Preferences) -> Result<Vec<Slot>, Never> {
@@ -405,7 +439,9 @@ fn clock_spans(clock: &str, face: Face) -> Result<Vec<Span>, Never> {
 
       (hours, minutes, suffix)
     }
-    Face::Icon | Face::Clock | Face::Reading | Face::Small => (clock, None, None),
+    Face::Icon | Face::Clock | Face::Reading | Face::SideReading | Face::Small => {
+      (clock, None, None)
+    }
   };
 
   Ok(
@@ -420,20 +456,48 @@ fn clock_spans(clock: &str, face: Face) -> Result<Vec<Span>, Never> {
   )
 }
 
-fn item(action: BarAction) -> Result<Option<Item>, Never> {
-  Ok(match action {
-    BarAction::Launcher => Some(Item::Launcher),
-    BarAction::Keyboard => Some(Item::Keyboard),
-    BarAction::Clipboard => Some(Item::Clipboard),
-    BarAction::Workspace(_) => Some(Item::Workspaces),
-    BarAction::Calendar => Some(Item::Clock),
-    BarAction::Music => Some(Item::Music),
-    BarAction::Settings(tab) => return tab.indicator(),
-    BarAction::Notifications => Some(Item::Notifications),
-    BarAction::Applet(_) | BarAction::Menu(_) | BarAction::Volume(_) | BarAction::Power(_) => {
-      None
+fn widget(action: BarAction) -> Result<Option<Widget>, Never> {
+  Ok(
+    match action {
+      BarAction::Launcher => Some(Item::Launcher),
+      BarAction::Keyboard => Some(Item::Keyboard),
+      BarAction::Clipboard => Some(Item::Clipboard),
+      BarAction::Workspace(_) => Some(Item::Workspaces),
+      BarAction::Calendar => Some(Item::Clock),
+      BarAction::Music => Some(Item::Music),
+      BarAction::Settings(tab) => return Widget::settings(tab).map(Some),
+      BarAction::Notifications => Some(Item::Notifications),
+      BarAction::Applet(_) | BarAction::Menu(_) | BarAction::Volume(_) | BarAction::Power(_) => {
+        None
+      }
     }
-  })
+    .map(Widget::BuiltIn),
+  )
+}
+
+fn battery_display(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(), Never> {
+  match preferences.battery_display {
+    BatteryDisplay::Automatic => {}
+    BatteryDisplay::Icon => spans.truncate(1),
+    BatteryDisplay::Percentage => match spans.last_mut() {
+      Some(Span {
+        text,
+        face: face @ Face::Small,
+      }) => match Equality::from(text.trim().is_empty()) {
+        Equality::Equal => {}
+        Equality::Unequal => {
+          *face = match preferences.placement {
+            Placement::Top | Placement::Bottom => Face::Reading,
+            Placement::Left | Placement::Right => Face::SideReading,
+          };
+          spans.retain(|span| span.face != Face::Icon);
+        }
+      },
+      Some(_) | None => {}
+    },
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -441,8 +505,8 @@ mod tests {
   use super::*;
 
   fn showing(up: Vec<Panel>) -> Result<Panels, Never> {
-    let Ok(Transition { state, effects: _ }) =
-      Panels::transition(Panels::default(), PanelEvent::Shown(up));
+    let Ok(SingleTransition { state, effect: _ }) =
+      Panels::handle(Panels::default(), PanelEvent::Shown(up));
 
     Ok(state)
   }
@@ -486,6 +550,7 @@ mod tests {
       ],
       front: Some(2),
       panels: Panels::default(),
+      resources: ResourceReadings::default(),
     })
   }
 
@@ -669,12 +734,10 @@ mod tests {
       state.panels.lit(Panel::Settings(SettingsTab::Battery)),
       Ok(Lit::Yes)
     );
-    assert_eq!(switching, [PressEffect::Action(BarAction::Workspace(3))]);
+    assert_eq!(switching, PressEffect::Action(BarAction::Workspace(3)));
     assert_eq!(
       opening,
-      [PressEffect::Panel(PanelEffect::Start(Panel::Settings(
-        SettingsTab::Battery
-      )))]
+      PressEffect::Panel(PanelEffect::Start(Panel::Settings(SettingsTab::Battery)))
     );
   }
 
@@ -707,9 +770,7 @@ mod tests {
     assert_eq!(clipboard(&state, &preferences), Some(Lit::No));
     assert_eq!(
       state.pressed(BarAction::Clipboard),
-      Ok(vec![PressEffect::Panel(PanelEffect::Start(
-        Panel::Clipboard
-      ))])
+      Ok(PressEffect::Panel(PanelEffect::Start(Panel::Clipboard)))
     );
     assert_eq!(clipboard(&state, &preferences), Some(Lit::Yes));
     let Ok(()) = preferences.toggle(Item::Clipboard);
@@ -765,7 +826,7 @@ mod tests {
 
       assert_eq!(
         opening,
-        [PressEffect::Panel(PanelEffect::Start(Panel::Settings(tab)))]
+        PressEffect::Panel(PanelEffect::Start(Panel::Settings(tab)))
       );
       assert_eq!(
         open_applets,

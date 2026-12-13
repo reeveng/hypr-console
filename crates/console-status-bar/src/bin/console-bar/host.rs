@@ -14,6 +14,7 @@ use console_compositor::{LocalCompositor, socket::Connection};
 use console_concurrency::{HostWorkers, Workers};
 use console_core_atomic_writes::{LocalFiles, Reader};
 use console_core_color::palette::{ThemeSettings, WearingError};
+use console_core_computer_concepts::Equality;
 use console_core_effect::LiveClock;
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
@@ -24,27 +25,32 @@ use console_draw_surface::{Connections, LocalWayland};
 use console_events::ipc::{self, LocalEvents, Watch};
 use console_events::subscription::{CallbackService, LocalSubscriptions};
 use console_onscreen::focus;
-use console_operating_system_battery::{Battery, charge};
+use console_operating_system_battery::charge;
 use console_operating_system_battery_local::LocalBattery;
 use console_operating_system_file_watching_local::{Directories, LocalWatches};
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::latch::{LocalWakeups, Wakeups};
 use console_operating_system_linux::program_runtime::commands::pressed_here;
+use console_operating_system_linux::resource_usage::LinuxUsage;
 use console_operating_system_process_supervision_local::{LocalSignals, ProcessSignals};
+use console_operating_system_resource_usage::{self, Usage};
 use console_panel_user_interface::ui::theme::{LocalPalette, current_settings, spent_with};
 use console_program_lifetime::threads::{LocalThreads, ThreadService};
 use console_program_lifetime::{Detached, LocalChildren, Still};
 use console_status_bar::applets::{self, Applet};
 use console_status_bar::clock::{ClockServices, LocalClock};
+use console_status_bar::dwindling::Watching;
 use console_status_bar::notifications::{Waiting, notifications};
 use console_status_bar::preferences::{self, Preferences};
-use console_status_bar::reading::{Reading, StatusItem};
+use console_status_bar::reading::{Reading, StatusItem, battery_charge};
 use console_status_bar::showing::{Filling, Wearing};
 use console_status_bar::state::{self, Paused, Playing};
+use console_status_bar::watch;
 use console_waiting::clock::SystemMonotonicClock;
 use rustix::process::Pid;
 
-use super::{Content, ContentFiles};
+use super::readings::{Readings, Sample};
+use super::{Content, ContentPaths, ContentSnapshot, ContentStyle};
 
 pub(super) trait WorkerServices {
   type Wakeups: Wakeups + Send + 'static;
@@ -67,7 +73,7 @@ pub(super) trait Services: WorkerServices {
   type Wayland: Connections;
   type Events: CallbackService;
   type Bus: Connector + Send + 'static;
-  type Battery: Battery;
+  type Readings: Readings;
   type WallClock: ClockServices;
 
   fn places(&mut self) -> &mut Self::Places;
@@ -77,10 +83,6 @@ pub(super) trait Services: WorkerServices {
   fn wayland(&mut self) -> &mut Self::Wayland;
 
   fn events(&mut self) -> &mut Self::Events;
-
-  fn battery(&mut self) -> &mut Self::Battery;
-
-  fn alert_levels(&mut self) -> Result<console_battery::Levels, Never>;
 
   fn wall_clock(&mut self) -> &mut Self::WallClock;
 
@@ -103,7 +105,12 @@ pub(super) trait Services: WorkerServices {
 
   fn applet_paths(&mut self) -> Result<(Vec<PathBuf>, Option<PathBuf>), Never>;
 
-  fn read_content(&mut self, files: &ContentFiles, content: &mut Content) -> Result<(), Never>;
+  fn content_reader(
+    &mut self,
+    paths: ContentPaths,
+    preferences: Preferences,
+    style: ContentStyle,
+  ) -> Result<impl FnMut() -> Result<Option<ContentSnapshot>, Never> + Send + 'static, Never>;
 
   fn theme(&mut self) -> Result<ThemeSettings, Never>;
 
@@ -115,17 +122,7 @@ pub(super) trait Services: WorkerServices {
 
   fn release_peer(&mut self) -> io::Result<()>;
 
-  fn progress(&mut self) -> Result<Filling, Never>;
-
-  fn status(&mut self, item: StatusItem) -> Result<Reading, Never>;
-
-  fn sound_reader(
-    &mut self,
-  ) -> Result<impl FnMut() -> Result<Option<Reading>, Never> + Send + 'static, Never>;
-
-  fn bell(&mut self) -> Result<Reading, Never>;
-
-  fn music(&mut self) -> Result<Reading, Never>;
+  fn readings(&mut self) -> Result<Self::Readings, Never>;
 
   fn command(&mut self, program: InternalProgram) -> Result<Command, Never>;
 
@@ -144,7 +141,6 @@ pub(super) struct LocalHost {
   wayland: LocalWayland,
   events: LocalSubscriptions,
   relay: LocalEvents,
-  battery: LocalBattery,
   focus: focus::LocalFocus,
   wall_clock: LocalClock,
   wakeups: LocalWakeups,
@@ -160,7 +156,6 @@ impl Default for LocalHost {
       wayland: LocalWayland,
       events: LocalSubscriptions,
       relay: LocalEvents::default(),
-      battery: LocalBattery,
       focus: focus::LocalFocus::default(),
       wall_clock: LocalClock,
       wakeups: LocalWakeups,
@@ -199,7 +194,7 @@ impl Services for LocalHost {
   type Wayland = LocalWayland;
   type Events = LocalSubscriptions;
   type Bus = LocalBus;
-  type Battery = LocalBattery;
+  type Readings = LocalReadings;
   type WallClock = LocalClock;
 
   fn places(&mut self) -> &mut Self::Places {
@@ -216,14 +211,6 @@ impl Services for LocalHost {
 
   fn events(&mut self) -> &mut Self::Events {
     &mut self.events
-  }
-
-  fn battery(&mut self) -> &mut Self::Battery {
-    &mut self.battery
-  }
-
-  fn alert_levels(&mut self) -> Result<console_battery::Levels, Never> {
-    LocalAlertSettings::run(levels())
   }
 
   fn wall_clock(&mut self) -> &mut Self::WallClock {
@@ -282,21 +269,23 @@ impl Services for LocalHost {
     Ok((folders, live))
   }
 
-  fn read_content(&mut self, files: &ContentFiles, content: &mut Content) -> Result<(), Never> {
-    match &files.preferences {
-      Some(at) => match Preferences::load(at) {
-        Ok(preferences) => content.preferences = preferences,
-        Err(error) => eprintln!("console-bar: {}: {error}", at.display()),
-      },
-      None => {}
-    }
+  fn content_reader(
+    &mut self,
+    paths: ContentPaths,
+    mut preferences: Preferences,
+    mut style: ContentStyle,
+  ) -> Result<impl FnMut() -> Result<Option<ContentSnapshot>, Never> + Send + 'static, Never> {
+    Ok(move || {
+      let Ok(theme) = LocalPalette::run(current_settings());
+      let Ok(()) = style.update(theme);
+      let Ok(()) = paths.load_preferences(&mut preferences);
+      let Ok(content) = load_content(&paths, &preferences);
 
-    let Ok(applets) = applets::discover(&files.manifests, &files.applications);
-    let Ok(slots) = applets::slots(&applets, &content.preferences, files.live.as_deref());
-    content.applets = applets;
-    content.slots = slots;
-
-    Ok(())
+      Ok(Some(ContentSnapshot {
+        content,
+        wearing: style.wearing,
+      }))
+    })
   }
 
   fn theme(&mut self) -> Result<ThemeSettings, Never> {
@@ -304,10 +293,7 @@ impl Services for LocalHost {
   }
 
   fn wearing(&mut self, theme: &ThemeSettings) -> Result<Wearing, WearingError> {
-    let colors = LocalPalette::run(spent_with(theme))?;
-    let wearing = Wearing::out_of(&colors)?;
-
-    Ok(wearing)
+    wearing(theme)
   }
 
   fn listen_for_focus(&mut self) -> io::Result<UnixDatagram> {
@@ -322,6 +308,83 @@ impl Services for LocalHost {
     focus::Layer::Bar.release_peer().run(&mut self.focus)
   }
 
+  fn readings(&mut self) -> Result<Self::Readings, Never> {
+    Ok(LocalReadings::default())
+  }
+
+  fn command(&mut self, program: InternalProgram) -> Result<Command, Never> {
+    LocalInternalPrograms::run(program.command())
+  }
+
+  fn applet(&mut self, applet: &Applet) -> Result<Option<Command>, Never> {
+    applet.command()
+  }
+
+  fn spawn(&mut self, command: &mut Command) -> io::Result<Detached> {
+    let Ok(()) = pressed_here(command);
+    let _ = command.stdout(Stdio::null()).stderr(Stdio::null());
+
+    console_program_lifetime::let_go().run(command)
+  }
+
+  fn ending(&mut self, process: Pid) -> rustix::io::Result<OwnedFd> {
+    LocalSignals.descriptor(process)
+  }
+
+  fn still(&mut self, program: &mut Detached) -> Result<Still, Never> {
+    program.still().run(&mut LocalChildren)
+  }
+}
+
+pub(super) fn load_content(
+  paths: &ContentPaths,
+  preferences: &Preferences,
+) -> Result<Content, Never> {
+  let Ok(applets) = applets::discover(&paths.manifests, &paths.applications);
+  let Ok(slots) = applets::arranged_slots(&applets, preferences, paths.live.as_deref());
+
+  Ok(Content {
+    preferences: preferences.clone(),
+    applets,
+    slots,
+  })
+}
+
+fn wearing(theme: &ThemeSettings) -> Result<Wearing, WearingError> {
+  let colors = LocalPalette::run(spent_with(theme))?;
+  let wearing = Wearing::out_of(&colors)?;
+
+  Ok(wearing)
+}
+
+impl ContentStyle {
+  fn update(&mut self, theme: ThemeSettings) -> Result<(), Never> {
+    match Equality::from(theme == self.theme) {
+      Equality::Equal => {}
+      Equality::Unequal => match wearing(&theme) {
+        Ok(wearing) => *self = Self { theme, wearing },
+        Err(fault) => console_core_logging::warn!("console-bar: loading theme: {fault}"),
+      },
+    }
+
+    Ok(())
+  }
+}
+
+#[derive(Default)]
+pub(super) struct LocalReadings {
+  dwindling: Watching,
+  resources: LinuxUsage,
+}
+
+impl Readings for LocalReadings {
+  fn resources(&mut self) -> Result<Usage, Never> {
+    console_operating_system_resource_usage::Effect::run(
+      console_operating_system_resource_usage::usage(),
+      &mut self.resources,
+    )
+  }
+
   fn progress(&mut self) -> Result<Filling, Never> {
     let Ok(current) =
       console_notifications::LocalNotifications::run(console_notifications::updating::progress());
@@ -332,17 +395,30 @@ impl Services for LocalHost {
     })
   }
 
-  fn status(&mut self, item: StatusItem) -> Result<Reading, Never> {
-    item.reading(|| LocalBattery::run(charge()))
-  }
+  fn status(&mut self, item: StatusItem) -> Result<Sample<Reading>, Never> {
+    let Ok(usual) = watch::tick(item);
 
-  fn sound_reader(
-    &mut self,
-  ) -> Result<impl FnMut() -> Result<Option<Reading>, Never> + Send + 'static, Never> {
-    Ok(|| {
-      StatusItem::Sound
-        .reading(|| LocalBattery::run(charge()))
-        .map(Some)
+    Ok(match item {
+      StatusItem::Battery => {
+        let Ok(current) = LocalBattery::run(charge());
+        let Ok(levels) = LocalAlertSettings::run(levels());
+        let Ok(()) = self.dwindling.record(current, levels);
+        let Ok(quick) = self.dwindling.quick_poll();
+        let Ok(value) = battery_charge(current);
+
+        Sample {
+          value,
+          every: quick.or(usual),
+        }
+      }
+      StatusItem::Bluetooth | StatusItem::Network | StatusItem::Sound => {
+        let Ok(value) = item.reading(|| LocalBattery::run(charge()));
+
+        Sample {
+          value,
+          every: usual,
+        }
+      }
     })
   }
 
@@ -372,28 +448,5 @@ impl Services for LocalHost {
     };
 
     state::music(paused, playing)
-  }
-
-  fn command(&mut self, program: InternalProgram) -> Result<Command, Never> {
-    LocalInternalPrograms::run(program.command())
-  }
-
-  fn applet(&mut self, applet: &Applet) -> Result<Option<Command>, Never> {
-    applet.command()
-  }
-
-  fn spawn(&mut self, command: &mut Command) -> io::Result<Detached> {
-    let Ok(()) = pressed_here(command);
-    let _ = command.stdout(Stdio::null()).stderr(Stdio::null());
-
-    console_program_lifetime::let_go().run(command)
-  }
-
-  fn ending(&mut self, process: Pid) -> rustix::io::Result<OwnedFd> {
-    LocalSignals.descriptor(process)
-  }
-
-  fn still(&mut self, program: &mut Detached) -> Result<Still, Never> {
-    program.still().run(&mut LocalChildren)
   }
 }

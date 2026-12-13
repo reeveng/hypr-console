@@ -56,6 +56,11 @@ use crate::toolbar::{
 };
 use console_panel_user_interface::scrolling::LogicalPixels;
 
+#[path = "session_writer.rs"]
+mod session_writer;
+
+use session_writer::SessionWriter;
+
 const WINDOW: Size<u32> = Size {
   width: 1100,
   height: 750,
@@ -3230,10 +3235,27 @@ struct WindowRun<'clock> {
   browser: Browser,
   check: Option<SmokeCheck>,
   closed: Closed,
-  remembered: Option<String>,
+  session: Option<SessionWriter>,
 }
 
 impl WindowRun<'_> {
+  fn run(mut self) -> Result<(), Box<dyn Error>> {
+    let result = self.try_for_each(|step| step);
+    let Self {
+      browser, session, ..
+    } = self;
+    drop(browser);
+
+    match session {
+      Some(writer) => {
+        let Ok(()) = writer.close();
+      }
+      None => {}
+    }
+
+    result
+  }
+
   fn step(&mut self) -> Result<Closed, Box<dyn Error>> {
     let Ok(closed) = self.browser.surface.closed();
 
@@ -3265,13 +3287,7 @@ impl WindowRun<'_> {
       }
     }
 
-    match BrowserRun::from(self.check.is_none()) {
-      BrowserRun::Interactive => {
-        let Ok(()) = self.remember();
-      }
-      BrowserRun::SmokeTest => {}
-    }
-
+    let Ok(()) = self.remember();
     self.browser.refresh()?;
     let plan = self.wait_plan()?;
     let remaining = match plan {
@@ -3302,66 +3318,19 @@ impl WindowRun<'_> {
     Ok(Closed::No)
   }
 
-  fn remember(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let browser = &self.browser;
-      let tabs = std::iter::once(&browser.active)
-        .chain(&browser.background)
-        .map(|tab| {
-          let address = match tab.opener.as_deref() {
-            Some(opener) => opener,
-            None => &tab.address,
-          };
-          (tab.id, tab.renderer, address)
-        })
-        .collect();
-
-      let text = {
-        let Ok(optional_text) =
-          crate::session::encode(browser.default_engine, browser.active.id, tabs);
-
-        match optional_text {
-          Some(matched_text) => matched_text,
-          ::core::option::Option::None => return Ok(()),
-        }
-      };
-
-      match self.remembered.as_ref().cmp(&Some(&text)) {
-        std::cmp::Ordering::Equal => {
-          return Ok(());
-        }
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-      }
-
-      let mut arguments = vec![RESUME.spelling, &text];
-
-      for (flag, worker) in [
-        (CHROMIUM_WORKER, &browser.programs.chromium),
-        (SERVO_WORKER, &browser.programs.servo),
-        (WEBKIT_WORKER, &browser.programs.webkit),
-      ] {
-        {
-          match worker.as_ref().and_then(|worker_2| worker_2.to_str()) {
-            Some(path) => {
-              arguments.extend([flag.spelling, path]);
-            }
-            ::core::option::Option::None => {}
-          };
-        }
-      }
-
-      match LocalSessions::run(console_core_places::session::publish(
-        env!("CARGO_PKG_NAME"),
-        &arguments,
-      )) {
-        Ok(()) => self.remembered = Some(text),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "console-application-browser: saving the open tabs: {fault}"
-          )
-        }
-      }
+  fn remember(&mut self) -> Result<(), Never> {
+    let writer = match &mut self.session {
+      Some(writer) => writer,
+      None => return Ok(()),
     };
+
+    match writer.remember(&self.browser) {
+      Ok(()) => {}
+      Err(_stopped) => {
+        console_core_logging::warn!("console-application-browser: session writer stopped");
+        self.session = None;
+      }
+    }
 
     Ok(())
   }
@@ -3453,17 +3422,27 @@ fn show(
     None => None,
   };
 
-  for step in (WindowRun {
+  let session = match BrowserRun::from(test.is_some()) {
+    BrowserRun::SmokeTest => None,
+    BrowserRun::Interactive => match SessionWriter::start(&browser.programs) {
+      Ok(writer) => Some(writer),
+      Err(fault) => {
+        console_core_logging::warn!(
+          "console-application-browser: starting the session writer: {fault}"
+        );
+
+        None
+      }
+    },
+  };
+  WindowRun {
     clock,
     browser,
     check,
     closed: Closed::No,
-    remembered: None,
-  }) {
-    step?;
+    session,
   }
-
-  Ok(())
+  .run()
 }
 
 struct RendererOverrides<'a> {

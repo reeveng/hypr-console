@@ -62,7 +62,7 @@ pub fn compact(slots: &mut [Measured], fitting: Fitting, width: u32) -> Result<(
       kept = kept.saturating_add(1);
 
       match span.face {
-        Face::SideClock => {}
+        Face::SideClock | Face::SideReading => {}
         Face::Icon | Face::Clock | Face::Reading | Face::Small => {
           remaining = remaining.saturating_sub(size.width.saturating_add(fitting.between));
         }
@@ -95,7 +95,7 @@ fn keep_span(
 
   match span.face {
     Face::Small => return Ok(Fit::No),
-    Face::Icon | Face::Clock | Face::SideClock | Face::Reading => {}
+    Face::Icon | Face::Clock | Face::SideClock | Face::SideReading | Face::Reading => {}
   }
 
   let Ok((text, fits)) = shortened(span, fitting, width);

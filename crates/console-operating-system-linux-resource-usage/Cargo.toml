@@ -16,9 +16,12 @@ console-core-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
+console-response-times.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-battery-linux.workspace = true
+console-operating-system-resource-usage.workspace = true
+console-core-computer-concepts.workspace = true
 
 [lints]
 workspace = true

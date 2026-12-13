@@ -13,7 +13,7 @@ use std::error::Error;
 
 use console_core_never::Never;
 use console_resource_usage::{
-  Hours, Moment, Seconds, Sleep, WattHours, of, serialize, usage_between, watts,
+  Hours, Moment, Sample, Seconds, Sleep, Supply, WattHours, of, serialize, usage_between, watts,
 };
 
 struct Reading {
@@ -32,6 +32,7 @@ fn moment(reading: Reading, busy: &[(&str, f64)]) -> Result<Moment, Never> {
     draw: Some(9.0),
     gpu: Some(3.0),
     percent: Some(80),
+    power: console_resource_usage::Power::default(),
     busy: busy
       .iter()
       .map(|(named, seconds)| ((*named).to_string(), *seconds))
@@ -98,6 +99,69 @@ fn quiet((at, up, energy): (u64, f64, f64)) -> Result<Moment, Never> {
     },
     &[],
   )
+}
+
+#[test]
+fn sleep_edges_round_trip_and_keep_sleep_energy_out_of_awake_draw() -> Result<(), Box<dyn Error>>
+{
+  let Ok(mut before) = quiet((1_000, 1_000.0, 40.0));
+  before.power.sample = Sample::BeforeSleep;
+  before.power.supply = Some(Supply::Battery);
+  before.power.full = Some(WattHours(50.0));
+  before.power.boot = Some("same boot".to_owned());
+  before.power.monotonic_ns = Some(1_000_000_000_000);
+  let Ok(mut after) = quiet((4_600, 4_600.0, 38.0));
+  after.power = before.power.clone();
+  after.power.sample = Sample::AfterSleep;
+  after.power.monotonic_ns = Some(1_001_000_000_000);
+  after.slept = Seconds(3_599.0);
+  let serialized = serialize(&before)?;
+
+  assert_eq!(of(&serialized), Ok(Some(before.clone())));
+
+  let Ok(measured) = usage_between(&[before, after]);
+  let used = measured.ok_or("the two sleep edges form a reading")?;
+
+  assert_eq!(used.awake, Seconds(1.0));
+  assert_eq!(used.asleep, Seconds(3_599.0));
+  assert_eq!(used.watthours, WattHours(0.0));
+  assert_eq!(
+    used.worst_sleep.map(|sleep| sleep.watthours),
+    Some(WattHours(2.0))
+  );
+
+  Ok(())
+}
+
+#[test]
+fn dropping_energy_on_mains_is_excluded_from_battery_draw() -> Result<(), Box<dyn Error>> {
+  let Ok(mut before) = quiet((1_000, 1_000.0, 40.0));
+  before.power.supply = Some(Supply::Mains);
+  let Ok(mut after) = quiet((1_300, 1_300.0, 39.0));
+  after.power.supply = Some(Supply::Mains);
+  let Ok(measured) = usage_between(&[before, after]);
+  let used = measured.ok_or("the two readings describe the awake interval")?;
+
+  assert_eq!(used.awake, Seconds(300.0));
+  assert_eq!(watts(&used), Ok(None));
+
+  Ok(())
+}
+
+#[test]
+fn a_plug_in_reading_closes_the_battery_interval() -> Result<(), Box<dyn Error>> {
+  let Ok(mut unplugged) = quiet((1_000, 1_000.0, 40.0));
+  unplugged.power.sample = Sample::Unplugged;
+  unplugged.power.supply = Some(Supply::Battery);
+  let Ok(mut plugged) = quiet((2_800, 2_800.0, 38.0));
+  plugged.power.sample = Sample::PluggedIn;
+  plugged.power.supply = Some(Supply::Mains);
+  let Ok(measured) = usage_between(&[unplugged, plugged]);
+  let used = measured.ok_or("the two power edges describe the battery interval")?;
+
+  assert_eq!(watts(&used), Ok(Some(4.0)));
+
+  Ok(())
 }
 
 #[test]
@@ -364,7 +428,7 @@ fn a_line_read_back_is_the_reading_that_was_written() -> Result<(), Box<dyn Erro
   );
   let Ok(one_2) = with_memory(one, &[("kew", 41.5)]);
   let Ok(one_3) = with_counts(one_2, &[("kew.service", 2.0)], &[("alacritty", 3.0)]);
-  let Ok(said) = serialize(&one_3);
+  let said = serialize(&one_3)?;
   assert_eq!(
     said,
     r#"{"at":1000,"up":1000.0,"slept":12.5,"energy":40.250,"draw":9.00,"gpu":3.00,"percent":80,"busy":{"wireplumber":100.5},"held":{"kew":41.5},"restarts":{"kew.service":2},"crashes":{"alacritty":3}}"#

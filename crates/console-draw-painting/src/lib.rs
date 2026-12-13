@@ -214,6 +214,15 @@ pub fn over(pixels: &mut [u8], frame: Frame, shapes: &[Shape]) -> Result<(), Can
   paint(pixels, frame, shapes, Ground::Preserved, Point::default())
 }
 
+pub fn over_region(
+  pixels: &mut [u8],
+  frame: Frame,
+  shapes: &[Shape],
+  origin: Point<i32>,
+) -> Result<(), Cannot> {
+  paint(pixels, frame, shapes, Ground::Preserved, origin)
+}
+
 pub fn over_picture(
   pixels: &mut [u8],
   frame: Frame,

@@ -1,14 +1,20 @@
 use console_core_computer_concepts::Equality;
 use console_core_places::LocalPlaces;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use console_application_settings_controls::rows::choices;
 use console_core_controls::Switch;
 use console_core_never::Never;
+use console_core_number_conversion::{fitted, index};
 use console_panel_user_interface::icons::Icon;
-use console_panel_user_interface::page::{Aside, Handler, NOW, Picture, Row, Showing};
+use console_panel_user_interface::page::{Aside, Handler, NOW, Picture, Row, Showing, Subject};
 
 use console_status_bar::applets;
-use console_status_bar::preferences::{self, Item, Placement, Preferences, Visibility};
+use console_status_bar::arrangement::{Movement, Section, Widget};
+use console_status_bar::preferences::{
+  self, BatteryDisplay, Item, Placement, Preferences, Resource, Thickness, Visibility,
+};
 use console_status_bar::settings::SettingsTab;
 
 pub fn rows() -> Result<Vec<Row>, Never> {
@@ -47,8 +53,94 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
     rows.push(row);
   }
 
+  let Ok(size) = choice_row(
+    at,
+    "Thickness",
+    preferences.thickness,
+    &Thickness::EVERY,
+    Thickness::name,
+    |saved, thickness| saved.thickness = thickness,
+  );
+  let Ok(battery) = choice_row(
+    at,
+    "Battery display",
+    preferences.battery_display,
+    &BatteryDisplay::EVERY,
+    BatteryDisplay::name,
+    |saved, display| saved.battery_display = display,
+  );
+  rows.extend([size, battery]);
+
+  let Ok(resources) = resource_rows(at, &preferences);
+  rows.extend(resources);
+  let Ok(applets) = applets::discover(folders, applications);
+  let Ok(visibility) = visibility_rows(at, &preferences, &applets);
+  rows.extend(visibility);
+  let Ok(arrangement) = arrangement_rows(at, &preferences, &applets);
+  rows.extend(arrangement);
+
+  Ok(rows)
+}
+
+fn choice_row<T: Copy + Eq + Send + Sync + 'static>(
+  at: &Path,
+  title: &str,
+  selected: T,
+  values: &'static [T],
+  name: impl Fn(T) -> Result<&'static str, Never>,
+  change: impl Fn(&mut Preferences, T) + Send + Sync + 'static,
+) -> Result<Row, Never> {
+  let path = at.to_path_buf();
+  let mut chosen = 0;
+  let mut labels = Vec::new();
+
+  for (value, position) in values.iter().copied().zip(0_u32..) {
+    let Ok(label) = name(value);
+    labels.push(label.to_owned());
+
+    match Equality::from(value == selected) {
+      Equality::Equal => chosen = position,
+      Equality::Unequal => {}
+    }
+  }
+
+  let Ok(control) = choices(labels, chosen, move |showing, position| {
+    let Ok(offset) = index(position);
+
+    match values.get(offset) {
+      Some(value) => {
+        let Ok(()) = save(&path, showing, |preferences| change(preferences, *value));
+      }
+      None => {}
+    }
+  });
+
+  Row::picking(title, control)
+}
+
+fn resource_rows(at: &Path, preferences: &Preferences) -> Result<Vec<Row>, Never> {
+  let Ok(heading) = Row::naming("Live resource usage", Aside(""));
+  let mut rows = vec![heading];
+
+  for resource in Resource::EVERY {
+    let Ok(title) = resource.name();
+    let Ok(shown) = preferences.widget_visibility(&Widget::Resource(resource));
+    let Ok(row) = visibility(at, title, Icon::Display, shown, move |saved| {
+      let Ok(()) = saved.toggle_resource(resource);
+    });
+    rows.push(row);
+  }
+
+  Ok(rows)
+}
+
+fn visibility_rows(
+  at: &Path,
+  preferences: &Preferences,
+  applets: &[applets::Applet],
+) -> Result<Vec<Row>, Never> {
   let Ok(items) = Row::naming("Built-in items", Aside(""));
-  rows.push(items);
+  let mut rows = vec![items];
 
   for item in Item::STANDALONE {
     let Ok(title) = item.name();
@@ -75,9 +167,8 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
 
   let Ok(heading) = Row::naming("Installed applets", Aside(""));
   rows.push(heading);
-  let Ok(applets) = applets::discover(folders, applications);
 
-  match applets.as_slice() {
+  match applets {
     [] => {
       let Ok(row) = Row::text("No applets installed", Aside(""));
       rows.push(row);
@@ -87,7 +178,7 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
 
   for applet in applets {
     let Ok(enabled) = preferences.applet_visibility(&applet.id);
-    let id = applet.id;
+    let id = applet.id.clone();
     let Ok(row) = visibility(
       at,
       &applet.name,
@@ -103,6 +194,136 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
   Ok(rows)
 }
 
+struct NamedWidget {
+  widget: Widget,
+  name: String,
+  icon: Icon,
+}
+
+fn known_widgets(applets: &[applets::Applet]) -> Result<Vec<NamedWidget>, Never> {
+  let items = Item::STANDALONE
+    .into_iter()
+    .filter(|item| *item != Item::UpdateProgress)
+    .map(|item| {
+      let Ok(name) = item.name();
+      let Ok(icon) = item.icon();
+      NamedWidget {
+        widget: Widget::BuiltIn(item),
+        name: name.to_owned(),
+        icon,
+      }
+    });
+  let settings = SettingsTab::EVERY.into_iter().map(|tab| {
+    let Ok(widget) = Widget::settings(tab);
+    let Ok(name) = tab.title();
+    let Ok(icon) = tab.icon();
+    NamedWidget { widget, name, icon }
+  });
+  let installed = applets.iter().map(|applet| NamedWidget {
+    widget: Widget::Applet(applet.id.clone()),
+    name: applet.name.clone(),
+    icon: applet.settings_icon,
+  });
+  let resources = Resource::EVERY.into_iter().map(|resource| {
+    let Ok(name) = resource.name();
+    NamedWidget {
+      widget: Widget::Resource(resource),
+      name: name.to_owned(),
+      icon: Icon::Display,
+    }
+  });
+
+  Ok(
+    items
+      .chain(settings)
+      .chain(installed)
+      .chain(resources)
+      .collect(),
+  )
+}
+
+fn arrangement_rows(
+  at: &Path,
+  preferences: &Preferences,
+  applets: &[applets::Applet],
+) -> Result<Vec<Row>, Never> {
+  let Ok(heading) = Row::naming("Item layout", Aside(""));
+  let mut rows = vec![heading];
+  let Ok(known) = known_widgets(applets);
+  let available: BTreeSet<_> = known.iter().map(|named| named.widget.clone()).collect();
+  let shown = known.into_iter().filter_map(|named| {
+    let Ok(shown) = preferences.widget_visibility(&named.widget);
+
+    match shown {
+      Visibility::Shown => Some((named.widget.clone(), named)),
+      Visibility::Hidden => None,
+    }
+  });
+  let Ok(groups) = preferences.arrange(shown);
+
+  for (section, group) in Section::EVERY.into_iter().zip(groups) {
+    let Ok(location) = section.name(preferences.placement);
+    let Ok(last) = fitted::<_, u32>(group.len().saturating_sub(1));
+
+    for (position, named) in (0_u32..).zip(group) {
+      let targets = Section::EVERY
+        .into_iter()
+        .filter(|target| *target != section)
+        .map(|target| {
+          let Ok(label) = target.name(preferences.placement);
+          (label, Movement::To(target))
+        });
+      let earlier = (position > 0).then_some(("Earlier", Movement::Earlier));
+      let later = (position < last).then_some(("Later", Movement::Later));
+      let moves = targets.chain(earlier).chain(later).collect();
+      let Ok(row) = arrangement_row(at, location, named, moves, available.clone());
+      rows.push(row);
+    }
+  }
+
+  Ok(rows)
+}
+
+fn arrangement_row(
+  at: &Path,
+  location: &str,
+  named: NamedWidget,
+  moves: Vec<(&'static str, Movement)>,
+  available: BTreeSet<Widget>,
+) -> Result<Row, Never> {
+  let path = at.to_path_buf();
+  let NamedWidget { widget, name, icon } = named;
+  let subject = name.clone();
+  let (labels, movements): (Vec<_>, Vec<_>) = moves.into_iter().unzip();
+  let Ok(handler) = Handler::and_stay(move |showing| {
+    let requested_path = path.clone();
+    let requested_widget = widget.clone();
+    let catalog = available.clone();
+    let offered = movements.clone();
+    showing.sure(
+      "Move status bar item",
+      Subject(&subject),
+      &labels,
+      Box::new(move |confirmed, which| {
+        let Ok(offset) = index(which);
+
+        match offered.get(offset) {
+          Some(movement) => {
+            let Ok(()) = save(&requested_path, confirmed, |preferences| {
+              let Ok(()) = preferences.move_widget(&requested_widget, *movement, &catalog);
+            });
+          }
+          None => {}
+        }
+      }),
+    );
+  });
+  let Ok(row) = Row::new(&name, Aside(location), handler);
+  let Ok(pictured) = row.picturing(Picture::Named(icon));
+
+  pictured.opening()
+}
+
 #[cfg(test)]
 mod tests {
   use console_panel_user_interface::page::{ActionOutcome, Control, Nowhere};
@@ -112,7 +333,7 @@ mod tests {
   fn choose(row: &Row) -> Result<(), Box<dyn std::error::Error>> {
     match &row.does {
       Some(Handler::Call(action)) => assert_eq!(action(&Nowhere), ActionOutcome::Stay),
-      Some(Handler::Run(_)) | None => {
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
         let fault = std::io::Error::other(format!("missing action for {}", row.says));
         return Err(Box::new(fault));
       }
@@ -123,7 +344,7 @@ mod tests {
 
   fn settings_fixture() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("settings-status-bar"),
+      console_core_temporary_directories::private("settings-status-bar"),
     )?;
     let configuration = folder.join("config");
     console_core_atomic_writes::LocalFiles::run(
@@ -247,6 +468,65 @@ mod tests {
       .ok_or("missing OBS switch")?;
     assert_eq!(setting.control, Some(Control::Switch(Switch::Off)));
     assert_eq!(setting.picture, Picture::Named(Icon::Film));
+
+    Ok(())
+  }
+
+  #[test]
+  fn thickness_battery_and_resource_controls_extend_a_saved_configuration()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let (folder, at) = settings_fixture()?;
+    let Ok(rows) = rows_at(&at, std::slice::from_ref(&folder), &[]);
+    let picker = |title: &str| {
+      rows
+        .iter()
+        .find(|row| row.says == title)
+        .and_then(|row| row.choices.as_ref())
+        .ok_or("missing status bar picker")
+    };
+    let thickness = picker("Thickness")?;
+    let battery = picker("Battery display")?;
+    assert_eq!(thickness.chosen, 1);
+    assert_eq!(battery.chosen, 0);
+    (thickness.choose)(&Nowhere, 2);
+    (battery.choose)(&Nowhere, 1);
+
+    let cpu = rows
+      .iter()
+      .find(|row| row.says == "CPU")
+      .ok_or("missing CPU switch")?;
+    assert_eq!(cpu.control, Some(Control::Switch(Switch::Off)));
+    choose(cpu)?;
+    let preferences = Preferences::load(&at)?;
+    assert_eq!(preferences.thickness, Thickness::Large);
+    assert_eq!(preferences.battery_display, BatteryDisplay::Percentage);
+    assert_eq!(
+      preferences.widget_visibility(&Widget::Resource(Resource::Processor)),
+      Ok(Visibility::Shown)
+    );
+    assert_eq!(
+      preferences.visibility(Item::Battery),
+      Ok(Visibility::Hidden)
+    );
+
+    let cpu_widget = Widget::Resource(Resource::Processor);
+    let clock = Widget::BuiltIn(Item::Clock);
+    let known = BTreeSet::from([cpu_widget.clone(), clock.clone()]);
+    Preferences::update(&at, |current| {
+      let Ok(()) = current.move_widget(&cpu_widget, Movement::To(Section::Center), &known);
+      let Ok(()) = current.move_widget(&cpu_widget, Movement::Earlier, &known);
+    })?;
+    let saved = Preferences::load(&at)?;
+    let Ok([start, center, end]) = saved.arrange([(clock, "Clock"), (cpu_widget, "CPU")]);
+    assert!(start.is_empty() && end.is_empty());
+    assert_eq!(center, ["CPU", "Clock"]);
+
+    let Ok(updated) = rows_at(&at, std::slice::from_ref(&folder), &[]);
+    assert!(
+      updated
+        .iter()
+        .any(|row| row.says == "CPU" && row.opens && row.aside == "Center")
+    );
 
     Ok(())
   }

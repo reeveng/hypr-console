@@ -3,6 +3,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
 use console_concurrency::{LatestValue, WorkerStopped};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -12,9 +13,10 @@ use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
 use console_operating_system_linux::latch;
+use console_status_bar::arrangement::Widget;
 use console_status_bar::preferences::Preferences;
 use console_status_bar::reading::StatusItem;
-use console_status_bar::retained::{Scene, Volume, VolumeTiles, pixels};
+use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles};
 use console_status_bar::settings::SettingsTab;
 use console_status_bar::showing::{
   BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing,
@@ -27,7 +29,7 @@ use super::{Membership, host::WorkerServices, waking};
 struct Snapshot {
   held: BarState,
   preferences: Preferences,
-  slots: Vec<Slot>,
+  slots: Vec<(Widget, Slot)>,
   wearing: Wearing,
   fitting: Fitting,
   filling: Filling,
@@ -103,6 +105,7 @@ fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Nev
     && before.panels == after.panels
     && before.bell == after.bell
     && before.music == after.music
+    && before.resources == after.resources
     && before.workspaces == after.workspaces
     && before
       .readings
@@ -238,6 +241,7 @@ struct Last {
   drawn: Rendered,
   actions: Vec<BarAction>,
   hover: Hover<HitRegion>,
+  hover_frame: Option<HoverFrame>,
   volume: Option<Volume>,
   tiles: Option<VolumeTiles>,
   path: Presentation,
@@ -275,21 +279,45 @@ impl Last {
 
     match (feedback, unchanged, tiles, self.volume, volume) {
       (None, Some(()), _, _, _) => self.resume(surface)?,
+      (Some(RepaintHover), Some(()), _, _, _) => match self.hover_frame.as_ref() {
+        Some(frame) => {
+          let visible = surface.perform(Surface::draw_retained(|retained, _| {
+            frame.show(target.copied(), scene.wearing, retained)
+          }))?;
+          let Ok(path) = frame_visibility(surface, visible);
+          self.path = path;
+        }
+        None => self.repaint(surface, scene, pointer)?,
+      },
       (None, None, Some(volume_tiles), Some(_), Some(after)) => {
         let presented = present_volume(surface, self.path, volume_tiles, after)?;
         self.path = presented;
+        self.hover_frame = None;
       }
-      (Some(RepaintHover), _, _, _, _) | (None, None, _, _, _) => {
-        let Ok(drawn) = rendered(scene, pointer, &mut self.hover);
-        let presented = redraw(surface, &drawn)?;
-        self.path = presented;
-        self.actions = drawn.touching.iter().map(|region| region.action).collect();
-        self.drawn = drawn;
-        self.scene.held.readings.clone_from(&scene.held.readings);
+      (Some(RepaintHover) | None, None, _, _, _) => {
+        self.repaint(surface, scene, pointer)?;
       }
     }
 
     self.volume = volume;
+    Ok(())
+  }
+
+  fn repaint(
+    &mut self,
+    surface: &mut Surface,
+    scene: Scene<'_>,
+    pointer: Option<Point<i32>>,
+  ) -> Result<(), SurfaceError> {
+    let Ok(drawn) = rendered(scene, pointer, &mut self.hover);
+    let Ok(target) = self.hover.target();
+    let (path, frame) = redraw(surface, &drawn, target, scene.wearing)?;
+    self.path = path;
+    self.hover_frame = frame;
+    self.actions = drawn.touching.iter().map(|region| region.action).collect();
+    self.drawn = drawn;
+    self.scene.held.readings.clone_from(&scene.held.readings);
+
     Ok(())
   }
 
@@ -312,9 +340,9 @@ fn rendered(
   pointer: Option<Point<i32>>,
   hover: &mut Hover<HitRegion>,
 ) -> Result<Rendered, Never> {
-  let Ok(mut drawn) = scene.render();
-  let Ok(target) = drawn.show_hover(pointer, scene.wearing);
-  let Ok(_painted_in_this_frame) = hover.observe(target);
+  let Ok(drawn) = scene.render();
+  let Ok(target) = drawn.hit_at(pointer);
+  let Ok(_painted_in_this_frame) = hover.observe(target.copied());
 
   Ok(drawn)
 }
@@ -357,14 +385,24 @@ fn frame_visibility(surface: &mut Surface, visible: Visible) -> Result<Presentat
   })
 }
 
-fn redraw(surface: &mut Surface, drawn: &Rendered) -> Result<Presentation, SurfaceError> {
-  let visible = surface.perform(Surface::draw_retained(|retained, size| {
-    let rendered = pixels(drawn, size)?;
-    retained.replace(size, rendered)
-  }))?;
+fn redraw(
+  surface: &mut Surface,
+  drawn: &Rendered,
+  target: Option<HitRegion>,
+  wearing: Wearing,
+) -> Result<(Presentation, Option<HoverFrame>), SurfaceError> {
+  let mut cached = None;
+  let draw = Surface::draw_retained_with(|retained, size, cache: &mut Option<HoverFrame>| {
+    let frame = HoverFrame::new(drawn, size)?;
+    frame.show(target, wearing, retained)?;
+    *cache = Some(frame);
+
+    Ok(())
+  });
+  let visible = console_draw_surface::Effect::run(draw, &mut (surface, &mut cached))?;
   let Ok(path) = frame_visibility(surface, visible);
 
-  Ok(path)
+  Ok((path, cached))
 }
 
 pub(super) struct Painter {
@@ -419,6 +457,21 @@ impl Painter {
         .as_ref()
         .map(|last| (&last.drawn, last.actions.as_slice())),
     )
+  }
+
+  pub(super) fn pointer_change(&self, surface: &Surface) -> Result<Equality, Never> {
+    let change = match &self.last {
+      Some(last) => {
+        let Ok(at) = surface.pointer_pixel();
+        let Ok(target) = last.drawn.hit_at(at);
+        let Ok(previous) = last.hover.target();
+
+        Equality::from(target == previous.as_ref())
+      }
+      None => Equality::Equal,
+    };
+
+    Ok(change)
   }
 
   pub(super) fn draw(
@@ -491,7 +544,8 @@ impl Painter {
     let mut hover = Hover::default();
     let Ok(drawn) = rendered(scene, pointer, &mut hover);
     let actions = drawn.touching.iter().map(|region| region.action).collect();
-    let path = redraw(surface, &drawn)?;
+    let Ok(target) = hover.target();
+    let (path, hover_frame) = redraw(surface, &drawn, target, scene.wearing)?;
 
     let Ok(snapshot) = Snapshot::of(scene, scale);
     self.generation = self.generation.wrapping_add(1);
@@ -506,6 +560,7 @@ impl Painter {
       drawn,
       actions,
       hover,
+      hover_frame,
       volume,
       tiles: None,
       path,

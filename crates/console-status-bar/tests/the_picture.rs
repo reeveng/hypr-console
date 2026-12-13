@@ -24,10 +24,14 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Shape;
 use console_draw_painting::{Frame, Run, measure_text, onto};
+use console_operating_system_resource_usage::{Percent, Usage};
+use console_status_bar::arrangement::{Movement, Section, Widget};
 use console_status_bar::lock_screen::{LockScreenBar, Menu};
 use console_status_bar::measuring;
 use console_status_bar::panels::{Panel, PanelEvent, Panels};
-use console_status_bar::preferences::{Item, Placement, Preferences};
+use console_status_bar::preferences::{
+  BatteryDisplay, Item, Placement, Preferences, Resource, Thickness,
+};
 use console_status_bar::reading::{Reading, StatusItem, Tone};
 use console_status_bar::settings::SettingsTab;
 use console_status_bar::showing::{
@@ -76,6 +80,52 @@ fn pointer_feedback_marks_the_click_target_and_leaves_the_progress_strip_plain()
 }
 
 #[test]
+fn retained_hover_matches_full_redraw_when_moving_between_targets_and_leaving()
+-> Result<(), Box<dyn Error>> {
+  use console_draw_surface::memory::{LocalSharedMemory, Shared};
+  use console_draw_surface::retained::{BufferRevision, Retained};
+  use console_status_bar::retained::{HoverFrame, pixels};
+
+  let Ok((bar, _)) = bar(Filling::At(250));
+  let wearing = sample_palette()?;
+  let Ok(drawn) = showing::along(&bar, &wearing, SCREEN);
+  let Ok(device) = drawn
+    .room
+    .map(|points| points.saturating_mul(5).div_euclid(2));
+  let frame = HoverFrame::new(&drawn, device)?;
+  let mut retained = Retained::default();
+  let mut revision = BufferRevision::default();
+  let bytes = u64::from(device.width)
+    .saturating_mul(u64::from(device.height))
+    .saturating_mul(4);
+  let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
+  let position = |action| {
+    drawn
+      .touching
+      .iter()
+      .find(|hit| hit.action == action)
+      .map(|hit| hit.panel.at)
+  };
+  let calendar = position(BarAction::Calendar).ok_or("calendar click target is missing")?;
+  let sound =
+    position(BarAction::Settings(SettingsTab::Sound)).ok_or("sound click target is missing")?;
+
+  for at in [None, Some(calendar), Some(sound), None] {
+    let Ok(target) = drawn.hit_at(at);
+    let mut full = drawn.clone();
+    assert_eq!(full.show_hover(at, wearing), Ok(target.copied()));
+    let expected = pixels(&full, device)?;
+    frame.show(target.copied(), wearing, &mut retained)?;
+    retained.copy_to(&buffer, &mut revision)?;
+    let mut actual = vec![0; expected.len()];
+    LocalSharedMemory::run(buffer.read_pixels_at(&mut actual, 0))?;
+    assert_eq!(actual, expected);
+  }
+
+  Ok(())
+}
+
+#[test]
 fn bottom_bar_keeps_the_horizontal_layout_with_progress_on_the_inner_edge()
 -> Result<(), Box<dyn Error>> {
   let Ok(mut state) = sample_state();
@@ -118,6 +168,104 @@ fn bottom_bar_keeps_the_horizontal_layout_with_progress_on_the_inner_edge()
     && panel.fill == wearing.fill));
 
   Ok(())
+}
+
+#[test]
+fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar()
+-> Result<(), Box<dyn Error>> {
+  use console_status_bar::resources::ResourceReadings;
+  use console_status_bar::retained::Scene;
+
+  let Ok(mut held) = sample_state();
+  let Ok(processor) = Percent::of(37);
+  let Ok(resources) = ResourceReadings::of(Usage {
+    processor,
+    ..Usage::default()
+  });
+  held.resources = resources;
+
+  for (item, reading) in &mut held.readings {
+    match item {
+      StatusItem::Battery => reading.beside = Some("100%".to_owned()),
+      StatusItem::Sound | StatusItem::Bluetooth | StatusItem::Network => {}
+    }
+  }
+
+  let Ok(preferences) = compact_sidebar_preferences();
+  let Ok(fitting) = Fitting::for_thickness(preferences.thickness);
+  let Ok(width) = fitting.sidebar_width();
+  let Ok(standard) = Fitting::of_em();
+  let Ok(standard_width) = standard.sidebar_width();
+  assert!(width < standard_width);
+  let wearing = sample_palette()?;
+  let Ok(drawn) = (Scene {
+    held: &held,
+    preferences: &preferences,
+    slots: &[],
+    wearing,
+    room: Size {
+      width,
+      height: SCREEN.height,
+    },
+    fitting,
+    filling: Filling::None,
+    focus: None,
+  })
+  .render();
+  let text = |matches: &str| {
+    drawn
+      .shapes
+      .iter()
+      .filter_map(|shape| match shape {
+        Shape::Text(text) => Some(text),
+        Shape::Panel(_)
+        | Shape::Picture(_)
+        | Shape::Cropped(_)
+        | Shape::Line(_)
+        | Shape::Clip(_) => None,
+      })
+      .find(|text| text.said.trim() == matches)
+      .map(|text| text.at.y)
+      .ok_or_else(|| format!("{matches} did not fit on the sidebar"))
+  };
+  let launcher = drawn
+    .touching
+    .iter()
+    .find(|hit| hit.action == BarAction::Launcher)
+    .ok_or("launcher does not have a hit region")?;
+  let battery = drawn
+    .touching
+    .iter()
+    .find(|hit| hit.action == BarAction::Settings(SettingsTab::Battery))
+    .ok_or("battery percentage does not have a hit region")?;
+  let cpu_name = text("CPU")?;
+  let cpu_value = text("37%")?;
+  let battery_value = text("100%")?;
+  assert!(cpu_name < cpu_value);
+  assert!(cpu_value < launcher.panel.at.y);
+  assert!(battery_value >= battery.panel.at.y);
+  assert!(battery.panel.at.y > launcher.panel.at.y);
+
+  Ok(())
+}
+
+fn compact_sidebar_preferences() -> Result<Preferences, Never> {
+  let cpu = Widget::Resource(Resource::Processor);
+  let battery = Widget::BuiltIn(Item::Battery);
+  let launcher = Widget::BuiltIn(Item::Launcher);
+  let known = [cpu.clone(), battery.clone(), launcher]
+    .into_iter()
+    .collect();
+  let mut preferences = Preferences::default();
+  preferences.placement = Placement::Left;
+  preferences.thickness = Thickness::Compact;
+  preferences.battery_display = BatteryDisplay::Percentage;
+  let Ok(()) = preferences.toggle_resource(Resource::Processor);
+  let Ok(()) = preferences.move_widget(&cpu, Movement::To(Section::Start), &known);
+  let Ok(()) = preferences.move_widget(&cpu, Movement::Earlier, &known);
+  let Ok(()) = preferences.move_widget(&battery, Movement::To(Section::Center), &known);
+
+  Ok(preferences)
 }
 
 #[test]
@@ -222,6 +370,7 @@ fn sample_state() -> Result<BarState, Never> {
   let Ok(music) = says("\u{f075a}", None, Tone::Plain);
 
   let mut held = BarState {
+    resources: Default::default(),
     readings: vec![
       (StatusItem::Sound, sound),
       (StatusItem::Bluetooth, bluetooth),

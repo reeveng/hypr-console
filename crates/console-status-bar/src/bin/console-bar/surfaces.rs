@@ -58,13 +58,14 @@ enum ObservationRequest<T> {
 
 enum ObservationEffect<T> {
   Read(&'static [Service]),
+  ReadAndPublish(&'static [Service], T),
   Publish(T),
 }
 
 impl<T> EffectDependencies for ObservationEffect<T> {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Read(services) => services,
+      Self::Read(services) | Self::ReadAndPublish(services, _) => services,
       Self::Publish(_) => &[],
     })
   }
@@ -72,31 +73,52 @@ impl<T> EffectDependencies for ObservationEffect<T> {
 
 struct Observe<T>(std::marker::PhantomData<T>);
 
+#[derive(Clone, Copy)]
+pub(super) enum Publish {
+  Latest,
+  Each,
+}
+
+#[derive(Clone, Copy)]
+struct Observation {
+  services: &'static [Service],
+  publish: Publish,
+}
+
 impl<T> SingleEffectMachine for Observe<T> {
-  type Input = &'static [Service];
+  type Input = Observation;
   type State = ObservationState;
-  type Request = (&'static [Service], ObservationRequest<T>);
+  type Request = (Observation, ObservationRequest<T>);
   type Effect = ObservationEffect<T>;
 
   fn initialize(
-    services: &&'static [Service],
+    observation: &Observation,
     _previous: Option<ObservationState>,
   ) -> Result<SingleTransition<ObservationState, ObservationEffect<T>>, Never> {
     Self::handle(
       ObservationState::Idle,
-      (*services, ObservationRequest::Refresh),
+      (*observation, ObservationRequest::Refresh),
     )
   }
 
   fn handle(
     state: ObservationState,
-    (services, request): (&'static [Service], ObservationRequest<T>),
+    (observation, request): (Observation, ObservationRequest<T>),
   ) -> Result<SingleTransition<ObservationState, ObservationEffect<T>>, Never> {
+    let Observation { services, publish } = observation;
     let (next, effect) = match (state, request) {
-      (ObservationState::Idle, ObservationRequest::Refresh)
-      | (ObservationState::RefreshPending, ObservationRequest::Answered(_)) => (
+      (ObservationState::Idle, ObservationRequest::Refresh) => (
         ObservationState::Reading,
         Some(ObservationEffect::Read(services)),
+      ),
+      (ObservationState::RefreshPending, ObservationRequest::Answered(answer)) => (
+        ObservationState::Reading,
+        Some(match (publish, answer) {
+          (Publish::Each, Some(snapshot)) => {
+            ObservationEffect::ReadAndPublish(services, snapshot)
+          }
+          (Publish::Latest, _) | (Publish::Each, None) => ObservationEffect::Read(services),
+        }),
       ),
       (
         ObservationState::Reading | ObservationState::RefreshPending,
@@ -126,7 +148,7 @@ pub(super) struct Observer<T> {
   state: ObservationState,
   worker: Latest,
   answers: Receiver<Option<T>>,
-  services: &'static [Service],
+  observation: Observation,
   wake: Option<OwnedFd>,
 }
 
@@ -137,6 +159,7 @@ pub(super) fn panels(services: &mut impl Services) -> io::Result<Observer<PanelS
   Observer::start(
     "bar panel visibility",
     &[Service::Compositor, Service::FileSystem],
+    Publish::Latest,
     move || panel_snapshot(&mut compositor, &mut files),
     services,
   )
@@ -146,6 +169,7 @@ impl<T: Send + 'static> Observer<T> {
   pub(super) fn start(
     name: &'static str,
     services: &'static [Service],
+    publish: Publish,
     mut observe: impl FnMut() -> Result<Option<T>, Never> + Send + 'static,
     host: &mut impl WorkerServices,
   ) -> io::Result<Self> {
@@ -164,14 +188,15 @@ impl<T: Send + 'static> Observer<T> {
       Ok(())
     })
     .run(host.workers())?;
+    let observation = Observation { services, publish };
     let mut watcher = Self {
       state: ObservationState::Idle,
       worker,
       answers,
-      services,
+      observation,
       wake: Some(pipe.waiting),
     };
-    let Ok(initial) = Observe::initialize(&services, None);
+    let Ok(initial) = Observe::initialize(&observation, None);
     let Ok(_no_snapshot_yet) = watcher.perform(initial);
 
     Ok(watcher)
@@ -179,7 +204,7 @@ impl<T: Send + 'static> Observer<T> {
 
   pub(super) fn refresh(&mut self) -> Result<(), Never> {
     let Ok(transition) =
-      Observe::handle(self.state, (self.services, ObservationRequest::Refresh));
+      Observe::handle(self.state, (self.observation, ObservationRequest::Refresh));
     let Ok(_no_snapshot_yet) = self.perform(transition);
 
     Ok(())
@@ -203,7 +228,7 @@ impl<T: Send + 'static> Observer<T> {
       Err(TryRecvError::Empty) => return Ok(None),
       Err(TryRecvError::Disconnected) => ObservationRequest::Stopped,
     };
-    let Ok(transition) = Observe::handle(self.state, (self.services, request));
+    let Ok(transition) = Observe::handle(self.state, (self.observation, request));
 
     self.perform(transition)
   }
@@ -215,18 +240,20 @@ impl<T: Send + 'static> Observer<T> {
     let previously = self.state;
     self.state = transition.state;
 
-    match transition.effect {
-      Some(ObservationEffect::Read(_)) => match self.worker.schedule() {
-        Ok(()) => {}
-        Err(_stopped) => {
-          let Ok(stopped) =
-            Observe::<T>::handle(self.state, (self.services, ObservationRequest::Stopped));
-          self.state = stopped.state;
-        }
-      },
+    let snapshot = match transition.effect {
+      Some(ObservationEffect::Read(_)) => {
+        let Ok(()) = self.schedule();
+
+        None
+      }
+      Some(ObservationEffect::ReadAndPublish(_, snapshot)) => {
+        let Ok(()) = self.schedule();
+
+        Some(snapshot)
+      }
       Some(ObservationEffect::Publish(snapshot)) => return Ok(Some(snapshot)),
-      None => {}
-    }
+      None => None,
+    };
 
     match (previously, self.state) {
       (
@@ -243,7 +270,20 @@ impl<T: Send + 'static> Observer<T> {
       ) => {}
     }
 
-    Ok(None)
+    Ok(snapshot)
+  }
+
+  fn schedule(&mut self) -> Result<(), Never> {
+    match self.worker.schedule() {
+      Ok(()) => {}
+      Err(_stopped) => {
+        let Ok(stopped) =
+          Observe::<T>::handle(self.state, (self.observation, ObservationRequest::Stopped));
+        self.state = stopped.state;
+      }
+    }
+
+    Ok(())
   }
 }
 
@@ -871,6 +911,7 @@ mod tests {
     let mut worker = Observer::start(
       "test bar panel observation",
       &[Service::Compositor, Service::FileSystem],
+      Publish::Latest,
       move || Ok(replies.next().flatten()),
       &mut LocalHost::default(),
     )?;
@@ -885,7 +926,7 @@ mod tests {
     let Ok(fresh) = worker.observed(&mut latch::LocalWakeups);
     let closed = fresh.ok_or("missing coalesced panel observation")?;
     let Ok(up) = panels::on_screen(&closed.layers, None);
-    let Ok(clocked) = Panels::transition(Panels::default(), PanelEvent::Shown(up));
+    let Ok(clocked) = Panels::handle(Panels::default(), PanelEvent::Shown(up));
     assert_eq!(clocked.state.lit(Panel::Calendar), Ok(Lit::No));
 
     let Ok(()) = worker.refresh();
@@ -893,7 +934,7 @@ mod tests {
     let Ok(reopened) = worker.observed(&mut latch::LocalWakeups);
     let opened = reopened.ok_or("missing reopened calendar")?;
     let Ok(visible) = panels::on_screen(&opened.layers, None);
-    let Ok(lit) = Panels::transition(clocked.state, PanelEvent::Shown(visible));
+    let Ok(lit) = Panels::handle(clocked.state, PanelEvent::Shown(visible));
     assert_eq!(lit.state.lit(Panel::Calendar), Ok(Lit::Yes));
 
     Ok(())

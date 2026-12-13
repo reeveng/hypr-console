@@ -11,6 +11,7 @@ use console_core_places::LocalPlaces;
 use console_panel_user_interface::icons::Icon;
 use serde::{Deserialize, Serialize};
 
+use crate::arrangement::{Arrangement, Movement, Widget};
 use crate::settings::SettingsTab;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,13 +140,81 @@ impl From<bool> for Visibility {
   }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Thickness {
+  Compact,
+  #[default]
+  Standard,
+  Large,
+}
+
+impl Thickness {
+  pub const EVERY: [Self; 3] = [Self::Compact, Self::Standard, Self::Large];
+
+  pub const fn name(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Compact => "Compact",
+      Self::Standard => "Standard",
+      Self::Large => "Large",
+    })
+  }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BatteryDisplay {
+  #[default]
+  Automatic,
+  Percentage,
+  Icon,
+}
+
+impl BatteryDisplay {
+  pub const EVERY: [Self; 3] = [Self::Automatic, Self::Percentage, Self::Icon];
+
+  pub const fn name(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Automatic => "Automatic",
+      Self::Percentage => "Percentage",
+      Self::Icon => "Icon",
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Resource {
+  Processor,
+  Memory,
+  Graphics,
+  Swap,
+}
+
+impl Resource {
+  pub const EVERY: [Self; 4] = [Self::Processor, Self::Memory, Self::Graphics, Self::Swap];
+
+  pub const fn name(self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Processor => "CPU",
+      Self::Memory => "RAM",
+      Self::Graphics => "GPU",
+      Self::Swap => "Swap",
+    })
+  }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
   pub placement: Placement,
+  pub thickness: Thickness,
+  pub battery_display: BatteryDisplay,
   hidden: BTreeSet<Item>,
   enabled_settings: BTreeSet<SettingsTab>,
   enabled_applets: BTreeSet<String>,
+  enabled_resources: BTreeSet<Resource>,
+  arrangement: Arrangement,
 }
 
 pub fn path() -> Result<Option<PathBuf>, Never> {
@@ -154,9 +223,11 @@ pub fn path() -> Result<Option<PathBuf>, Never> {
   Ok(configuration.map(|folder| folder.join("status-bar.json")))
 }
 
+pub(crate) const MAX_PREFERENCE_BYTES: u32 = 65_536;
+
 impl Preferences {
   pub fn load(at: &Path) -> io::Result<Self> {
-    let read = crate::read_optional(at, 65536)?;
+    let read = crate::read_optional(at, MAX_PREFERENCE_BYTES)?;
 
     match read {
       Some(text) => serde_json::from_str(&text).map_err(io::Error::from),
@@ -235,6 +306,53 @@ impl Preferences {
       }
       Visibility::Hidden => {}
     }
+
+    Ok(())
+  }
+
+  pub fn resources_visibility(&self) -> Result<Visibility, Never> {
+    Ok(Visibility::from(!self.enabled_resources.is_empty()))
+  }
+
+  pub fn toggle_resource(&mut self, resource: Resource) -> Result<(), Never> {
+    match Visibility::from(self.enabled_resources.remove(&resource)) {
+      Visibility::Shown => {}
+      Visibility::Hidden => {
+        self.enabled_resources.insert(resource);
+      }
+    }
+
+    Ok(())
+  }
+
+  pub fn widget_visibility(&self, widget: &Widget) -> Result<Visibility, Never> {
+    match widget {
+      Widget::BuiltIn(item) => self.visibility(*item),
+      Widget::Settings(tab) => self.settings_visibility(*tab),
+      Widget::Applet(id) => self.applet_visibility(id),
+      Widget::Resource(resource) => {
+        Ok(Visibility::from(self.enabled_resources.contains(resource)))
+      }
+    }
+  }
+
+  pub fn arrange<T>(
+    &self,
+    widgets: impl IntoIterator<Item = (Widget, T)>,
+  ) -> Result<[Vec<T>; 3], Never> {
+    self.arrangement.arrange(widgets)
+  }
+
+  pub fn move_widget(
+    &mut self,
+    widget: &Widget,
+    movement: Movement,
+    available: &BTreeSet<Widget>,
+  ) -> Result<(), Never> {
+    let Ok(layout) = self
+      .arrangement
+      .with_changes(widget, movement, available, self);
+    self.arrangement = layout;
 
     Ok(())
   }

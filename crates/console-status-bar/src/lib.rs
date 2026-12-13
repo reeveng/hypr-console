@@ -23,6 +23,7 @@
 //! prefix names one crate again.
 
 pub mod applets;
+pub mod arrangement;
 pub mod clock;
 pub mod dwindling;
 pub mod lock_screen;
@@ -31,6 +32,7 @@ pub mod notifications;
 pub mod panels;
 pub mod preferences;
 pub mod reading;
+pub mod resources;
 pub mod retained;
 pub mod settings;
 pub mod showing;

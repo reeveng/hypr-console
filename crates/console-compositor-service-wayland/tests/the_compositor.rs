@@ -442,6 +442,27 @@ impl Server {
     Ok(layers)
   }
 
+  fn drawing(&self) -> Result<(console_wayland::surface::Surface, Connection)> {
+    struct PrivateDisplay(Connection);
+
+    impl console_wayland::Connections for PrivateDisplay {
+      fn connect(
+        &mut self,
+      ) -> std::result::Result<Connection, console_wayland::client::ConnectError> {
+        Ok(self.0.clone())
+      }
+    }
+
+    let stream = LocalSocket::run(unix_stream::connect(&self.display))?;
+    let connection = Connection::from_socket(stream)?;
+    let surface = console_wayland::Effect::run(
+      console_wayland::surface::Surface::connect(),
+      &mut PrivateDisplay(connection.clone()),
+    )?;
+
+    Ok((surface, connection))
+  }
+
   fn tiles(&self, expected: &[(&str, i32, i32, i32, i32)]) -> Result<()> {
     until(
       || {
@@ -1291,7 +1312,10 @@ fn expect_repaint_under_cursor(
   await_frame(client, 44)?;
   let damage = Rectangle {
     origin: Point { x: 80, y: 40 },
-    size: Size { width: 80, height: 80 },
+    size: Size {
+      width: 80,
+      height: 80,
+    },
   };
   expect_host_scene(
     host,
@@ -1675,7 +1699,11 @@ fn configuration_loads_from_xdg_and_reloads_bindings_and_named_scripts_together(
   Ok(())
 }
 
-fn expect_configuration_rejected(server: &Server, host: &host::Host, reload_marker: &Path) -> Result<()> {
+fn expect_configuration_rejected(
+  server: &Server,
+  host: &host::Host,
+  reload_marker: &Path,
+) -> Result<()> {
   let rejected: ControlStatus = server.request(json!({"action": "reload_configuration"}))?;
   let message = match rejected {
     ControlStatus::ConfigurationFailed { message } => message,
@@ -1691,16 +1719,25 @@ fn expect_configuration_rejected(server: &Server, host: &host::Host, reload_mark
 
   match Equality::from(message.contains("missing")) {
     Equality::Equal => {}
-    Equality::Unequal => return Err(Failure::from(format!("expected a missing script failure, got {message:?}"))),
+    Equality::Unequal => {
+      return Err(Failure::from(format!(
+        "expected a missing script failure, got {message:?}"
+      )));
+    }
   }
 
-  applied(server, json!({"action": "switch_workspace", "workspace": 1}))?;
+  applied(
+    server,
+    json!({"action": "switch_workspace", "workspace": 1}),
+  )?;
   host.send(host::Event::Key)?;
   expect_active_workspace(server, 4)?;
   let hook = LocalFiles::run(filesystem::link_metadata(reload_marker));
 
   match hook {
-    Ok(_) => Err(Failure::from("the reload hook ran for an invalid configuration")),
+    Ok(_) => Err(Failure::from(
+      "the reload hook ran for an invalid configuration",
+    )),
     Err(fault) => match Equality::from(fault.kind() == io::ErrorKind::NotFound) {
       Equality::Equal => Ok(()),
       Equality::Unequal => Err(Failure::from(fault)),
@@ -1930,11 +1967,17 @@ fn expect_initial_desktop_state(bar: &mut ConsoleClient) -> Result<()> {
   let monitors = ask(Monitors).run(bar)?;
   let layers = ask(Layers).run(bar)?;
 
-  match Equality::from(active.map(|workspace| workspace.id) == Some(1)
-    && monitors.iter().any(|monitor| monitor.size == Some((800, 480))) && layers.is_empty())
-  {
+  match Equality::from(
+    active.map(|workspace| workspace.id) == Some(1)
+      && monitors
+        .iter()
+        .any(|monitor| monitor.size == Some((800, 480)))
+      && layers.is_empty(),
+  ) {
     Equality::Equal => Ok(()),
-    Equality::Unequal => Err(Failure::from("expected workspace 1, an 800×480 monitor, and no layers on startup")),
+    Equality::Unequal => Err(Failure::from(
+      "expected workspace 1, an 800×480 monitor, and no layers on startup",
+    )),
   }
 }
 
@@ -2395,6 +2438,187 @@ fn nested_dwindle_splits_reflow_when_a_window_leaves() -> Result<()> {
   server.tiles(&[("right", 0, 0, 800, 480)])?;
 
   server.stop()
+}
+
+#[test]
+fn a_window_and_its_child_keep_pixels_outside_partial_repaints() -> Result<()> {
+  use console_core_geometry::{Point, Size};
+  use console_wayland::surface::retained::Area;
+  use console_wayland::surface::{Part, Surface, Visible};
+  let mut server = Server::start()?;
+  let mut observer = Client::connect(&server)?;
+  let (mut surface, connection) = server.drawing()?;
+  let app_id = "replace-frame";
+  let window = console_wayland::surface::Window {
+    app_id: app_id.to_string(),
+    title: app_id.to_string(),
+  };
+  surface.perform(Surface::show_window(&window))?;
+
+  let part = Part {
+    at: Point { x: 16, y: 20 },
+    size: Size {
+      width: 120,
+      height: 80,
+    },
+  };
+  let ground = [0x22, 0x22, 0x22, 0xff];
+  let accent = [0xcc, 0xcc, 0xcc, 0xff];
+  surface.perform(Surface::replace(None, |pixels, _, _| {
+    fill_pixels(pixels, ground)
+  }))?;
+  expect_pixel(&server, &mut observer, app_id, [32, 32], ground)?;
+  paint_child_and_check(&mut surface, &server, &mut observer, app_id, accent, ground)?;
+
+  let updated = surface.perform(Surface::replace_layer_on_backdrop(
+    part,
+    &mut None,
+    |pixels, _, _| fill_pixels(pixels, ground),
+  ))?;
+  assert_eq!(updated, Visible::Yes);
+  expect_pixel(&server, &mut observer, app_id, [32, 32], ground)?;
+  let area = Area {
+    left: 12,
+    top: 8,
+    right: 24,
+    bottom: 20,
+  };
+  let Ok(scale) = surface.scale();
+  let Ok(device) = scale.device(part.size);
+
+  for color in [accent, ground] {
+    let shown_2 = surface.perform(Surface::draw_layer_over(part, area, |pixels| {
+      fill_pixel_area(pixels, device, area, color)
+    }))?;
+    assert_eq!(shown_2, Visible::Yes);
+    expect_pixel(&server, &mut observer, app_id, [32, 32], color)?;
+    expect_pixel(&server, &mut observer, app_id, [80, 80], ground)?;
+  }
+
+  let Ok(()) = surface.perform(Surface::hide());
+  let _handled = connection.roundtrip()?;
+  let windows_after_hide = server.windows()?;
+  assert!(windows_after_hide.is_empty());
+
+  surface.perform(Surface::show_window(&window))?;
+  surface.perform(Surface::replace(None, |pixels, _, _| {
+    fill_pixels(pixels, accent)
+  }))?;
+  expect_pixel(&server, &mut observer, app_id, [32, 32], accent)?;
+
+  server.stop()
+}
+
+fn paint_child_and_check(
+  surface: &mut console_wayland::surface::Surface,
+  server: &Server,
+  observer: &mut Client,
+  app_id: &str,
+  accent: [u8; 4],
+  ground: [u8; 4],
+) -> Result<()> {
+  use console_core_geometry::{Point, Size};
+  use console_wayland::surface::retained::Geometry;
+  use console_wayland::surface::{Part, Surface, Visible};
+
+  let Ok(logical) = surface.logical();
+  let configured_logical = logical.ok_or("the window has no configured size")?;
+  let mark = Part {
+    at: Point { x: 28, y: 28 },
+    size: Size {
+      width: 12,
+      height: 12,
+    },
+  };
+  let shown = surface.perform(Surface::draw_over(mark, |pixels, device, _| {
+    let Ok(area) = Geometry {
+      logical: configured_logical,
+      device,
+    }
+    .area(mark);
+
+    match area {
+      Some(paint_area) => fill_pixel_area(pixels, device, paint_area, accent),
+      None => Ok(()),
+    }
+  }))?;
+
+  match Equality::from(shown == Visible::Yes) {
+    Equality::Equal => {}
+    Equality::Unequal => {
+      return Err(Failure::from(io::Error::other(
+        "the child draw did not commit",
+      )));
+    }
+  }
+
+  expect_pixel(server, observer, app_id, [32, 32], accent)?;
+  expect_pixel(server, observer, app_id, [80, 80], ground)
+}
+
+fn fill_pixels(pixels: &mut [u8], color: [u8; 4]) -> std::result::Result<(), Never> {
+  for pixel in pixels.chunks_exact_mut(4) {
+    for (channel, value) in pixel.iter_mut().zip(color) {
+      *channel = value;
+    }
+  }
+
+  Ok(())
+}
+
+fn fill_pixel_area(
+  pixels: &mut [u8],
+  device: console_core_geometry::Size<u32>,
+  area: console_wayland::surface::retained::Area,
+  color: [u8; 4],
+) -> std::result::Result<(), Never> {
+  let Ok(stride) = index(u64::from(device.width).saturating_mul(4));
+  let Ok(left) = index(u64::from(area.left).saturating_mul(4));
+  let Ok(right) = index(u64::from(area.right).saturating_mul(4));
+  let Ok(top) = index(area.top);
+  let Ok(height) = index(area.bottom.saturating_sub(area.top));
+
+  for row in pixels
+    .chunks_exact_mut(stride.max(1))
+    .skip(top)
+    .take(height)
+  {
+    match row.get_mut(left..right) {
+      Some(span) => {
+        let Ok(()) = fill_pixels(span, color);
+      }
+      None => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn expect_pixel(
+  server: &Server,
+  observer: &mut Client,
+  app_id: &str,
+  [x, y]: [i32; 2],
+  color: [u8; 4],
+) -> Result<()> {
+  until_handed(
+    observer,
+    |client| {
+      let windows = server.windows()?;
+      let window = match windows
+        .iter()
+        .find(|candidate| candidate.app_id.as_ref() == app_id)
+      {
+        Some(found) => found,
+        None => return Ok(false),
+      };
+      let point = [window.x.saturating_add(x), window.y.saturating_add(y)];
+      let pixel = desktop_shell::capture_pixel(client, point)?;
+
+      Ok(pixel == color)
+    },
+    "the compositor did not publish the expected pixels",
+  )
 }
 
 #[test]

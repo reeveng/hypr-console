@@ -4,7 +4,7 @@
 use crate::buffers::{Frame, PIXEL_BYTES, PixelFormat};
 use crate::desktop::{Border, CursorImage, Desktop, OUTPUT, output::Display};
 use crate::nested_input::{deliver, project_position};
-use console_compositor_core::output::AxisProjection;
+use console_compositor_core::output::{AxisProjection, OutputGeometry};
 use console_compositor_core::rendering::{Draw, Image, Renderer, Target};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};
@@ -26,9 +26,9 @@ use std::ops::Range;
 use std::os::fd::BorrowedFd;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-mod cursor_background;
 #[cfg(feature = "vulkan")]
 pub(crate) mod accelerated;
+mod cursor_background;
 mod nested_scene;
 #[cfg(feature = "kms")]
 pub mod retained;
@@ -292,6 +292,29 @@ pub fn paint_scene(
   }
 }
 
+pub fn paint_region(
+  desktop: &Desktop,
+  display: Display,
+  output: &mut [u8],
+  region: Rectangle<u32>,
+  cursor_mode: Cursor,
+) -> Result<(), Never> {
+  let layout = FrameLayout {
+    extent: region.size,
+    pitch: region.size.width.saturating_mul(PIXEL_BYTES),
+  };
+  let Ok(projection) = Projection::region(layout, display.geometry, region.origin);
+  let Ok(()) = paint_projected_scene(desktop, display, output, projection, None);
+
+  match cursor_mode {
+    Cursor::Visible => {
+      let Ok(image) = desktop.cursor_image_on(display);
+      paint_projected_cursor(output, projection, image)
+    }
+    Cursor::Hidden => Ok(()),
+  }
+}
+
 fn paint_scene_clipped(
   desktop: &Desktop,
   display: Display,
@@ -299,18 +322,32 @@ fn paint_scene_clipped(
   layout: FrameLayout,
   clip: Option<Bounds<u32>>,
 ) -> Result<(), Never> {
-  let Ok(mut commands) = desktop.render_commands(display);
-  let target = Target {
-    logical: display.geometry.logical,
-    pixels: layout.extent,
-    clip,
-  };
-  let mut renderer = SoftwareRenderer {
-    bytes: output,
-    pitch: layout.pitch,
+  let Ok(full) = Projection::full(layout, display.geometry.logical);
+  let projection = match clip {
+    Some(clip_2) => Projection {
+      clip: clip_2,
+      ..full
+    },
+    None => full,
   };
 
-  match renderer.render(target, &mut commands) {
+  paint_projected_scene(desktop, display, output, projection, clip)
+}
+
+fn paint_projected_scene(
+  desktop: &Desktop,
+  display: Display,
+  output: &mut [u8],
+  projection: Projection,
+  clip: Option<Bounds<u32>>,
+) -> Result<(), Never> {
+  let Ok(mut commands) = desktop.render_commands(display);
+  let mut renderer = SoftwareRenderer {
+    bytes: output,
+    pitch: projection.layout.pitch,
+  };
+
+  match renderer.render_projected(projection, clip, &mut commands) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("compositor: could not repaint the damaged rows: {fault:?}")
@@ -326,6 +363,19 @@ struct SoftwareRenderer<'pixels> {
 }
 
 impl SoftwareRenderer<'_> {
+  fn render_projected(
+    &mut self,
+    projection: Projection,
+    clip: Option<Bounds<u32>>,
+    commands: &mut dyn Iterator<Item = Draw<&Frame>>,
+  ) -> Result<(), RowLayoutError> {
+    for command in commands {
+      self.draw(projection, clip, command)?;
+    }
+
+    Ok(())
+  }
+
   fn draw(
     &mut self,
     projection: Projection,
@@ -334,7 +384,12 @@ impl SoftwareRenderer<'_> {
   ) -> Result<(), RowLayoutError> {
     match command {
       Draw::Clear(color) => self.clear(projection.layout, clip, color),
-      Draw::Image(Image { resource, area, transform, crop }) => {
+      Draw::Image(Image {
+        resource,
+        area,
+        transform,
+        crop,
+      }) => {
         let Ok(()) = paint_window(self.bytes, projection, area, resource, transform, crop);
 
         Ok(())
@@ -359,7 +414,8 @@ impl SoftwareRenderer<'_> {
       Some(bounds) => {
         let Ok(origin) = bounds.top_left();
         let Ok(size) = bounds.size();
-        let rows = cursor_background::picture_rows(self.bytes, layout, Rectangle { origin, size })?;
+        let rows =
+          cursor_background::picture_rows(self.bytes, layout, Rectangle { origin, size })?;
 
         for row in rows {
           row.as_chunks_mut::<4>().0.fill(fill);
@@ -391,11 +447,7 @@ impl<'image> Renderer<&'image Frame> for SoftwareRenderer<'_> {
       None => full,
     };
 
-    for command in commands {
-      self.draw(projection, target.clip, command)?;
-    }
-
-    Ok(())
+    self.render_projected(projection, target.clip, commands)
   }
 }
 
@@ -551,14 +603,22 @@ fn paint_cursor(
   logical: Size<u32>,
   image: CursorImage<'_>,
 ) -> Result<(), Never> {
+  let Ok(projection) = Projection::full(layout, logical);
+  paint_projected_cursor(output, projection, image)
+}
+
+fn paint_projected_cursor(
+  output: &mut [u8],
+  projection: Projection,
+  image: CursorImage<'_>,
+) -> Result<(), Never> {
   let at = match image {
     CursorImage::Hidden => return Ok(()),
     CursorImage::Default(at) => at,
     CursorImage::Surface(picture) => {
-      return place_window(
+      return paint_window(
         output,
-        layout,
-        logical,
+        projection,
         picture.area,
         picture.frame,
         picture.transform,
@@ -567,10 +627,11 @@ fn paint_cursor(
     }
   };
 
-  let Ok(position) = default_cursor_position(logical, layout.extent, at);
+  let geometry = projection.geometry;
+  let Ok(position) = default_cursor_position(geometry.logical, geometry.pixels, at);
 
   match position {
-    Some(scaled) => cursor(output, layout, scaled),
+    Some(scaled) => cursor(output, projection.layout, scaled, projection.origin),
     None => Ok(()),
   }
 }
@@ -620,25 +681,37 @@ fn cursor(
   output: &mut [u8],
   layout: FrameLayout,
   Point { x, y }: Point<u32>,
+  origin: Point<u32>,
 ) -> Result<(), Never> {
   let Ok(stride) = index(layout.pitch);
-  let Ok(top) = index(y);
-  let Ok(start) = index(x);
+  let left = x.saturating_sub(origin.x);
+  let top = y.saturating_sub(origin.y);
+  let Ok(first_row) = index(top);
+  let Ok(first_column) = index(left);
+  let skip_rows = origin.y.saturating_sub(y);
+  let skip_columns = origin.x.saturating_sub(x);
 
   let height = DEFAULT_CURSOR_SIZE
     .height
-    .min(layout.extent.height.saturating_sub(y));
+    .saturating_sub(skip_rows)
+    .min(layout.extent.height.saturating_sub(top));
 
-  for (row, pixels) in (0..height).zip(output.chunks_exact_mut(stride.max(1)).skip(top)) {
+  for (row, pixels) in (skip_rows..skip_rows.saturating_add(height))
+    .zip(output.chunks_exact_mut(stride.max(1)).skip(first_row))
+  {
     let (columns, _) = pixels.as_chunks_mut::<4>();
-    let width = match row {
+    let width: u32 = match row {
       0..=8 => row.saturating_add(1),
       9..=12 => 4,
       _ => 0,
     };
-    let visible = width.min(layout.extent.width.saturating_sub(x));
+    let visible = width
+      .saturating_sub(skip_columns)
+      .min(layout.extent.width.saturating_sub(left));
 
-    for (column, pixel) in (0..visible).zip(columns.iter_mut().skip(start)) {
+    for (column, pixel) in (skip_columns..skip_columns.saturating_add(visible))
+      .zip(columns.iter_mut().skip(first_column))
+    {
       let right = column.saturating_add(1).cmp(&width);
       *pixel = match (row, column, right) {
         (_, 0, _) | (0 | 12, _, _) | (_, _, Ordering::Equal) => [0x10, 0x10, 0x10, 0xff],
@@ -653,49 +726,68 @@ fn cursor(
 #[derive(Clone, Copy)]
 struct Projection {
   layout: FrameLayout,
-  logical: Size<u32>,
+  geometry: OutputGeometry,
+  origin: Point<u32>,
   clip: Bounds<u32>,
 }
 
 impl Projection {
   fn full(layout: FrameLayout, logical: Size<u32>) -> Result<Self, Never> {
-    let clip = Bounds {
-      x0: 0,
-      y0: 0,
-      x1: layout.extent.width,
-      y1: layout.extent.height,
+    Self::region(
+      layout,
+      OutputGeometry {
+        pixels: layout.extent,
+        logical,
+      },
+      Point::default(),
+    )
+  }
+
+  fn region(
+    layout: FrameLayout,
+    geometry: OutputGeometry,
+    origin: Point<u32>,
+  ) -> Result<Self, Never> {
+    let local = Rectangle {
+      origin: Point::default(),
+      size: layout.extent,
     };
+    let Ok(clip) = local.bounds();
 
     Ok(Self {
       layout,
-      logical,
+      geometry,
+      origin,
       clip,
     })
   }
 
   fn pixel_edges(self, x: Range<i32>, y: Range<i32>) -> Result<Bounds<i64>, Never> {
     let horizontal = AxisProjection {
-      pixels: self.layout.extent.width,
-      logical: self.logical.width,
+      pixels: self.geometry.pixels.width,
+      logical: self.geometry.logical.width,
     };
     let vertical = AxisProjection {
-      pixels: self.layout.extent.height,
-      logical: self.logical.height,
+      pixels: self.geometry.pixels.height,
+      logical: self.geometry.logical.height,
     };
     let Ok(left) = horizontal.edge(x.start);
     let Ok(right) = horizontal.edge(x.end);
     let Ok(top) = vertical.edge(y.start);
     let Ok(bottom) = vertical.edge(y.end);
+    let origin_x = i64::from(self.origin.x);
+    let origin_y = i64::from(self.origin.y);
 
     Ok(Bounds {
-      x0: left,
-      y0: top,
-      x1: right,
-      y1: bottom,
+      x0: left.saturating_sub(origin_x),
+      y0: top.saturating_sub(origin_y),
+      x1: right.saturating_sub(origin_x),
+      y1: bottom.saturating_sub(origin_y),
     })
   }
 }
 
+#[cfg(test)]
 fn place_window(
   output: &mut [u8],
   layout: FrameLayout,
@@ -1033,7 +1125,7 @@ mod tests {
   };
 
   #[test]
-  fn clipping_a_scaled_window_and_border_preserves_sampling_and_untouched_pixels() {
+  fn clipping_and_cropping_a_scaled_window_and_border_preserves_pixels() -> io::Result<()> {
     let logical = Size {
       width: 5,
       height: 4,
@@ -1069,29 +1161,71 @@ mod tests {
       color: [90, 100, 110],
     };
     let Ok(full) = Projection::full(CLIPPING_LAYOUT, logical);
-    let clip = Bounds {
-      x0: 2,
-      y0: 2,
-      x1: 7,
-      y1: 5,
+    let region = Rectangle {
+      origin: Point { x: 2, y: 2 },
+      size: Size {
+        width: 5,
+        height: 3,
+      },
     };
+    let Ok(clip) = region.bounds();
+    let Ok(compact) = Projection::region(
+      FrameLayout {
+        extent: region.size,
+        pitch: 20,
+      },
+      full.geometry,
+      region.origin,
+    );
     let (mut reference, mut partial) = ([0x25; 216], [0x25; 216]);
+    let mut cropped = [0x25; 60];
 
+    paint_window_samples(
+      &mut reference,
+      &mut partial,
+      &mut cropped,
+      (full, clip, compact),
+      tile,
+      &frame,
+      border,
+      crop,
+    )?;
+
+    check_clipped_pixels(&reference, &partial, clip)?;
+
+    check_region_pixels(&reference, &cropped)
+  }
+
+  fn paint_window_samples(
+    reference: &mut [u8],
+    partial: &mut [u8],
+    cropped: &mut [u8],
+    (full, clip, compact): (Projection, Bounds<u32>, Projection),
+    tile: Rectangle<i32>,
+    frame: &Frame,
+    border: Border,
+    crop: Rectangle<f64>,
+  ) -> io::Result<()> {
     for (pixels, projection) in [
-      (&mut reference, full),
-      (&mut partial, Projection { clip, ..full }),
+      (reference, full),
+      (partial, Projection { clip, ..full }),
+      (cropped, compact),
     ] {
       let Ok(()) = paint_window(
         pixels,
         projection,
         tile,
-        &frame,
+        frame,
         PictureTransform::NORMAL,
         Some(crop),
       );
       let Ok(()) = paint_border(pixels, projection, border);
     }
 
+    Ok(())
+  }
+
+  fn check_clipped_pixels(reference: &[u8], partial: &[u8], clip: Bounds<u32>) -> io::Result<()> {
     for (y, (reference_row, observed)) in
       (0..).zip(reference.chunks_exact(36).zip(partial.chunks_exact(36)))
     {
@@ -1107,5 +1241,48 @@ mod tests {
         assert_eq!(after, expected, "pixel {x}, {y}");
       }
     }
+
+    Ok(())
+  }
+
+  #[test]
+  fn cropping_a_scaled_default_cursor_preserves_the_visible_part() -> io::Result<()> {
+    let logical = Size {
+      width: 5,
+      height: 4,
+    };
+    let Ok(full) = Projection::full(CLIPPING_LAYOUT, logical);
+    let Ok(compact) = Projection::region(
+      FrameLayout {
+        extent: Size {
+          width: 5,
+          height: 3,
+        },
+        pitch: 20,
+      },
+      full.geometry,
+      Point { x: 2, y: 2 },
+    );
+    let cursor = CursorImage::Default(Point { x: 1, y: 1 });
+    let mut reference = [0; 216];
+    let mut cropped = [0; 60];
+    let Ok(()) = paint_projected_cursor(&mut reference, full, cursor);
+    let Ok(()) = paint_projected_cursor(&mut cropped, compact, cursor);
+    assert!(cropped.iter().any(|byte| *byte != 0));
+
+    check_region_pixels(&reference, &cropped)
+  }
+
+  fn check_region_pixels(reference: &[u8; 216], cropped: &[u8; 60]) -> io::Result<()> {
+    let full_rows = reference.chunks_exact(36).skip(2);
+
+    for (full, packed) in full_rows.zip(cropped.chunks_exact(20)) {
+      let expected = full
+        .get(8..28)
+        .ok_or_else(|| io::Error::other(INVALID_SCANOUT))?;
+      assert_eq!(packed, expected);
+    }
+
+    Ok(())
   }
 }

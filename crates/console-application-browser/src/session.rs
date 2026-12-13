@@ -30,7 +30,7 @@ fn renderer(name: &str) -> core::result::Result<Option<Renderer>, console_core_n
 }
 
 #[must_use]
-fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> {
+pub(crate) fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> {
   let Ok(length) = fixed_index(text.len());
   let allowed = text == BLANK
     || text.starts_with("https://")

@@ -44,8 +44,11 @@ pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(configuration) = configuration();
   let Ok(way_back) = Row::back(&configuration, move |showing| leaving(showing));
-  let Ok(naming) = Row::naming("Search Engine", Aside(""));
-  let mut rows = vec![way_back, naming];
+  let Ok(naming) = Row::naming("Web search engine", Aside(""));
+  let Ok(sources) = crate::search_sources::rows();
+  let mut rows = vec![way_back];
+  rows.extend(sources);
+  rows.push(naming);
 
   for offered in &engines::EVERY {
     let Ok(mark) = Selection::from(offered.key == engine).mark();

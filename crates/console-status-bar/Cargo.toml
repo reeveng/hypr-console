@@ -29,6 +29,7 @@ console-operating-system-wall-clock-local.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
 console-operating-system-linux.workspace = true
+console-operating-system-resource-usage.workspace = true
 console-concurrency.workspace = true
 console-applications.workspace = true
 console-bluetooth-client.workspace = true

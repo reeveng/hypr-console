@@ -20,12 +20,13 @@ pub use console_application_settings_controls::{level, words};
 pub use console_application_settings_display::{
   display, learned, light, screen, screens, size, turning,
 };
-pub use console_application_settings_general::{defaults, hours, machine, named};
+pub use console_application_settings_general::{defaults, hours, machine, named, search_sources};
 pub use console_application_settings_language::languages;
 pub use console_application_settings_network::{bluetooth, network_code, wifi};
 pub use console_application_settings_security::login;
 pub use console_application_settings_sound::{rocker, sound};
 pub use console_application_settings_wallpaper::wallpaper;
+pub use console_status_bar::settings::SettingsTab;
 
 pub use card::{COMMAND, WHO, card, door};
 

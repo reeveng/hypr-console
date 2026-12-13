@@ -11,7 +11,7 @@ use console_core_number_conversion::fitted;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{Moment, Seconds, WattHours};
+use crate::{Moment, Power, Seconds, WattHours};
 
 pub const MAX_RECORD_BYTES: u64 = 1_048_576;
 
@@ -31,6 +31,8 @@ struct LoggedMoment {
   gpu: OptionalNumber<f64>,
   #[serde(default)]
   percent: OptionalNumber<i32>,
+  #[serde(default)]
+  power: OptionalNumber<Power>,
   #[serde(default)]
   busy: LoggedAmounts,
   #[serde(default)]
@@ -98,6 +100,10 @@ pub fn of(text: &str) -> Result<Option<Moment>, Never> {
     draw: logged.draw.0,
     gpu: logged.gpu.0,
     percent: logged.percent.0,
+    power: match logged.power.0 {
+      Some(recorded) => recorded,
+      None => Power::default(),
+    },
     busy: logged.busy.0,
     held: logged.held.0,
     restarts: logged.restarts.0,

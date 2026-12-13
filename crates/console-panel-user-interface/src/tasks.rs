@@ -56,6 +56,7 @@ use console_program_contract::{Answer, Command, ExitStatus, Notification};
 use console_program_lifetime::{Insistence, Interruption};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Reporter, Streams};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::page::{
   Act, ActionOutcome, Progress, Retained, Row, Showing, Subject, WhileRunning, YET, retained,
@@ -350,12 +351,162 @@ pub fn shown(rows: Vec<Row>, running: &Running) -> Result<Vec<Row>, Never> {
   )
 }
 
+#[derive(Default)]
+pub(super) struct TaskRows {
+  tracked: Vec<TrackedRow>,
+  observed: Option<u64>,
+}
+
+struct TrackedRow {
+  index: u64,
+  original: Row,
+}
+
+enum RevisionObservation {
+  Current,
+  Changed,
+  Missing,
+}
+
+impl From<bool> for RevisionObservation {
+  fn from(current: bool) -> Self {
+    match current {
+      true => Self::Current,
+      false => Self::Changed,
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RowChanges {
+  Unchanged,
+  Paint,
+  Layout,
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit044_no_ambient_value",
+  allow(
+    explicit044_no_ambient_value,
+    reason = "task progress crosses independently owned panel actors, so its process-wide revision is the value broadcast to every live drawing loop before each actor reads its own task state"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit068_no_global_mutable_state",
+  expect(
+    explicit068_no_global_mutable_state,
+    reason = "task wakeups can be coalesced across panel surfaces, while the task actor owns the authoritative state"
+  )
+)]
+static TASK_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn progress_changed() -> Result<(), Never> {
+  let _previous = TASK_REVISION.fetch_add(1, Ordering::SeqCst);
+
+  crate::frames::tell(crate::frames::Notice::Rows)
+}
+
+impl TaskRows {
+  pub(super) fn track(&mut self, rows: &[Row]) -> Result<(), Never> {
+    self.observed = None;
+    self.tracked.clear();
+    self
+      .tracked
+      .extend(rows.iter().enumerate().filter_map(|(index, row)| {
+        let Ok(index_2) = console_core_number_conversion::fixed_index(index);
+
+        row.while_running.as_ref().map(|_| TrackedRow {
+          index: index_2,
+          original: row.clone(),
+        })
+      }));
+
+    Ok(())
+  }
+
+  pub(super) fn update(
+    &mut self,
+    rows: &mut [Row],
+    actor: &Actor<Tasks>,
+  ) -> Result<RowChanges, Never> {
+    match self.tracked.as_slice() {
+      [] => return Ok(RowChanges::Unchanged),
+      [_, ..] => {}
+    }
+
+    let revision = TASK_REVISION.load(Ordering::SeqCst);
+
+    let observation = match self.observed {
+      Some(observed) => RevisionObservation::from(observed == revision),
+      None => RevisionObservation::Missing,
+    };
+
+    match observation {
+      RevisionObservation::Current => return Ok(RowChanges::Unchanged),
+      RevisionObservation::Changed | RevisionObservation::Missing => {}
+    }
+
+    let Ok(running) = running_now(actor);
+    let Ok(changes) = self.show(rows, &running);
+    self.observed = Some(revision);
+
+    Ok(changes)
+  }
+
+  fn show(&self, rows: &mut [Row], running: &Running) -> Result<RowChanges, Never> {
+    let mut changes = RowChanges::Unchanged;
+
+    for tracked in &self.tracked {
+      let Ok(index) = ::console_core_number_conversion::fixed_index(
+        match console_core_number_conversion::index::<u64>(tracked.index) {
+          ::core::result::Result::Ok(index) => index,
+        },
+      );
+
+      let (row, named) = match (
+        rows.get_mut(match ::console_core_number_conversion::index(index) {
+          ::core::result::Result::Ok(native_position) => native_position,
+        }),
+        tracked.original.while_running.as_ref(),
+      ) {
+        (Some(row), Some(named)) => (row, named),
+        (None, _) | (_, None) => continue,
+      };
+      let Ok(before) = row.progress();
+      let Ok(after) = running.stands_for(&named.command);
+
+      match (before, after) {
+        (Progress::Idle, Progress::Running) | (Progress::Running, Progress::Idle) => {
+          let Ok(replacement) = with_progress(tracked.original.clone(), after);
+          *row = replacement;
+          changes = match (changes, tracked.original.stacked) {
+            (_, true) | (RowChanges::Layout, false) => RowChanges::Layout,
+            (RowChanges::Unchanged | RowChanges::Paint, false) => RowChanges::Paint,
+          };
+        }
+        (Progress::Idle, Progress::Idle) | (Progress::Running, Progress::Running) => {}
+      }
+    }
+
+    Ok(changes)
+  }
+}
+
 fn lit(row: Row, running: &Running) -> Result<Row, Never> {
   let named = match &row.while_running {
-    Some(named) => named.clone(),
+    Some(named) => named,
     None => return Ok(row),
   };
   let Ok(progress) = running.stands_for(&named.command);
+
+  with_progress(row, progress)
+}
+
+fn with_progress(mut row: Row, progress: Progress) -> Result<Row, Never> {
+  let named = match row.while_running.take() {
+    Some(named) => named,
+    None => return Ok(row),
+  };
 
   Ok(match progress {
     Progress::Idle => Row {
@@ -517,7 +668,7 @@ fn run(
   });
 
   match submitted {
-    Ok(()) => crate::frames::tell(crate::frames::Notice::Rows),
+    Ok(()) => progress_changed(),
     Err(fault) => {
       let Ok(answer) = failed(&command, &fault);
 
@@ -564,6 +715,7 @@ fn completed(
       notification,
     }),
   );
+  let Ok(()) = progress_changed();
 
   for effect in effects {
     match effect {
@@ -576,7 +728,7 @@ fn completed(
     }
   }
 
-  crate::frames::tell(crate::frames::Notice::Rows)
+  Ok(())
 }
 
 fn show_notice(application: Application, notice: &Notification) -> Result<(), Never> {
@@ -714,6 +866,70 @@ mod tests {
     let Ok(row_2) = row.while_running(command, "Pairing");
 
     Ok(row_2)
+  }
+
+  #[test]
+  #[ignore = "opt-in Criterion benchmark of task progress in a populated panel"]
+  fn benchmark_task_row_progress() -> Result<(), Failure> {
+    use criterion::{BatchSize, Criterion};
+    use std::hint::black_box;
+
+    let Ok(command) = pairing("A");
+    let Ok(active) = Started::of(command.clone(), command.clone());
+    let running = Running {
+      started: vec![active],
+    };
+    let idle = Running::default();
+    let Ok(untouched) = Row::placeholder("Other entry");
+    let mut rows = vec![untouched; 4_095];
+    let active_row = row_for(&command)?;
+    rows.push(active_row);
+    let mut tracked = TaskRows::default();
+    let Ok(()) = tracked.track(&rows);
+    let mut criterion = Criterion::default().without_plots().sample_size(50);
+    let mut group = criterion.benchmark_group("task_row_progress");
+
+    let _all = group.bench_function("full_list_running_then_idle", |bench| {
+      bench.iter_batched(
+        || (rows.clone(), rows.clone()),
+        |(first, second)| (shown(first, &running), shown(second, &idle)),
+        BatchSize::PerIteration,
+      );
+    });
+    let _tracked = group.bench_function("tracked_row_running_then_idle", |bench| {
+      bench.iter_batched(
+        || rows.clone(),
+        |mut visible| {
+          let Ok(started) = tracked.show(black_box(&mut visible), &running);
+          let Ok(ended) = tracked.show(black_box(&mut visible), &idle);
+          (started, ended)
+        },
+        BatchSize::PerIteration,
+      );
+    });
+    group.finish();
+
+    Ok(())
+  }
+
+  #[test]
+  fn progress_on_a_wrapped_row_invalidates_its_layout() -> Result<(), Failure> {
+    let Ok(command) = pairing("A");
+    let Ok(started) = Started::of(command.clone(), command.clone());
+    let mut row = row_for(&command)?;
+    row.stacked = true;
+    let mut rows = vec![row];
+    let mut tracked = TaskRows::default();
+    let Ok(()) = tracked.track(&rows);
+    let Ok(changed) = tracked.show(
+      &mut rows,
+      &Running {
+        started: vec![started],
+      },
+    );
+    assert!(matches!(changed, RowChanges::Layout));
+
+    Ok(())
   }
 
   #[test]

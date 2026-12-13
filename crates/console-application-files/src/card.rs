@@ -250,7 +250,7 @@ impl PositionWriter {
 
 fn stand_where_asked(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), Never> {
   let here = here_of(held, tab)?;
-  let Ok(things) = LocalFiles::run(listing::read(&here));
+  let Ok(things) = LocalFiles::run(listing::read(&here, None));
   let names = things.into_iter().map(|thing| thing.name).collect();
 
   press(held, FilesEvent::Arrived { tab, names }, showing)
@@ -434,7 +434,7 @@ fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, N
     None => {}
   }
 
-  let Ok(things) = LocalFiles::run(listing::read(here));
+  let Ok(things) = LocalFiles::run(listing::read(here, None));
   let room = listing::wants_room(&things)?;
   let Ok(store) = cache_store();
 
@@ -483,6 +483,9 @@ fn with_the_room(rows: Vec<Row>, room: Room) -> Result<Vec<Row>, Never> {
 }
 
 fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<Vec<Row>, Never> {
+  use console_core_time::MonotonicClock;
+  use console_response_times::{LocalTiming, Wait, Waiting, observation};
+
   let folder = called(held, tab)?;
   let leaving = held.clone();
 
@@ -491,13 +494,23 @@ fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<
   });
   let mut rows = vec![way_back];
 
-  let found = looking::under(here, word, &|path| LocalFiles::run(listing::read(path)))?;
+  let Ok(context) = LocalTiming::run(observation::here());
+  let Ok(mut timing) = LocalTiming::run(Waiting::here(Wait {
+    who: "files",
+    what: "search",
+  }));
+  let Ok(()) = timing.observed(context);
+  let Ok(searched) = LocalFiles::run(looking::search(here, word));
+  let Ok(()) = LocalTiming::run(timing.mark("search"));
+  let Ok(()) = search_notes(&mut timing, &searched);
+  let found = searched.found;
 
   match found.len() {
     0 => {
       let Ok(row) = Row::placeholder("No Results");
 
       rows.push(row);
+      let Ok(()) = finish_search_timing(timing);
 
       return Ok(rows);
     }
@@ -507,6 +520,7 @@ fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<
   let Ok(store) = cache_store();
   let things: Vec<Entry> = found.iter().map(|one| one.thing.clone()).collect();
   let room = listing::wants_room(&things)?;
+  let mut thumbnails = console_core_time::Duration::ZERO;
 
   for one in found {
     let at = match one.at(here) {
@@ -517,13 +531,75 @@ fn found_rows(held: &ActorAddress, tab: u32, here: &Path, word: &str) -> Result<
       Some(holding) => holding.to_path_buf(),
       None => here.to_path_buf(),
     };
+    let Ok(started) = LocalTiming.now();
     let picture = picture(&store, &holding, &one.thing, room)?;
+    let Ok(finished) = LocalTiming.now();
+    thumbnails = thumbnails.saturating_add(finished.saturating_duration_since(started));
     let row = found_row(held, tab, &one, &at, &picture)?;
 
     rows.push(row);
   }
 
-  with_the_room(rows, room)
+  let Ok(adjusted) = with_the_room(rows, room);
+  let Ok(()) = LocalTiming::run(timing.mark("result rows"));
+  let Ok(thumbnail_us) = console_core_number_conversion::fitted::<_, u64>(thumbnails.as_micros());
+  let Ok(()) = timing.counted("thumbnail_lookup_us", thumbnail_us);
+  let Ok(()) = finish_search_timing(timing);
+
+  Ok(adjusted)
+}
+
+fn finish_search_timing(mut timing: console_response_times::Waiting) -> Result<(), Never> {
+  use console_response_times::{LocalTiming, monotonic_now};
+
+  let Ok(finished) = LocalTiming::run(monotonic_now());
+
+  match finished {
+    Some(at) => {
+      let Ok(nanoseconds) = console_core_number_conversion::fitted::<_, u64>(at.as_nanos());
+      let Ok(()) = timing.counted("finished_monotonic_ns", nanoseconds);
+    }
+    None => {}
+  }
+
+  LocalTiming::run(timing.finish())
+}
+
+fn search_notes(
+  timing: &mut console_response_times::Waiting,
+  searched: &looking::Searched,
+) -> Result<(), Never> {
+  use console_core_number_conversion::fitted;
+
+  let Ok(matches) = fitted::<_, u64>(searched.found.len());
+  let Ok(types) = fitted::<_, u64>(searched.types.as_micros());
+  let Ok(read) = fitted::<_, u64>(searched.directory_work.as_micros());
+  let Ok(sort) = fitted::<_, u64>(searched.sort_work.as_micros());
+
+  for (name, value) in [
+    ("directories", searched.directories),
+    ("entries", searched.entries),
+    ("matches", matches),
+    ("parallel_batches", searched.parallel_batches),
+    ("worker_limit", searched.worker_limit),
+    ("file_types_us", types),
+    ("directory_read_work_us", read),
+    ("sort_work_us", sort),
+  ] {
+    let Ok(()) = timing.counted(name, value);
+  }
+
+  let said = match searched.limit {
+    looking::Limit::None => "none",
+    looking::Limit::Directories => "directories",
+    looking::Limit::Matches => "matches",
+    looking::Limit::Both => "both",
+  };
+
+  timing.add_note(console_response_times::Note {
+    name: "limit",
+    said,
+  })
 }
 
 fn found_row(
@@ -1016,11 +1092,7 @@ fn launch_with(app: &Application, path: &Path) -> Result<Handler, Never> {
   let desktop = app.path.clone();
   let path_2 = path.to_path_buf();
 
-  Handler::call(move |_| {
-    let Ok(()) = crate::open_with::started(&desktop, &path_2);
-
-    ActionOutcome::Close
-  })
+  Handler::after_close(move || crate::open_with::started(&desktop, &path_2))
 }
 
 fn deed_row(
@@ -1691,6 +1763,13 @@ mod tests {
 
     fn ask(&self, _question: &str, _then: Answer) {}
 
+    fn ask_with_validation(
+      &self,
+      _question: &str,
+      _then: console_panel_user_interface::page::ValidatedAnswer,
+    ) {
+    }
+
     fn ask_aloud(&self, _question: &str, _initial: Initial<'_>, _then: Answer) {}
 
     fn open_out(&self) {}
@@ -1743,7 +1822,7 @@ mod tests {
       .ok_or("the row should follow the conversion")?;
     let activate = match row.does {
       Some(Handler::Call(activate)) => activate,
-      Some(Handler::Run(_)) | None => {
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
         return Err(Box::<dyn Error>::from("the row must ask before starting"));
       }
     };

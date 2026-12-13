@@ -1,5 +1,6 @@
 //! A folder, in the order it is read and the words it is read in.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use console_content_types::{MimeType, Table};
@@ -37,20 +38,47 @@ impl Default for Entry {
 }
 
 #[must_use]
-pub(crate) fn read<Files: filesystem::FileSystem + Reader>(
-  path: &Path,
+pub(crate) fn file_types<Files: Reader>() -> impl Effect<Table, Never, Files> {
+  |files: &mut Files| {
+    Ok(match Table::here().run(files) {
+      Ok(kinds) => kinds,
+      Err(fault) => {
+        console_core_logging::warn!("nothing says what a file is: {fault}");
+
+        Table::default()
+      }
+    })
+  }
+}
+
+#[must_use]
+pub(crate) fn read<'listing, Files: filesystem::FileSystem + Reader>(
+  path: &'listing Path,
+  types: Option<&'listing Table>,
+) -> impl Effect<Vec<Entry>, Never, Files> {
+  move |files: &mut Files| {
+    let Ok(entries) = read_entries(path, types).run(files);
+
+    sorted(entries)
+  }
+}
+
+#[must_use]
+pub(crate) fn read_entries<'listing, Files: filesystem::FileSystem + Reader>(
+  path: &'listing Path,
+  types: Option<&'listing Table>,
 ) -> impl Effect<Vec<Entry>, Never, Files> {
   move |files: &mut Files| {
     let children = match filesystem::read_directory(path).run(files) {
       Ok(children) => children,
       Err(_unreadable) => return Ok(Vec::new()),
     };
-    let kinds = match Table::here().run(files) {
-      Ok(kinds) => kinds,
-      Err(fault) => {
-        console_core_logging::warn!("nothing says what a file is: {fault}");
+    let kinds = match types {
+      Some(table) => Cow::Borrowed(table),
+      None => {
+        let Ok(table) = file_types().run(files);
 
-        Table::default()
+        Cow::Owned(table)
       }
     };
 
@@ -62,7 +90,7 @@ pub(crate) fn read<Files: filesystem::FileSystem + Reader>(
       entries.extend(entry);
     }
 
-    sorted(entries)
+    Ok(entries)
   }
 }
 
@@ -233,12 +261,10 @@ pub fn visibility(name: &str) -> Result<Shown, Never> {
 }
 
 pub fn sorted(mut things: Vec<Entry>) -> Result<Vec<Entry>, Never> {
-  things.sort_by(|one, other| {
-    let file = |entry: &Entry| matches!(&entry.location, Location::File { .. });
+  things.sort_by_cached_key(|entry| {
+    let is_file = matches!(&entry.location, Location::File { .. });
 
-    file(one)
-      .cmp(&file(other))
-      .then_with(|| one.name.to_lowercase().cmp(&other.name.to_lowercase()))
+    (is_file, entry.name.to_lowercase())
   });
 
   Ok(things)
@@ -336,6 +362,17 @@ mod tests {
     let Ok(names) = names(&things);
 
     assert_eq!(names, ["Apple", "banana", "cherry"]);
+  }
+
+  #[test]
+  fn names_that_fold_to_the_same_letters_keep_their_relative_order() {
+    let Ok(lower) = file("éclair", 1);
+    let Ok(upper) = file("ÉCLAIR", 1);
+    let Ok(other) = file("Apple", 1);
+    let Ok(things) = in_order(vec![lower, upper, other]);
+    let Ok(names) = names(&things);
+
+    assert_eq!(names, ["Apple", "éclair", "ÉCLAIR"]);
   }
 
   #[test]

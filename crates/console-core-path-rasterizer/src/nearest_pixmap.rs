@@ -2,7 +2,7 @@
 //! Transformed rectangles use the same fixed-point edge grid as the binary path scanner.
 
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, index, toward_zero_u32};
+use console_core_number_conversion::{fitted, index, toward_zero_i32, toward_zero_u32};
 use console_core_paths::{HasSkewAnswer, IsIdentityAnswer};
 
 use crate::fixed_point::{PixelCoordinate, fdot6};
@@ -145,6 +145,12 @@ impl Nearest<'_> {
       size: wide,
       transform: [self.inverse.sx, self.inverse.tx],
     };
+    let Ok(drawn) = translated_span(source, span, at.x, horizontal);
+
+    match drawn {
+      Drawing::Drawn => return Ok(()),
+      Drawing::Unsupported => {}
+    }
 
     for (x, destination) in (at.x..).zip(span) {
       let Ok(column) = sample(x, horizontal);
@@ -166,6 +172,44 @@ impl Nearest<'_> {
 struct SampleAxis {
   size: u32,
   transform: [f32; 2],
+}
+
+fn translated_span(
+  source: &[[u8; 4]],
+  target: &mut [[u8; 4]],
+  x: u32,
+  axis: SampleAxis,
+) -> Result<Drawing, Never> {
+  const UNIT: u32 = 1.0_f32.to_bits();
+  const HALF_PIXEL_COLUMNS: u32 = 1_u32.wrapping_shl(f32::MANTISSA_DIGITS.saturating_sub(1));
+  let [scale, offset] = axis.transform;
+
+  match (
+    scale.to_bits(),
+    offset.fract().abs().to_bits(),
+    axis.size.cmp(&HALF_PIXEL_COLUMNS),
+  ) {
+    (UNIT, 0, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
+    _ => return Ok(Drawing::Unsupported),
+  }
+
+  let Ok(shift) = toward_zero_i32(f64::from(offset));
+  let first = i64::from(x).saturating_add(i64::from(shift));
+  let column = match u64::try_from(first) {
+    Ok(column) => column,
+    Err(_before_source) => return Ok(Drawing::Unsupported),
+  };
+  let Ok(start) = index(column);
+  let pixels = match source.get(start..start.saturating_add(target.len())) {
+    Some(pixels) => pixels,
+    None => return Ok(Drawing::Unsupported),
+  };
+
+  for (destination, pixel) in target.iter_mut().zip(pixels) {
+    let Ok(()) = over(destination, *pixel);
+  }
+
+  Ok(Drawing::Drawn)
 }
 
 fn sample(coordinate: u32, axis: SampleAxis) -> Result<u32, Never> {
@@ -234,12 +278,21 @@ mod tests {
     };
 
     for scale in [0.5, 0.75, 1.0, 1.3, 1.5, 2.0] {
-      for offset in [-1.5, 0.0, 0.25, 0.5, 1.75, 5.0] {
+      for (x, y) in [
+        (-1.5, -1.5),
+        (-2.0, 3.0),
+        (0.0, 0.0),
+        (0.25, 0.25),
+        (0.5, 0.5),
+        (1.75, 1.75),
+        (3.0, -1.0),
+        (5.0, 7.0),
+      ] {
         let transform = Transform {
           sx: scale,
           sy: scale,
-          tx: offset,
-          ty: offset,
+          tx: x,
+          ty: y,
           ..identity
         };
         let Ok(target) = Pixmap::new(8, 8);
@@ -254,7 +307,7 @@ mod tests {
         let Ok(()) =
           optimized.draw_pixmap(0, 0, source, &PixmapPaint::default(), transform, None);
 
-        assert_eq!(actual, expected, "scale {scale}, offset {offset}");
+        assert_eq!(actual, expected, "scale {scale}, offset ({x}, {y})");
       }
     }
 

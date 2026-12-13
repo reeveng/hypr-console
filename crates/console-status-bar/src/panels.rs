@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use console_compositor::Layer;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_onscreen::Up;
 
 use crate::settings::SettingsTab;
@@ -173,7 +175,7 @@ impl Panels {
     Ok(lit.as_ref().map_or(Lit::No, |_| Lit::Yes))
   }
 
-  fn with(mut self, panel: Panel, phase: Phase) -> Result<Self, Never> {
+  fn set_phase(&mut self, panel: Panel, phase: Phase) -> Result<(), Never> {
     match phase {
       Phase::Closed => {
         let _was = self.phases.remove(&panel);
@@ -183,28 +185,40 @@ impl Panels {
       }
     }
 
-    Ok(self)
+    Ok(())
   }
 
-  fn displaced_by(self, coming: Panel) -> Result<Self, Never> {
+  pub(super) fn press(&mut self, panel: Panel) -> Result<PanelEffect, Never> {
+    let Ok(phase) = self.phase(panel);
+    let Ok(next) = pressed(phase);
+
+    match next {
+      Phase::Opening(_) => {
+        let Ok(()) = self.displaced_by(panel);
+      }
+      Phase::Closed | Phase::Open | Phase::Closing(_) => {}
+    }
+
+    let Ok(()) = self.set_phase(panel, next);
+
+    Ok(PanelEffect::Start(panel))
+  }
+
+  fn displaced_by(&mut self, coming: Panel) -> Result<(), Never> {
     let Ok(drawn) = coming.drawn();
 
     match drawn {
-      Presentation::ByTheKeyboard => Ok(self),
-      Presentation::AsAPicker => Ok(Panels {
-        phases: self
-          .phases
-          .into_iter()
-          .map(|(panel, phase)| {
-            let Ok(drawn_2) = panel.drawn();
-            let Ok(next) = displaced(phase, drawn_2, coming);
-
-            (panel, next)
-          })
-          .collect(),
-        visible: self.visible,
-      }),
+      Presentation::ByTheKeyboard => {}
+      Presentation::AsAPicker => {
+        for (panel, phase) in &mut self.phases {
+          let Ok(presentation) = panel.drawn();
+          let Ok(next) = displaced(*phase, presentation, coming);
+          *phase = next;
+        }
+      }
     }
+
+    Ok(())
   }
 
   fn shown(self, up: &[Panel]) -> Result<Self, Never> {
@@ -294,7 +308,7 @@ fn ended(phase: Phase) -> Result<Phase, Never> {
   })
 }
 
-impl Machine for Panels {
+impl SingleEffectMachine for Panels {
   type Input = ();
   type State = Panels;
   type Request = PanelEvent;
@@ -303,27 +317,22 @@ impl Machine for Panels {
   fn initialize(
     _input: &(),
     _previous: Option<Panels>,
-    _effects: &mut Queue<PanelEffect>,
-  ) -> Result<Panels, Never> {
-    Ok(Panels::default())
+  ) -> Result<SingleTransition<Panels, PanelEffect>, Never> {
+    Ok(SingleTransition {
+      state: Panels::default(),
+      effect: None,
+    })
   }
 
   fn handle(
-    panels: Panels,
+    mut panels: Panels,
     event: PanelEvent,
-    effects: &mut Queue<PanelEffect>,
-  ) -> Result<Panels, Never> {
-    match event {
+  ) -> Result<SingleTransition<Panels, PanelEffect>, Never> {
+    let effect = match event {
       PanelEvent::Pressed(panel) => {
-        let Ok(phase) = panels.phase(panel);
-        let Ok(next) = pressed(phase);
-        let Ok(()) = effects.offer(PanelEffect::Start(panel));
-        let Ok(cleared) = match next {
-          Phase::Opening(_) => panels.displaced_by(panel),
-          Phase::Closed | Phase::Open | Phase::Closing(_) => Ok(panels),
-        };
+        let Ok(effect) = panels.press(panel);
 
-        cleared.with(panel, next)
+        Some(effect)
       }
       PanelEvent::Ended(panel) => {
         let Ok(phase) = panels.phase(panel);
@@ -333,10 +342,22 @@ impl Machine for Panels {
           Presentation::ByTheKeyboard => Ok(phase),
         };
 
-        panels.with(panel, next)
+        let Ok(()) = panels.set_phase(panel, next);
+
+        None
       }
-      PanelEvent::Shown(up) => panels.shown(&up),
-    }
+      PanelEvent::Shown(up) => {
+        let Ok(shown) = panels.shown(&up);
+        panels = shown;
+
+        None
+      }
+    };
+
+    Ok(SingleTransition {
+      state: panels,
+      effect,
+    })
   }
 }
 
@@ -387,12 +408,16 @@ pub fn on_screen(layers: &[Layer], tab: Option<&str>) -> Result<Vec<Panel>, Neve
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_state_machine::run_from;
 
   fn after(events: &[PanelEvent]) -> Result<Panels, Never> {
-    let Ok(trace) = run_from::<Panels>(Panels::default(), events);
+    let mut panels = Panels::default();
 
-    Ok(trace.state)
+    for event in events {
+      let Ok(next) = Panels::handle(panels, event.clone());
+      panels = next.state;
+    }
+
+    Ok(panels)
   }
 
   #[test]
@@ -413,22 +438,18 @@ mod tests {
 
   #[test]
   fn a_press_asks_for_its_panel_whichever_way_it_goes() {
-    let Ok(trace) = run_from::<Panels>(
-      Panels::default(),
-      &[
-        PanelEvent::Pressed(Panel::Calendar),
-        PanelEvent::Pressed(Panel::Calendar),
-      ],
-    );
+    let calendar = Panel::Calendar;
+    let Ok(opening) = Panels::handle(Panels::default(), PanelEvent::Pressed(calendar));
+    let Ok(waiting) = Panels::handle(opening.state, PanelEvent::Shown(vec![]));
+    let Ok(closing) = Panels::handle(waiting.state, PanelEvent::Pressed(calendar));
+    let Ok(ended) = Panels::handle(closing.state, PanelEvent::Ended(calendar));
+
+    assert_eq!(opening.effect, Some(PanelEffect::Start(calendar)));
+    assert_eq!(waiting.effect, None);
+    assert_eq!(closing.effect, Some(PanelEffect::Start(calendar)));
+    assert_eq!(ended.effect, None);
     assert_eq!(
-      trace.effects(),
-      Ok(vec![
-        PanelEffect::Start(Panel::Calendar),
-        PanelEffect::Start(Panel::Calendar)
-      ])
-    );
-    assert_eq!(
-      trace.state.lit(Panel::Calendar),
+      ended.state.lit(calendar),
       Ok(Lit::No),
       "the compositor has never shown the calendar"
     );
@@ -452,7 +473,7 @@ mod tests {
       (PanelEvent::Ended(calendar), Lit::Yes),
       (PanelEvent::Shown(vec![]), Lit::No),
     ] {
-      let Ok(next) = Panels::transition(panels, event);
+      let Ok(next) = Panels::handle(panels, event);
       panels = next.state;
       assert_eq!(panels.lit(calendar), Ok(lit));
     }

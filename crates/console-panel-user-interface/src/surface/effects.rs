@@ -7,8 +7,10 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_input_text::TextField;
 
-use super::{CardModel, Opened, Prompt, Reveal, Secret, Sure, nth, stood_on, zoomed_to};
-use crate::page::{Answer, Confirmation, Initial, Row, Showing, Subject};
+use super::{
+  CardModel, Opened, Prompt, PromptAnswer, Reveal, Secret, Sure, nth, stood_on, zoomed_to,
+};
+use crate::page::{Answer, Confirmation, Initial, Row, Showing, Subject, ValidatedAnswer};
 use crate::tasks::{self, Task};
 use crate::{background_job, marks};
 
@@ -220,13 +222,15 @@ impl Showing for Front {
   fn forget_typing(&self) {}
 
   fn ask(&self, question: &str, then: Answer) {
-    self.asking.replace(Some(Prompt {
-      question: question.to_string(),
-      typed: TextField::default(),
-      secret: Secret::Hidden,
-      then,
-      identity: 0,
-    }));
+    let Ok(prompt) = Prompt::hidden(question, PromptAnswer::Plain(then));
+
+    self.asking.replace(Some(prompt));
+  }
+
+  fn ask_with_validation(&self, question: &str, then: ValidatedAnswer) {
+    let Ok(prompt) = Prompt::hidden(question, PromptAnswer::Validated(then));
+
+    self.asking.replace(Some(prompt));
   }
 
   fn ask_aloud(&self, question: &str, initial: Initial<'_>, then: Answer) {
@@ -236,7 +240,7 @@ impl Showing for Front {
       question: question.to_string(),
       typed,
       secret: Secret::No,
-      then,
+      then: PromptAnswer::Plain(then),
       identity: 0,
     }));
   }

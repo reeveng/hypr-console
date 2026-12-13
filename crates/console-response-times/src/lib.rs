@@ -110,6 +110,7 @@ const NOT_SAID: f64 = 0.0;
 const LOADAVG: &str = "/proc/loadavg";
 
 pub use writing::{LocalJournal, flush};
+pub mod observation;
 
 pub const PRESSED: &str = "CONSOLE_PRESSED";
 
@@ -344,6 +345,12 @@ impl Waiting {
     self
       .notes
       .push((name.to_string(), line::Value::Count(many)));
+
+    Ok(())
+  }
+
+  pub fn observed(&mut self, context: observation::Context) -> Result<(), Never> {
+    self.notes.extend(context.notes);
 
     Ok(())
   }

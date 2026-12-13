@@ -42,10 +42,10 @@ use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::Base;
 use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
-use console_program_runtime::commands::Platform;
+use console_program_contract::{Command, ExitStatus};
+use console_program_runtime::commands::{self, Platform, Streams};
 
 use crate::notes::{LocalNotes, PanelStorage};
-use crate::running;
 
 pub trait ObservationServices {
   type Storage: PanelStorage;
@@ -170,9 +170,21 @@ pub fn run_and_note<'note, Dependency: ObservationServices>(
   rest: &'note [&'note str],
 ) -> impl Effect<String, Never, Dependency> + 'note {
   move |observations: &mut Dependency| {
-    let Ok(said) = running::run_output(program, rest).run(observations.commands());
-    let Ok(()) = keep(note, said.as_bytes()).run(observations);
-    Ok(said)
+    let Ok(command) = Command::external(program, rest);
+    let result = commands::run(&command, Streams::COLLECT).run(observations.commands());
+
+    match result {
+      Ok(answer) => match answer.status {
+        ExitStatus::Success => {
+          let said = answer.output.trim().to_owned();
+          let Ok(()) = keep(note, said.as_bytes()).run(observations);
+
+          Ok(said)
+        }
+        ExitStatus::Failure(_) | ExitStatus::Interrupt => last(note).run(observations),
+      },
+      Err(_would_not_start) => last(note).run(observations),
+    }
   }
 }
 

@@ -67,6 +67,17 @@ pub fn battery_rows(
   levels: console_battery::Levels,
   guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
+  let Ok(mut rows) = power_rows();
+  let Ok(speeds) = power_modes(running);
+  rows.extend(speeds);
+
+  let Ok(dwindling) = dwindling(levels, guard);
+  rows.extend(dwindling);
+
+  Ok(rows)
+}
+
+pub(crate) fn power_modes(running: Option<&str>) -> Result<Vec<Row>, Never> {
   let Ok(how_fast_the_machine_runs) = LocalLocale::run(text(&Word::PowerMode));
   let running_3 = running.and_then(|running_2| {
     Profile::ALL
@@ -74,7 +85,7 @@ pub fn battery_rows(
       .copied()
       .find(|profile| profile.written() == Ok(running_2))
   });
-  let Ok(speeds) = one_of(
+  one_of(
     &how_fast_the_machine_runs,
     (&Profile::ALL, running_3),
     |profile| {
@@ -84,16 +95,7 @@ pub fn battery_rows(
 
       Ok(Offered { said, runs })
     },
-  );
-  let Ok(mut rows) = power_rows();
-
-  rows.extend(speeds);
-
-  let Ok(dwindling) = dwindling(levels, guard);
-
-  rows.extend(dwindling);
-
-  Ok(rows)
+  )
 }
 
 enum ChargeLimitLabel {

@@ -78,6 +78,7 @@ flowchart LR
         console_operating_system_compute["console-operating-system-compute"]
         console_operating_system_file_watching["console-operating-system-file-watching"]
         console_operating_system_processor_budget["console-operating-system-processor-budget"]
+        console_operating_system_resource_usage["console-operating-system-resource-usage"]
         console_operating_system_wall_clock["console-operating-system-wall-clock"]
         console_application_calculator_configuration["console-application-calculator-configuration"]
         console_palette["console-palette"]
@@ -131,6 +132,7 @@ flowchart LR
     console_operating_system_file_watching --> console_core_state_machine
     console_operating_system_file_watching --> console_program_contract
     console_operating_system_processor_budget --> console_core_state_machine
+    console_operating_system_resource_usage --> console_core_state_machine
     console_operating_system_wall_clock --> console_core_state_machine
     console_application_calculator_configuration --> console_core_state_machine
     console_application_calculator_configuration --> console_program_runtime
@@ -198,6 +200,7 @@ flowchart LR
     console_operating_system_linux_interprocess_communication --> console_operating_system_unix
     console_operating_system_linux_resource_usage --> console_operating_system_battery
     console_operating_system_linux_resource_usage --> console_operating_system_battery_linux
+    console_operating_system_linux_resource_usage --> console_operating_system_resource_usage
     console_operating_system_linux_resource_usage --> console_program_lifetime
     console_operating_system_linux_vulkan --> console_core_state_machine
     console_operating_system_linux_vulkan --> console_operating_system_files

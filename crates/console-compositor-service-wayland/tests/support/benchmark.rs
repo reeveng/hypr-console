@@ -355,59 +355,170 @@ fn alternating_buffer(
 }
 
 #[test]
-#[ignore = "opt-in nested input benchmark"]
+#[ignore = "opt-in Criterion benchmark of nested input feedback"]
+#[cfg_attr(
+  dylint_lib = "explicit047_no_captured_permission",
+  expect(
+    explicit047_no_captured_permission,
+    reason = "Criterion iter_custom accepts only an iteration count, so its closure owns the mutable nested-display fixture"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "Criterion iter_custom must return a Duration and has no error channel; a failed sample must fail the benchmark rather than record a false latency"
+  )
+)]
 fn benchmark_nested_input() -> Result<()> {
   let directory = super::LocalTemporaryDirectories::run(super::private("input-benchmark"))?;
   let socket = directory.join("host");
   let host = super::host::Host::start(&socket)?;
   let mut server = Server::launch_at(directory, Some(&socket), None)?;
-  let mut client = Client::connect(&server)?;
-  let _keyboard = client.seat.get_keyboard(&client.queue.handle(), ());
-  let window = client.window("console-input-benchmark")?;
-  let dark_color = [0x22, 0x22, 0x22, 0xff];
-  let light_color = [0xdd, 0xdd, 0xdd, 0xff];
-  let dark = client.color_buffer(dark_color)?;
-  let light = client.color_buffer(light_color)?;
-  host.send(super::host::Event::Enter { x: 50.0, y: 30.0 })?;
-  host.send(super::host::Event::Click)?;
-  super::expect_keyboard_focus(&mut client, &window)?;
+  let mut input = NestedInput::open(&host, &server)?;
+  input.report()?;
+  let mut criterion = criterion::Criterion::default()
+    .without_plots()
+    .warm_up_time(Duration::from_secs(1))
+    .measurement_time(Duration::from_secs(3));
+  let _elapsed = criterion.bench_function("nested_input/dispatch_to_feedback_commit", |bench| {
+    bench.iter_custom(|iterations| match input.measure_commits(iterations) {
+      Ok(elapsed) => elapsed,
+      Err(fault) => panic!("measuring nested input feedback: {fault}"),
+    });
+  });
 
-  let mut input_to_client = Vec::new();
-  let mut input_to_callback = Vec::new();
-  let mut input_to_pixel = Vec::new();
-
-  for tag in 1_u32..=64 {
-    let Ok(started) = SystemMonotonicClock::observe();
-    host.send(super::host::Event::Key)?;
-    wait_for_key(&mut client, 30)?;
-    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-    input_to_client.push(elapsed);
-    let (buffer, color) = match tag.wrapping_rem(2) {
-      0 => (&dark, dark_color),
-      _ => (&light, light_color),
-    };
-    frame(&mut client, &window, buffer, tag)?;
-    let Ok(callback_latency) = SystemMonotonicClock::elapsed_since(started);
-    input_to_callback.push(callback_latency);
-    let pixel = desktop_shell::capture_pixel(&mut client, [100, 100])?;
-    assert_eq!(pixel, color);
-    let Ok(pixel_latency) = SystemMonotonicClock::elapsed_since(started);
-    input_to_pixel.push(pixel_latency);
-  }
-
-  report("nested host input to client key", &mut input_to_client)?;
-  report(
-    "nested host input to frame callback",
-    &mut input_to_callback,
-  )?;
-
-  report(
-    "nested host input to correct captured pixel",
-    &mut input_to_pixel,
-  )?;
-
+  drop(input);
   server.stop()?;
   host.stop()
+}
+
+struct NestedInput<'host> {
+  host: &'host super::host::Host,
+  client: Client,
+  window: Window,
+  dark: wl_buffer::WlBuffer,
+  light: wl_buffer::WlBuffer,
+  tag: u32,
+}
+
+struct FeedbackSample {
+  delivery: Duration,
+  commit: Duration,
+  callback: Duration,
+  pixel: Duration,
+}
+
+impl<'host> NestedInput<'host> {
+  const DARK: [u8; 4] = [0x22, 0x22, 0x22, 0xff];
+  const LIGHT: [u8; 4] = [0xdd, 0xdd, 0xdd, 0xff];
+
+  fn open(host: &'host super::host::Host, server: &Server) -> Result<Self> {
+    let mut client = Client::connect(server)?;
+    let _keyboard = client.seat.get_keyboard(&client.queue.handle(), ());
+    let window = client.window("console-input-benchmark")?;
+    let dark = client.color_buffer(Self::DARK)?;
+    let light = client.color_buffer(Self::LIGHT)?;
+    host.send(super::host::Event::Enter { x: 50.0, y: 30.0 })?;
+    host.send(super::host::Event::Click)?;
+    super::expect_keyboard_focus(&mut client, &window)?;
+
+    Ok(Self {
+      host,
+      client,
+      window,
+      dark,
+      light,
+      tag: 0,
+    })
+  }
+
+  fn sample(&mut self) -> Result<FeedbackSample> {
+    let Ok(started) = SystemMonotonicClock::observe();
+    self.host.send(super::host::Event::Key)?;
+    wait_for_key(&mut self.client, 30)?;
+    let Ok(dispatched) = SystemMonotonicClock::observe();
+    self.tag = self.tag.wrapping_add(1);
+    let (buffer, color) = match self.tag.wrapping_rem(2) {
+      0 => (&self.dark, Self::DARK),
+      _ => (&self.light, Self::LIGHT),
+    };
+    let _callback = self
+      .window
+      .surface
+      .frame(&self.client.queue.handle(), self.tag);
+    let Ok(()) = commit(&self.window, buffer);
+    self.client._connection.flush()?;
+    let Ok(committed) = SystemMonotonicClock::observe();
+    let commit = committed.duration_since(dispatched);
+
+    match Equality::from(commit <= Duration::from_millis(1)) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return Err(Failure::from(std::io::Error::other(format!(
+          "feedback commit took {commit:?}, over the 1 ms budget"
+        ))));
+      }
+    }
+
+    wait_for_frame(&mut self.client, self.tag)?;
+    let Ok(callback) = SystemMonotonicClock::elapsed_since(started);
+    let captured = desktop_shell::capture_pixel(&mut self.client, [100, 100])?;
+
+    match Equality::from(captured == color) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return Err(Failure::from(format!(
+          "captured pixel {captured:?} did not match committed color {color:?}"
+        )));
+      }
+    }
+
+    let Ok(pixel) = SystemMonotonicClock::elapsed_since(started);
+
+    Ok(FeedbackSample {
+      delivery: dispatched.duration_since(started),
+      commit,
+      callback,
+      pixel,
+    })
+  }
+
+  fn measure_commits(&mut self, iterations: u64) -> Result<Duration> {
+    let mut elapsed = Duration::ZERO;
+
+    for _ in 0..iterations {
+      let sample = self.sample()?;
+      elapsed = elapsed.saturating_add(sample.commit);
+    }
+
+    Ok(elapsed)
+  }
+
+  fn report(&mut self) -> Result<()> {
+    const BUDGET: Duration = Duration::from_millis(1);
+    let mut deliveries = Vec::new();
+    let mut commits = Vec::new();
+    let mut callbacks = Vec::new();
+    let mut pixels = Vec::new();
+
+    for _ in 0..256 {
+      let sample = self.sample()?;
+      deliveries.push(sample.delivery);
+      commits.push(sample.commit);
+      callbacks.push(sample.callback);
+      pixels.push(sample.pixel);
+    }
+
+    let Ok(missed) = console_core_number_conversion::fixed_index(
+      commits.iter().filter(|elapsed| **elapsed > BUDGET).count(),
+    );
+    println!("dispatch_to_feedback_commit_over_1ms={missed}");
+    report("nested host input to client key", &mut deliveries)?;
+    report("client key dispatch to feedback commit", &mut commits)?;
+    report("nested host input to frame callback", &mut callbacks)?;
+    report("nested host input to correct captured pixel", &mut pixels)
+  }
 }
 
 #[test]
@@ -440,7 +551,16 @@ fn benchmark_workspace_switch() -> Result<()> {
       serde_json::json!({"action": "switch_workspace", "workspace": workspace}),
     )?;
     let pixel = desktop_shell::capture_pixel(&mut client, [100, 100])?;
-    assert_eq!(pixel, color);
+
+    match Equality::from(pixel == color) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return Err(Failure::from(format!(
+          "captured pixel {pixel:?} did not match workspace color {color:?}"
+        )));
+      }
+    }
+
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
     samples.push(elapsed);
   }
@@ -449,6 +569,100 @@ fn benchmark_workspace_switch() -> Result<()> {
     "workspace switch request to correct captured pixel",
     &mut samples,
   )?;
+  server.stop()
+}
+
+#[test]
+#[ignore = "opt-in Criterion benchmark of a dismissal on a private compositor"]
+#[cfg_attr(
+  dylint_lib = "explicit047_no_captured_permission",
+  expect(
+    explicit047_no_captured_permission,
+    reason = "Criterion iter_custom accepts only an iteration count, so its closure owns the mutable Wayland fixture"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit004_no_panic",
+  expect(
+    explicit004_no_panic,
+    reason = "Criterion iter_custom must return a Duration and has no error channel; a failed sample must fail the benchmark rather than record a false latency"
+  )
+)]
+fn benchmark_surface_dismissal() -> Result<()> {
+  use console_core_geometry::Size;
+  use console_wayland::surface::{
+    Anchor, Keyboard, Margin, Room, Surface, Under, Wanted, Window,
+  };
+  let mut server = Server::start()?;
+  let (mut surface, connection) = server.drawing()?;
+  let window = Window {
+    app_id: "dismissal-benchmark".to_string(),
+    title: "Dismissal benchmark".to_string(),
+  };
+  let panel = Wanted {
+    namespace: "dismissal-benchmark".to_string(),
+    anchor: Anchor::TopRight,
+    size: Size {
+      width: 320,
+      height: 240,
+    },
+    margin: Margin {
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    },
+    keyboard: Keyboard::Declines,
+    room: Room::Around,
+    under: Under::None,
+  };
+
+  enum Mode {
+    Window,
+    Layer,
+  }
+
+  let mut measure = |mode: &Mode, iterations| -> Result<Duration> {
+    let mut total = Duration::ZERO;
+
+    for _ in 0..iterations {
+      match mode {
+        Mode::Window => surface.perform(Surface::show_window_sized(&window, panel.size))?,
+        Mode::Layer => surface.perform(Surface::show(&panel))?,
+      }
+
+      surface.perform(Surface::replace(None, |pixels, _, _| {
+        pixels.fill(255);
+        Ok(())
+      }))?;
+      let _mapped = connection.roundtrip()?;
+
+      let Ok(started) = SystemMonotonicClock::observe();
+      let Ok(()) = surface.perform(Surface::hide());
+      let _dismissed = connection.roundtrip()?;
+      let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+      total = total.saturating_add(elapsed);
+    }
+
+    Ok(total)
+  };
+  let mut criterion = criterion::Criterion::default()
+    .without_plots()
+    .warm_up_time(Duration::from_secs(1))
+    .measurement_time(Duration::from_secs(3));
+  let mut group = criterion.benchmark_group("dismissal_acknowledgment");
+
+  for (name, mode) in [("window", Mode::Window), ("layer", Mode::Layer)] {
+    let _trial = measure(&mode, 1)?;
+    let _elapsed = group.bench_function(name, |bench| {
+      bench.iter_custom(|iterations| match measure(&mode, iterations) {
+        Ok(elapsed) => elapsed,
+        Err(fault) => panic!("measuring {name} dismissal: {fault}"),
+      });
+    });
+  }
+
+  group.finish();
   server.stop()
 }
 
@@ -809,6 +1023,10 @@ fn frame(
 ) -> Result<()> {
   let _callback = window.surface.frame(&client.queue.handle(), tag);
   let Ok(()) = commit(window, buffer);
+  wait_for_frame(client, tag)
+}
+
+fn wait_for_frame(client: &mut Client, tag: u32) -> Result<()> {
   wait_for_event(
     client,
     Duration::from_secs(5),

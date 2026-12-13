@@ -609,9 +609,12 @@ time the first correct displayed image and first accepted input separately.
 When locked, verify the first displayed image is blank or belongs to the lock
 client.
 
-The nested input benchmark injects key events through the test host and reports
-host-to-client key, host-to-frame-callback latency, and time to capture the
-correct changed pixel. The test host uses software pacing.
+The nested input Criterion benchmark times from the client taking a dispatched
+key to flushing the Wayland commit for the changed buffer. It uses prebuilt
+buffers to isolate that feedback path. The same workload reports p50, p95,
+p99, and max over 256 turns, along with the number of commits that exceeded
+1 ms. It reports host-to-client key, host-to-frame callback, and time to
+capture the correct changed pixel. The test host uses software pacing.
 
 ```sh
 cargo test --release --locked -p console-compositor-service-wayland \

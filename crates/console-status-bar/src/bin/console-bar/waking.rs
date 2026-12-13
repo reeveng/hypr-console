@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
@@ -14,6 +15,7 @@ use console_core_reconnect::retry_with;
 use console_events::again::{self, Worthwhile};
 use console_events::subscription::{Delivery, Subscriptions};
 use console_operating_system_linux::latch::{self, Ready, Wakeups};
+use console_operating_system_linux::resource_usage::{LocalResources, Sample, capture_power};
 use console_operating_system_linux::unix_stream::LocalSocket;
 use console_program_contract::EventGroup;
 use rustix::io::Errno;
@@ -71,6 +73,13 @@ const PREPARE_FOR_SLEEP: &str = "PrepareForSleep";
 const SLEEP_MATCH: &str = concat!(
   "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',",
   "interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
+);
+const POWER_PATH: &str = "/org/freedesktop/UPower";
+const POWER_INTERFACE: &str = "org.freedesktop.UPower";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const POWER_MATCH: &str = concat!(
+  "type='signal',sender='org.freedesktop.UPower',path='/org/freedesktop/UPower',",
+  "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.UPower'"
 );
 
 pub(super) fn resume(services: &mut impl Services) -> io::Result<Source> {
@@ -198,6 +207,7 @@ fn watch_resume(
 ) -> Result<(), ConnectionError> {
   let mut bus = Bus::system_until(stopped).run(connection)?;
   Bus::subscribe(SLEEP_MATCH).run(&mut bus)?;
+  Bus::subscribe(POWER_MATCH).run(&mut bus)?;
   pulse(wake).map_err(io::Error::from)?;
 
   #[cfg_attr(
@@ -212,14 +222,30 @@ fn watch_resume(
     let Ok(activity) = resumed(&message);
 
     match activity {
-      Resume::Woke => pulse(wake).map_err(io::Error::from)?,
-      Resume::Other => {}
+      Resume::Suspending => {
+        let Ok(()) = record_power(Sample::BeforeSleep);
+      }
+      Resume::Woke => {
+        pulse(wake).map_err(io::Error::from)?;
+        let Ok(()) = record_power(Sample::AfterSleep);
+      }
+      Resume::Other => {
+        let Ok(changed) = power_edge(&message);
+
+        match changed {
+          Some(edge) => {
+            let Ok(()) = record_power(edge);
+          }
+          None => {}
+        }
+      }
     }
   }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Resume {
+  Suspending,
   Woke,
   Other,
 }
@@ -241,9 +267,108 @@ fn resumed(message: &Message) -> Result<Resume, Never> {
         Some(PREPARE_FOR_SLEEP),
         [Value::Truth(Truth::No)],
       ) => Resume::Woke,
+      (
+        Kind::Signal,
+        Some(LOGIN_PATH),
+        Some(LOGIN_MANAGER),
+        Some(PREPARE_FOR_SLEEP),
+        [Value::Truth(Truth::Yes)],
+      ) => Resume::Suspending,
       _ => Resume::Other,
     },
   )
+}
+
+fn power_edge(message: &Message) -> Result<Option<Sample>, Never> {
+  let (interface, properties) = match (
+    message.kind,
+    message.path.as_deref(),
+    message.interface.as_deref(),
+    message.member.as_deref(),
+    message.values.as_slice(),
+  ) {
+    (
+      Kind::Signal,
+      Some(POWER_PATH),
+      Some(PROPERTIES),
+      Some("PropertiesChanged"),
+      [Value::Word(interface), Value::List(properties), _],
+    ) => (interface, properties),
+    _ => return Ok(None),
+  };
+
+  match interface.as_str().cmp(POWER_INTERFACE) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => return Ok(None),
+  }
+
+  Ok(properties.iter().find_map(|property| {
+    let group = match property {
+      Value::Group(pair) => pair,
+      Value::Byte(_) | Value::Truth(_) | Value::Signed16(_) | Value::Unsigned16(_)
+      | Value::Signed32(_) | Value::Unsigned32(_) | Value::Signed64(_) | Value::Unsigned64(_)
+      | Value::Fraction(_) | Value::Word(_) | Value::Path(_) | Value::Shape(_)
+      | Value::List(_) | Value::Variant { .. } => return None,
+    };
+    let (name, payload) = match group.as_slice() {
+      [Value::Word(name), payload] => (name, payload),
+      _ => return None,
+    };
+    let on_battery = (name == "OnBattery").then_some(payload)?;
+    let Ok(truth) = on_battery.truth();
+
+    match truth {
+      Some(Truth::Yes) => Some(Sample::Unplugged),
+      Some(Truth::No) => Some(Sample::PluggedIn),
+      None => None,
+    }
+  }))
+}
+
+fn record_power(sample: Sample) -> Result<(), Never> {
+  let refresh = match sample {
+    Sample::BeforeSleep | Sample::Periodic => None,
+    Sample::AfterSleep | Sample::PluggedIn | Sample::Unplugged => match output_refresh() {
+      Ok(refresh) => refresh,
+      Err(fault) => {
+        console_core_logging::debug!("console-bar: reading output refresh rate: {fault}");
+
+        None
+      }
+    },
+  };
+
+  match LocalResources::run(capture_power(sample, refresh)) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("console-bar: recording power state: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn output_refresh() -> Result<Option<u32>, console_compositor::HyprctlError> {
+  use console_compositor::setup::{OutputFocus, Outputs};
+
+  let outputs = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))?;
+  let selected = outputs
+    .iter()
+    .find(|output| output.focused == OutputFocus::Focused)
+    .or_else(|| outputs.first());
+  let output = match selected {
+    Some(output) => output,
+    None => return Ok(None),
+  };
+  let Ok(millihertz) =
+    console_core_number_conversion::toward_zero_i32((output.refresh.0 * 1000.0).round());
+
+  Ok(match millihertz {
+    1.. => {
+      let Ok(refresh) = console_core_number_conversion::fitted::<_, u32>(millihertz);
+
+      Some(refresh)
+    }
+    ..=0 => None,
+  })
 }
 
 pub(super) fn pulse(output: &File) -> rustix::io::Result<()> {
@@ -387,7 +512,39 @@ mod tests {
     let Ok(suspending) = signal.clone().carrying("b", vec![Value::Truth(Truth::Yes)]);
     let Ok(resuming) = signal.carrying("b", vec![Value::Truth(Truth::No)]);
 
-    assert_eq!(resumed(&suspending), Ok(Resume::Other));
+    assert_eq!(resumed(&suspending), Ok(Resume::Suspending));
     assert_eq!(resumed(&resuming), Ok(Resume::Woke));
+  }
+
+  #[test]
+  fn an_upower_on_battery_change_is_a_power_edge() {
+    let Ok(signal) = Message::signal(&Signal {
+      at: POWER_PATH,
+      on: PROPERTIES,
+      name: "PropertiesChanged",
+    });
+    let property = |name: &str, truth| {
+      let Ok(payload) = Value::variant("b", Value::Truth(truth));
+      let Ok(message) = signal.clone().carrying(
+        "sa{sv}as",
+        vec![
+          Value::Word(POWER_INTERFACE.to_owned()),
+          Value::List(vec![Value::Group(vec![Value::Word(name.to_owned()), payload])]),
+          Value::List(Vec::new()),
+        ],
+      );
+
+      message
+    };
+
+    assert_eq!(
+      power_edge(&property("OnBattery", Truth::Yes)),
+      Ok(Some(Sample::Unplugged))
+    );
+    assert_eq!(
+      power_edge(&property("OnBattery", Truth::No)),
+      Ok(Some(Sample::PluggedIn))
+    );
+    assert_eq!(power_edge(&property("LidIsClosed", Truth::Yes)), Ok(None));
   }
 }

@@ -204,7 +204,7 @@ const ASKING: [Describe; 4] = [
 
 pub fn from_desktop_files() -> Result<HashMap<String, String>, Never> {
   let found =
-    console_applications::found::LocalDiscovery::run(console_applications::found::machine())?;
+    console_applications::found::LocalDiscovery::run(console_applications::found::quickly())?;
 
   Ok(
     found

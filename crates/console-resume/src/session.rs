@@ -87,6 +87,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -113,7 +114,7 @@ use console_core_time::MonotonicClock;
 use console_events::subscription::{LocalSubscriptions, Received, Subscriber};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Children, Detached, LocalChildren, let_go};
-use console_response_times::{LocalTiming, TimingSources, Wait, Waiting};
+use console_response_times::{LocalTiming, Note, TimingSources, Wait, Waiting, observation};
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use console_waiting::{Effect, Outcome, Ready, Schedule};
 
@@ -235,6 +236,10 @@ pub trait WatchServices: SnapshotServices + MonotonicClock<Instant = Instant> {
   fn subscribe(&mut self) -> Result<Self::Subscription, Never>;
 
   fn next(&mut self, subscription: &mut Self::Subscription) -> Result<Option<Received>, Never>;
+
+  fn checkpoint_cpu_time(&mut self) -> Result<Option<Duration>, Never>;
+
+  fn record_checkpoint(&mut self, checkpoint: CheckpointObservation) -> Result<(), Never>;
 }
 
 pub struct LocalWatch {
@@ -359,13 +364,226 @@ impl WatchServices for LocalWatch {
       }
     })
   }
+
+  fn checkpoint_cpu_time(&mut self) -> Result<Option<Duration>, Never> {
+    observation::cpu_time().run(&mut self.timing)
+  }
+
+  fn record_checkpoint(&mut self, checkpoint: CheckpointObservation) -> Result<(), Never> {
+    recorded_checkpoint(checkpoint, &mut self.timing)
+  }
+}
+
+#[derive(Default)]
+struct WatchCounts {
+  checks: u64,
+  events: u64,
+  title_events: u64,
+  output_events: u64,
+  reconnects: u64,
+}
+
+struct CheckpointWatch<'a> {
+  at: &'a Path,
+  interval: Duration,
+  recall: setup::RecallMode,
+  patience: Schedule,
+}
+
+struct CheckpointCursor<Subscription> {
+  saved_when: Instant,
+  watcher: setup::Watcher,
+  subscriber: Subscription,
+  previous: Option<u64>,
+}
+
+struct CheckpointPoll<'a, Services: WatchServices> {
+  changes: Changes,
+  counts: WatchCounts,
+  cursor: &'a mut CheckpointCursor<Services::Subscription>,
+  services: &'a mut Services,
+}
+
+impl<Services: WatchServices> CheckpointPoll<'_, Services> {
+  fn check(&mut self, rule: &CheckpointWatch<'_>, really: Really) -> Result<Ready, Never> {
+    self.counts.checks = self.counts.checks.saturating_add(1);
+
+    for _ in 0..EVENTS_PER_CHECK {
+      let Ok(received) = self.services.next(&mut self.cursor.subscriber);
+
+      match received {
+        Some(Received::Connected) => {
+          self.counts.reconnects = self.counts.reconnects.saturating_add(1);
+        }
+        Some(Received::Event(change)) => {
+          let Ok(()) = self.observe(&change.text);
+        }
+        None => break,
+      }
+    }
+
+    let Ok(now) = self.services.now();
+    let Ok(()) = report_setup(self.cursor.watcher.step(now, rule.at, really, rule.recall, self.services));
+    let Ok(after_setup) = self.services.now();
+    let Ok(worth) = self.changes.worth_saving(after_setup, self.cursor.saved_when, rule.interval);
+
+    Ok(match worth {
+      Worth::Saving => Ready::Yes,
+      Worth::Waiting => Ready::NotYet,
+    })
+  }
+
+  fn observe(&mut self, text: &str) -> Result<(), Never> {
+    use console_compositor::events::OutputChange;
+
+    self.counts.events = self.counts.events.saturating_add(1);
+    let Ok(outputs) = console_compositor::events::outputs_changed(text);
+
+    match outputs {
+      OutputChange::Changed => {
+        self.counts.output_events = self.counts.output_events.saturating_add(1);
+        let Ok(()) = self.cursor.watcher.changed();
+      }
+      OutputChange::Unchanged => {}
+    }
+
+    let Ok(stirred) = console_compositor::events::read(text);
+    self.counts.title_events = self.counts.title_events.saturating_add(u64::from(
+      matches!(stirred, CompositorEvent::WindowRenamed(_)),
+    ));
+    let Ok(observed) = self.services.now();
+
+    note(&mut self.changes, &stirred, observed)
+  }
+}
+
+#[derive(Default)]
+struct WindowWrites {
+  windows: u64,
+  files: u64,
+  signature: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum CheckpointReason {
+  Periodic,
+  LayoutChanged,
+  WindowClosed,
+}
+
+pub struct CheckpointObservation {
+  reason: CheckpointReason,
+  outcome: CheckpointOutcome,
+  counts: WatchCounts,
+  writes: WindowWrites,
+  watch_elapsed: Duration,
+  checkpoint_elapsed: Duration,
+  cpu: Option<Duration>,
+  content: SnapshotChange,
+}
+
+enum SnapshotChange {
+  First,
+  Same,
+  Different,
+  Unwritten,
+}
+
+impl SnapshotChange {
+  fn from_signatures(previous: Option<u64>, written: Option<u64>) -> Result<Self, Never> {
+    Ok(match (previous, written) {
+      (_, None) => Self::Unwritten,
+      (None, Some(_)) => Self::First,
+      (Some(earlier), Some(current)) => match earlier.cmp(&current) {
+        Ordering::Equal => Self::Same,
+        Ordering::Less | Ordering::Greater => Self::Different,
+      },
+    })
+  }
+}
+
+#[derive(Clone, Copy)]
+enum CheckpointOutcome {
+  Saved,
+  NoWindows,
+  Ending,
+  Failed,
+}
+
+fn recorded_checkpoint(
+  checkpoint: CheckpointObservation,
+  timing: &mut (impl TimingSources + console_response_times::writing::Journal),
+) -> Result<(), Never> {
+  let Ok(mut waited) = Waiting::here(Wait {
+    who: "console-resume",
+    what: "checkpoint",
+  })
+  .run(timing);
+  let Ok(context) = observation::here().run(timing);
+  let Ok(()) = waited.observed(context);
+  let Ok(()) = waited.taking("write checkpoint", checkpoint.checkpoint_elapsed);
+  let reason = match checkpoint.reason {
+    CheckpointReason::Periodic => "periodic",
+    CheckpointReason::LayoutChanged => "layout_changed",
+    CheckpointReason::WindowClosed => "window_closed",
+  };
+  let outcome = match checkpoint.outcome {
+    CheckpointOutcome::Saved => "saved",
+    CheckpointOutcome::NoWindows => "no_windows",
+    CheckpointOutcome::Ending => "ending",
+    CheckpointOutcome::Failed => "failed",
+  };
+  let Ok(()) = waited.add_note(Note {
+    name: "reason",
+    said: reason,
+  });
+  let Ok(()) = waited.add_note(Note {
+    name: "outcome",
+    said: outcome,
+  });
+  let content = match checkpoint.content {
+    SnapshotChange::First => "first",
+    SnapshotChange::Same => "unchanged",
+    SnapshotChange::Different => "changed",
+    SnapshotChange::Unwritten => "unwritten",
+  };
+  let Ok(()) = waited.add_note(Note {
+    name: "content",
+    said: content,
+  });
+  let Ok(watch_elapsed) = fitted::<_, u64>(checkpoint.watch_elapsed.as_micros());
+
+  for (name, count) in [
+    ("watch_checks", checkpoint.counts.checks),
+    ("poll_wakeups", checkpoint.counts.checks.saturating_sub(1)),
+    ("compositor_events", checkpoint.counts.events),
+    ("title_events", checkpoint.counts.title_events),
+    ("output_events", checkpoint.counts.output_events),
+    ("reconnects", checkpoint.counts.reconnects),
+    ("windows", checkpoint.writes.windows),
+    ("files_written", checkpoint.writes.files),
+    ("watch_elapsed_us", watch_elapsed),
+  ] {
+    let Ok(()) = waited.counted(name, count);
+  }
+
+  match checkpoint.cpu {
+    Some(cpu) => {
+      let Ok(microseconds) = fitted::<_, u64>(cpu.as_micros());
+      let Ok(()) = waited.counted("process_cpu_us", microseconds);
+    }
+    None => {}
+  }
+
+  waited.finish().run(timing)
 }
 
 fn checkpoint(
   at: &Path,
   duplicates: Duplicates,
   services: &mut impl SnapshotServices,
-) -> Result<(), Unresumed> {
+  writes: &mut WindowWrites,
+) -> Result<CheckpointOutcome, Unresumed> {
   let coordination = Coordination::lock().run(services.coordination())?;
   let Ok(shutdown) = match &coordination {
     Some(guard) => guard.status().run(services.coordination()),
@@ -373,8 +591,8 @@ fn checkpoint(
   };
 
   match shutdown {
-    ShutdownStatus::Ending => Ok(()),
-    ShutdownStatus::Available => Sessions::save_windows(at, duplicates, services),
+    ShutdownStatus::Ending => Ok(CheckpointOutcome::Ending),
+    ShutdownStatus::Available => Sessions::write_windows(at, duplicates, services, writes),
   }
 }
 
@@ -550,6 +768,14 @@ enum Changes {
 }
 
 impl Changes {
+  fn checkpoint_reason(&self, waited: Outcome) -> Result<CheckpointReason, Never> {
+    Ok(match (self, waited) {
+      (_, Outcome::RanOut) | (Self::Unchanged, Outcome::Happened) => CheckpointReason::Periodic,
+      (Self::WindowClosed(_), Outcome::Happened) => CheckpointReason::WindowClosed,
+      (Self::SaveRequested, Outcome::Happened) => CheckpointReason::LayoutChanged,
+    })
+  }
+
   fn gain(&mut self) -> Result<(), Never> {
     *self = Self::SaveRequested;
 
@@ -594,7 +820,6 @@ impl Changes {
 fn note(changes: &mut Changes, stirred: &CompositorEvent, when: Instant) -> Result<(), Never> {
   match stirred {
     CompositorEvent::WindowOpened(_)
-    | CompositorEvent::WindowRenamed(_)
     | CompositorEvent::WindowMoved
     | CompositorEvent::WindowFloated
     | CompositorEvent::WindowPinned
@@ -605,6 +830,7 @@ fn note(changes: &mut Changes, stirred: &CompositorEvent, when: Instant) -> Resu
     | CompositorEvent::WorkspaceChanged
     | CompositorEvent::ScreenFocused
     | CompositorEvent::WindowFocused
+    | CompositorEvent::WindowRenamed(_)
     | CompositorEvent::ConfigurationReloaded
     | CompositorEvent::Ignored => Ok(()),
   }
@@ -1129,14 +1355,25 @@ impl Sessions {
     duplicates: Duplicates,
     services: &mut impl SnapshotServices,
   ) -> Result<(), Unresumed> {
+    Self::write_windows(at, duplicates, services, &mut WindowWrites::default()).map(|_| ())
+  }
+
+  fn write_windows(
+    at: &Path,
+    duplicates: Duplicates,
+    services: &mut impl SnapshotServices,
+    writes: &mut WindowWrites,
+  ) -> Result<CheckpointOutcome, Unresumed> {
     let open = open_windows(services.compositor())?;
+    let Ok(windows) = fitted::<_, u64>(open.len());
+    writes.windows = windows;
 
     match open.first() {
       Some(_something_is_open) => {}
       None => {
         println!("nothing is open, so the previously saved windows stand");
 
-        return Ok(());
+        return Ok(CheckpointOutcome::NoWindows);
       }
     }
 
@@ -1200,13 +1437,21 @@ impl Sessions {
     console_core_atomic_writes::whole(&at.join(EXEC_NAME), lines.as_bytes())
       .run(services.files())
       .map_err(Unresumed::Unwritten)?;
+    writes.files = writes.files.saturating_add(1);
 
     let json =
       serde_json::to_vec(&written).map_err(|fault| Unresumed::Unparsed(at.to_owned(), fault))?;
 
     console_core_atomic_writes::whole(&at.join(CLIENTS_NAME), &json)
       .run(services.files())
-      .map_err(Unresumed::Unwritten)
+      .map_err(Unresumed::Unwritten)?;
+    writes.files = writes.files.saturating_add(1);
+    let mut signature = DefaultHasher::new();
+    lines.hash(&mut signature);
+    json.hash(&mut signature);
+    writes.signature = Some(signature.finish());
+
+    Ok(CheckpointOutcome::Saved)
   }
 
   fn rules_for(window: &Window) -> Result<String, Never> {
@@ -1573,67 +1818,19 @@ impl Sessions {
     let at = under(&self.at, name)?;
     let Ok(subscriber) = services.subscribe();
     let Ok(patience) = Schedule::asking_every(interval, TICK);
-    let Ok(batch) = console_core_number_conversion::index(EVENTS_PER_CHECK);
     let Ok(started) = services.now();
-    let initial = (started, setup::Watcher::default(), services, subscriber);
+    let rule = CheckpointWatch { at: &at, interval, recall, patience };
+    let state = CheckpointCursor {
+      saved_when: started,
+      watcher: setup::Watcher::default(),
+      subscriber,
+      previous: None,
+    };
     let watched = console_core_iteration::iterate(
-      initial,
-      |(saved_when, watcher, services_2, subscriber_2)| {
-        let Ok(mut clock) = services_2.waiting_clock();
-        let mut observation = (Changes::default(), watcher, services_2, subscriber_2);
-        let Ok(_either_way_it_is_time) = Effect::run(
-          console_waiting::until_handed(
-            patience,
-            &mut observation,
-            |(changes, setup, services_3, subscriber_3)| {
-              for _ in 0..batch {
-                let Ok(event) = services_3.next(subscriber_3);
-                let event_3 = match event {
-                  Some(event_2) => event_2,
-                  None => break,
-                };
-
-                match event_3 {
-                  Received::Connected => {}
-                  Received::Event(change) => {
-                    use console_compositor::events::OutputChange;
-                    let Ok(outputs) = console_compositor::events::outputs_changed(&change.text);
-
-                    match outputs {
-                      OutputChange::Changed => {
-                        let Ok(()) = setup.changed();
-                      }
-                      OutputChange::Unchanged => {}
-                    }
-
-                    let Ok(stirred) = console_compositor::events::read(&change.text);
-                    let Ok(observed) = services_3.now();
-                    let Ok(()) = note(changes, &stirred, observed);
-                  }
-                }
-              }
-
-              let Ok(now) = services_3.now();
-              let Ok(()) = report_setup(setup.step(now, &at, self.really, recall, *services_3));
-
-              let Ok(after_setup) = services_3.now();
-              let Ok(worth) = changes.worth_saving(after_setup, saved_when, interval);
-
-              Ok(match worth {
-                Worth::Saving => Ready::Yes,
-                Worth::Waiting => Ready::NotYet,
-              })
-            },
-          ),
-          &mut clock,
-        );
-
-        let (_, observed_setup, services_4, subscriber_4) = observation;
-        Ok(match checkpoint(&at, self.duplicates, services_4) {
-          Ok(()) => {
-            let Ok(now) = services_4.now();
-            Step::Again((now, observed_setup, services_4, subscriber_4))
-          }
+      (state, services),
+      |(mut cursor, provider)| {
+        Ok(match self.watch_checkpoint(&rule, &mut cursor, provider) {
+          Ok(()) => Step::Again((cursor, provider)),
           Err(fault) => Step::Halt(fault),
         })
       },
@@ -1643,6 +1840,55 @@ impl Sessions {
       Ok(fault) => Err(fault),
       Err(_endless) => Ok(()),
     }
+  }
+
+  fn watch_checkpoint<Services: WatchServices>(
+    &self,
+    rule: &CheckpointWatch<'_>,
+    cursor: &mut CheckpointCursor<Services::Subscription>,
+    services: &mut Services,
+  ) -> Result<(), Unresumed> {
+    let Ok(mut clock) = services.waiting_clock();
+    let Ok(cpu_before) = services.checkpoint_cpu_time();
+    let mut observation = CheckpointPoll {
+      changes: Changes::default(),
+      counts: WatchCounts::default(),
+      cursor,
+      services,
+    };
+    let Ok(waited) = console_waiting::until_handed(rule.patience, &mut observation, |poll| {
+      poll.check(rule, self.really)
+    }).run(&mut clock);
+    let CheckpointPoll { changes, counts, cursor: observed, services: provider } = observation;
+    let Ok(reason) = changes.checkpoint_reason(waited);
+    let Ok(before) = provider.now();
+    let mut writes = WindowWrites::default();
+    let saved = checkpoint(rule.at, self.duplicates, provider, &mut writes);
+    let Ok(finished) = provider.now();
+    let Ok(cpu_after) = provider.checkpoint_cpu_time();
+    let cpu = cpu_before.zip(cpu_after).map(|(earlier, later)| later.saturating_sub(earlier));
+    let outcome = match &saved {
+      Ok(outcome) => *outcome,
+      Err(_checkpoint_error) => CheckpointOutcome::Failed,
+    };
+    let Ok(content) = SnapshotChange::from_signatures(observed.previous, writes.signature);
+    let signature = writes.signature.or(observed.previous);
+    let Ok(()) = provider.record_checkpoint(CheckpointObservation {
+      reason,
+      outcome,
+      counts,
+      writes,
+      watch_elapsed: before.saturating_duration_since(observed.saved_when),
+      checkpoint_elapsed: finished.saturating_duration_since(before),
+      cpu,
+      content,
+    });
+    let _outcome = saved?;
+    let Ok(now) = provider.now();
+    observed.saved_when = now;
+    observed.previous = signature;
+
+    Ok(())
   }
 
   #[must_use]
@@ -2009,6 +2255,55 @@ mod tests {
     let Ok(()) = note(&mut changes, &CompositorEvent::WindowMoved, now);
 
     assert_eq!(worth(&changes), Ok(Worth::Saving));
+  }
+
+  #[test]
+  fn repeated_window_titles_wait_for_the_regular_checkpoint()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let mut changes = Changes::default();
+    let Ok(saved) = SystemMonotonicClock.now();
+    let interval = Duration::from_secs(60);
+    let almost_due = saved
+      .checked_add(Duration::from_secs(59))
+      .ok_or("the instant before the checkpoint does not fit")?;
+    let due = saved
+      .checked_add(interval)
+      .ok_or("the checkpoint instant does not fit")?;
+    let renamed = CompositorEvent::WindowRenamed("0x1".to_string());
+
+    let Ok(()) = note(&mut changes, &renamed, saved);
+    let Ok(()) = note(&mut changes, &renamed, almost_due);
+
+    assert_eq!(
+      changes.worth_saving(almost_due, saved, interval),
+      Ok(Worth::Waiting)
+    );
+    assert_eq!(
+      changes.worth_saving(due, saved, interval),
+      Ok(Worth::Saving)
+    );
+
+    Ok(())
+  }
+
+  #[test]
+  fn the_checkpoint_reason_distinguishes_a_timer_from_a_layout_change() {
+    let mut changes = Changes::default();
+    let Ok(now) = SystemMonotonicClock.now();
+    let Ok(()) = note(
+      &mut changes,
+      &CompositorEvent::WindowRenamed("0x1".to_owned()),
+      now,
+    );
+    let Ok(title_churn) = changes.checkpoint_reason(Outcome::Happened);
+    assert!(matches!(title_churn, CheckpointReason::Periodic));
+
+    let Ok(()) = note(&mut changes, &CompositorEvent::WindowMoved, now);
+    let Ok(moved) = changes.checkpoint_reason(Outcome::Happened);
+    assert!(matches!(moved, CheckpointReason::LayoutChanged));
+
+    let Ok(timer) = changes.checkpoint_reason(Outcome::RanOut);
+    assert!(matches!(timer, CheckpointReason::Periodic));
   }
 
   #[test]

@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_input_language::LocalLanguage;
+use console_panel_user_interface::before::{LocalObservations, keep, last};
 use console_panel_user_interface::page::Page;
 use console_panel_user_interface::running::run_output;
 
@@ -115,26 +116,40 @@ fn lang() -> Result<Option<String>, Never> {
   languages::parse_lang(&said)
 }
 
+const LANGUAGE_NAME: &str = "current language name";
+
 fn language_top(
   looking: &Navigation,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(lang) = lang();
-  let Ok(spoken) = supported_languages();
-  let Ok(names) = names();
-  let Ok(standing) = languages::current_locale(spoken, lang.as_deref());
+  let Ok(current) = lang();
+  let language = match current {
+    Some(language) => language,
+    None => {
+      let Ok(cached) = LocalObservations::run(last(LANGUAGE_NAME));
 
-  let says = match &standing {
+      return language_preview(looking, &cached);
+    }
+  };
+  let Ok(spoken) = supported_languages();
+  let Ok(standing) = languages::current_locale(spoken, Some(&language));
+  let says = match standing.as_ref() {
     Some(locale) => {
+      let Ok(names) = names();
       let Ok(says) = names.says(locale);
 
       says
     }
-    None => match lang {
-      Some(lang_2) => lang_2,
-      None => String::new(),
-    },
+    None => language,
   };
+  let Ok(()) = LocalObservations::run(keep(LANGUAGE_NAME, says.as_bytes()));
 
+  language_preview(looking, &says)
+}
+
+fn language_preview(
+  looking: &Navigation,
+  says: &str,
+) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(active) = LocalLanguage::run(console_input_language::active());
 
   let Ok(heard) = console_input_dictation::languages::current();
@@ -146,7 +161,7 @@ fn language_top(
 
   language_rows(
     Languages {
-      says: &says,
+      says,
       types: active.says,
       listens: &listens,
     },
@@ -237,9 +252,23 @@ fn language_tab(
 
 pub fn page(title: &str, looking: &Navigation) -> Result<Page, Never> {
   let drawing_language = looking.clone();
+  let waiting = looking.clone();
 
   let Ok(asked) = computed(move || language_tab(&drawing_language));
   let Ok(page) = Page::new(title, asked);
+  let Ok(with_preview) = page.meanwhile(move || {
+    let Ok(destination) = looking_at(&waiting);
+    let Ok(section) = under(&destination);
 
-  backed(page, looking)
+    match section {
+      Under::Language => Vec::new(),
+      Under::Configuration | Under::Wallpaper => {
+        let Ok(cached) = LocalObservations::run(last(LANGUAGE_NAME));
+        let Ok(rows) = language_preview(&waiting, &cached);
+
+        rows
+      }
+    }
+  });
+  backed(with_preview, looking)
 }

@@ -6,7 +6,7 @@ use crate::buffers::{Buffer, MAX_SIDE, PIXEL_BYTES, frame_pixels};
 use crate::desktop::Desktop;
 use crate::desktop::output::OutputBinding;
 use crate::desktop::session_lock::LockStatus;
-use crate::presentation::{Cursor, FrameLayout, paint_scene};
+use crate::presentation::{Cursor, paint_region};
 use crate::protocol::unsupported_request;
 use console_compositor_core::output::{OutputGeometry, OutputId};
 use console_core_computer_concepts::Equality;
@@ -294,25 +294,16 @@ pub fn copy_output(
     within_output.ok_or_else(|| io::Error::other("capture exceeds the output bounds"));
   checked?;
 
-  let pitch = pixels.width.saturating_mul(PIXEL_BYTES);
+  let pitch = bounds.size.width.saturating_mul(PIXEL_BYTES);
   let available_buffer = resource
     .data::<Buffer>()
     .filter(|_| resource.is_alive())
     .ok_or_else(|| io::Error::other("capture buffer disappeared"));
   let backing = available_buffer?;
-  let allocation = frame_pixels(pixels);
+  let allocation = frame_pixels(bounds.size);
   let mut scene = allocation?;
-  let Ok(()) = paint_scene(
-    desktop,
-    bound,
-    &mut scene,
-    FrameLayout {
-      extent: pixels,
-      pitch,
-    },
-    cursor,
-  );
-  backing.write_capture(&scene, pitch, bounds.origin)
+  let Ok(()) = paint_region(desktop, bound, &mut scene, bounds, cursor);
+  backing.write_capture(&scene, pitch, Point::default())
 }
 
 impl Spec {

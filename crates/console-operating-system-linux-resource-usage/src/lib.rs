@@ -118,12 +118,19 @@ use console_core_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
-use console_operating_system_battery::charge;
+use console_operating_system_battery::{PowerSource, charge, power_source};
 use console_operating_system_battery_linux::{LocalBattery, first_system_battery};
+use console_response_times::{LocalTiming, TimingSources, measuring};
 
-use console_resource_usage::{MAX_RECORD_BYTES, Moment, Seconds, WattHours, largest, serialize};
+pub use console_resource_usage::Sample;
+use console_resource_usage::{
+  EncodingError, MAX_RECORD_BYTES, Moment, Power, Seconds, Supply, WattHours, largest, serialize,
+};
 
+mod live;
 mod log;
+
+pub use live::LinuxUsage;
 
 const UPTIME: &str = "/proc/uptime";
 
@@ -171,6 +178,7 @@ struct Spent {
 #[derive(Debug)]
 pub enum Unsaid {
   Nowhere,
+  Encoding(EncodingError),
   Oversized { bytes: u64 },
   Making(PathBuf, std::io::Error),
   Opening(PathBuf, std::io::Error),
@@ -181,6 +189,7 @@ impl fmt::Display for Unsaid {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Unsaid::Nowhere => write!(to, "nothing says where a reading would be written"),
+      Unsaid::Encoding(fault) => write!(to, "encoding the resource reading: {fault}"),
       Unsaid::Oversized { bytes } => {
         write!(
           to,
@@ -269,6 +278,58 @@ fn number(at: &Path) -> Result<Option<f64>, Never> {
   }
 }
 
+fn kernel_device(at: &Path) -> Result<Option<PathBuf>, Never> {
+  let resolved = match LocalFiles::run(filesystem::canonicalize(at)) {
+    Ok(path) => Some(path),
+    Err(_unavailable) => None,
+  };
+
+  Ok(resolved.filter(|path| path.starts_with("/sys/devices")))
+}
+
+fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
+  Ok(
+    match LocalFiles::run(console_core_atomic_writes::read_bounded_text(at, 128)) {
+      Ok(word) => Some(word.trim().to_owned()),
+      Err(_unavailable) => None,
+    },
+  )
+}
+
+fn brightness() -> Result<Option<u32>, Never> {
+  let devices = match LocalFiles::run(filesystem::read_directory("/sys/class/backlight")) {
+    Ok(devices) => devices,
+    Err(_unavailable) => return Ok(None),
+  };
+
+  for device in devices.flatten() {
+    let Ok(resolved) = kernel_device(&device.path());
+    let at = match resolved {
+      Some(at) => at,
+      None => continue,
+    };
+    let Ok(actual) = number(&at.join("actual_brightness"));
+    let Ok(maximum) = number(&at.join("max_brightness"));
+
+    match (actual, maximum) {
+      (Some(level), Some(limit)) => match limit.partial_cmp(&NONE) {
+        Some(std::cmp::Ordering::Greater) => {
+          let Ok(rounded) = console_core_number_conversion::toward_zero_i32(
+            (level / limit * 100.0).clamp(0.0, 100.0).round(),
+          );
+          let Ok(percent) = fitted::<_, u32>(rounded);
+
+          return Ok(Some(percent));
+        }
+        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) | None => {}
+      },
+      _ => {}
+    }
+  }
+
+  Ok(None)
+}
+
 fn up() -> Result<Option<f64>, Never> {
   let Ok(held) = LocalFiles::run(read(Path::new(UPTIME)));
   let Ok(text) = held.text();
@@ -302,7 +363,12 @@ fn gpu() -> Result<Option<f64>, Never> {
   };
 
   for sensor in sensors.flatten().map(|sensor| sensor.path()) {
-    let Ok(held) = LocalFiles::run(read(&sensor.join("name")));
+    let Ok(resolved) = kernel_device(&sensor);
+    let device = match resolved {
+      Some(device_path) => device_path,
+      None => continue,
+    };
+    let Ok(held) = LocalFiles::run(read(&device.join("name")));
     let Ok(named) = held.text();
 
     match named.as_deref().map(str::trim) {
@@ -310,7 +376,7 @@ fn gpu() -> Result<Option<f64>, Never> {
       Some(_) | None => continue,
     }
 
-    let Ok(microwatts) = number(&sensor.join(DRAWN));
+    let Ok(microwatts) = number(&device.join(DRAWN));
 
     match microwatts {
       Some(microwatts_2) => return Ok(Some(microwatts_2 / MILLION)),
@@ -587,40 +653,116 @@ pub fn sample<ServiceProvider: Service>(at: u64) -> impl Effect<Moment, Never, S
 }
 
 fn measure(at: u64) -> Result<Moment, Never> {
-  let Ok(up) = up();
-  let Ok(slept) = slept();
-  let Ok(gpu) = gpu();
-  let Ok(supply) = LocalBattery::run(first_system_battery());
-
-  let (energy, draw) = match supply {
-    Some(supply_2) => {
-      let Ok(microwatthours) = number(&supply_2.join("energy_now"));
-      let Ok(microwatts) = number(&supply_2.join("power_now"));
-
-      (
-        microwatthours.map(|microwatthours_2| microwatthours_2 / MILLION),
-        microwatts.map(|microwatts_2| microwatts_2 / MILLION),
-      )
-    }
-    None => (None, None),
-  };
-  let Ok(charged) = LocalBattery::run(charge());
+  let Ok(mut moment) = power_reading(at, Sample::Periodic, None);
   let Ok(Running { busy, held }) = running_processes();
   let Ok(restarts) = restarts();
   let Ok(crashes) = crashes();
+  moment.busy = busy;
+  moment.held = held;
+  moment.restarts = restarts;
+  moment.crashes = crashes;
+
+  Ok(moment)
+}
+
+#[must_use]
+pub fn capture_power(
+  kind: Sample,
+  refresh_millihertz: Option<u32>,
+) -> impl Effect<(), Unsaid, LocalResources> {
+  move |resources: &mut LocalResources| {
+    let Ok(setting) = measuring::LocalDefaults::run(measuring::current());
+
+    match setting {
+      measuring::Measuring::Off => return Ok(()),
+      measuring::Measuring::On => {}
+    }
+
+    let Ok(at) = LocalTiming.unix_seconds();
+    let Ok(log) = resources.log_path();
+    let path = log.ok_or(Unsaid::Nowhere)?;
+    let Ok(moment) = power_reading(at, kind, refresh_millihertz);
+
+    append(&path, &moment).run(resources)
+  }
+}
+
+fn power_reading(
+  at: u64,
+  sample: Sample,
+  refresh_millihertz: Option<u32>,
+) -> Result<Moment, Never> {
+  let Ok(uptime) = up();
+  let Ok(awake) = LocalTiming.monotonic();
+  let Ok(boot_elapsed) = LocalTiming.since_boot();
+  let Ok(sleep) = match (awake, boot_elapsed) {
+    (Some(monotonic), Some(boottime)) => Ok(boottime.saturating_sub(monotonic).as_secs_f64()),
+    _ => slept(),
+  };
+  let Ok(gpu) = gpu();
+  let Ok(battery) = LocalBattery::run(first_system_battery());
+  let at_device = match battery {
+    Some(device) => kernel_device(&device)?,
+    None => None,
+  };
+  let (energy, draw, full, design) = match at_device {
+    Some(device) => {
+      let Ok(remaining) = number(&device.join("energy_now"));
+      let Ok(power) = number(&device.join("power_now"));
+      let Ok(capacity) = number(&device.join("energy_full"));
+      let Ok(rated) = number(&device.join("energy_full_design"));
+
+      (
+        remaining.map(|value| WattHours(value / MILLION)),
+        power.map(|value| value / MILLION),
+        capacity.map(|value| WattHours(value / MILLION)),
+        rated.map(|value| WattHours(value / MILLION)),
+      )
+    }
+    None => (None, None, None, None),
+  };
+  let Ok(charged) = LocalBattery::run(charge());
+  let Ok(source) = LocalBattery::run(power_source());
+  let supply = match (sample, source) {
+    (Sample::Unplugged, _) => Supply::Battery,
+    (Sample::PluggedIn, _) => Supply::Mains,
+    (_, PowerSource::PluggedIn) => Supply::Mains,
+    (_, PowerSource::WithoutBattery) => Supply::WithoutBattery,
+    (_, PowerSource::OnBattery) => Supply::Battery,
+  };
+  let Ok(profile) = kernel_word(Path::new("/sys/firmware/acpi/platform_profile"));
+  let Ok(boot) = kernel_word(Path::new("/proc/sys/kernel/random/boot_id"));
+  let Ok(build) = LocalTiming::run(console_response_times::observation::build());
+  let Ok(brightness_percent) = brightness();
 
   Ok(Moment {
     at,
-    up: up.map(Seconds),
-    slept: Seconds(slept),
-    energy: energy.map(WattHours),
+    up: uptime.map(Seconds),
+    slept: Seconds(sleep),
+    energy,
     draw,
     gpu,
     percent: charged.percent,
-    busy,
-    held,
-    restarts,
-    crashes,
+    power: Power {
+      sample,
+      supply: Some(supply),
+      full,
+      design,
+      profile,
+      brightness_percent,
+      refresh_millihertz,
+      boot,
+      build,
+      monotonic_ns: awake.map(|time| {
+        let Ok(nanoseconds) = fitted::<_, u64>(time.as_nanos());
+
+        nanoseconds
+      }),
+    },
+    busy: Vec::new(),
+    held: Vec::new(),
+    restarts: Vec::new(),
+    crashes: Vec::new(),
   })
 }
 
@@ -633,7 +775,7 @@ pub fn append<ServiceProvider: Service>(
 }
 
 fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
-  let Ok(text) = serialize(moment);
+  let text = serialize(moment).map_err(Unsaid::Encoding)?;
   let Ok(bytes) = fitted::<_, u64>(text.len());
 
   match bytes.cmp(&MAX_RECORD_BYTES) {

@@ -3,7 +3,9 @@
 use super::{Desktop, OUTPUT, OutputMode, output, session_lock};
 use crate::buffers::{Frame, PixelFormat};
 use crate::popup::Shell;
-use crate::presentation::{FrameLayout, paint_scanout, retained::RetainedScanout};
+use crate::presentation::{
+  Cursor, FrameLayout, paint_region, paint_scanout, paint_scene, retained::RetainedScanout,
+};
 use console_compositor_core::WindowMode;
 use console_compositor_core::input::Input;
 use console_compositor_core::output::{DisplayScale, InvalidScale};
@@ -167,6 +169,63 @@ fn client_connection(handle: &mut DisplayHandle) -> io::Result<(Client, UnixStre
   let client = handle.insert_client(connection, Arc::new(()))?;
 
   Ok((client, peer))
+}
+
+#[test]
+#[ignore = "opt-in Criterion software capture benchmark"]
+fn benchmark_capture_rasterization() -> io::Result<()> {
+  use criterion::{BatchSize, Criterion};
+
+  let mut scene = desktop(OUTPUT.size, Transform::Normal)?;
+  let server = Display::<Desktop>::new().map_err(io::Error::other)?;
+  let mut handle = server.handle();
+  let (client, _peer) = client_connection(&mut handle)?;
+  let window = floating_window(&mut scene, &client, &handle)?;
+  place(
+    &mut scene,
+    window,
+    Rectangle {
+      origin: Point { x: 16, y: 12 },
+      size: Size {
+        width: 440,
+        height: 300,
+      },
+    },
+  )?;
+  let Ok(display) = scene.primary_display();
+  let region = Rectangle {
+    origin: Point { x: 148, y: 93 },
+    size: Size {
+      width: 160,
+      height: 90,
+    },
+  };
+  let layout = |extent: Size<u32>| FrameLayout {
+    extent,
+    pitch: extent.width.saturating_mul(4),
+  };
+  let whole = layout(display.geometry.pixels);
+  let Ok(full_pixels) = test_pixels(whole, 0);
+  let Ok(region_pixels) = test_pixels(layout(region.size), 0);
+  let mut criterion = Criterion::default().without_plots().sample_size(50);
+  let mut group = criterion.benchmark_group("compositor_capture_rasterization");
+  let _full = group.bench_function("full_output", |bench| {
+    bench.iter_batched_ref(
+      || full_pixels.clone(),
+      |pixels| paint_scene(&scene, display, black_box(pixels), whole, Cursor::Hidden),
+      BatchSize::PerIteration,
+    );
+  });
+  let _region = group.bench_function("160x90_region", |bench| {
+    bench.iter_batched_ref(
+      || region_pixels.clone(),
+      |pixels| paint_region(&scene, display, black_box(pixels), region, Cursor::Hidden),
+      BatchSize::PerIteration,
+    );
+  });
+  group.finish();
+
+  Ok(())
 }
 
 #[test]

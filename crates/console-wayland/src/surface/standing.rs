@@ -177,7 +177,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::Instant;
 
 use super::retained::{
-  BufferEvent, BufferRevision, Change, Geometry, Ownership, Patch, Retained,
+  Area, BufferEvent, BufferRevision, Change, Geometry, Ownership, Patch, Retained,
 };
 pub use crate::buffer::PreparedFrame;
 use crate::buffer::{PaintScratch, PaintStart, ShmBuffer};
@@ -484,6 +484,20 @@ enum Presence {
   Absent,
 }
 
+enum Same {
+  Yes,
+  No,
+}
+
+impl From<bool> for Same {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
 impl From<bool> for Presence {
   fn from(present: bool) -> Self {
     match present {
@@ -652,6 +666,8 @@ struct RegionLayer {
   at: Option<Point<i32>>,
   shown: Option<Frame>,
   spare: Vec<Frame>,
+  retained: Retained,
+  retained_geometry: Option<(Part, Scale)>,
 }
 
 impl RegionLayer {
@@ -676,6 +692,8 @@ impl RegionLayer {
       at: None,
       shown: None,
       spare: Vec::new(),
+      retained: Retained::default(),
+      retained_geometry: None,
     })
   }
 
@@ -747,9 +765,27 @@ enum Reuse {
 }
 
 enum RegionPixels<'a> {
-  Paint,
+  Paint(PaintStart),
+  Damage(Area),
   Packed(&'a Patch),
   Prepare(&'a mut Option<PreparedFrame>),
+}
+
+struct RegionFrame {
+  frame: Frame,
+  revision: BufferRevision,
+  damage: Change,
+}
+
+impl RegionFrame {
+  #[must_use]
+  fn full(frame: Frame, revision: BufferRevision) -> Result<Self, Never> {
+    Ok(Self {
+      frame,
+      revision,
+      damage: Change::Full,
+    })
+  }
 }
 
 impl Frame {
@@ -767,6 +803,25 @@ impl Frame {
       ownership: Ownership::default(),
       reuse: Reuse::Writable,
     })
+  }
+
+  fn repaint<Dependency>(
+    &mut self,
+    retained: &mut Retained,
+    dependency: &mut Dependency,
+    paint: impl FnOnce(&mut [u8], &mut Dependency) -> Result<(), Never>,
+  ) -> Result<BufferRevision, SurfaceError> {
+    retained
+      .repaint_with(self.size, dependency, paint)
+      .map_err(SurfaceError::Memory)?;
+    let mut revision = BufferRevision::default();
+    let Ok(memory) = self.storage.retained_memory();
+    retained
+      .copy_to(memory, &mut revision)
+      .map_err(SurfaceError::Memory)?;
+    let Ok(()) = self.storage.retained_written();
+
+    Ok(revision)
   }
 }
 
@@ -833,6 +888,14 @@ fn submit_retained(
   up.surface.set_buffer_scale(1);
   up.viewport.set_destination(across, down);
 
+  damage_buffer(&up.surface, frame.size, change)
+}
+
+fn damage_buffer(
+  surface: &wl_surface::WlSurface,
+  size: Size<u32>,
+  change: Change,
+) -> Result<(), Never> {
   let (left, top, width, height) = match change {
     Change::Clean => return Ok(()),
     Change::Partial(area) => {
@@ -840,13 +903,13 @@ fn submit_retained(
       let Ok(height) = area.height();
       (area.left, area.top, width, height)
     }
-    Change::Full => (0, 0, frame.size.width, frame.size.height),
+    Change::Full => (0, 0, size.width, size.height),
   };
   let Ok(x) = fitted::<_, i32>(left);
   let Ok(y) = fitted::<_, i32>(top);
   let Ok(wide) = fitted::<_, i32>(width);
   let Ok(tall) = fitted::<_, i32>(height);
-  up.surface.damage_buffer(x, y, wide, tall);
+  surface.damage_buffer(x, y, wide, tall);
 
   Ok(())
 }
@@ -855,32 +918,91 @@ fn region_frame<State>(
   (layer, scratch): (&mut RegionLayer, &mut PaintScratch),
   shm: &wl_shm::WlShm,
   hand: &QueueHandle<Bound>,
-  (device, scale): (Size<u32>, Scale),
+  (part, device, scale): (Part, Size<u32>, Scale),
   source: RegionPixels<'_>,
   state: &mut State,
   paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
-) -> Result<Option<Frame>, SurfaceError> {
-  let capture = match source {
-    RegionPixels::Paint => None,
-    RegionPixels::Packed(patch) => return packed_frame(layer, shm, hand, device, patch),
+) -> Result<Option<RegionFrame>, SurfaceError> {
+  let (start, capture) = match source {
+    RegionPixels::Paint(PaintStart::Overwrite) => {
+      let mut frame = free(&mut layer.spare, shm, hand, device)?;
+      let revision = frame.repaint(&mut layer.retained, state, |pixels, state_2| {
+        paint(state_2, pixels, device, scale)
+      })?;
+      layer.retained_geometry = Some((part, scale));
+
+      let Ok(full) = RegionFrame::full(frame, revision);
+
+      return Ok(Some(full));
+    }
+    RegionPixels::Paint(start) => (start, None),
+    RegionPixels::Damage(area) => {
+      let shown = match layer
+        .shown
+        .as_ref()
+        .filter(|_| layer.retained_geometry == Some((part, scale)))
+      {
+        Some(shown) => shown,
+        None => return Ok(None),
+      };
+      let Ok(shown_revision) = shown.ownership.revision();
+      let available = retained_frame(&mut layer.spare, shm, hand, device)?;
+      let mut frame = match available {
+        Some(frame) => frame,
+        None => return Ok(None),
+      };
+      layer
+        .retained
+        .paint_with(area, state, |pixels, state_3| {
+          paint(state_3, pixels, device, scale)
+        })
+        .map_err(SurfaceError::Memory)?;
+      let Ok(mut revision) = frame.ownership.revision();
+      let Ok(memory) = frame.storage.retained_memory();
+      let damage = layer
+        .retained
+        .prepare(memory, &mut revision, shown_revision)
+        .map_err(SurfaceError::Memory)?;
+      let Ok(()) = frame.storage.retained_written();
+
+      return Ok(Some(RegionFrame {
+        frame,
+        revision,
+        damage,
+      }));
+    }
+    RegionPixels::Packed(patch) => {
+      let packed = packed_frame(layer, shm, hand, device, patch)?;
+      let region = match packed {
+        Some(frame) => {
+          let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
+
+          Some(full)
+        }
+        None => None,
+      };
+
+      return Ok(region);
+    }
     RegionPixels::Prepare(held) => {
       let Ok(imported) = import_prepared(shm, hand, device, held.as_ref());
 
       match imported {
-        Some(ready) => return Ok(Some(ready)),
-        None => Some(held),
+        Some(ready) => {
+          let Ok(full) = RegionFrame::full(ready, BufferRevision::default());
+
+          return Ok(Some(full));
+        }
+        None => (PaintStart::Previous, Some(held)),
       }
     }
   };
   let mut frame = free(&mut layer.spare, shm, hand, device)?;
   let _painted = frame
     .storage
-    .paint_using_with(
-      scratch,
-      PaintStart::Previous,
-      state,
-      |paint_state, pixels| paint(paint_state, pixels, device, scale),
-    )
+    .paint_using_with(scratch, start, state, |paint_state, pixels| {
+      paint(paint_state, pixels, device, scale)
+    })
     .map_err(SurfaceError::Memory)?;
 
   match capture {
@@ -897,7 +1019,9 @@ fn region_frame<State>(
     None => {}
   }
 
-  Ok(Some(frame))
+  let Ok(full) = RegionFrame::full(frame, BufferRevision::default());
+
+  Ok(Some(full))
 }
 
 fn packed_frame(
@@ -1722,10 +1846,31 @@ impl Surface {
     }
 
     up.surface.destroy();
+    self.bound.closed = match self.bound.closed {
+      Closure::WindowRequested => Closure::Open,
+      Closure::Open | Closure::Ended => self.bound.closed,
+    };
     self.bound.focus = KeyboardFocus::Elsewhere;
     self.bound.keyboard_events.clear();
     self.bound.shown = None;
     self.bound.spare = Vec::new();
+    self.bound.logical = None;
+    self.bound.asked = None;
+    let flushed = self.flush();
+
+    match (flushed, self.bound.timing.as_mut()) {
+      (Ok(Flushed::Sent), Some(timing)) => match LocalTiming::run(timing.dismissed()) {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("console-wayland: recording a dismissal: {fault}");
+        }
+      },
+      (Ok(Flushed::Pending), _) | (_, None) => {}
+      (Err(fault), Some(_timing)) => {
+        console_core_logging::warn!("console-wayland: flushing before dismissal: {fault}");
+      }
+    }
+
     self.bound.scratch = PaintScratch::default();
     self.bound.retained = Retained::default();
     self.bound.retained_geometry = None;
@@ -1736,10 +1881,6 @@ impl Surface {
       }
       None => {}
     }
-
-    self.bound.logical = None;
-    self.bound.asked = None;
-    let _closed_if_the_flush_failed = self.flush();
 
     Ok(())
   }
@@ -2084,6 +2225,47 @@ impl Surface {
     }
   }
 
+  #[doc = "Replace the retained pixels for the entire surface and display them."]
+  #[doc = "The painter is responsible for writing the entire frame."]
+  #[must_use]
+  pub fn replace(
+    finished: Option<DrawingSender>,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |surface: &mut Self| match finished {
+      Some(report) => {
+        let mut dependency = ();
+
+        surface.draw_notifying_from(
+          PaintStart::Overwrite,
+          report,
+          &mut dependency,
+          |(), pixels, device, scale| paint(pixels, device, scale),
+        )
+      }
+      None => surface.draw_from(
+        PaintStart::Overwrite,
+        &mut (),
+        |(), pixels, device, scale| paint(pixels, device, scale),
+      ),
+    }
+  }
+
+  #[doc = "Replace the retained pixels using an explicitly supplied drawing dependency."]
+  #[doc = "The painter is responsible for writing the entire frame."]
+  #[must_use]
+  pub fn replace_with<'surface, 'drawing, Dependency>(
+    finished: Option<DrawingSender>,
+    paint: impl FnOnce(&mut Dependency, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> impl crate::Effect<(), SurfaceError, (&'surface mut Self, &'drawing mut Dependency)> {
+    move |(surface, dependency): &mut (&mut Self, &mut Dependency)| match finished {
+      Some(report) => {
+        surface.draw_notifying_from(PaintStart::Overwrite, report, *dependency, paint)
+      }
+      None => surface.draw_from(PaintStart::Overwrite, *dependency, paint),
+    }
+  }
+
   pub fn animation_frame(&self) -> Result<AnimationFrame, Never> {
     Ok(
       self
@@ -2166,7 +2348,12 @@ impl Surface {
     paint: impl FnOnce(&mut State, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> impl crate::Effect<Visible, SurfaceError, Self> {
     move |presentation: &mut Self| {
-      let drawn = presentation.draw_region_with(part, RegionPixels::Paint, state, paint)?;
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Paint(PaintStart::Previous),
+        state,
+        paint,
+      )?;
       presentation.commit_region(drawn)
     }
   }
@@ -2207,10 +2394,89 @@ impl Surface {
     finished: &mut Option<DrawingSender>,
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    Self::paint_layer_on_backdrop(part, finished, PaintStart::Previous, paint)
+  }
+
+  #[doc = "Replace every pixel of a child region and present it with its input backdrop."]
+  #[doc = "The painter is responsible for writing the entire region."]
+  #[must_use]
+  pub fn replace_layer_on_backdrop(
+    part: Part,
+    finished: &mut Option<DrawingSender>,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    Self::paint_layer_on_backdrop(part, finished, PaintStart::Overwrite, paint)
+  }
+
+  #[doc = "Replace a child region using an explicitly supplied drawing dependency."]
+  #[doc = "The painter is responsible for writing every pixel of the region."]
+  #[must_use]
+  pub fn replace_layer_on_backdrop_with<'surface, 'drawing, Dependency>(
+    part: Part,
+    finished: &mut Option<DrawingSender>,
+    paint: impl FnOnce(&mut Dependency, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
+  {
+    move |(presentation, dependency): &mut (&mut Self, &mut Dependency)| {
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Paint(PaintStart::Overwrite),
+        *dependency,
+        paint,
+      )?;
+      presentation.commit_backdrop(drawn, finished)
+    }
+  }
+
+  #[doc = "Repaint a device-pixel area of a child layer previously drawn with replace_layer_on_backdrop."]
+  #[doc = "The painter receives the full layer and confines writes to the area."]
+  #[must_use]
+  pub fn draw_layer_over(
+    part: Part,
+    area: Area,
+    paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
     move |presentation: &mut Self| {
       let drawn = presentation.draw_region_with(
         part,
-        RegionPixels::Paint,
+        RegionPixels::Damage(area),
+        &mut (),
+        |(), pixels, _, _| paint(pixels),
+      )?;
+      presentation.commit_region(drawn)
+    }
+  }
+
+  #[doc = "Repaint a device-pixel area of a child layer with an explicit drawing dependency."]
+  #[doc = "The painter receives the full layer and confines writes to the area."]
+  #[must_use]
+  pub fn draw_layer_over_with<'surface, 'drawing, Dependency>(
+    part: Part,
+    area: Area,
+    paint: impl FnOnce(&mut Dependency, &mut [u8]) -> Result<(), Never>,
+  ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
+  {
+    move |(presentation, dependency): &mut (&mut Self, &mut Dependency)| {
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Damage(area),
+        *dependency,
+        |dependency_2, pixels, _, _| paint(dependency_2, pixels),
+      )?;
+      presentation.commit_region(drawn)
+    }
+  }
+
+  fn paint_layer_on_backdrop(
+    part: Part,
+    finished: &mut Option<DrawingSender>,
+    start: PaintStart,
+    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |presentation: &mut Self| {
+      let drawn = presentation.draw_region_with(
+        part,
+        RegionPixels::Paint(start),
         &mut (),
         |(), pixels, size, scale| paint(pixels, size, scale),
       )?;
@@ -2291,29 +2557,35 @@ impl Surface {
       (layer, &mut self.bound.scratch),
       &self.bound.shm,
       &hand,
-      (device, scale),
+      (part, device, scale),
       source,
       state,
       paint,
     )?;
-    let mut frame = match painted {
-      Some(frame) => frame,
+    let RegionFrame {
+      mut frame,
+      revision,
+      damage,
+    } = match painted {
+      Some(update) => update,
       None => return Ok(None),
     };
     let Ok(buffer) = frame.storage.buffer();
-    let Ok(wide) = fitted::<u32, i32>(device.width);
-    let Ok(tall) = fitted::<u32, i32>(device.height);
     let Ok(across) = fitted::<u32, i32>(part.size.width);
     let Ok(down) = fitted::<u32, i32>(part.size.height);
     let Ok(position) = layer.position(part.at);
 
     layer.surface.attach(Some(buffer), 0, 0);
     layer.viewport.set_destination(across, down);
-    layer.surface.damage_buffer(0, 0, wide, tall);
+    let Ok(()) = damage_buffer(&layer.surface, device, damage);
     let Ok(held) = frame.ownership.held();
-    let Ok(()) = frame
-      .ownership
-      .request(BufferEvent::Submit(BufferRevision::default()));
+    let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
+
+    match Equality::from(revision == BufferRevision::default()) {
+      Equality::Equal => layer.retained_geometry = None,
+      Equality::Unequal => {}
+    }
+
     let previous = layer.shown.replace(frame);
     layer
       .spare
@@ -2337,7 +2609,14 @@ impl Surface {
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> impl crate::Effect<(), SurfaceError, Self> {
     move |presentation: &mut Self| {
-      presentation.draw_notifying_from(PaintStart::Previous, finished, paint)
+      let mut dependency = ();
+
+      presentation.draw_notifying_from(
+        PaintStart::Previous,
+        finished,
+        &mut dependency,
+        |(), pixels, device, scale| paint(pixels, device, scale),
+      )
     }
   }
 
@@ -2348,21 +2627,27 @@ impl Surface {
     paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> impl crate::Effect<(), SurfaceError, Self> {
     move |presentation: &mut Self| {
-      presentation.draw_notifying_from(PaintStart::Blank, finished, paint)
+      let mut dependency = ();
+
+      presentation.draw_notifying_from(
+        PaintStart::Blank,
+        finished,
+        &mut dependency,
+        |(), pixels, device, scale| paint(pixels, device, scale),
+      )
     }
   }
 
-  fn draw_notifying_from(
+  fn draw_notifying_from<Dependency>(
     &mut self,
     start: PaintStart,
     finished: DrawingSender,
-    paint: impl FnOnce(&mut [u8], Size<u32>, Scale) -> Result<(), Never>,
+    dependency: &mut Dependency,
+    paint: impl FnOnce(&mut Dependency, &mut [u8], Size<u32>, Scale) -> Result<(), Never>,
   ) -> Result<(), SurfaceError> {
     self.track_drawing(finished)?;
 
-    match self.draw_from(start, &mut (), |(), pixels, device, scale| {
-      paint(pixels, device, scale)
-    }) {
+    match self.draw_from(start, dependency, paint) {
       Ok(()) => Ok(()),
       Err(fault) => {
         self.bound.drawing = None;
@@ -2511,29 +2796,32 @@ impl Surface {
 
     let mut frame = free(&mut self.bound.spare, &self.bound.shm, &hand, device)?;
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
-    let buffer = frame
-      .storage
-      .paint_using_with(
-        &mut self.bound.scratch,
-        start,
-        state,
-        |paint_state, pixels| paint(paint_state, pixels, device, scale),
-      )
-      .map_err(SurfaceError::Memory)?;
+    let revision = match start {
+      PaintStart::Overwrite => {
+        let revision = frame.repaint(&mut self.bound.retained, state, |pixels, state_2| {
+          paint(state_2, pixels, device, scale)
+        })?;
+        self.bound.retained_geometry = Some((logical, scale));
 
-    let Ok(wide) = fitted::<u32, i32>(device.width);
-    let Ok(tall) = fitted::<u32, i32>(device.height);
-    let Ok(across) = fitted::<u32, i32>(logical.width);
-    let Ok(down) = fitted::<u32, i32>(logical.height);
+        revision
+      }
+      PaintStart::Blank | PaintStart::Previous => {
+        let _buffer = frame
+          .storage
+          .paint_using_with(
+            &mut self.bound.scratch,
+            start,
+            state,
+            |paint_state, pixels| paint(paint_state, pixels, device, scale),
+          )
+          .map_err(SurfaceError::Memory)?;
+        BufferRevision::default()
+      }
+    };
 
-    up.surface.attach(Some(buffer), 0, 0);
-    up.surface.set_buffer_scale(1);
-    up.viewport.set_destination(across, down);
-    up.surface.damage_buffer(0, 0, wide, tall);
+    let Ok(()) = submit_retained(up, &frame, logical, Change::Full);
     let Ok(held) = frame.ownership.held();
-    let Ok(()) = frame
-      .ownership
-      .request(BufferEvent::Submit(BufferRevision::default()));
+    let Ok(()) = frame.ownership.request(BufferEvent::Submit(revision));
     let Ok(()) = self.bound.present(frame);
     let Ok(()) = record_frame(Timing {
       bound: &mut self.bound,
@@ -2631,6 +2919,7 @@ impl Surface {
       .retained
       .prepare(memory, &mut revision, shown)
       .map_err(SurfaceError::Memory)?;
+    let Ok(()) = frame.storage.retained_written();
     let Ok(()) = submit_retained(up, &frame, logical, damage);
 
     let Ok(held) = frame.ownership.held();
@@ -3536,6 +3825,19 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Bound {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
+    let target = match bound.up.as_ref() {
+      Some(Up {
+        role: Role::Layer(current),
+        ..
+      }) => Same::from(current == layer),
+      Some(_) | None => Same::No,
+    };
+
+    match target {
+      Same::Yes => {}
+      Same::No => return,
+    }
+
     match event {
       zwlr_layer_surface_v1::Event::Configure {
         serial,
@@ -3599,6 +3901,19 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Bound {
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
+    let target = match bound.up.as_ref() {
+      Some(Up {
+        role: Role::Window(current, _),
+        ..
+      }) => Same::from(current == framed),
+      Some(_) | None => Same::No,
+    };
+
+    match target {
+      Same::Yes => {}
+      Same::No => return,
+    }
+
     match event {
       xdg_surface::Event::Configure { serial } => {
         framed.ack_configure(serial);
@@ -3636,12 +3951,25 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Bound {
   )]
   fn event(
     bound: &mut Self,
-    _toplevel: &xdg_toplevel::XdgToplevel,
+    toplevel: &xdg_toplevel::XdgToplevel,
     event: xdg_toplevel::Event,
     _held: &(),
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
+    let target = match bound.up.as_ref() {
+      Some(Up {
+        role: Role::Window(_, current),
+        ..
+      }) => Same::from(current == toplevel),
+      Some(_) | None => Same::No,
+    };
+
+    match target {
+      Same::Yes => {}
+      Same::No => return,
+    }
+
     match event {
       xdg_toplevel::Event::Configure {
         width,
@@ -3733,12 +4061,22 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for Bound {
   )]
   fn event(
     bound: &mut Self,
-    _fraction: &wp_fractional_scale_v1::WpFractionalScaleV1,
+    fraction: &wp_fractional_scale_v1::WpFractionalScaleV1,
     event: wp_fractional_scale_v1::Event,
     _held: &(),
     _connection: &Connection,
     _hand: &QueueHandle<Self>,
   ) {
+    let target = match bound.up.as_ref().and_then(|up| up.fraction.as_ref()) {
+      Some(current) => Same::from(current == fraction),
+      None => Same::No,
+    };
+
+    match target {
+      Same::Yes => {}
+      Same::No => return,
+    }
+
     match event {
       wp_fractional_scale_v1::Event::PreferredScale { scale } => {
         let Ok(said) = Scale::of(scale);

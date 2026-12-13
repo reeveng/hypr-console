@@ -18,8 +18,15 @@ use console_core_path_rasterizer::{
 use console_core_paths::{HasSkewAnswer, Point};
 use console_core_shapes::Clip;
 use kurbo::{PathEl, RoundedRect, Shape};
+use std::cell::RefCell;
 
 use crate::Cannot;
+
+const MAX_SAVED_MASK_BYTES: u64 = 8 * 1024 * 1024;
+
+thread_local! {
+  static LAST_CLIP: RefCell<Option<ClipMask>> = const { RefCell::new(None) };
+}
 
 pub struct Canvas<'a> {
   pub(crate) pixels: PixmapMut<'a>,
@@ -28,13 +35,42 @@ pub struct Canvas<'a> {
 }
 
 pub(crate) struct ClipMask {
+  key: ClipKey,
   opaque: Option<FloatRectangle>,
   mask: Mask,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct ClipKey {
+  device: Size<u32>,
+  transform: Transform,
+  at: console_core_geometry::Point<i32>,
+  size: Size<u32>,
 }
 
 enum BoundsCoverage {
   WithinOpaque,
   NeedsMask,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CacheSave {
+  Stored,
+  Skipped,
+}
+
+enum ClipReuse {
+  Same,
+  Different,
+}
+
+impl From<bool> for ClipReuse {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
 }
 
 impl From<bool> for BoundsCoverage {
@@ -47,6 +83,77 @@ impl From<bool> for BoundsCoverage {
 }
 
 impl ClipMask {
+  fn load(key: ClipKey) -> Result<Self, Cannot> {
+    let cached = LAST_CLIP.try_with(|last| {
+      let mut saved = match last.try_borrow_mut() {
+        Ok(saved) => saved,
+        Err(_borrow) => return None,
+      };
+
+      saved.take().filter(|clip| clip.key == key)
+    });
+
+    match cached {
+      Ok(Some(clip)) => Ok(clip),
+      Ok(None) => Self::rasterize(key),
+      Err(_thread_local_unavailable) => Self::rasterize(key),
+    }
+  }
+
+  fn rasterize(key: ClipKey) -> Result<Self, Cannot> {
+    let Ok(mask) = Mask::new(key.device.width, key.device.height);
+    let mut mask_2 = mask.ok_or(Cannot::Mask)?;
+    let Ok(x) = narrow_f32(f64::from(key.at.x));
+    let Ok(y) = narrow_f32(f64::from(key.at.y));
+    let Ok(width) = narrow_f32(f64::from(key.size.width));
+    let Ok(height) = narrow_f32(f64::from(key.size.height));
+    let Ok(bounds) = FloatRectangle::from_xywh(x, y, width, height);
+    let opaque = match bounds {
+      Some(rect) => {
+        let Ok(path) = PathBuilder::from_rect(rect);
+        let Ok(()) = mask_2.fill_path(
+          &path,
+          FillRule::Winding,
+          console_core_path_rasterizer::CoverageMode::Antialiased,
+          key.transform,
+        );
+        let Ok(covered) = opaque_pixels(rect, key.transform);
+        covered
+      }
+      None => None,
+    };
+
+    Ok(Self {
+      key,
+      opaque,
+      mask: mask_2,
+    })
+  }
+
+  fn save(self) -> Result<CacheSave, Never> {
+    let device = self.key.device;
+    let bytes = u64::from(device.width).saturating_mul(u64::from(device.height));
+
+    match bytes.cmp(&MAX_SAVED_MASK_BYTES) {
+      std::cmp::Ordering::Greater => Ok(CacheSave::Skipped),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+        let saved = LAST_CLIP.try_with(|last| match last.try_borrow_mut() {
+          Ok(mut saved) => {
+            *saved = Some(self);
+
+            CacheSave::Stored
+          }
+          Err(_borrow) => CacheSave::Skipped,
+        });
+
+        Ok(match saved {
+          Ok(outcome) => outcome,
+          Err(_thread_local_unavailable) => CacheSave::Skipped,
+        })
+      }
+    }
+  }
+
   #[must_use]
   pub(crate) fn mask(&self) -> Result<&Mask, Never> {
     Ok(&self.mask)
@@ -165,40 +272,42 @@ impl<'a> Canvas<'a> {
   }
 
   pub fn set_clip(&mut self, clip: Clip) -> Result<(), Cannot> {
-    self.clip = match clip {
+    let next = match clip {
       Clip::Lifted => None,
       Clip::To { at, size } => {
-        let Ok(own_width) = self.pixels.width();
-        let Ok(own_height) = self.pixels.height();
-        let mut mask = ({
-          let Ok(explicit_value) = Mask::new(own_width, own_height);
-          explicit_value
-        })
-        .ok_or(Cannot::Mask)?;
-        let Ok(x) = narrow_f32(f64::from(at.x));
-        let Ok(y) = narrow_f32(f64::from(at.y));
-        let Ok(width) = narrow_f32(f64::from(size.width));
-        let Ok(height) = narrow_f32(f64::from(size.height));
-
-        let Ok(bounds) = FloatRectangle::from_xywh(x, y, width, height);
-        let opaque = match bounds {
-          Some(rect) => {
-            let Ok(path_builder) = PathBuilder::from_rect(rect);
-            let Ok(()) = mask.fill_path(
-              &path_builder,
-              FillRule::Winding,
-              console_core_path_rasterizer::CoverageMode::Antialiased,
-              self.transform,
-            );
-            let Ok(covered) = opaque_pixels(rect, self.transform);
-            covered
-          }
-          None => None,
+        let Ok(width) = self.pixels.width();
+        let Ok(height) = self.pixels.height();
+        let key = ClipKey {
+          device: Size { width, height },
+          transform: self.transform,
+          at,
+          size,
         };
 
-        Some(ClipMask { opaque, mask })
+        let reuse = match self.clip.as_ref() {
+          Some(active) => ClipReuse::from(active.key == key),
+          None => ClipReuse::Different,
+        };
+
+        match reuse {
+          ClipReuse::Same => return Ok(()),
+          ClipReuse::Different => {}
+        }
+
+        Some({
+          let checked_value = ClipMask::load(key)?;
+          checked_value
+        })
       }
     };
+    let previous = std::mem::replace(&mut self.clip, next);
+
+    match previous {
+      Some(used) => {
+        let Ok(_outcome) = used.save();
+      }
+      None => {}
+    }
 
     Ok(())
   }
@@ -232,6 +341,13 @@ fn opaque_pixels(
 
 impl Drop for Canvas<'_> {
   fn drop(&mut self) {
+    match self.clip.take() {
+      Some(used) => {
+        let Ok(_outcome) = used.save();
+      }
+      None => {}
+    }
+
     #[cfg(target_endian = "big")]
     let Ok(data_mut) = self.pixels.data_mut();
     #[cfg(target_endian = "big")]
@@ -378,8 +494,114 @@ fn path_point(point: kurbo::Point) -> Result<Point, Never> {
 
 #[cfg(test)]
 mod tests {
-  use super::{FloatRectangle, rounded};
-  use console_core_paths::PathSegment;
+  use super::{Cannot, ClipKey, ClipMask, FloatRectangle, LAST_CLIP, Size, Transform, rounded};
+  use console_core_geometry::Point;
+  use console_core_paths::{PathSegment, ScaleFactors};
+
+  #[test]
+  fn reused_coverage_matches_fresh_masks_after_clip_and_frame_changes() -> Result<(), Cannot> {
+    let Ok(transform) = Transform::from_scale_factors(ScaleFactors { x: 2.5, y: 2.2 });
+    let original = ClipKey {
+      device: Size {
+        width: 97,
+        height: 59,
+      },
+      transform,
+      at: Point { x: 3, y: 4 },
+      size: Size {
+        width: 31,
+        height: 13,
+      },
+    };
+    let Ok(translated) =
+      transform.post_translate_by(console_core_paths::Point { x: 0.25, y: -0.5 });
+    let Ok(rescaled) = Transform::from_scale_factors(ScaleFactors { x: 2.25, y: 2.2 });
+
+    for next in [
+      original,
+      ClipKey {
+        at: Point { x: 8, y: 4 },
+        ..original
+      },
+      ClipKey {
+        size: Size {
+          width: 30,
+          height: 17,
+        },
+        ..original
+      },
+      ClipKey {
+        device: Size {
+          width: 99,
+          height: 62,
+        },
+        ..original
+      },
+      ClipKey {
+        transform: translated,
+        ..original
+      },
+      ClipKey {
+        transform: rescaled,
+        ..original
+      },
+    ] {
+      let Ok(_saved) = {
+        let checked_value = ClipMask::rasterize(original)?;
+        checked_value
+      }
+      .save();
+      let observed = ClipMask::load(next)?;
+      let expected = ClipMask::rasterize(next)?;
+      assert_eq!(observed.mask.data(), expected.mask.data());
+      assert_eq!(observed.opaque, expected.opaque);
+      let empty = LAST_CLIP.try_with(|last| last.try_borrow().map(|saved| saved.is_none()));
+      assert!(matches!(empty, Ok(Ok(true))));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  #[ignore = "opt-in Criterion benchmark of clip coverage"]
+  fn benchmark_clip_coverage() -> Result<(), Cannot> {
+    let Ok(transform) = Transform::from_scale_factors(ScaleFactors { x: 2.5, y: 2.5 });
+    let key = ClipKey {
+      device: Size {
+        width: 2_000,
+        height: 1_200,
+      },
+      transform,
+      at: Point { x: 0, y: 54 },
+      size: Size {
+        width: 800,
+        height: 416,
+      },
+    };
+    let Ok(_saved) = {
+      let checked_value = ClipMask::rasterize(key)?;
+      checked_value
+    }
+    .save();
+    let mut criterion = criterion::Criterion::default()
+      .without_plots()
+      .sample_size(50);
+    let mut group = criterion.benchmark_group("panel_clip_coverage");
+    let _fresh = group.bench_function("rasterize", |bench| {
+      bench.iter(|| ClipMask::rasterize(std::hint::black_box(key)));
+    });
+    let _reused = group.bench_function("reuse", |bench| {
+      bench.iter(|| {
+        let clip = ClipMask::load(std::hint::black_box(key))?;
+        let Ok(_saved) = clip.save();
+
+        Ok::<(), Cannot>(())
+      });
+    });
+    group.finish();
+
+    Ok(())
+  }
 
   #[test]
   fn rounded_panel_has_four_cubic_corners_and_the_original_bounds() -> Result<(), &'static str> {

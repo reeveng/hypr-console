@@ -11,7 +11,7 @@ use console_core_controls::Switch;
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::page::{
-  ActionOutcome, Aside, Handler, NOW, Row, Showing, Subject, YET,
+  ActionOutcome, AnswerError, Aside, Handler, NOW, Row, Showing, Subject, YET, validated_answer,
 };
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -304,11 +304,7 @@ pub fn meeting_rows(device: &Device, back: impl Chosen) -> Result<Vec<Row>, Neve
   Ok(rows)
 }
 
-const PAIRING_PROMPT: &str = "PIN";
-
-fn not_a_pin() -> Result<String, Never> {
-  Ok(format!("A PIN is 1 to {LONGEST_PIN} characters"))
-}
+const PAIRING_PROMPT: &str = "Bluetooth PIN";
 
 fn pair_row(device: &Device) -> Result<Row, Never> {
   let Ok(entry) = agent::pin_entry(device);
@@ -320,31 +316,26 @@ fn pair_row(device: &Device) -> Result<Row, Never> {
     PinEntry::Typed => {
       let Ok(plain) = command::of(&introducing);
       let Ok(asks) = Handler::and_stay(move |showing| {
-        let Ok(respond) = answer(move |answered, written| {
+        let Ok(respond) = validated_answer(move |answered, written| {
           let Ok(read) = PinCode::read(written);
-
-          match read {
-            Some(pin) => {
-              let Ok(task) = bluetooth_task(&Action::Introduce {
-                address,
-                pin: Some(pin),
-              });
-
-              answered.run(task);
-            }
+          let pin = match read {
+            Some(pin) => pin,
             None => {
-              let Ok(refused) = not_a_pin();
-
-              let Ok(()) =
-                console_notifications::LocalNotifications::run(console_notifications::notify(
-                  console_notifications::Application("Settings"),
-                  &refused,
-                  None,
-                ));
+              return Err(AnswerError(format!(
+                "Enter a Bluetooth PIN of 1 to {LONGEST_PIN} bytes"
+              )));
             }
-          }
+          };
+          let Ok(task) = bluetooth_task(&Action::Introduce {
+            address,
+            pin: Some(pin),
+          });
+
+          answered.run(task);
+
+          Ok(())
         });
-        showing.ask(PAIRING_PROMPT, respond);
+        showing.ask_with_validation(PAIRING_PROMPT, respond);
       });
 
       let Ok(row) = Row::new(PAIR, Aside(""), asks);
@@ -498,6 +489,7 @@ mod tests {
   struct Pressed {
     typed: &'static str,
     asked: std::cell::Cell<Vec<String>>,
+    answered: std::cell::Cell<Result<(), AnswerError>>,
     ran: std::cell::Cell<Vec<console_program_contract::Command>>,
     speaking: std::cell::Cell<Vec<Speaks>>,
   }
@@ -525,6 +517,15 @@ mod tests {
       let Ok(()) = written(&self.asked, question.to_string());
 
       then(self, self.typed);
+    }
+
+    fn ask_with_validation(
+      &self,
+      question: &str,
+      then: console_panel_user_interface::page::ValidatedAnswer,
+    ) {
+      let Ok(()) = written(&self.asked, question.to_string());
+      self.answered.set(then(self, self.typed));
     }
 
     fn sure(
@@ -573,6 +574,7 @@ mod tests {
     let pressing = Pressed {
       typed: typing.0,
       asked: std::cell::Cell::new(Vec::new()),
+      answered: std::cell::Cell::new(Ok(())),
       ran: std::cell::Cell::new(Vec::new()),
       speaking: std::cell::Cell::new(Vec::new()),
     };
@@ -581,7 +583,7 @@ mod tests {
       Some(Handler::Call(act)) => {
         let _stays = act(&pressing);
       }
-      Some(Handler::Run(_)) | None => {
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
         return Err(Failure::from(format!("{says:?} has nothing to press")));
       }
     }
@@ -926,7 +928,7 @@ mod tests {
         Some(Handler::Call(act)) => {
           let _ = act(&Nowhere);
         }
-        Some(Handler::Run(_)) | None => {}
+        Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {}
       }
     }
 
@@ -1015,7 +1017,11 @@ mod tests {
       pin,
     });
 
-    assert_eq!(read_back(&pairing.asked), Ok(vec!["PIN".to_string()]));
+    assert_eq!(
+      read_back(&pairing.asked),
+      Ok(vec![PAIRING_PROMPT.to_string()])
+    );
+    assert_eq!(pairing.answered.into_inner(), Ok(()));
     assert_eq!(
       read_back(&pairing.ran),
       Ok(vec![introducing]),
@@ -1026,7 +1032,7 @@ mod tests {
   }
 
   #[test]
-  fn a_pin_bluez_would_not_take_is_said_rather_than_sent() -> Result<(), Failure> {
+  fn an_empty_or_oversized_pin_is_rejected_by_the_prompt() -> Result<(), Failure> {
     let Ok(plain) = device(0xC3, "Old Thing", STRANGER);
     let old = Device {
       pairs_with: PairingMethod::Pin,
@@ -1034,9 +1040,18 @@ mod tests {
     };
     let Ok(nowhere) = nowhere();
     let Ok(rows) = meeting_rows(&old, nowhere);
-    let pairing = pressed(&rows, PAIR, Typing("0123456789abcdefg"))?;
 
-    assert_eq!(read_back(&pairing.ran), Ok(Vec::new()));
+    for typed in ["", "0123456789abcdefg", "ééééééééé"] {
+      let pairing = pressed(&rows, PAIR, Typing(typed))?;
+
+      assert_eq!(
+        pairing.answered.into_inner(),
+        Err(AnswerError(
+          "Enter a Bluetooth PIN of 1 to 16 bytes".to_string()
+        ))
+      );
+      assert_eq!(read_back(&pairing.ran), Ok(Vec::new()));
+    }
 
     Ok(())
   }
@@ -1143,6 +1158,7 @@ mod tests {
     let stopping = Pressed {
       typed: "",
       asked: std::cell::Cell::new(Vec::new()),
+      answered: std::cell::Cell::new(Ok(())),
       ran: std::cell::Cell::new(Vec::new()),
       speaking: std::cell::Cell::new(Vec::new()),
     };

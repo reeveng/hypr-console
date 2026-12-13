@@ -1,4 +1,4 @@
-//! Prepared device pixels for each sound icon in the current bar scene.
+//! Retained device pixels for pointer feedback and changes to the sound icon.
 
 use console_core_computer_concepts::Equality;
 use std::io;
@@ -7,22 +7,23 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_shapes::Shape;
-use console_draw_painting::{Frame, onto};
+use console_draw_painting::{Frame, onto, over};
 use console_draw_surface::Part;
 use console_draw_surface::retained::{Area, Geometry, Patch, Retained, Tile};
 
-use crate::measuring::{compact, every, sized};
+use crate::arrangement::Widget;
+use crate::measuring::{compact, sized};
 use crate::preferences::{Placement, Preferences};
 use crate::reading::{Reading, StatusItem, Tone};
 use crate::settings::SettingsTab;
-use crate::showing::{self, BarAction, Filling, Fitting, Rendered, Slot, Wearing};
+use crate::showing::{self, BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing};
 use crate::state::BarState;
 
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
   pub held: &'a BarState,
   pub preferences: &'a Preferences,
-  pub slots: &'a [Slot],
+  pub slots: &'a [(Widget, Slot)],
   pub wearing: Wearing,
   pub room: Size<u32>,
   pub fitting: Fitting,
@@ -32,26 +33,28 @@ pub struct Scene<'a> {
 
 impl Scene<'_> {
   pub fn render(self) -> Result<Rendered, Never> {
-    let Ok(layout) = self.held.configured(self.preferences, self.filling);
+    let Ok(layout) = self
+      .held
+      .configured_with(self.preferences, self.filling, self.slots);
     let Ok(mut bar) = sized(&layout, self.fitting);
-    let Ok(shortcuts) = self.held.settings_applets(self.preferences);
-    let Ok(mut applets) = every(&shortcuts, self.fitting);
-    let Ok(published) = every(self.slots, self.fitting);
-    applets.extend(published);
     let placement = self.preferences.placement;
 
     let Ok(mut rendered) = match placement {
-      Placement::Top | Placement::Bottom => {
-        showing::along_with_applets(&bar, &applets, &self.wearing, self.room, placement)
-      }
+      Placement::Top | Placement::Bottom => showing::along_arranged(
+        &mut bar,
+        &self.wearing,
+        self.room.width,
+        placement,
+        self.fitting,
+      ),
       Placement::Left | Placement::Right => {
         let Ok(width) = self.fitting.sidebar_content_width(self.room.width);
 
-        for group in [&mut bar.left, &mut bar.middle, &mut bar.right, &mut applets] {
+        for group in [&mut bar.left, &mut bar.middle, &mut bar.right] {
           let Ok(()) = compact(group, self.fitting, width);
         }
 
-        showing::sidebar(&bar, &applets, &self.wearing, self.room, placement)
+        showing::sidebar_arranged(&mut bar, &self.wearing, self.room, placement, self.fitting)
       }
     };
 
@@ -75,6 +78,48 @@ pub fn pixels(drawn: &Rendered, device: Size<u32>) -> io::Result<Vec<u8>> {
   paint_pixels(drawn, device, &mut pixels)?;
 
   Ok(pixels)
+}
+
+pub struct HoverFrame {
+  frame: Frame,
+  plain: Vec<u8>,
+}
+
+impl HoverFrame {
+  pub fn new(drawn: &Rendered, device: Size<u32>) -> io::Result<Self> {
+    let plain = pixels(drawn, device)?;
+
+    Ok(Self {
+      frame: Frame {
+        device,
+        points: drawn.room,
+      },
+      plain,
+    })
+  }
+
+  pub fn show(
+    &self,
+    target: Option<HitRegion>,
+    wearing: Wearing,
+    retained: &mut Retained,
+  ) -> io::Result<()> {
+    let mut image = Vec::new();
+    image
+      .try_reserve_exact(self.plain.len().min(2_147_483_647))
+      .map_err(io::Error::other)?;
+    image.extend_from_slice(&self.plain);
+
+    match target {
+      Some(hit) => {
+        let Ok(indicator) = hit.indicator(wearing);
+        over(&mut image, self.frame, &indicator).map_err(io::Error::other)?;
+      }
+      None => {}
+    }
+
+    retained.replace(self.frame.device, image)
+  }
 }
 
 fn frame_storage(device: Size<u32>) -> io::Result<Vec<u8>> {

@@ -327,6 +327,16 @@ pub fn slots(
   preferences: &Preferences,
   live: Option<&Path>,
 ) -> Result<Vec<Slot>, Never> {
+  let Ok(arranged) = arranged_slots(applets, preferences, live);
+
+  Ok(arranged.into_iter().map(|(_, slot)| slot).collect())
+}
+
+pub fn arranged_slots(
+  applets: &[Applet],
+  preferences: &Preferences,
+  live: Option<&Path>,
+) -> Result<Vec<(crate::arrangement::Widget, Slot)>, Never> {
   Ok(
     applets
       .iter()
@@ -342,19 +352,24 @@ pub fn slots(
         let Ok((text, tone)) = applet.indicator(live);
         let Ok(position) = fixed_index(offset);
 
-        (!text.is_empty()).then(|| Slot {
-          spans: vec![Span {
-            text,
-            face: Face::Reading,
-          }],
-          tone,
-          lit: Lit::No,
-          action: match applet.application {
-            Application::None => None,
-            Application::Optional(_) | Application::Required(_) => {
-              Some(BarAction::Applet(position))
-            }
-          },
+        (!text.is_empty()).then(|| {
+          (
+            crate::arrangement::Widget::Applet(applet.id.clone()),
+            Slot {
+              spans: vec![Span {
+                text,
+                face: Face::Reading,
+              }],
+              tone,
+              lit: Lit::No,
+              action: match applet.application {
+                Application::None => None,
+                Application::Optional(_) | Application::Required(_) => {
+                  Some(BarAction::Applet(position))
+                }
+              },
+            },
+          )
         })
       })
       .collect(),

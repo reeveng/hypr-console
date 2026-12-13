@@ -906,6 +906,7 @@ dependencies = [
  "console-pictures",
  "console-program-contract",
  "console-program-lifetime",
+ "console-response-times",
  "criterion",
 ]
 
@@ -1389,6 +1390,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-controls",
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-places",
  "console-core-temporary-directories",
  "console-notifications",
@@ -1850,6 +1852,7 @@ dependencies = [
  "console-signals",
  "console-waiting",
  "console-wayland",
+ "criterion",
  "rustix",
  "serde",
  "serde_json",
@@ -4675,22 +4678,27 @@ name = "console-launcher"
 version = "0.1.0"
 dependencies = [
  "console-actor",
+ "console-application-settings",
  "console-applications",
  "console-compositor",
+ "console-concurrency",
  "console-core-arguments",
  "console-core-atomic-writes",
+ "console-core-directory-listing",
  "console-core-internal-programs",
  "console-core-logging",
  "console-core-never",
  "console-core-places",
  "console-core-state-machine",
  "console-core-temporary-directories",
+ "console-core-time",
  "console-default-applications",
  "console-events",
  "console-home-screen",
  "console-panel-user-interface",
  "console-program-contract",
  "console-screen",
+ "console-waiting",
 ]
 
 [[package]]
@@ -5401,6 +5409,7 @@ name = "console-operating-system-linux-resource-usage"
 version = "0.1.0"
 dependencies = [
  "console-core-atomic-writes",
+ "console-core-computer-concepts",
  "console-core-external-programs",
  "console-core-finite-numbers",
  "console-core-logging",
@@ -5409,8 +5418,10 @@ dependencies = [
  "console-core-places",
  "console-operating-system-battery",
  "console-operating-system-battery-linux",
+ "console-operating-system-resource-usage",
  "console-program-lifetime",
  "console-resource-usage",
+ "console-response-times",
 ]
 
 [[package]]
@@ -5556,6 +5567,15 @@ name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "console-operating-system-resource-usage"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts",
+ "console-core-never",
+ "console-core-state-machine",
 ]
 
 [[package]]
@@ -5860,6 +5880,7 @@ dependencies = [
  "console-sound-effects",
  "console-test-stages",
  "console-waiting",
+ "criterion",
  "rustix",
 ]
 
@@ -6193,6 +6214,7 @@ dependencies = [
  "console-defaults",
  "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-local",
+ "console-repository",
  "console-signals",
  "console-waiting",
  "rustix",
@@ -6387,6 +6409,7 @@ dependencies = [
  "console-operating-system-file-watching-local",
  "console-operating-system-linux",
  "console-operating-system-process-supervision-local",
+ "console-operating-system-resource-usage",
  "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-local",
  "console-panel-user-interface",
@@ -6683,6 +6706,7 @@ dependencies = [
  "console-input-keymaps",
  "console-response-times",
  "console-waiting",
+ "criterion",
  "rustix",
  "wayland-client",
  "wayland-protocols",

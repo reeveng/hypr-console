@@ -25,9 +25,10 @@ use crate::strip;
 use super::{
   Card, Dirty, Down, Dragged, Filled, Lands, Leaving, Panelled, Reported, SearchFocus, Stale,
   State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
-  driving, finger_down, hit_test, in_the_line, line_area, measured_line, outside, press_picker,
-  pressed_here, scroll_limit, scrolled_to, search_line, slid, sliding_under, stepped_onto,
-  stirred, stood_on, tapped, text_input_state, wait_for_frame, zoomed_to,
+  driving, finger_down, hit_test, in_the_line, line_area, measured_line, outside,
+  paint_animation, press_picker, pressed_here, scroll_limit, scrolled_to, search_line, slid,
+  sliding_under, stepped_onto, stirred, stood_on, tapped, text_input_state, wait_for_turn,
+  zoomed_to,
 };
 
 const DRAGGED: f64 = 12.0;
@@ -61,13 +62,24 @@ pub(super) fn handle_input(
   let Ok(()) = surface.set_text_input(text_input);
   let Ok(focus) = surface.keyboard_focus();
   let Ok(()) = accessibility.update(accessibility_changed, focus, state, &panelled);
+
+  match paint_animation(surface, panelled, logical, *dirty, pending_animation) {
+    Ok(Dirty::No) => {}
+    Ok(Dirty::Yes) => {
+      *dirty = Dirty::Yes;
+      return Ok(ActionOutcome::Stay);
+    }
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: painting the animation: {fault}");
+      return Ok(ActionOutcome::Close);
+    }
+  }
+
   let Ok(clipboard) = state.clipboard.descriptor();
-  let updates = wait_for_frame(
+  let updates = wait_for_turn(
     waking,
     clipboard,
     surface,
-    panelled,
-    logical,
     (*dirty, *stale),
     pending_animation,
   );
@@ -288,7 +300,7 @@ impl PanelInput<'_> {
       KeyboardFocus::Here => {}
     }
 
-    match (keyboard != self.reported.told_keyboard).then_some(Dirty::Yes) {
+    match (keyboard != self.reported.keyboard).then_some(Dirty::Yes) {
       Some(next) => *self.dirty = next,
       None => {}
     }

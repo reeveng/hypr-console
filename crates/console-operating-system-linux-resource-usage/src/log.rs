@@ -56,6 +56,15 @@ fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
     moments.extend(moment);
   }
 
+  for boot in moments.chunk_by_mut(|before, after| {
+    before.power.boot.is_some()
+      && before.power.boot == after.power.boot
+      && before.power.monotonic_ns.is_some()
+      && after.power.monotonic_ns.is_some()
+  }) {
+    boot.sort_by_key(|moment| moment.power.monotonic_ns);
+  }
+
   Ok(moments)
 }
 
@@ -89,5 +98,17 @@ mod tests {
       LocalFiles::run(read_log(Path::new("."))).map_err(|fault| fault.kind()),
       Err(io::ErrorKind::IsADirectory)
     );
+  }
+
+  #[test]
+  fn an_edge_written_ahead_of_an_earlier_sample_is_read_in_capture_order() {
+    let records = br#"{"at":2,"power":{"boot":"a","sample":"before_sleep","monotonic_ns":200}}
+{"at":1,"power":{"boot":"a","monotonic_ns":100}}
+{"at":3,"power":{"boot":"b","monotonic_ns":50}}
+"#;
+    let Ok(logged) = read_moments(records);
+    let timestamps: Vec<_> = logged.into_iter().map(|moment| moment.at).collect();
+
+    assert_eq!(timestamps, [1, 2, 3]);
   }
 }

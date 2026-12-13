@@ -43,5 +43,8 @@ surface = [
 ]
 virtual-keyboard = ["dep:wayland-protocols-misc"]
 
+[dev-dependencies]
+criterion.workspace = true
+
 [lints]
 workspace = true

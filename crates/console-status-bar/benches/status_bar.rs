@@ -8,11 +8,12 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_draw_painting::{Frame, onto};
-use console_draw_surface::memory::Shared;
+use console_draw_surface::memory::{LocalSharedMemory, Shared};
+use console_draw_surface::retained::{BufferRevision, Retained};
 use console_status_bar::measuring::{compact, sized};
 use console_status_bar::preferences::{Placement, Preferences};
 use console_status_bar::reading::{Reading, StatusItem, Tone};
-use console_status_bar::retained::{Scene, Volume, VolumeTiles};
+use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles, pixels};
 use console_status_bar::settings::SettingsTab;
 use console_status_bar::showing::{self, BarAction, Filling, Fitting, Layout, Rendered, Wearing};
 use console_status_bar::state::BarState;
@@ -72,6 +73,7 @@ fn fixture() -> Result<BarState, Never> {
   let Ok(music) = reading("\u{f075a}", None);
 
   Ok(BarState {
+    resources: Default::default(),
     readings: vec![
       (StatusItem::Sound, sound),
       (StatusItem::Bluetooth, bluetooth),
@@ -161,12 +163,107 @@ fn register(criterion: &mut Criterion) -> Result<(), Box<dyn Error>> {
 
   for scenario in SCENARIOS {
     register_scenario(&mut group, &scenario, &state, &wearing)?;
+    register_hover(&mut group, &scenario, &state, wearing)?;
   }
 
   register_volume(&mut group, &state, wearing)?;
   group.finish();
 
   Ok(())
+}
+
+fn register_hover(
+  group: &mut BenchmarkGroup<'_, WallTime>,
+  scenario: &Scenario,
+  held: &BarState,
+  wearing: Wearing,
+) -> Result<(), Box<dyn Error>> {
+  let mut preferences = Preferences::default();
+  preferences.placement = scenario.placement;
+  let Ok(fitting) = Fitting::of_em();
+  let Ok(width) = match scenario.placement {
+    Placement::Top | Placement::Bottom => Ok(scenario.screen.width),
+    Placement::Left | Placement::Right => fitting.sidebar_width(),
+  };
+  let scene = Scene {
+    held,
+    preferences: &preferences,
+    slots: &[],
+    wearing,
+    room: Size {
+      width,
+      ..scenario.screen
+    },
+    fitting,
+    filling: Filling::At(250),
+    focus: None,
+  };
+  let Ok(drawn) = scene.render();
+  let position = sound_button(&drawn)?;
+  let Ok(hover) = drawn.hit_at(Some(position));
+  let target = hover.ok_or("the sound button must be hit at its center")?;
+  let Ok(Frame { device, .. }) = frame(scenario, drawn.room);
+  let frame = HoverFrame::new(&drawn, device)?;
+  let bytes = u64::from(device.width)
+    .saturating_mul(u64::from(device.height))
+    .saturating_mul(4);
+  let buffer = LocalSharedMemory::run(Shared::of(bytes))?;
+  let setup = || warm_hover(&frame, wearing, &buffer);
+  let _prepared = setup()?;
+
+  let _ = group.bench_function(
+    BenchmarkId::new("hover_full_redraw", scenario.name),
+    |bench| {
+      bench.iter_batched_ref(
+        setup,
+        |prepared| {
+          let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
+
+          for at in [Some(black_box(position)), None] {
+            let Ok(mut view) = scene.render();
+            let Ok(_hover) = view.show_hover(at, wearing);
+            let image = pixels(&view, device)?;
+            retained.replace(device, image)?;
+            retained.copy_to(&buffer, revision)?;
+          }
+
+          Ok::<(), std::io::Error>(())
+        },
+        BatchSize::PerIteration,
+      );
+    },
+  );
+  let _ = group.bench_function(BenchmarkId::new("hover_retained", scenario.name), |bench| {
+    bench.iter_batched_ref(
+      setup,
+      |prepared| {
+        let (retained, revision) = prepared.as_mut().map_err(|fault| fault.kind())?;
+
+        for hit in [Some(*black_box(target)), None] {
+          frame.show(hit, wearing, retained)?;
+          retained.copy_to(&buffer, revision)?;
+        }
+
+        Ok::<(), std::io::Error>(())
+      },
+      BatchSize::PerIteration,
+    );
+  });
+
+  Ok(())
+}
+
+fn warm_hover(
+  frame: &HoverFrame,
+  wearing: Wearing,
+  buffer: &Shared,
+) -> std::io::Result<(Retained, BufferRevision)> {
+  let mut retained = Retained::default();
+  let mut revision = BufferRevision::default();
+  frame.show(None, wearing, &mut retained)?;
+  retained.copy_to(buffer, &mut revision)?;
+
+  Ok((retained, revision))
 }
 
 fn register_scenario(

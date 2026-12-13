@@ -62,7 +62,6 @@
 
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, find_color};
-use console_core_computer_concepts::Equality;
 use console_core_fonts::{EM, Font, ICONS, TextStyle};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -73,7 +72,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use crate::lock_screen::{Menu, Power, Volume};
-use crate::preferences::Placement;
+use crate::preferences::{Placement, Thickness};
 use crate::reading::Tone;
 use crate::settings::SettingsTab;
 
@@ -117,11 +116,14 @@ pub const BETWEEN: Share = Share(105);
 
 pub const ICON: Share = Share(579);
 
+const SIDEBAR_READING: Share = Share(316);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
   Icon,
   Clock,
   SideClock,
+  SideReading,
   Reading,
   Small,
 }
@@ -130,7 +132,7 @@ impl Face {
   pub fn weight(self) -> Result<Weight, Never> {
     Ok(match self {
       Face::Clock | Face::SideClock => Weight::Bold,
-      Face::Icon | Face::Reading | Face::Small => Weight::Plain,
+      Face::Icon | Face::Reading | Face::SideReading | Face::Small => Weight::Plain,
     })
   }
 }
@@ -165,9 +167,19 @@ impl Fitting {
   }
 
   pub fn of_em() -> Result<Fitting, Never> {
-    let Ok(em) = fitted::<i32, u32>(EM);
+    Fitting::for_thickness(Thickness::Standard)
+  }
 
-    Fitting::of(em)
+  pub fn for_thickness(thickness: Thickness) -> Result<Fitting, Never> {
+    let Ok(em) = fitted::<i32, u32>(EM);
+    let scale = match thickness {
+      Thickness::Compact => Share(833),
+      Thickness::Standard => Share(1000),
+      Thickness::Large => Share(1278),
+    };
+    let Ok(size) = scale.spent(em);
+
+    Fitting::of(size)
   }
 
   pub fn height(&self) -> Result<u32, Never> {
@@ -182,7 +194,7 @@ impl Fitting {
     Ok(
       width
         .saturating_sub(self.thin)
-        .saturating_sub(self.margin.saturating_mul(4)),
+        .saturating_sub(self.margin.saturating_mul(2)),
     )
   }
 
@@ -198,6 +210,13 @@ impl Fitting {
       }
       Face::Clock | Face::Reading => TextStyle::Callout.font(),
       Face::SideClock | Face::Small => TextStyle::Caption.font(),
+      Face::SideReading => {
+        let Ok(mut font) = TextStyle::Caption.font();
+        let Ok(height) = SIDEBAR_READING.spent(self.deep);
+        font.height = height.max(1);
+
+        Ok(font)
+      }
     }
   }
 }
@@ -285,6 +304,16 @@ pub struct Bar {
 pub struct HitRegion {
   pub action: BarAction,
   pub panel: Panel,
+}
+
+impl HitRegion {
+  pub(super) fn indicator(self, wearing: Wearing) -> Result<[Shape; 2], Never> {
+    hover_indicator(
+      self.panel.at,
+      self.panel.size,
+      (wearing.pink, wearing.night),
+    )
+  }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -475,7 +504,7 @@ fn the_icon_alone(one: &Measured) -> Result<Measured, Never> {
   for (one_2, run) in one.slot.spans.iter().zip(&one.runs) {
     match one_2.face {
       Face::Small => {}
-      Face::Icon | Face::Clock | Face::SideClock | Face::Reading => {
+      Face::Icon | Face::Clock | Face::SideClock | Face::SideReading | Face::Reading => {
         spans.push(one_2.clone());
         runs.push(*run);
       }
@@ -540,12 +569,6 @@ pub fn along_with_applets(
   placement: Placement,
 ) -> Result<Rendered, Never> {
   let Ok(fitting) = Fitting::of_em();
-  let Ok(tall) = fitting.height();
-  let (body_y, strip_y) = match placement {
-    Placement::Bottom => (fitting.thin, 0),
-    Placement::Top | Placement::Left | Placement::Right => (0, fitting.deep),
-  };
-  let Ok(body_y_2) = fitted::<u32, i32>(body_y);
   let wide = room.width;
   let Ok(mut bar_2) = shed(bar, fitting, wide);
   let Ok(built_in_width) = needs(&bar_2, fitting);
@@ -572,6 +595,165 @@ pub fn along_with_applets(
     0 => {}
   }
 
+  draw_along(&bar_2, wearing, wide, placement, fitting)
+}
+
+pub(crate) fn along_arranged(
+  bar: &mut Bar,
+  wearing: &Wearing,
+  width: u32,
+  placement: Placement,
+  fitting: Fitting,
+) -> Result<Rendered, Never> {
+  let Ok(room) = holds(bar, fitting, width);
+
+  match room {
+    Room::Enough => return draw_along(bar, wearing, width, placement, fitting),
+    Room::Short => {}
+  }
+
+  let Ok(full_width) = required_width(bar, fitting);
+
+  match full_width.cmp(&width) {
+    std::cmp::Ordering::Greater => {
+      for group in [&mut bar.left, &mut bar.middle, &mut bar.right] {
+        group.retain(|one| one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::Yes));
+      }
+    }
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+  }
+
+  let Ok(folded_width) = required_width(bar, fitting);
+
+  match folded_width.cmp(&width) {
+    std::cmp::Ordering::Greater => {
+      for one in bar
+        .left
+        .iter_mut()
+        .chain(&mut bar.middle)
+        .chain(&mut bar.right)
+      {
+        let Ok(priority) = priority(one);
+
+        match priority {
+          Priority::Required => {
+            let Ok(icon) = the_icon_alone(one);
+            *one = icon;
+          }
+          Priority::Optional => {}
+        }
+      }
+    }
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+  }
+
+  let Ok(core) = required_width(bar, fitting);
+  let Ok(()) = fit_optional(bar, width.saturating_sub(core), |one| advance(one, fitting));
+
+  draw_along(bar, wearing, width, placement, fitting)
+}
+
+#[derive(PartialEq, Eq)]
+enum Priority {
+  Required,
+  Optional,
+}
+
+fn priority(one: &Measured) -> Result<Priority, Never> {
+  Ok(match one.slot.action {
+    Some(BarAction::Settings(tab)) => {
+      let Ok(indicator) = tab.indicator();
+
+      match indicator {
+        Some(_built_in) => Priority::Required,
+        None => Priority::Optional,
+      }
+    }
+    Some(BarAction::Applet(_)) | None => Priority::Optional,
+    Some(
+      BarAction::Launcher
+      | BarAction::Calendar
+      | BarAction::Keyboard
+      | BarAction::Clipboard
+      | BarAction::Workspace(_)
+      | BarAction::Music
+      | BarAction::Notifications
+      | BarAction::Menu(_)
+      | BarAction::Volume(_)
+      | BarAction::Power(_),
+    ) => Priority::Required,
+  })
+}
+
+fn required_width(bar: &Bar, fitting: Fitting) -> Result<u32, Never> {
+  Ok(
+    bar
+      .left
+      .iter()
+      .chain(&bar.middle)
+      .chain(&bar.right)
+      .filter(|one| priority(one) == Ok(Priority::Required))
+      .fold(0_u32, |width, one| {
+        let Ok(advance) = advance(one, fitting);
+        width.saturating_add(advance)
+      }),
+  )
+}
+
+fn fit_optional(
+  bar: &mut Bar,
+  mut available: u32,
+  measure: impl Fn(&Measured) -> Result<u32, Never>,
+) -> Result<(), Never> {
+  for group in [&mut bar.left, &mut bar.middle, &mut bar.right] {
+    let Ok(left) = fit_group(group, available, &measure);
+    available = left;
+  }
+
+  Ok(())
+}
+
+fn fit_group(
+  group: &mut Vec<Measured>,
+  mut available: u32,
+  measure: &impl Fn(&Measured) -> Result<u32, Never>,
+) -> Result<u32, Never> {
+  for one in std::mem::take(group) {
+    let Ok(importance) = priority(&one);
+    let remaining = match importance {
+      Priority::Required => Some(available),
+      Priority::Optional => {
+        let Ok(cost) = measure(&one);
+
+        available.checked_sub(cost)
+      }
+    };
+
+    match remaining {
+      Some(left) => {
+        available = left;
+        group.push(one);
+      }
+      None => {}
+    }
+  }
+
+  Ok(available)
+}
+
+fn draw_along(
+  bar: &Bar,
+  wearing: &Wearing,
+  wide: u32,
+  placement: Placement,
+  fitting: Fitting,
+) -> Result<Rendered, Never> {
+  let Ok(tall) = fitting.height();
+  let (body_y, strip_y) = match placement {
+    Placement::Bottom => (fitting.thin, 0),
+    Placement::Top | Placement::Left | Placement::Right => (0, fitting.deep),
+  };
+  let Ok(body_y_2) = fitted::<u32, i32>(body_y);
   let mut shapes = vec![Shape::Panel(Panel {
     at: Point { x: 0, y: 0 },
     size: Size {
@@ -584,19 +766,15 @@ pub fn along_with_applets(
   })];
   let mut touching = Vec::new();
 
-  let Ok(along_the_left) = group(&bar_2.left, fitting);
-  let Ok(middle) = group(&bar_2.middle, fitting);
-  let Ok(right) = group(&bar_2.right, fitting);
+  let Ok(along_the_left) = group(&bar.left, fitting);
+  let Ok(middle) = group(&bar.middle, fitting);
+  let Ok(right) = group(&bar.right, fitting);
   let free = wide.saturating_sub(right).saturating_sub(middle);
   let halfway = wide.saturating_sub(middle).div_ceil(2);
   let Ok(center) = fitted::<u32, i32>(halfway.min(free).max(along_the_left.min(free)));
   let Ok(ends) = fitted::<u32, i32>(wide.saturating_sub(right));
 
-  for (slots, across) in [
-    (&bar_2.left, 0),
-    (&bar_2.middle, center),
-    (&bar_2.right, ends),
-  ] {
+  for (slots, across) in [(&bar.left, 0), (&bar.middle, center), (&bar.right, ends)] {
     let Ok(()) = layout(
       slots,
       Point {
@@ -610,7 +788,7 @@ pub fn along_with_applets(
     );
   }
 
-  match bar_2.filling {
+  match bar.filling {
     Filling::None => {}
     Filling::At(thousandths) => {
       let Ok(filled) = filled(wide, thousandths);
@@ -647,6 +825,71 @@ pub fn sidebar(
   placement: Placement,
 ) -> Result<Rendered, Never> {
   let Ok(fitting) = Fitting::of_em();
+  draw_sidebar(bar, applets, wearing, room, placement, fitting)
+}
+
+pub(crate) fn sidebar_arranged(
+  bar: &mut Bar,
+  wearing: &Wearing,
+  room: Size<u32>,
+  placement: Placement,
+  fitting: Fitting,
+) -> Result<Rendered, Never> {
+  let capacity = room.height.saturating_div(fitting.deep.max(1));
+  let Ok(count) = fitted::<_, u32>(
+    bar
+      .left
+      .len()
+      .saturating_add(bar.middle.len())
+      .saturating_add(bar.right.len()),
+  );
+
+  match count.cmp(&capacity) {
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+      return draw_sidebar(bar, &[], wearing, room, placement, fitting);
+    }
+    std::cmp::Ordering::Greater => {}
+  }
+
+  let essential = |filter: Retain| {
+    let measured = bar
+      .left
+      .iter()
+      .chain(&bar.middle)
+      .chain(&bar.right)
+      .filter(|one| {
+        priority(one) == Ok(Priority::Required)
+          && (filter == Retain::No || one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::Yes))
+      });
+    let Ok(total) = fitted::<_, u32>(measured.count());
+    total
+  };
+  let full_count = essential(Retain::No);
+  let core = match full_count.cmp(&capacity) {
+    std::cmp::Ordering::Greater => {
+      let retained = essential(Retain::Yes);
+
+      for group in [&mut bar.left, &mut bar.middle, &mut bar.right] {
+        group.retain(|one| one_of_the_workspaces_no_one_is_on(one) == Ok(Retain::Yes));
+      }
+
+      retained
+    }
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => full_count,
+  };
+  let Ok(()) = fit_optional(bar, capacity.saturating_sub(core), |_| Ok(1));
+
+  draw_sidebar(bar, &[], wearing, room, placement, fitting)
+}
+
+fn draw_sidebar(
+  bar: &Bar,
+  applets: &[Measured],
+  wearing: &Wearing,
+  room: Size<u32>,
+  placement: Placement,
+  fitting: Fitting,
+) -> Result<Rendered, Never> {
   let body = room.width.saturating_sub(fitting.thin);
   let inner_x = match placement {
     Placement::Right => fitting.thin,
@@ -693,9 +936,9 @@ pub fn sidebar(
       };
       let Ok(text_width) = content_width(one, fitting);
       let Ok(pad) = fitted::<u32, i32>(width.saturating_sub(text_width).div_ceil(2));
-      let flow = match Equality::from(one.slot.action == Some(BarAction::Calendar)) {
-        Equality::Equal => Flow::Down,
-        Equality::Unequal => Flow::Across(pad),
+      let flow = match one.slot.spans.first().map(|span| span.face) {
+        Some(Face::SideClock | Face::SideReading) => Flow::Down,
+        Some(Face::Icon | Face::Clock | Face::Reading | Face::Small) | None => Flow::Across(pad),
       };
       let Ok(()) = draw_slot(
         one,
@@ -1006,11 +1249,7 @@ impl Rendered {
 
     match target {
       Some(region) => {
-        let Ok(indicator) = hover_indicator(
-          region.panel.at,
-          region.panel.size,
-          (wearing.pink, wearing.night),
-        );
+        let Ok(indicator) = region.indicator(wearing);
         self.shapes.extend(indicator);
       }
       None => {}
@@ -1056,7 +1295,7 @@ mod tests {
           width: 40,
           twice_ink_center: 18,
         },
-        Face::SideClock | Face::Small => MeasuredRun {
+        Face::SideClock | Face::SideReading | Face::Small => MeasuredRun {
           width: 24,
           twice_ink_center: 11,
         },

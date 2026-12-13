@@ -24,6 +24,7 @@ const SHARED: &[&str] = &[
   "console-operating-system-compute",
   "console-operating-system-file-watching",
   "console-operating-system-processor-budget",
+  "console-operating-system-resource-usage",
   "console-operating-system-wall-clock",
   "console-application-calculator-configuration",
   "console-palette",

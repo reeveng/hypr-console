@@ -66,6 +66,9 @@ pub trait Showing {
 
   fn ask(&self, question: &str, then: Answer);
 
+  #[doc = "Ask for hidden text. An answer error shows its message and leaves the field open."]
+  fn ask_with_validation(&self, question: &str, then: ValidatedAnswer);
+
   fn sure(&self, question: &str, about: Subject<'_>, does: &[&str], then: Confirmation);
 
   fn ask_aloud(&self, question: &str, initial: Initial<'_>, then: Answer);
@@ -116,6 +119,8 @@ impl Showing for Nowhere {
 
   fn ask(&self, _question: &str, _then: Answer) {}
 
+  fn ask_with_validation(&self, _question: &str, _then: ValidatedAnswer) {}
+
   fn sure(&self, _question: &str, _about: Subject<'_>, _does: &[&str], _then: Confirmation) {}
 
   fn ask_aloud(&self, _question: &str, _initial: Initial<'_>, _then: Answer) {}
@@ -159,6 +164,20 @@ pub(crate) fn retained<F: Send + Sync + 'static>(callback: F) -> Result<Retained
 
 pub type Answer = Retained<dyn Fn(&dyn Showing, &str) + Send + Sync>;
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct AnswerError(pub String);
+
+pub type ValidatedAnswer =
+  Retained<dyn Fn(&dyn Showing, &str) -> Result<(), AnswerError> + Send + Sync>;
+
+pub fn validated_answer(
+  respond: impl Fn(&dyn Showing, &str) -> Result<(), AnswerError> + Send + Sync + 'static,
+) -> Result<ValidatedAnswer, Never> {
+  let Ok(answer) = retained(respond);
+
+  Ok(answer)
+}
+
 pub type OnChosen = Retained<dyn Fn(&dyn Showing, u32) + Send + Sync>;
 
 pub type Confirmation = Box<dyn FnOnce(&dyn Showing, u32) + Send + Sync>;
@@ -179,12 +198,15 @@ impl EffectDependencies for ActionOutcome {
 
 pub type Act = Retained<dyn Fn(&dyn Showing) -> ActionOutcome + Send + Sync>;
 
+pub type Handoff = Retained<dyn Fn() -> Result<(), Never> + Send + Sync>;
+
 pub type Level = Retained<dyn Fn(i32) + Send + Sync>;
 
 #[derive(Clone)]
 pub enum Handler {
   Call(Act),
   Run(Vec<String>),
+  AfterClose(Handoff),
 }
 
 impl Handler {
@@ -208,6 +230,14 @@ impl Handler {
 
       ActionOutcome::Stay
     })
+  }
+
+  #[doc = "Close the panel before performing work such as launching an application."]
+  pub fn after_close(
+    work: impl Fn() -> Result<(), Never> + Send + Sync + 'static,
+  ) -> Result<Self, Never> {
+    let Ok(handoff) = retained(work);
+    Ok(Self::AfterClose(handoff))
   }
 }
 
@@ -1698,7 +1728,9 @@ mod tests {
 
     let act = match row.does {
       Some(Handler::Call(act)) => act,
-      Some(Handler::Run(_)) | None => return Err(Failure::from("a strip with nothing to press")),
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
+        return Err(Failure::from("a strip with nothing to press"));
+      }
     };
 
     act(&Nowhere);

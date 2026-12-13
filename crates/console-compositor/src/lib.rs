@@ -146,6 +146,10 @@ pub use socket::LocalCompositor;
 #[path = "../proofs/click_routing.rs"]
 mod click_routing;
 
+#[cfg(kani)]
+#[path = "../proofs/screenshot_selection.rs"]
+mod screenshot_selection;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Query {
   #[words(about = "what is on the screen")]

@@ -50,7 +50,8 @@ pub struct Seconds(pub f64);
 )]
 pub struct Hours(pub f64);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(
   dylint_lib = "explicit067_no_unit_less_quantity",
   expect(
@@ -59,6 +60,40 @@ pub struct Hours(pub f64);
   )
 )]
 pub struct WattHours(pub f64);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sample {
+  #[default]
+  Periodic,
+  BeforeSleep,
+  AfterSleep,
+  PluggedIn,
+  Unplugged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Supply {
+  Mains,
+  Battery,
+  WithoutBattery,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Power {
+  pub sample: Sample,
+  pub supply: Option<Supply>,
+  pub full: Option<WattHours>,
+  pub design: Option<WattHours>,
+  pub profile: Option<String>,
+  pub brightness_percent: Option<u32>,
+  pub refresh_millihertz: Option<u32>,
+  pub boot: Option<String>,
+  pub build: Option<String>,
+  pub monotonic_ns: Option<u64>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moment {
@@ -69,6 +104,7 @@ pub struct Moment {
   pub draw: Option<f64>,
   pub gpu: Option<f64>,
   pub percent: Option<i32>,
+  pub power: Power,
   pub busy: Vec<(String, f64)>,
   pub held: Vec<(String, f64)>,
   pub restarts: Vec<(String, f64)>,
@@ -106,7 +142,9 @@ fn json_string(text: &str) -> Result<String, Never> {
   Ok(serde_json::Value::String(text.to_string()).to_string())
 }
 
-pub fn serialize(moment: &Moment) -> Result<String, Never> {
+pub type EncodingError = serde_json::Error;
+
+pub fn serialize(moment: &Moment) -> Result<String, EncodingError> {
   let mut text = format!("{{\"at\":{}", moment.at);
 
   match moment.up {
@@ -134,6 +172,15 @@ pub fn serialize(moment: &Moment) -> Result<String, Never> {
 
   match moment.percent {
     Some(percent) => text.push_str(&format!(",\"percent\":{percent}")),
+    None => {}
+  }
+
+  let encoded_power = (moment.power != Power::default())
+    .then(|| serde_json::to_string(&moment.power))
+    .transpose()?;
+
+  match encoded_power {
+    Some(power) => text.push_str(&format!(",\"power\":{power}")),
     None => {}
   }
 
@@ -194,10 +241,29 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
     crashed: Vec::new(),
     worst_sleep: None,
   };
+  let Ok(gpu) = account_windows(moments, &mut used);
+
+  match (used.awake.0 + used.asleep.0).partial_cmp(&NONE) {
+    Some(Ordering::Greater) => {}
+    Some(Ordering::Less | Ordering::Equal) | None => return Ok(None),
+  }
+
+  let Ok(counted) = regular_counts(moments);
+  let Ok(grew) = grew(moments);
+  let Ok(busy) = largest(counted.busy);
+  let Ok(restarted) = largest(counted.restarted);
+  let Ok(crashed) = largest(counted.crashed);
+  used.gpu = gpu;
+  used.busy = busy;
+  used.grew = grew;
+  used.restarted = restarted;
+  used.crashed = crashed;
+
+  Ok(Some(used))
+}
+
+fn account_windows(moments: &[Moment], used: &mut Used) -> Result<Option<f64>, Never> {
   let mut drawn = (NONE, NONE);
-  let mut busy: BTreeMap<String, f64> = BTreeMap::new();
-  let mut restarted: BTreeMap<String, f64> = BTreeMap::new();
-  let mut crashed: BTreeMap<String, f64> = BTreeMap::new();
 
   for pair in moments.windows(2) {
     let (before, after) = match (pair.first(), pair.last()) {
@@ -205,21 +271,61 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
       (None, _) | (_, None) => continue,
     };
 
-    let went = match (before.up, after.up) {
-      (Some(Seconds(was)), Some(Seconds(is))) => Seconds(is - was),
-      (None, _) | (_, None) => continue,
+    let Ok(window) = elapsed(before, after);
+
+    let went = match window {
+      Some(went) => went,
+      None => continue,
     };
 
-    match went.0.partial_cmp(&NONE) {
-      Some(Ordering::Greater) => {}
-      Some(Ordering::Less | Ordering::Equal) | None => continue,
-    }
-
-    let Ok(()) = account_window(&mut used, before, after, went);
+    let Ok(()) = account_window(used, before, after, went);
 
     match after.gpu {
       Some(watts) => drawn = (drawn.0 + watts, drawn.1 + 1.0),
       None => {}
+    }
+  }
+
+  Ok((drawn.1 > NONE).then(|| drawn.0 / drawn.1))
+}
+
+fn elapsed(before: &Moment, after: &Moment) -> Result<Option<Seconds>, Never> {
+  match (&before.power.boot, &after.power.boot) {
+    (Some(earlier), Some(later)) => match earlier.cmp(later) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Ok(None),
+    },
+    (None, _) | (_, None) => {}
+  }
+
+  Ok(match (before.up, after.up) {
+    (Some(Seconds(was)), Some(Seconds(is))) => (is > was).then_some(Seconds(is - was)),
+    (None, _) | (_, None) => None,
+  })
+}
+
+#[derive(Default)]
+struct CounterTotals {
+  busy: BTreeMap<String, f64>,
+  restarted: BTreeMap<String, f64>,
+  crashed: BTreeMap<String, f64>,
+}
+
+fn regular_counts(moments: &[Moment]) -> Result<CounterTotals, Never> {
+  let mut totals = CounterTotals::default();
+  let mut regular = moments.iter().filter(|moment| moment.power.sample == Sample::Periodic);
+  let mut previous = match regular.next() {
+    Some(first) => first,
+    None => return Ok(totals),
+  };
+
+  for after in regular {
+    let before = core::mem::replace(&mut previous, after);
+    let Ok(window) = elapsed(before, after);
+
+    match window {
+      Some(Seconds(_)) => {}
+      None => continue,
     }
 
     let Ok(()) = add_growth(
@@ -228,7 +334,7 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
         after: &after.busy,
         unseen: Unseen::Unknown,
       },
-      &mut busy,
+      &mut totals.busy,
     );
     let Ok(()) = add_growth(
       Counted {
@@ -236,7 +342,7 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
         after: &after.restarts,
         unseen: Unseen::None,
       },
-      &mut restarted,
+      &mut totals.restarted,
     );
     let Ok(()) = add_growth(
       Counted {
@@ -244,28 +350,11 @@ pub fn usage_between(moments: &[Moment]) -> Result<Option<Used>, Never> {
         after: &after.crashes,
         unseen: Unseen::None,
       },
-      &mut crashed,
+      &mut totals.crashed,
     );
   }
 
-  match used.awake.0.partial_cmp(&NONE) {
-    Some(Ordering::Greater) => {}
-    Some(Ordering::Less | Ordering::Equal) | None => return Ok(None),
-  }
-
-  used.gpu = (drawn.1 > NONE).then(|| drawn.0 / drawn.1);
-
-  let Ok(busy_2) = largest(busy);
-  let Ok(grew) = grew(moments);
-  let Ok(restarted_2) = largest(restarted);
-  let Ok(crashed_2) = largest(crashed);
-
-  used.busy = busy_2;
-  used.grew = grew;
-  used.restarted = restarted_2;
-  used.crashed = crashed_2;
-
-  Ok(Some(used))
+  Ok(totals)
 }
 
 fn account_window(
@@ -275,11 +364,24 @@ fn account_window(
   Seconds(elapsed): Seconds,
 ) -> Result<(), Never> {
   let Ok(wall) = after.at.saturating_sub(before.at).float();
-  let asleep = (after.slept.0 - before.slept.0).max(NONE);
+  let paired = (before.power.sample, after.power.sample);
+  let asleep = match (paired, before.power.monotonic_ns, after.power.monotonic_ns) {
+    ((Sample::BeforeSleep, Sample::AfterSleep), None, _)
+    | ((Sample::BeforeSleep, Sample::AfterSleep), _, None) => elapsed,
+    _ => (after.slept.0 - before.slept.0).clamp(NONE, elapsed),
+  };
   let awake = (elapsed - asleep).max(NONE);
 
   used.awake.0 += awake;
   used.asleep.0 += asleep;
+
+  match (before.power.supply, after.power.supply, after.power.sample) {
+    (Some(Supply::Mains | Supply::WithoutBattery), _, _)
+    | (_, Some(Supply::WithoutBattery), _) => return Ok(()),
+    (Some(Supply::Battery), Some(Supply::Mains), Sample::PluggedIn) => {}
+    (_, Some(Supply::Mains), _) => return Ok(()),
+    _ => {}
+  }
 
   let dropped = match (before.energy, after.energy) {
     (Some(WattHours(was)), Some(WattHours(is))) => (was - is).max(NONE),

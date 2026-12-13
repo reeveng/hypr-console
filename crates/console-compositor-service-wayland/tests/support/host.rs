@@ -3,13 +3,18 @@
 use super::{Failure, Result};
 use console_compositor_core::input::{Press, RelativeMotion};
 use console_core_computer_concepts::Equality;
+use console_core_effect::{
+  Clock, LiveClock, Step, iterate_effect,
+  portable::{Effect, run_shared},
+};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_time::Duration;
 use console_input_event_devices::keys::KeyCode;
+use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling};
+use console_operating_system_linux::latch::{self, Latch, LocalWakeups};
 use console_operating_system_linux::unix_stream::{self, LocalSocket};
 use console_program_lifetime::threads::{LocalThreads, spawn};
-use console_waiting::{Effect, Schedule, clock::LiveClock, until_some_handed_result};
 use console_wayland::protocols::wp::pointer_constraints::zv1::server::{
   zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
@@ -29,6 +34,7 @@ use console_wayland::server::{
   Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource,
 };
 use console_wayland::surface::{PointerCapture, RelativePointerSupport};
+use rustix::event::{PollFd, PollFlags};
 use rustix::fs::{MemfdFlags, memfd_create};
 use std::cmp::Ordering;
 use std::fs::File;
@@ -39,6 +45,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{Builder, JoinHandle};
+
+enum HostTurn {
+  Halt,
+  Wait,
+}
 
 pub const KEYMAP: &[u8] = c"xkb_keymap { }".to_bytes_with_nul();
 
@@ -71,6 +82,7 @@ pub enum Event {
 
 pub struct Host {
   commands: SyncSender<Event>,
+  wake: File,
   driver: Option<JoinHandle<std::result::Result<(), String>>>,
 }
 
@@ -138,6 +150,7 @@ impl Host {
       unix_stream::Mode::Nonblocking,
     ))?;
     let (commands, inbox) = sync_channel(64);
+    let Latch { waiting, saying } = LocalWakeups::run(latch::pipe())?;
     let driver = LocalThreads::run(spawn(Builder::new(), move || {
       let run = || -> Result<()> {
         let state = State {
@@ -170,6 +183,7 @@ impl Host {
 
         let step = |services: &mut (DisplayHandle, Display<State>, State)| -> Result<Option<()>> {
           let (display_handle, display, runtime) = services;
+          let Ok(()) = LocalWakeups::run(latch::drain(&waiting));
 
           let accepted = match LocalSocket::run(unix_stream::accept(&listener)) {
             Ok((connection, _address)) => Some(connection),
@@ -276,27 +290,35 @@ impl Host {
           display.flush_clients()?;
           Ok(None)
         };
-        let Ok(schedule) =
-          Schedule::asking_every(Duration::from_secs(30), Duration::from_millis(2));
-        let Ok(mut clock) = LiveClock::started();
+        let Ok(clock) = LiveClock::started();
         let mut services = (handle, server, state);
-        let ended = Effect::run(
-          until_some_handed_result(schedule, &mut services, step),
-          &mut clock,
-        )?;
-        ended.ok_or_else(|| Failure::from("Wayland test host timed out"))
+        let service_turn = |runtime: &mut (DisplayHandle, Display<State>, State)| {
+          let completion = step(runtime)?;
+          let turn = completion.map_or(HostTurn::Wait, |()| HostTurn::Halt);
+
+          match turn {
+            HostTurn::Halt => Ok(Step::Halt(())),
+            HostTurn::Wait => {
+              wait_for_host(&listener, &runtime.1, &waiting, &clock)?;
+              Ok(Step::Again(()))
+            }
+          }
+        };
+        iterate_effect((), |()| &service_turn).run(&mut services)
       };
       run().map_err(|fault| fault.to_string())
     }))?;
 
     Ok(Self {
       commands,
+      wake: saying,
       driver: Some(driver),
     })
   }
 
   pub fn send(&self, event: Event) -> Result<()> {
     self.commands.send(event)?;
+    let _notification = run_shared(latch::offer(), &self.wake)?;
     Ok(())
   }
 
@@ -358,7 +380,7 @@ impl Host {
     dylint_lib = "explicit057_no_unbounded_wait",
     expect(
       explicit057_no_unbounded_wait,
-      reason = "the nonblocking Wayland fixture finishes on Quit or at the end of its 30-second polling schedule"
+      reason = "the nonblocking Wayland fixture finishes on Quit or at its 30-second deadline"
     )
   )]
   fn finish_driver(&mut self) -> Result<()> {
@@ -373,9 +395,33 @@ impl Host {
   }
 }
 
+fn wait_for_host(
+  listener: &impl AsFd,
+  display: &Display<State>,
+  waiting: &impl AsFd,
+  clock: &LiveClock,
+) -> Result<()> {
+  let Ok(elapsed) = clock.elapsed();
+  let remaining = Duration::from_secs(30).saturating_sub(elapsed);
+
+  match remaining.cmp(&Duration::ZERO) {
+    Ordering::Equal | Ordering::Less => return Err(Failure::from("Wayland test host timed out")),
+    Ordering::Greater => {}
+  }
+
+  let mut sources = [
+    PollFd::from_borrowed_fd(listener.as_fd(), PollFlags::IN),
+    PollFd::from_borrowed_fd(display.as_fd(), PollFlags::IN),
+    PollFd::from_borrowed_fd(waiting.as_fd(), PollFlags::IN),
+  ];
+  let _wake = LocalPolling.wait(&mut sources, Some(remaining))?;
+
+  Ok(())
+}
+
 impl Drop for Host {
   fn drop(&mut self) {
-    let _sent = self.commands.send(Event::Quit);
+    let _sent = self.send(Event::Quit);
     let _ended = self.finish_driver();
   }
 }

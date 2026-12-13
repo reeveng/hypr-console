@@ -352,6 +352,8 @@ dependencies = [
 name = "console-operating-system-wall-clock-local"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
+ "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-linux",
  "console-operating-system-wall-clock-standard-library",
 ]

@@ -4,6 +4,7 @@
 //!     console-response-times --last 50    the last fifty
 //!     console-response-times --all        every one the store holds
 //!     console-response-times --raw        the lines themselves, for something else to read
+//!     console-response-times --searches   Files searches linked to their result frames as JSONL
 //!
 //! The store is a line per thing waited for and it is meant to be read by
 //! anything -- `jq`, a spreadsheet, a script someone writes once. This is the
@@ -29,7 +30,7 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::LocalPlaces;
-use console_response_times::{line, summary, where_};
+use console_response_times::{line, observation, summary, where_};
 
 const LAST: Flag = Flag {
   spelling: "--last",
@@ -55,10 +56,16 @@ const FILE: Flag = Flag {
   about: "read the waits somewhere other than the store",
 };
 
+const SEARCHES: Flag = Flag {
+  spelling: "--searches",
+  takes: Takes::None,
+  about: "write Files searches and their matching presentation as JSONL",
+};
+
 const COMMAND: Command = Command {
   name: "console-response-times",
   about: "what the machine has been like to wait for",
-  flags: &[LAST, ALL, RAW, FILE],
+  flags: &[LAST, ALL, RAW, FILE, SEARCHES],
   operands: Operands::None,
 };
 
@@ -90,6 +97,7 @@ fn main() -> ExitCode {
     }
   };
   let Ok(raw) = line.presence(RAW);
+  let Ok(searches) = line.presence(SEARCHES);
   let Ok(file) = line.value(FILE);
   let Ok(store) = LocalPlaces::run(where_());
   let at = match file {
@@ -135,6 +143,32 @@ fn main() -> ExitCode {
       entry
     })
     .collect();
+
+  match searches {
+    Presence::Present => {
+      let Ok(pairs) = observation::presented_searches(&entries);
+
+      for pair in pairs {
+        let Ok(search) = line::serialize(pair.search);
+        let frame = match pair.presentation {
+          Some(presented) => {
+            let Ok(said) = line::serialize(presented);
+
+            said
+          }
+          None => "null".to_owned(),
+        };
+        println!(
+          "{{\"search\":{},\"presentation\":{}}}",
+          search.trim_end(),
+          frame.trim_end()
+        );
+      }
+
+      return ExitCode::SUCCESS;
+    }
+    Presence::Absent => {}
+  }
 
   match entries.len() {
     0 => {

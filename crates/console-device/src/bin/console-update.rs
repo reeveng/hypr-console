@@ -70,6 +70,7 @@ const PREVIOUS: &str = "previous";
 const HELD: &str = "held-tag";
 const NOTICED: &str = "noticed-tag";
 const CURL_COULD_NOT_RESOLVE_HOST: i32 = 6;
+const CURL_HTTP_ERROR: i32 = 22;
 const PREPARATION_NOTICE_MS: u32 = 1_800_000;
 const USAGE: &str = "Usage: console-update [console-vX.Y.Z | --check | --prompt | --rollback | --enroll-pattern | --forget-pattern | --allow-update-method METHOD | --disallow-update-method METHOD]";
 
@@ -819,7 +820,14 @@ fn fetch_release(tag: Option<&str>) -> Result<release_metadata::GitHubRelease, U
   let Ok(mut metadata) = curl(&url);
   let maximum = release_metadata::MAX_METADATA.to_string();
   metadata
-    .args(["--max-filesize", &maximum])
+    .args([
+      "--max-filesize",
+      &maximum,
+      "--retry",
+      "0",
+      "--write-out",
+      release_metadata::CURL_REPLY,
+    ])
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -831,10 +839,18 @@ fn fetch_release(tag: Option<&str>) -> Result<release_metadata::GitHubRelease, U
     ExitStatus::Failure(Some(CURL_COULD_NOT_RESOLVE_HOST)) => Err(UpdateError::from(
       "Could not resolve api.github.com. Check your connection and try again.",
     )),
-    ExitStatus::Failure(_) | ExitStatus::Interrupt => Err(UpdateError::from(format!(
-      "GitHub release metadata: {}",
-      response.error_output.trim()
-    ))),
+    ExitStatus::Failure(Some(CURL_HTTP_ERROR)) => {
+      let Ok(reading) = wall_time().run(&mut &SystemWallClock);
+      let Ok(now) = reading.since_epoch_or_zero();
+      let Ok(fault) = release_metadata::http_fault(&response.error_output, now.as_secs());
+
+      Err(fault)
+    }
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      let Ok(detail) = release_metadata::curl_diagnostic(&response.error_output);
+
+      Err(UpdateError::from(format!("GitHub release metadata: {detail}")))
+    }
   }
 }
 

@@ -10,6 +10,79 @@ use serde::{Deserialize, Deserializer};
 use super::UpdateError;
 
 pub(super) const MAX_METADATA: u32 = 1_048_576;
+#[doc = "Print the final response fields on stderr and keep the metadata JSON on stdout."]
+pub(super) const CURL_REPLY: &str = concat!(
+  "%{stderr}\\n%{response_code}\\t%header{x-ratelimit-remaining}",
+  "\\t%header{x-ratelimit-reset}\\t%header{retry-after}"
+);
+
+pub(super) fn http_fault(output: &str, now: u64) -> Result<UpdateError, Never> {
+  let Ok(limit) = rate_limit(output, now);
+  let Ok(detail) = curl_diagnostic(output);
+
+  Ok(match limit {
+    Some(wait) => UpdateError::from(format!(
+      "GitHub is temporarily limiting update checks from this connection. {wait}"
+    )),
+    None => UpdateError::from(format!("GitHub release metadata: {detail}")),
+  })
+}
+
+pub(super) fn curl_diagnostic(output: &str) -> Result<&str, Never> {
+  let Ok(reply) = curl_reply(output);
+
+  Ok(reply.map_or(output.trim(), |(detail, _)| detail.trim()))
+}
+
+fn curl_reply(output: &str) -> Result<Option<(&str, [&str; 4])>, Never> {
+  let reply = output.rsplit_once('\n').and_then(|(detail, trailer)| {
+    let mut fields = trailer.split('\t');
+
+    match (fields.next(), fields.next(), fields.next(), fields.next(), fields.next()) {
+      (Some(status), Some(remaining), Some(reset), Some(retry), None) => {
+        Some((detail, [status, remaining, reset, retry]))
+      }
+      _ => None,
+    }
+  });
+
+  Ok(reply)
+}
+
+fn rate_limit(output: &str, now: u64) -> Result<Option<String>, Never> {
+  let Ok(reply) = curl_reply(output);
+  let (status, remaining, reset, retry) = match reply {
+    Some((_, [status, remaining, reset, retry])) => (status, remaining, reset, retry),
+    None => return Ok(None),
+  };
+  let Ok(retry_seconds) = seconds(retry);
+  let Ok(reset_time) = seconds(reset);
+  let until_reset = match remaining {
+    "0" => reset_time.map(|timestamp| timestamp.saturating_sub(now)),
+    _ => None,
+  };
+
+  match (status, remaining, retry_seconds) {
+    ("429", _, _) | ("403", "0", _) | ("403", _, Some(_)) => {}
+    _ => return Ok(None),
+  }
+
+  let delay = retry_seconds.into_iter().chain(until_reset).max();
+  let wait = match delay.map(|value| value.div_ceil(60)) {
+    None | Some(0) => "Wait at least a minute before trying again.".to_owned(),
+    Some(1) => "Try again in about a minute.".to_owned(),
+    Some(minutes) => format!("Try again in about {minutes} minutes."),
+  };
+
+  Ok(Some(wait))
+}
+
+fn seconds(header: &str) -> Result<Option<u64>, Never> {
+  Ok(match header.parse() {
+    Ok(value) => Some(value),
+    Err(_unusable_header) => None,
+  })
+}
 
 pub(super) enum Publication {
   ImmutableRelease,
@@ -189,5 +262,37 @@ impl<'de> Visitor<'de> for AssetVisitor {
       digest,
       size,
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn github_retry_times_are_rounded_up_and_the_longer_wait_wins() -> Result<(), Never> {
+    let response = "curl: (22) The requested URL returned error: 403\n\n403\t0\t1061\t30";
+    let Ok(fault) = http_fault(response, 1000);
+
+    assert_eq!(
+      fault.to_string(),
+      "GitHub is temporarily limiting update checks from this connection. Try again in about 2 minutes."
+    );
+
+    let Ok(throttled) = http_fault("\n429\t\t\t", 1000);
+    assert!(throttled.to_string().contains("Wait at least a minute"));
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_forbidden_response_without_rate_limit_headers_keeps_its_diagnostic() -> Result<(), Never> {
+    let error = "curl: (22) The requested URL returned error: 403";
+    let reply = format!("{error}\n\n403\t12\t\t");
+    let Ok(fault) = http_fault(&reply, 1000);
+
+    assert_eq!(fault.to_string(), format!("GitHub release metadata: {error}"));
+
+    Ok(())
   }
 }

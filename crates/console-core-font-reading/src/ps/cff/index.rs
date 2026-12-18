@@ -342,7 +342,7 @@ fn read_offset(request: OffsetRequest<'_>) -> Result<u64, Error> {
 
 #[cfg(test)]
 mod tests {
-  use font_test_data::bebuffer::BeBuffer;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
 
   use super::*;
 

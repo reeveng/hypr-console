@@ -331,7 +331,7 @@ mod tests {
   fn supplemental() -> ::core::result::Result<(), crate::test_support::Failure> {
     let supplement = [(40, 91), (122, 9)].map(|(code, glyph)| Supplement {
       code,
-      glyph: <::font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
+      glyph: <::console_core_font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
         ::core::primitive::u16,
       >>::from(glyph),
     });
@@ -356,7 +356,7 @@ mod tests {
       9
     );
     let fixture_value = crate::test_support::fixture_value(
-      match charset.string_id(<::font_types::GlyphId as ::core::convert::From<
+      match charset.string_id(<::console_core_font_types::GlyphId as ::core::convert::From<
         ::core::primitive::u32,
       >>::from(91u32))
       {
@@ -372,7 +372,7 @@ mod tests {
     assert_eq!(
       {
         let supplement_name = crate::test_support::fixture_value(
-          match charset.string_id(<::font_types::GlyphId as ::core::convert::From<
+          match charset.string_id(<::console_core_font_types::GlyphId as ::core::convert::From<
             ::core::primitive::u32,
           >>::from(9u32))
           {

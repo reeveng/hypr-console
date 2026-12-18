@@ -1,10 +1,9 @@
 //! Publish logical geometry, display modes, and surface scale to Wayland clients.
 
-use super::{Arrangement, Desktop, OutputMode, Paint, Role, session_lock::LockStatus};
+use super::{Arrangement, Desktop, OutputMode, Role, SceneChange, session_lock::LockStatus};
 use crate::protocol::unsupported_request;
 use console_compositor_core::output::{
-  DisplayScale, ModePreference, OutputGeometry, OutputId, Placement, PositionConflict,
-  place_outputs,
+  DisplayScale, OutputGeometry, OutputId, Placement, PositionConflict, place_outputs,
 };
 use console_compositor_layout::workspaces::WorkspaceId;
 use console_core_computer_concepts::Equality;
@@ -25,7 +24,9 @@ use console_wayland::server::{
   Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, hash_map::Entry};
+#[cfg(any(feature = "kms", test))]
+use std::collections::BTreeMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::io;
 
 use wl_output::WlOutput;
@@ -48,79 +49,16 @@ pub struct Display {
   description: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct ConnectorLabel {
-  pub interface: &'static str,
-  pub number: u32,
-}
+pub use console_monitor::{
+  AvailableMode, ConnectorLabel, HardwareSettings, OutputChange, OutputPreference,
+  OutputSettings, SignalSettings,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct OutputSpec {
   pub id: OutputId,
   pub mode: OutputMode,
   pub connector: Option<ConnectorLabel>,
-}
-
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct OutputSettings {
-  pub default_scale: DisplayScale,
-  pub per_output: BTreeMap<String, OutputPreference>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct OutputPreference {
-  pub scale: Option<DisplayScale>,
-  pub transform: Transform,
-  pub position: Option<Point<i32>>,
-  pub mode: Option<ModePreference>,
-}
-
-impl Default for OutputPreference {
-  fn default() -> Self {
-    Self {
-      scale: None,
-      transform: Transform::Normal,
-      position: None,
-      mode: None,
-    }
-  }
-}
-
-impl OutputPreference {
-  fn apply_change(
-    &mut self,
-    current: Display,
-    active: AvailableMode,
-    change: &OutputChange<'_>,
-  ) -> Result<(), Never> {
-    self.scale = Some(change.scale);
-    self.transform = change.transform;
-    self.position = match Equality::from(current.origin == change.position) {
-      Equality::Equal => self.position,
-      Equality::Unequal => Some(change.position),
-    };
-
-    self.mode = match (Equality::from(active == change.mode), self.mode) {
-      (Equality::Unequal, _) => {
-        let Ok(requested) = change.mode.preference();
-        Some(requested)
-      }
-      (Equality::Equal, Some(configured)) => {
-        let Ok(distance) = configured.rank(current.panel_size, current.refresh);
-
-        match distance.map(|_| configured) {
-          Some(matching) => Some(matching),
-          None => {
-            let Ok(installed) = active.preference();
-            Some(installed)
-          }
-        }
-      }
-      (Equality::Equal, None) => None,
-    };
-
-    Ok(())
-  }
 }
 
 impl OutputSpec {
@@ -297,12 +235,12 @@ impl Display {
 
 fn output_name(id: OutputId, connector: Option<ConnectorLabel>) -> Result<String, Never> {
   Ok(match connector {
-    Some(connector_2) => format!("{}-{}", connector_2.interface, connector_2.number),
+    Some(name) => name.to_string(),
     None => format!("CONSOLE-{}", id.0),
   })
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 pub struct OutputSnapshot {
   id: u32,
   name: String,
@@ -320,60 +258,11 @@ pub struct OutputSnapshot {
   focused: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AvailableMode {
-  pub width: u32,
-  pub height: u32,
-  pub refresh_millihertz: u32,
-}
-
-impl AvailableMode {
-  fn size(self) -> Result<Size<u32>, Never> {
-    Ok(Size {
-      width: self.width,
-      height: self.height,
-    })
-  }
-
-  fn preference(self) -> Result<ModePreference, Never> {
-    let Ok(size) = self.size();
-
-    Ok(ModePreference {
-      size,
-      refresh_millihertz: Some(self.refresh_millihertz),
-    })
-  }
-
-  fn include_in(self, modes: Option<&[Self]>) -> Result<Vec<Self>, Never> {
-    let mut available = match modes {
-      Some(configured) => configured.to_vec(),
-      None => Vec::new(),
-    };
-
-    match Equality::from(available.contains(&self)) {
-      Equality::Equal => {}
-      Equality::Unequal => available.push(self),
-    }
-
-    Ok(available)
-  }
-}
-
 #[derive(Serialize)]
 pub struct OutputConfigurationSnapshot {
   #[serde(flatten)]
   output: OutputSnapshot,
   available_modes: Vec<AvailableMode>,
-}
-
-pub struct OutputChange<'connector> {
-  pub output: OutputId,
-  pub connector: &'connector str,
-  pub mode: AvailableMode,
-  pub position: Point<i32>,
-  pub scale: DisplayScale,
-  pub transform: Transform,
 }
 
 pub enum OutputChangeError {
@@ -481,7 +370,25 @@ impl Desktop {
       connector: None,
     });
 
-    Ok(core::iter::once(primary).chain(additional).collect())
+    let mut specs: Vec<_> = core::iter::once(primary).chain(additional).collect();
+    let hardware = &self.output_settings.hardware;
+
+    match hardware.mirrors.first_key_value() {
+      None => {}
+      Some(_link) => {
+        let names = specs
+          .iter()
+          .map(|spec| {
+            let Ok(name) = output_name(spec.id, spec.connector);
+            (name, spec.id)
+          })
+          .collect();
+        let Ok(mirrors) = hardware.mirror_links(&names);
+        specs.retain(|spec| !mirrors.contains_key(&spec.id));
+      }
+    }
+
+    Ok(specs)
   }
 
   pub fn set_outputs(&mut self, specs: &[OutputSpec]) -> io::Result<()> {
@@ -565,7 +472,7 @@ impl Desktop {
     let Ok(()) = self.clipboard.cancel_drag();
     let Ok(()) = self.change_visibility(None);
     self.arrangement = Arrangement::Pending;
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(Some(old))
   }
@@ -810,7 +717,7 @@ impl Desktop {
 
     let mut settings = self.requested_output_settings.clone();
     let preference = settings.per_output.entry(name).or_default();
-    let Ok(()) = preference.apply_change(current, active, &change);
+    let Ok(()) = preference.apply_change(current.origin, active, &change);
     let Ok(size) = change.mode.size();
 
     let specs = self.outputs.iter().map(|display| {
@@ -943,7 +850,7 @@ impl Desktop {
     }
 
     self.arrangement = Arrangement::Pending;
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
     let Ok(outputs) = self.displays();
 
     self.output_events.reconfigured(outputs)
@@ -980,12 +887,12 @@ impl Desktop {
     }
 
     for window in &self.windows {
-      let Ok(floating) = self.workspaces.floating(window.id);
+      let Ok(floating) = self.workspaces.floating(window.managed.id);
       let area = match floating {
         Some(placement) => placement,
         None => continue,
       };
-      let Ok(owner) = self.workspaces.workspace_of(window.id);
+      let Ok(owner) = self.workspaces.workspace_of(window.managed.id);
       let workspace = match owner {
         Some(owner_workspace) => owner_workspace,
         None => continue,
@@ -1006,7 +913,7 @@ impl Desktop {
       };
       let _changed = self.workspaces.request(
         console_compositor_layout::workspaces::Request::SetPlacement {
-          window: window.id,
+          window: window.managed.id,
           placement: console_compositor_layout::workspaces::WindowPlacement::Floating(relocated),
         },
       );
@@ -1016,9 +923,12 @@ impl Desktop {
   }
 
   pub fn refresh_output_surfaces(&mut self) -> Result<(), Never> {
-    match self.paint {
-      Paint::Current => return Ok(()),
-      Paint::Pending => {}
+    match self.change {
+      SceneChange::Current | SceneChange::Pixels => return Ok(()),
+      SceneChange::Visibility => {
+        self.focus_refresh = super::FocusRefresh::Pending;
+        self.change = SceneChange::Pixels;
+      }
     }
 
     for display in &self.outputs {

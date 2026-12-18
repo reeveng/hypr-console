@@ -14,15 +14,15 @@ mod colr;
 
 pub mod layout;
 
-pub(crate) const OPSZ: skrifa::Tag = {
-  let Ok(explicit_value) = skrifa::Tag::from_be_bytes(*b"opsz");
+pub(crate) const OPSZ: console_core_font_metrics::Tag = {
+  let Ok(explicit_value) = console_core_font_metrics::Tag::from_be_bytes(*b"opsz");
   explicit_value
 };
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphId(pub u32);
 
-impl From<GlyphId> for skrifa::raw::types::GlyphId {
+impl From<GlyphId> for console_core_font_metrics::console_core_font_reading::types::GlyphId {
   fn from(value: GlyphId) -> Self {
     let Ok(glyph_id) = Self::new(value.0);
 

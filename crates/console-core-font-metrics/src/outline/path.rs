@@ -2,7 +2,7 @@
 
 use super::pen::{OutlinePen, PathStyle};
 use core::fmt;
-use raw::{
+use console_core_font_reading::{
   tables::glyf::{CurveMembership, PointControl, PointCoord, PointFlags},
   types::Point,
 };
@@ -379,7 +379,7 @@ where
 #[cfg(test)]
 mod tests {
   use super::{super::pen::SvgPen, *};
-  use raw::types::F26Dot6;
+  use console_core_font_reading::types::F26Dot6;
 
   fn assert_off_curve_path_to_svg(expected: &str, path_style: PathStyle, all_off_curve: bool) {
     fn pt(x: i32, y: i32) -> Point<F26Dot6> {

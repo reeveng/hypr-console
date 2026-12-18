@@ -19,6 +19,7 @@ console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-shapes.workspace = true
+console-core-single-instruction-multiple-data = { workspace = true, features = ["std"] }
 
 console-core-path-rasterizer.workspace = true
 console-core-picture-scaling.workspace = true

@@ -23,14 +23,6 @@ pub mod resource_usage {
 
 pub mod calendar {
   pub use console_operating_system_calendar_linux::*;
-  #[cfg_attr(
-    dylint_lib = "explicit106_no_import_alias",
-    expect(
-      explicit106_no_import_alias,
-      reason = "retain the public calendar::LinuxClock constructor for callers of the Linux facade"
-    )
-  )]
-  pub use console_operating_system_wall_clock_linux::LinuxWallClock as LinuxClock;
   pub use console_operating_system_wall_clock_local::from_system_time;
 }
 

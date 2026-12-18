@@ -59,6 +59,17 @@ pub fn capture_with<CompositorConnection: socket::Connection>(
   plan: QueryPlan,
 ) -> impl Effect<Snapshot, Error, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(at) => {
+        return capture_at(&at, plan)
+          .run(connection)
+          .map(|(snapshot, _)| snapshot);
+      }
+      None => {}
+    }
+
     let at = socket::socket(socket::Socket::Requests)
       .run(connection)
       .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;
@@ -85,6 +96,30 @@ pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
   clock: &impl MonotonicClock<Instant = Instant>,
 ) -> impl Effect<(Snapshot, Timing), Error, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(endpoint) => {
+        let error = |why| Error::Question(crate::HyprctlError::Console(Query::Clients, why));
+        let mut clock_2 = clock;
+        let Ok(start) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
+        let (shell, text) = crate::native::snapshot(&endpoint).map_err(error)?;
+        let snapshot = shell.overview().map_err(error)?;
+        let Ok(bytes) = fixed_index(text.len());
+        let Ok(end) = console_core_time::Effect::run(monotonic_time(), &mut clock_2);
+        return Ok((
+          snapshot,
+          Timing {
+            requests: 1,
+            bytes,
+            socket: end.saturating_duration_since(start),
+            ..Timing::default()
+          },
+        ));
+      }
+      None => {}
+    }
+
     let mut timing = Timing::default();
     let snapshot = match plan {
       QueryPlan::Batch => timed_reply(

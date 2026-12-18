@@ -6,7 +6,7 @@
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
 use archmage::intrinsics::aarch64;
-use archmage::{Arm64, SimdToken as _, arcane, rite};
+use archmage::{Arm64, SimdToken, arcane, rite};
 use console_core_application_programming_interface_compatibility::NativeOffset;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};

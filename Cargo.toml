@@ -9,6 +9,8 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+console-compositor-commands = { path = "crates/console-compositor-commands" }
+console-monitor = { path = "crates/console-monitor" }
 console-core-randomness = { path = "crates/console-core-randomness" }
 console-core-tracing = { path = "crates/console-core-tracing" }
 console-core-interprocess-communication = { path = "crates/console-core-interprocess-communication" }
@@ -237,6 +239,7 @@ console-operating-system-files = { path = "crates/console-operating-system-files
 console-operating-system-fonts = { path = "crates/console-operating-system-fonts" }
 console-operating-system-linux = { path = "crates/console-operating-system-linux" }
 console-operating-system-linux-resource-usage = { path = "crates/console-operating-system-linux-resource-usage" }
+console-operating-system-sleep = { path = "crates/console-operating-system-sleep" }
 console-operating-system-battery = { path = "crates/console-operating-system-battery" }
 console-operating-system-battery-linux = { path = "crates/console-operating-system-battery-linux" }
 console-operating-system-battery-local = { path = "crates/console-operating-system-battery-local" }

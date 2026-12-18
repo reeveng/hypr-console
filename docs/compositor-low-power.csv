@@ -1,0 +1,103 @@
+metric,unit,build,observations,median
+rotation_90,ms,old,7.332 4.131 3.953,4.131
+rotation_90,ms,new,6.134 3.647 3.365,3.647
+rotation_270,ms,old,7.672 3.302 4.024,4.024
+rotation_270,ms,new,5.016 3.185 2.946,3.185
+full_window_Normal,ms,old,1.1012 0.5141 0.4538,0.5141
+full_window_Normal,ms,new,0.9781 0.601 0.5163,0.601
+retained_window_Normal,ms,old,0.0644 0.0316 0.0302,0.0316
+retained_window_Normal,ms,new,0.0686 0.0351 0.03,0.0351
+full_window_Degrees90,ms,old,8.7345 4.5332 4.8205,4.8205
+full_window_Degrees90,ms,new,7.961 3.9658 3.6752,3.9658
+retained_window_Degrees90,ms,old,0.1558 0.0666 0.0764,0.0764
+retained_window_Degrees90,ms,new,0.175 0.0779 0.0672,0.0779
+full_window_Degrees270,ms,old,7.5327 4.2306 4.4463,4.4463
+full_window_Degrees270,ms,new,6.6346 3.7124 3.5089,3.7124
+retained_window_Degrees270,ms,old,0.1742 0.0675 0.0748,0.0748
+retained_window_Degrees270,ms,new,0.1439 0.0788 0.0618,0.0788
+composition/opaque,µs,old,48.43,48.43
+composition/opaque,µs,new,49.074,49.074
+composition/enlarged,µs,old,67.254,67.254
+composition/enlarged,µs,new,59.049,59.049
+composition/panel,µs,old,1190.4,1190.4
+composition/panel,µs,new,1120.8,1120.8
+composition/translucent,µs,old,647.4,647.4
+composition/translucent,µs,new,592.88,592.88
+picture_painting/opaque_1x,µs,old,267.3,267.3
+picture_painting/opaque_1x,µs,new,253.14,253.14
+picture_painting/opaque_1_5x,µs,old,2490.7,2490.7
+picture_painting/opaque_1_5x,µs,new,2586.3,2586.3
+picture_painting/translucent_padded_1x,µs,old,11045.0,11045.0
+picture_painting/translucent_padded_1x,µs,new,261.71,261.71
+picture_painting/translucent_padded_1_5x,µs,old,49373.0,49373.0
+picture_painting/translucent_padded_1_5x,µs,new,2647.3,2647.3
+picture_painting/translucent_padded_2_5x,µs,old,136490.0,136490.0
+picture_painting/translucent_padded_2_5x,µs,new,5111.6,5111.6
+panel_feedback/warm_layout,µs,old,4.5841,4.5841
+panel_feedback/warm_layout,µs,new,4.2832,4.2832
+panel_feedback/held_feedback_raster/1x,µs,old,141.17,141.17
+panel_feedback/held_feedback_raster/1x,µs,new,141.67,141.67
+panel_feedback/held_feedback_retained/1x,µs,old,55.786,55.786
+panel_feedback/held_feedback_retained/1x,µs,new,51.831,51.831
+panel_feedback/held_feedback_damage/1x,µs,old,1.7758,1.7758
+panel_feedback/held_feedback_damage/1x,µs,new,1.8137,1.8137
+panel_feedback/held_feedback_full_shm/1x,µs,old,221.69,221.69
+panel_feedback/held_feedback_full_shm/1x,µs,new,221.48,221.48
+panel_feedback/held_feedback_damage_shm/1x,µs,old,4.3944,4.3944
+panel_feedback/held_feedback_damage_shm/1x,µs,new,4.4482,4.4482
+panel_feedback/held_feedback_rebuild/1x,µs,old,189.53,189.53
+panel_feedback/held_feedback_rebuild/1x,µs,new,140.84,140.84
+panel_feedback/held_feedback_raster/2_5x,µs,old,507.74,507.74
+panel_feedback/held_feedback_raster/2_5x,µs,new,497.13,497.13
+panel_feedback/held_feedback_retained/2_5x,µs,old,773.6,773.6
+panel_feedback/held_feedback_retained/2_5x,µs,new,681.33,681.33
+panel_feedback/held_feedback_damage/2_5x,µs,old,6.9703,6.9703
+panel_feedback/held_feedback_damage/2_5x,µs,new,6.9149,6.9149
+panel_feedback/held_feedback_full_shm/2_5x,µs,old,3114.3,3114.3
+panel_feedback/held_feedback_full_shm/2_5x,µs,new,2903.4,2903.4
+panel_feedback/held_feedback_damage_shm/2_5x,µs,old,15.66,15.66
+panel_feedback/held_feedback_damage_shm/2_5x,µs,new,16.142,16.142
+panel_feedback/held_feedback_rebuild/2_5x,µs,old,1673.6,1673.6
+panel_feedback/held_feedback_rebuild/2_5x,µs,new,614.1,614.1
+batch_1,ops/s,old,14555.0 14376.0 15249.0,14555.0
+batch_1,ops/s,new,19466.0 19142.0 21107.0,19466.0
+batch_16,ops/s,old,82518.0 94879.0 94320.0,94320.0
+batch_16,ops/s,new,100384.0 94498.0 102507.0,100384.0
+batch_128,ops/s,old,111869.0 107749.0 113544.0,111869.0
+batch_128,ops/s,new,139902.0 132337.0 132926.0,132926.0
+batch_0,ops/s,old,15669.0 15441.0 17049.0,15669.0
+batch_0,ops/s,new,23699.0 23413.0 29713.0,23699.0
+pointer_p50_after_0,ms,old,0.069 0.058 0.047,0.058
+pointer_p50_after_0,ms,new,0.044 0.045 0.036,0.044
+pointer_p50_after_32,ms,old,0.186 0.25 0.183,0.186
+pointer_p50_after_32,ms,new,0.165 0.172 0.169,0.169
+vkcube_2_cpu,s,old,0.4 0.53 0.39,0.4
+vkcube_2_cpu,s,new,0.36 0.38 0.39,0.38
+vkcube_2_cpu,s,reuse,0.98 0.99 1.15,0.99
+vkcube_2_wall,s,old,3.0802 3.0754 3.0764,3.0764
+vkcube_2_wall,s,new,3.0253 3.0271 3.0777,3.0271
+vkcube_2_wall,s,reuse,3.0754 3.0776 3.0758,3.0758
+vkcube_1_cpu,s,old,0.06 0.1 0.08,0.08
+vkcube_1_cpu,s,new,0.11 0.1 0.09,0.1
+vkcube_1_cpu,s,reuse,0.07 0.07 0.07,0.07
+vkcube_1_wall,s,old,0.3662 0.3662 0.4165,0.3662
+vkcube_1_wall,s,new,0.4667 0.4165 0.3664,0.4165
+vkcube_1_wall,s,reuse,0.366 0.366 0.3162,0.366
+renderer_clear_7684,ms,before shortcut,34.274 17.602,25.938
+renderer_clear_7684,ms,after shortcut,0.189 0.173,0.181
+renderer_clear_7680,ms,before shortcut,32.583 24.233,28.408
+renderer_clear_7680,ms,after shortcut,0.178 0.181,0.1795
+renderer_opaque_7684,ms,before shortcut,36.488 17.759,27.1235
+renderer_opaque_7684,ms,after shortcut,1.042 1.03,1.036
+renderer_opaque_7680,ms,before shortcut,34.959 22.8,28.8795
+renderer_opaque_7680,ms,after shortcut,1.056 1.075,1.0655
+renderer_premultiplied_7684,ms,before shortcut,41.7 24.042,32.871
+renderer_premultiplied_7684,ms,after shortcut,1.912 1.93,1.921
+renderer_premultiplied_7680,ms,before shortcut,36.875 22.562,29.7185
+renderer_premultiplied_7680,ms,after shortcut,1.882 1.864,1.873
+input_to_host_full_redraw_p50,ms,new,3.128,3.128
+input_to_host_full_redraw_p95,ms,new,4.043,4.043
+input_to_host_full_redraw_p99,ms,new,5.085,5.085
+input_to_host_retained_dirty_rows_p50,ms,new,0.825,0.825
+input_to_host_retained_dirty_rows_p95,ms,new,1.729,1.729
+input_to_host_retained_dirty_rows_p99,ms,new,2.678,2.678

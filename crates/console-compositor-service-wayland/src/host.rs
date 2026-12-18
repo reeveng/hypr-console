@@ -62,7 +62,12 @@ pub trait Services {
 
   fn watches(&mut self) -> &mut Self::Watches;
 
-  fn queue_script(&mut self, script: &Script, display: &Path) -> io::Result<()>;
+  fn queue_script(
+    &mut self,
+    script: &Script,
+    display: &Path,
+    xwayland: Option<&crate::xwayland::Server>,
+  ) -> io::Result<()>;
 
   fn finish_scripts(&mut self) -> Result<(), Never>;
 
@@ -196,7 +201,12 @@ impl Services for LocalHost {
     &mut self.watches
   }
 
-  fn queue_script(&mut self, script: &Script, display: &Path) -> io::Result<()> {
+  fn queue_script(
+    &mut self,
+    script: &Script,
+    display: &Path,
+    xwayland: Option<&crate::xwayland::Server>,
+  ) -> io::Result<()> {
     let worker = match &mut self.scripts {
       Some(worker) => worker,
       empty @ None => {
@@ -213,6 +223,18 @@ impl Services for LocalHost {
       .env_remove("WAYLAND_SOCKET")
       .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
       .stdin(std::process::Stdio::null());
+
+    match xwayland {
+      Some(server) => {
+        let Ok(authority) = server.authority();
+        command
+          .env("DISPLAY", format!(":{}", server.number))
+          .env("XAUTHORITY", authority);
+      }
+      None => {
+        command.env_remove("DISPLAY").env_remove("XAUTHORITY");
+      }
+    }
 
     match worker.submit.try_send(command) {
       Ok(()) => Ok(()),

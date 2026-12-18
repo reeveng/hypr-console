@@ -31,7 +31,7 @@ mod tests {
       arg: i32,
     }
 
-    let font = Font::new(font_test_data::AHEM, 0)?;
+    let font = Font::new(console_core_font_fixtures::AHEM, 0)?;
     let data = _get_or_init_shaping_data(&font, || Box::new(ShapingData { arg: -42 }));
     let actual =
       crate::test_support::fixture_value(data.downcast_ref::<ShapingData>(), "fixture value")?;

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
-use std::{cmp::Ordering, ops::Range};
+use core::{cmp::Ordering, ops::Range};
 
-use read_fonts::{
+use console_core_font_reading::{
   tables::colr::{CompositeMode, Extend},
   types::{BoundingBox, GlyphId, Point},
 };
@@ -657,8 +657,8 @@ pub(crate) fn traverse_v0_range(
 
 #[cfg(test)]
 mod tests {
-  use raw::types::GlyphId;
-  use read_fonts::{FontRef, TableProvider, types::BoundingBox};
+  use console_core_font_reading::types::GlyphId;
+  use console_core_font_reading::{FontRef, TableProvider, types::BoundingBox};
 
   use crate::{
     MetadataProvider,
@@ -671,7 +671,7 @@ mod tests {
 
   #[test]
   fn clipbox_test() {
-    let colr_font = font_test_data::COLRV0V1_VARIABLE;
+    let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
     let font = FontRef::new(colr_font).unwrap();
     let test_glyph_id = font.charmap().map(CLIPBOX[0]).unwrap();
     let upem = ({

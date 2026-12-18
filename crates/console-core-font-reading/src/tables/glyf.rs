@@ -4,7 +4,7 @@ pub mod bytecode;
 
 use bytemuck::AnyBitPattern;
 use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
-use font_types::{F26Dot6, Point};
+use console_core_font_types::{F26Dot6, Point};
 
 include!("../../../../generated/console-core-font-reading/generated_glyf.rs");
 
@@ -1435,7 +1435,7 @@ mod tests {
 
   #[test]
   fn simple_glyph() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::COLR_GRADIENT_RECT)?;
+    let font = FontRef::new(console_core_font_fixtures::COLR_GRADIENT_RECT)?;
     let loca = font.loca(None)?;
     let glyf = font.glyf()?;
     let glyph = crate::test_support::fixture_value(
@@ -1510,7 +1510,7 @@ mod tests {
 
   #[test]
   fn simple_glyph_overlapping_contour_flag() -> Result<(), ReadError> {
-    let glyphs = all_glyphs(font_test_data::VAZIRMATN_VAR)?;
+    let glyphs = all_glyphs(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let gids_with_overlap: Vec<_> = glyphs
       .into_iter()
       .enumerate()
@@ -1529,7 +1529,7 @@ mod tests {
 
   #[test]
   fn composite_glyph_overlapping_contour_flag() -> Result<(), ReadError> {
-    let glyphs = all_glyphs(font_test_data::VAZIRMATN_VAR)?;
+    let glyphs = all_glyphs(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let gids_components_with_overlap: Vec<_> = glyphs
       .into_iter()
       .enumerate()
@@ -1679,7 +1679,7 @@ mod tests {
 
   #[test]
   fn cubic_glyf() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CUBIC_GLYF)?;
+    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF)?;
     let loca = font.loca(None)?;
     let glyf = font.glyf()?;
     let glyph = crate::test_support::fixture_value(
@@ -1748,7 +1748,7 @@ mod tests {
   #[test]
   fn simple_glyph_truncated_data() -> ::core::result::Result<(), crate::read::ReadError> {
     let buf =
-      font_test_data::be_buffer! { (100_i16), (0_i16), (0_i16), (0_i16), (0_i16), (0_u16) };
+      console_core_font_fixtures::be_buffer! { (100_i16), (0_i16), (0_i16), (0_i16), (0_i16), (0_u16) };
 
     let glyph = SimpleGlyph::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
@@ -1761,7 +1761,7 @@ mod tests {
 
   #[test]
   fn read_points_fast_long_flags() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (1_i16), (..([0_i16; 4])), (2_u16), (0_u16), (..([0x39u8, 0x00, 0x39, 0x00, 0x39, 0x00])) };
+    let buf = console_core_font_fixtures::be_buffer! { (1_i16), (..([0_i16; 4])), (2_u16), (0_u16), (..([0x39u8, 0x00, 0x39, 0x00, 0x39, 0x00])) };
 
     let glyph = SimpleGlyph::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],

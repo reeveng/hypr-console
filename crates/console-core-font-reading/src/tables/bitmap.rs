@@ -860,8 +860,8 @@ impl<'a> IndexSubtable<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for IndexSubtable<'_> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for IndexSubtable<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     let Ok(dyn_inner) = self.dyn_inner();
 
     dyn_inner.fmt(f)

@@ -114,7 +114,7 @@ impl TableId {
     let Ok(length) = data.len();
     let Ok(len) = console_core_number_conversion::fitted::<_, u32>(length);
     Some(Self {
-      checksum: raw::tables::compute_checksum(bytes),
+      checksum: console_core_font_reading::tables::compute_checksum(bytes),
       len,
     })
   }

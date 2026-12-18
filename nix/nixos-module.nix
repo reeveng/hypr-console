@@ -200,10 +200,13 @@ in
         "90-console-backlight.rules"
         "91-console-charge-limit.rules"
       ]));
-    environment.systemPackages = [ package environment ];
+    environment.systemPackages = [ package environment ] ++ lib.optional cfg.rustCompositor.enable pkgs.xwayland;
     environment.pathsToLink = [ "/share/applications" "/share/icons" ];
     fonts.packages = [ pkgs.noto-fonts pkgs.noto-fonts-cjk-sans
       pkgs.noto-fonts-color-emoji pkgs.nerd-fonts.fantasque-sans-mono ];
+    systemd.units."console-adaptive-sleep@.service".text =
+      builtins.replaceStrings [ "/usr/bin/" ] [ "${pkgs.coreutils}/bin/" ]
+        (builtins.readFile (source + "/files/etc/systemd/system/console-adaptive-sleep@.service"));
     systemd.user.units = units // {
       "console.target".text = ''
         [Unit]
@@ -215,7 +218,18 @@ in
     environment.etc = builtins.listToAttrs (map (name: {
       name = "systemd/user/${name}";
       value.text = replace (builtins.readFile (unitRoot + "/${name}"));
-    }) drops) // {
+    }) drops) // builtins.listToAttrs (map (name: {
+      inherit name;
+      value.source = source + "/files/etc/${name}";
+    }) [
+      "systemd/logind.conf.d/60-console.conf"
+      "systemd/sleep.conf.d/60-console.conf"
+      "console-sleep/off.conf"
+      "console-sleep/1min.conf"
+      "console-sleep/15min.conf"
+      "console-sleep/30min.conf"
+      "console-sleep/60min.conf"
+    ]) // {
       "console-auth/console-fingerprint" = lib.mkIf config.services.fprintd.enable {
         text = builtins.replaceStrings
           [ "pam_fprintd.so" "pam_permit.so" ]

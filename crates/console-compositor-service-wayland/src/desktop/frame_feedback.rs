@@ -15,6 +15,7 @@ use console_wayland::server::{
   Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 const LINUX_MONOTONIC_CLOCK: u32 = 1;
 const REQUESTS_PER_SURFACE: u64 = 64;
@@ -41,7 +42,7 @@ pub enum Retrace {
 
 pub struct Presented {
   pub timestamp: Duration,
-  pub refresh_millihertz: u32,
+  pub refresh_millihertz: Option<NonZeroU32>,
   pub retrace: Retrace,
 }
 
@@ -124,9 +125,29 @@ impl Feedbacks {
       }
     }
 
-    let Ok(()) = self.discard_unsubmitted();
-
     Ok(Submitted(submitted))
+  }
+
+  #[cfg(feature = "kms")]
+  pub(super) fn discard_hidden(
+    &mut self,
+    outputs: &Announcements,
+    waiting: impl Iterator<Item = OutputId>,
+  ) -> Result<(), Never> {
+    let deferred: std::collections::HashSet<_> = waiting.flat_map(|output| {
+      let Ok(shown) = outputs.visible_surfaces(output);
+      shown
+    }).collect();
+    self.0.retain(|surface, state| {
+      match Presence::from(deferred.contains(surface)) {
+        Presence::Present => true,
+        Presence::Absent => {
+          let Ok(()) = discard(state.applied.drain(..));
+          !state.requested.is_empty() || state.cached.is_some()
+        }
+      }
+    });
+    Ok(())
   }
 
   pub fn discard_unsubmitted(&mut self) -> Result<(), Never> {
@@ -240,11 +261,12 @@ impl Presented {
   }
 }
 
-fn refresh_interval(millihertz: u32) -> Result<u32, Never> {
-  let interval = match 1_000_000_000_000_u64.checked_div(u64::from(millihertz)) {
-    Some(nanoseconds) => nanoseconds,
+fn refresh_interval(millihertz: Option<NonZeroU32>) -> Result<u32, Never> {
+  let rate = match millihertz {
+    Some(rate) => rate,
     None => return Ok(UNKNOWN_REFRESH_INTERVAL),
   };
+  let interval = 1_000_000_000_000_u64.div_euclid(u64::from(rate.get()));
 
   Ok(match u32::try_from(interval) {
     Ok(wire_interval) => wire_interval,

@@ -3,7 +3,7 @@
 use super::variations::{DeltaSetIndex, ItemVariationStore};
 
 pub mod tags {
-  use font_types::Tag;
+  use console_core_font_types::Tag;
 
   pub const HASC: Tag = {
     let Ok(value) = Tag::new(b"hasc");
@@ -173,7 +173,7 @@ include!("../../../../generated/console-core-font-reading/generated_mvar.rs");
 
 impl Mvar<'_> {
   pub fn metric_delta(&self, tag: Tag, coords: &[F2Dot14]) -> Result<Fixed, ReadError> {
-    use std::cmp::Ordering;
+    use core::cmp::Ordering;
     let Ok(records) = self.value_records();
     let mut lo = 0u64;
     let Ok(mut hi) = console_core_number_conversion::fitted::<_, u64>(records.len());

@@ -121,6 +121,8 @@ pub enum BindingAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyBinding {
+  pub shortcut: console_compositor::native::Shortcut,
+  pub pressed: effect::Effect,
   pub keys: String,
   pub held: u64,
   pub action: BindingAction,
@@ -198,20 +200,22 @@ pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
 
       let Ok(does) = job.action.does(ButtonPress::Down);
 
-      let action = match does {
-        Some(effect::Effect::Run(arguments)) => {
-          let Ok(words) = shell::join(&arguments);
+      let Ok(key) = keys::code(&one.pressed);
+      let (code, pressed) = match (key, does) {
+        (Some(key_code), Some(action)) => (key_code.0, action),
+        _ => continue 'over_binds,
+      };
+      let action = match &pressed {
+        effect::Effect::Run(arguments) => {
+          let Ok(words) = shell::join(arguments);
 
           BindingAction::Run(words)
         }
-        Some(effect::Effect::Dispatch(action)) => BindingAction::Dispatch(action),
-        Some(
-          effect::Effect::Frame(_)
-          | effect::Effect::Tell(_)
-          | effect::Effect::Using(_)
-          | effect::Effect::Reconnected(_),
-        )
-        | None => continue 'over_binds,
+        effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
+        effect::Effect::Frame(_)
+        | effect::Effect::Tell(_)
+        | effect::Effect::Using(_)
+        | effect::Effect::Reconnected(_) => continue 'over_binds,
       };
 
       let Ok(locked) = job.action.locked();
@@ -220,6 +224,14 @@ pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
       let Ok(about) = bind_name(job, &keys_3);
 
       wanted.push(KeyBinding {
+        shortcut: console_compositor::native::Shortcut {
+          code,
+          held: held_3,
+          about: Box::from(about.as_str()),
+          locked,
+          repeating: repeats,
+        },
+        pressed,
         keys: keys_3,
         held: held_3,
         action,
@@ -859,7 +871,14 @@ mod tests {
     let Ok(every) = defaults();
     let mut seen = std::collections::BTreeSet::new();
 
+    let mut chords = std::collections::BTreeSet::new();
+
     for bind in &every {
+      assert!(
+        chords.insert((bind.shortcut.code, bind.shortcut.held)),
+        "duplicate native shortcut for {}",
+        bind.about
+      );
       assert!(
         seen.insert(&bind.about),
         "{:?} names two binds, and neither can be put back alone",

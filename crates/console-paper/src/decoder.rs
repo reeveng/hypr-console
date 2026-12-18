@@ -55,13 +55,6 @@ impl Decoder {
     } = unix_datagram::pair(PairMode::Nonblocking).run(sockets)?;
     let reply = Arc::new(Mutex::new(None));
     let publish = Arc::clone(&reply);
-    #[cfg_attr(
-      dylint_lib = "explicit047_no_captured_permission",
-      expect(
-        explicit047_no_captured_permission,
-        reason = "the decoder worker owns the supplied file provider across successive jobs"
-      )
-    )]
     let worker = LatestValue::start("wallpaper decoder".to_owned(), move |job: Job| {
       let result = job
         .input

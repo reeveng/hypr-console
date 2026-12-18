@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use core::ops::RangeInclusive;
 #[cfg(feature = "font-types")]
-use font_types::{GlyphId, GlyphId16, NameId, Tag};
+use console_core_font_types::{GlyphId, GlyphId16, NameId, Tag};
 
 fn within(values: RangeInclusive<u32>, value: u32) -> Result<Presence, Never> {
   Ok(Presence::from(values.contains(&value)))

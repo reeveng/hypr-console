@@ -27,6 +27,20 @@ impl Question for SessionClients {
   const ASKED: Query = Query::Clients;
   type Reply = Vec<SessionClient>;
 
+  fn from_shell(shell: &crate::native::Shell) -> Result<Self::Reply, crate::native::Error> {
+    let clients = shell.clients()?;
+    Ok(
+      clients
+        .into_iter()
+        .zip(&shell.windows)
+        .map(|(window, entry)| SessionClient {
+          window,
+          tags: entry.tag.iter().cloned().collect(),
+        })
+        .collect(),
+    )
+  }
+
   fn said(value: Value) -> Result<Self::Reply, HyprctlError> {
     let listed = value
       .as_array()
@@ -253,6 +267,10 @@ impl Question for Outputs {
   const ASKED: Query = Query::EveryMonitor;
   type Reply = Vec<Output>;
 
+  fn from_shell(shell: &crate::native::Shell) -> Result<Self::Reply, crate::native::Error> {
+    shell.displays()
+  }
+
   fn said(value: Value) -> Result<Vec<Output>, HyprctlError> {
     let listed = value
       .as_array()
@@ -362,6 +380,10 @@ pub struct WorkspaceLocation {
 impl Question for WorkspaceLocations {
   const ASKED: Query = Query::Workspaces;
   type Reply = Vec<WorkspaceLocation>;
+
+  fn from_shell(shell: &crate::native::Shell) -> Result<Self::Reply, crate::native::Error> {
+    shell.locations()
+  }
 
   fn said(value: Value) -> Result<Vec<WorkspaceLocation>, HyprctlError> {
     let listed = value

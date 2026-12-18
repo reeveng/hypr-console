@@ -26,8 +26,9 @@ impl fmt::Display for WorkspaceName {
   }
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SpecialWorkspace {
+  #[default]
   Default,
   Named(WorkspaceName),
 }

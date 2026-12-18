@@ -1,6 +1,6 @@
 //! The requirements a font record supplies to its byte reader.
 
-use font_types::{FixedSize, Scalar, Tag};
+use console_core_font_types::{FixedSize, Scalar, Tag};
 
 use crate::font_data::FontData;
 
@@ -86,7 +86,7 @@ pub enum ReadError {
   MalformedData(&'static str),
 }
 
-impl std::fmt::Display for ReadError {
+impl core::fmt::Display for ReadError {
   fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::OutOfBounds => output.write_str("An offset was out of bounds"),

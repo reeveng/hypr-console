@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{FontRef, attribute::Style};
 use alloc::vec::Vec;
-use raw::types::{F2Dot14, Fixed, GlyphId};
+use console_core_font_reading::types::{F2Dot14, Fixed, GlyphId};
 #[cfg(feature = "std")]
 use std::sync::{Arc, RwLock};
 
@@ -584,7 +584,7 @@ mod tests {
     },
     *,
   };
-  use raw::TableProvider;
+  use console_core_font_reading::TableProvider;
 
   #[test]
   fn sort_widths() {
@@ -605,7 +605,7 @@ mod tests {
 
   #[test]
   fn precomputed_style_set() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let coords = &[];
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let glyph_count = ({
@@ -653,7 +653,7 @@ mod tests {
 
   #[test]
   fn lazy_style_set() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let coords = &[];
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let glyph_count = ({

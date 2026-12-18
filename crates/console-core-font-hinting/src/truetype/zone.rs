@@ -3,7 +3,7 @@
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use core::cmp::Ordering;
-use read_fonts::{
+use console_core_font_reading::{
   tables::glyf::{PointFlags, PointMarker},
   types::{F26Dot6, Point},
 };
@@ -208,8 +208,8 @@ impl<'a> Zone<'a> {
     let Ok(marker) = axis.touched_marker();
 
     Ok(match flag.marker_presence(marker) {
-      read_fonts::Presence::Present => PointTouch::Touched,
-      read_fonts::Presence::Absent => PointTouch::Untouched,
+      console_core_font_reading::Presence::Present => PointTouch::Touched,
+      console_core_font_reading::Presence::Absent => PointTouch::Untouched,
     })
   }
 
@@ -950,7 +950,7 @@ impl CoordinateInterpolation {
 #[cfg(test)]
 mod tests {
   use super::{CoordAxis, GraphicsState, PointDisplacement, Zone, ZonePointer, math};
-  use read_fonts::{
+  use console_core_font_reading::{
     tables::glyf::{PointFlags, PointMarker},
     types::{F26Dot6, Point},
   };

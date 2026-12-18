@@ -722,7 +722,7 @@ mod tests {
 
   #[test]
   fn parse_subtable0() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     buf.extend([6u32, 0, 0, 0]);
 
@@ -766,8 +766,8 @@ mod tests {
     for pair in pairs {
       assert_eq!(
         subtable0.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.0),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.1)
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.0),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.1)
         ),
         Some(pair.2)
       );
@@ -808,8 +808,8 @@ mod tests {
     for left in 0u32..4 {
       for right in 0u32..4 {
         let kerning = match subtable.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
         ) {
           Some(kerning) => kerning,
           None => {
@@ -1057,8 +1057,8 @@ mod tests {
     for left in 0u32..4 {
       for right in 0u32..4 {
         let kerning = match subtable.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
         ) {
           Some(kerning) => kerning,
           None => {
@@ -1111,7 +1111,7 @@ mod tests {
         Self::One | Self::FourControlPoints => {}
       }
 
-      let mut buf = font_test_data::bebuffer::BeBuffer::default();
+      let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
       buf.extend([({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(flags_offset);
         migrated_value
@@ -1176,7 +1176,7 @@ mod tests {
                   0, 0, 3,
               ];
 
-      Ok(font_test_data::be_buffer! { (..(header)), (..(payload)), (..(class_table)), (..(state_array)), (..(entry_table)) }
+      Ok(console_core_font_fixtures::be_buffer! { (..(header)), (..(payload)), (..(class_table)), (..(state_array)), (..(entry_table)) }
                   .to_vec())
     }
   }
@@ -1200,7 +1200,7 @@ mod tests {
   impl FormatTwoSix {
     #[must_use]
     fn build_subtable(&self) -> core::result::Result<Vec<u8>, console_core_never::Never> {
-      let mut buf = font_test_data::bebuffer::BeBuffer::default();
+      let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
       let row_count = 3u32;
       let column_count = 3u32;
       let value_width = match self {
@@ -1368,7 +1368,7 @@ mod tests {
     values: &[u32],
     value_width: KerningValueWidth,
   ) -> ::core::result::Result<Vec<u8>, ::console_core_never::Never> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     buf.extend([0u16]);
 

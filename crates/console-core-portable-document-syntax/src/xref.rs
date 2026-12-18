@@ -22,7 +22,17 @@ use crate::object::{Object, ObjectLike};
 use crate::pdf::PdfVersion;
 use crate::reader::Reader;
 use crate::reader::{IndirectReferenceError, Readable, ReaderContext, ReaderExt};
-use crate::sync::{Arc, FixedMap, RwLock, RwLockExt};
+use crate::sync::RwLockExt;
+#[cfg(not(feature = "std"))]
+use alloc::rc::Rc;
+#[cfg(feature = "std")]
+use console_core_perfect_hash::collections::FixedMap;
+#[cfg(feature = "std")]
+use console_core_synchronization::nonpoison::RwLock;
+#[cfg(not(feature = "std"))]
+use core::cell::RefCell;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 use crate::trivia::is_white_space_character;
 use crate::util::findr_needle;
 use crate::{
@@ -45,7 +55,7 @@ pub(crate) enum XRefError {
 }
 
 pub(crate) fn root_xref(data: PdfData, password: Password<'_>) -> Result<XRef, XRefError> {
-  let mut xref_map = FixedMap::default();
+  let mut xref_map = XrefMap::default();
   let xref_pos = ({
     let Ok(explicit_value) = find_last_xref_pos(data.as_ref());
     explicit_value
@@ -160,7 +170,7 @@ fn scan_xref<'a>(
   data: &'a [u8],
   mut context: ReaderContext<'a>,
 ) -> Result<(XrefMap, Option<XRefInput<'a>>), Never> {
-  let mut map = FixedMap::default();
+  let mut map = XrefMap::default();
   let mut trailers = Vec::new();
   let mut root = None;
   let Ok(mut reader) = Reader::new(data);
@@ -524,15 +534,24 @@ impl XRef {
     password: Password<'_>,
   ) -> Result<Self, XRefError> {
     let Ok(data_2) = Data::new(data);
-    let mut xref = Self(Inner::Some(Arc::new(SomeRepr {
+    let initial_map = MapRepr { xref_map, repaired };
+    let contents = SomeRepr {
       data: data_2,
-      map: RwLock::new(MapRepr { xref_map, repaired }),
+      map: cfg_select! {
+        feature = "std" => { RwLock::new(initial_map) }
+        _ => { RefCell::new(initial_map) }
+      },
       decryptor: Decryptor::None,
       has_ocgs: HasOptionalContentGroupsAnswer::No,
       metadata: Metadata::default(),
       trailer_data: EMPTY_TRAILER,
       password: RetainedPassword(password.0.to_vec()),
-    })));
+    };
+    let shared = cfg_select! {
+      feature = "std" => { Arc::new(contents) }
+      _ => { Rc::new(contents) }
+    };
+    let mut xref = Self(Inner::Some(shared));
 
     let decryptor = match input {
       XRefInput::TrailerDictData(bytes) => {
@@ -564,7 +583,10 @@ impl XRef {
   )]
   fn initializing_state(&mut self) -> Result<&mut SomeRepr, XRefError> {
     match &mut self.0 {
-      Inner::Some(repr) => Arc::get_mut(repr).ok_or(XRefError::Unknown),
+      Inner::Some(repr) => cfg_select! {
+        feature = "std" => { Arc::get_mut(repr) }
+        _ => { Rc::get_mut(repr) }
+      }.ok_or(XRefError::Unknown),
       Inner::Dummy => Err(XRefError::Unknown),
     }
   }
@@ -1076,7 +1098,10 @@ enum EntryType {
   ObjStream(u32, u32),
 }
 
-type XrefMap = FixedMap<ObjectIdentifier, EntryType>;
+type XrefMap = cfg_select! {
+  feature = "std" => { FixedMap<ObjectIdentifier, EntryType> }
+  _ => { BTreeMap<ObjectIdentifier, EntryType> }
+};
 
 #[derive(Debug)]
 struct MapRepr {
@@ -1093,7 +1118,10 @@ pub(crate) struct TrailerData {
 
 struct SomeRepr {
   data: Data,
-  map: RwLock<MapRepr>,
+  map: cfg_select! {
+    feature = "std" => { RwLock<MapRepr> }
+    _ => { RefCell<MapRepr> }
+  },
   metadata: Metadata,
   decryptor: Decryptor,
   has_ocgs: HasOptionalContentGroupsAnswer,
@@ -1175,7 +1203,10 @@ enum Inner {
       reason = "XRef clones and borrowed document objects share one owned index and its decoded object streams"
     )
   )]
-  Some(Arc<SomeRepr>),
+  Some(cfg_select! {
+    feature = "std" => { Arc<SomeRepr> }
+    _ => { Rc<SomeRepr> }
+  }),
 }
 
 #[derive(Debug)]
@@ -1966,7 +1997,7 @@ mod tests {
       .as_bytes(),
     );
 
-    let mut xref_map = FixedMap::default();
+    let mut xref_map = XrefMap::default();
 
     match find_last_xref_pos(pdf.as_ref()) {
       Ok(Some(xref_pos)) => {

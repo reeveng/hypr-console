@@ -17,7 +17,7 @@ mod digest_u32_set;
 #[cfg(not(feature = "std"))]
 pub(crate) type U32Set = digest_u32_set::DigestU32Set;
 
-pub use read_fonts::{
+pub use console_core_font_reading::{
   FontRef,
   types::{GlyphId, Tag},
 };
@@ -32,10 +32,10 @@ pub mod font {
   };
 
   #[cfg(feature = "experimental_font_api")]
-  pub use read_fonts::model::*;
+  pub use console_core_font_reading::model::*;
 
   #[cfg(not(feature = "experimental_font_api"))]
-  pub(crate) use read_fonts::model::*;
+  pub(crate) use console_core_font_reading::model::*;
 }
 
 pub use hb::buffer::{
@@ -43,13 +43,13 @@ pub use hb::buffer::{
 };
 pub use hb::common::{Direction, Feature, Language, Script, Variation, script};
 pub use hb::face::{
-  GlyphExtents, ShapeOptions, ShaperBuilder, ShaperData, ShaperInstance, hb_font_t as Shaper,
+  GlyphExtents, ShapeOptions, ShaperBuilder, ShaperData, ShaperInstance, Shaper,
 };
 
 pub use hb::ot_shape_plan::{ShapePlan, ShapePlanKey};
 
 /// Type alias for a normalized variation coordinate.
-pub type NormalizedCoord = read_fonts::types::F2Dot14;
+pub type NormalizedCoord = console_core_font_reading::types::F2Dot14;
 
 bitflags::bitflags! {
     /// Flags for buffers.

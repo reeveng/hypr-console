@@ -45,7 +45,7 @@ mod tests {
 
   #[test]
   fn vertical_origins() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::VORG)?;
+    let font = FontRef::new(console_core_font_fixtures::VORG)?;
     let vorg = font.vorg()?;
 
     assert_eq!(

@@ -22,11 +22,15 @@ pub enum DisplayChange {
 
 pub struct Hotplug {
   socket: OwnedFd,
-  card: Vec<u8>,
+  cards: Vec<Vec<u8>>,
 }
 
 impl Hotplug {
   pub fn watch(card: &Path) -> io::Result<Self> {
+    Self::watch_cards(card, &[])
+  }
+
+  pub fn watch_cards(card: &Path, additional: &[u8]) -> io::Result<Self> {
     let name = card
       .file_name()
       .ok_or_else(|| io::Error::other("the DRM card has no device name"))?;
@@ -38,10 +42,14 @@ impl Hotplug {
     )?;
     bind(&socket, &netlink::SocketAddrNetlink::new(0, 1))?;
 
-    Ok(Self {
-      socket,
-      card: name.as_encoded_bytes().to_vec(),
-    })
+    let cards = std::iter::once(name.as_encoded_bytes().to_vec())
+      .chain(
+        additional
+          .iter()
+          .map(|index| format!("card{index}").into_bytes()),
+      )
+      .collect();
+    Ok(Self { socket, cards })
   }
 
   #[must_use]
@@ -58,7 +66,7 @@ impl Hotplug {
         Ok((_, length, address)) => match change {
           DisplayChange::Changed => {}
           DisplayChange::Current => {
-            let Ok(observed) = datagram_change(address, buffer.get(..length), &self.card);
+            let Ok(observed) = datagram_change(address, buffer.get(..length), &self.cards);
             change = observed;
           }
         },
@@ -82,7 +90,7 @@ impl AsFd for Hotplug {
 fn datagram_change(
   address: Option<SocketAddrAny>,
   data: Option<&[u8]>,
-  card: &[u8],
+  cards: &[Vec<u8>],
 ) -> Result<DisplayChange, Never> {
   let sender = address.and_then(
     |source| match netlink::SocketAddrNetlink::try_from(source) {
@@ -92,7 +100,16 @@ fn datagram_change(
   );
 
   match (sender, data) {
-    (Some(0), Some(received)) => display_change(received, card),
+    (Some(0), Some(received)) => {
+      for card in cards {
+        match display_change(received, card) {
+          Ok(DisplayChange::Changed) => return Ok(DisplayChange::Changed),
+          Ok(DisplayChange::Current) => {}
+        }
+      }
+
+      Ok(DisplayChange::Current)
+    }
     (Some(0), None) => Ok(DisplayChange::Changed),
     (Some(_) | None, _) => Ok(DisplayChange::Current),
   }

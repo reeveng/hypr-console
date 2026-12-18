@@ -1,12 +1,12 @@
 use super::buffer::hb_buffer_t;
 use super::font_funcs::FontFuncsDispatch;
-use super::hb_font_t;
+use super::Shaper;
 use super::ot_layout::*;
 use super::ot_shape_plan::ShapePlan;
 
 pub fn substitute(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) {

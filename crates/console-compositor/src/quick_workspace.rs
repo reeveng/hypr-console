@@ -352,6 +352,13 @@ fn toggle_workspace(
     Ok(saved) => saved,
     Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
   };
+  let Ok(endpoint) = services.compositor().native_control();
+
+  match endpoint {
+    Some(at) => return native_toggle(name, workspaces.get(name), services, &at),
+    None => {}
+  }
+
   let Ok(dispatcher) = toggle_action(name);
   let selected = match workspaces.remove(name) {
     Some(apps) => apps,
@@ -385,6 +392,61 @@ fn toggle_workspace(
       request(Request::Script, &script).run(services.compositor())
     }
   }
+}
+
+fn native_toggle(
+  name: &str,
+  apps: Option<&Applications>,
+  services: &mut impl WorkspaceServices,
+  at: &Path,
+) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
+  let (shell, _) = match native::snapshot(at) {
+    Ok(value) => value,
+    Err(fault) => return native::result(Err(fault)),
+  };
+  let target = format!("special:{name}");
+  let Ok(current) = shell.special();
+  let closing = current.as_deref() == Some(&target);
+  let windows = match shell.clients() {
+    Ok(windows) => windows,
+    Err(fault) => return native::result(Err(fault)),
+  };
+
+  match native::run_steps(at, &[Step::Special(name.to_owned())]) {
+    Ok(()) => {}
+    Err(fault) => return native::result(Err(fault)),
+  }
+
+  let selected = match apps.filter(|_| !closing) {
+    Some(apps_2) => apps_2,
+    None => return Ok(DispatchResult::Success),
+  };
+  let Ok(roots) = console_core_places::applications().run(services.places());
+  let Ok(effects) = opening_apps(&target, selected, &windows, &roots, services.desktop());
+
+  for effect in effects {
+    match effect {
+      AppEffect::Move(address) => {
+        match native::run_steps(at, &[Step::Move(address, target.clone())]) {
+          Ok(()) => {}
+          Err(fault) => return native::result(Err(fault)),
+        }
+      }
+      AppEffect::Launch(entry) => {
+        use console_applications::service::Launcher;
+        use console_operating_system_linux::gio::Gio;
+        let mut launcher = Gio(console_core_external_programs::LocalPrograms);
+
+        match launcher.launch(&entry, None) {
+          Ok(()) => {}
+          Err(fault) => return Ok(DispatchResult::Failure(fault.to_string())),
+        }
+      }
+    }
+  }
+
+  Ok(DispatchResult::Success)
 }
 
 fn toggle_action(name: &str) -> Result<String, Never> {
@@ -829,6 +891,13 @@ fn toggle_music(
   command: &str,
   compositor: &mut impl Connection,
 ) -> Result<DispatchResult, Never> {
+  let Ok(native) = compositor.native_control();
+
+  match native {
+    Some(at) => return native_music(&at, command),
+    None => {}
+  }
+
   let Ok(command_2) = console_core_external_programs::shell::join([command]);
   let Ok(command_3) = lua::quote(&command_2);
 
@@ -862,4 +931,46 @@ hl.dispatch(hl.dsp.focus({{ window = music }}))
     ),
   )
   .run(compositor)
+}
+
+fn native_music(at: &Path, command: &str) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
+  let (shell, _) = match native::snapshot(at) {
+    Ok(value) => value,
+    Err(fault) => return native::result(Err(fault)),
+  };
+  let target = format!("special:{NAME}");
+  let Ok(current) = shell.special();
+  let visible = current.as_deref() == Some(&target);
+  let music = shell.windows.iter().find(|window| window.app_id == "music");
+  let mut steps = Vec::new();
+
+  match music {
+    Some(window) => {
+      match (visible, shell.focused == Some(window.id)) {
+        (true, true) => steps.push(Step::Special(NAME.to_owned())),
+        _ => {
+          steps.push(Step::Move(window.identifier.clone(), target));
+          steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
+          steps.push(Step::Window(
+            window.identifier.clone(),
+            crate::WindowAction::Focus,
+          ));
+        }
+      }
+
+      native::result(native::run_steps(at, &steps))
+    }
+    None => {
+      steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
+
+      match native::run_steps(at, &steps) {
+        Err(fault) => native::result(Err(fault)),
+        Ok(()) => {
+          let Ok(program) = console_core_external_programs::command_for(Path::new(command));
+          native::start(program)
+        }
+      }
+    }
+  }
 }

@@ -1,6 +1,6 @@
 //! Support for the dictionary and charstring blend operator.
 
-use font_types::{BigEndian, F2Dot14, Fixed};
+use console_core_font_types::{BigEndian, F2Dot14, Fixed};
 
 use crate::ps::error::Error;
 use crate::tables::variations::{ItemVariationData, ItemVariationStore};
@@ -130,7 +130,7 @@ mod test {
       (0.5, [0.0, 0.0]),
       (1.0, [0.0, 0.0]),
     ] {
-      let variation_bytes = font_test_data::cff2::EXAMPLE
+      let variation_bytes = console_core_font_fixtures::cff2::EXAMPLE
         .get(18..)
         .ok_or(crate::ReadError::OutOfBounds)?;
       let Ok(variation_data) = FontData::new(variation_bytes);

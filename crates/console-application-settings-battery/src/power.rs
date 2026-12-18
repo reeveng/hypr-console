@@ -27,6 +27,12 @@ pub enum Request {
     failure = "Could not put the device to sleep"
   )]
   Sleep,
+  #[words(
+    word = "hibernate",
+    label = "Hibernate Now",
+    failure = "Could not hibernate"
+  )]
+  Hibernate,
   #[words(word = "restart", label = "Restart", failure = "Could not restart")]
   Restart,
   #[words(
@@ -80,7 +86,7 @@ impl EffectDependencies for Effect {
         &[Service::Session, Service::Process, Service::Notifications]
       }
       Self::RequestPower(Request::LogOut) => &[Service::Session, Service::Process],
-      Self::RequestPower(Request::Sleep) => {
+      Self::RequestPower(Request::Sleep | Request::Hibernate) => {
         &[Service::Power, Service::Process, Service::Notifications]
       }
       Self::RequestPower(Request::Restart | Request::ShutDown) => {
@@ -107,7 +113,11 @@ impl SingleEffectMachine for Power {
         state: Phase::PausingMusic,
         effect: Some(Effect::PauseMusic),
       },
-      request @ (Request::Restart | Request::ShutDown | Request::LogOut | Request::Lock) => {
+      request @ (Request::Hibernate
+      | Request::Restart
+      | Request::ShutDown
+      | Request::LogOut
+      | Request::Lock) => {
         let Ok(turn) = requesting(request);
         turn
       }
@@ -234,8 +244,13 @@ impl Request {
     Ok(match self {
       Self::Sleep => {
         let Ok(mut command) = Program::Systemctl.command();
-        command.arg("suspend");
+        command.arg("sleep");
 
+        command
+      }
+      Self::Hibernate => {
+        let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Resume.command());
+        command.arg("hibernate");
         command
       }
       Self::Restart => {
@@ -289,7 +304,7 @@ fn carry_out(progress: &mut LiveNotification, effect: Effect) -> Result<Reply, N
           LiveNotification::update("Locking the device…"),
           progress,
         ),
-        Request::Sleep => console_notifications::saying::Effect::run(
+        Request::Sleep | Request::Hibernate => console_notifications::saying::Effect::run(
           LiveNotification::update("Preparing to sleep…"),
           progress,
         ),
@@ -318,7 +333,33 @@ mod tests {
   use super::*;
 
   #[test]
-  fn sleep_waits_for_music_before_requesting_suspend_and_reports_a_refusal() {
+  fn hibernating_keeps_the_live_session_intact() {
+    let Ok(first) = Power::initialize(&Request::Hibernate, None);
+    assert!(matches!(
+      first.effect,
+      Some(Effect::RequestPower(Request::Hibernate))
+    ));
+    let Ok(command) = Request::Hibernate.command();
+    assert!(command.get_args().eq(["hibernate"]));
+  }
+
+  #[test]
+  fn sleep_uses_the_system_sleep_policy() {
+    let Ok(command) = Request::Sleep.command();
+    assert!(command.get_args().eq(["sleep"]));
+    let settings = include_str!("../../../files/etc/systemd/logind.conf.d/60-console.conf");
+
+    for expected in [
+      "SleepOperation=suspend-then-hibernate suspend",
+      "HandleLidSwitch=sleep",
+      "HandleLidSwitchExternalPower=sleep",
+    ] {
+      assert!(settings.lines().any(|line| line == expected));
+    }
+  }
+
+  #[test]
+  fn sleep_waits_for_music_before_requesting_sleep_and_reports_a_refusal() {
     let Ok(first) = Power::initialize(&Request::Sleep, None);
     assert!(matches!(first.effect, Some(Effect::PauseMusic)));
 

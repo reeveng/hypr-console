@@ -7,7 +7,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
+use console_core_number_conversion::{fitted, fixed_index};
 use rustix::event::{Nsecs, PollFd, PollFlags, Secs, Timespec, poll};
 
 use crate::Effect;
@@ -83,6 +83,47 @@ pub fn wait<'session, State>(
   until: Option<Duration>,
 ) -> impl Effect<(), WaitError, EventDispatch<'session, State>> {
   move |dispatch: &mut EventDispatch<'session, State>| {
+    let _source = wait_with_source(also, until).run(dispatch)?;
+
+    Ok(())
+  }
+}
+
+#[must_use]
+#[doc = "Report the zero-based index in `also` if exactly one extra descriptor woke the poll alone. None also covers timeouts and dispatch without polling."]
+pub fn wait_with_source<'session, State>(
+  also: &[BorrowedFd<'_>],
+  until: Option<Duration>,
+) -> impl Effect<Option<u64>, WaitError, EventDispatch<'session, State>> {
+  move |dispatch: &mut EventDispatch<'session, State>| {
+    let activity = wait_with_activity(also, until).run(dispatch)?;
+    let Ok(source) = activity.descriptor();
+    Ok(source)
+  }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+  Host,
+  Descriptor(u64),
+  General,
+}
+
+impl Activity {
+  pub(crate) const fn descriptor(self) -> Result<Option<u64>, Never> {
+    Ok(match self {
+      Self::Descriptor(index) => Some(index),
+      Self::Host | Self::General => None,
+    })
+  }
+}
+
+#[must_use]
+pub(crate) fn wait_with_activity<'session, State>(
+  also: &[BorrowedFd<'_>],
+  until: Option<Duration>,
+) -> impl Effect<Activity, WaitError, EventDispatch<'session, State>> {
+  move |dispatch: &mut EventDispatch<'session, State>| {
     wait_for_events(
       dispatch.connection,
       dispatch.queue,
@@ -99,7 +140,7 @@ fn wait_for_events<State>(
   state: &mut State,
   also: &[BorrowedFd<'_>],
   until: Option<Duration>,
-) -> Result<(), WaitError> {
+) -> Result<Activity, WaitError> {
   let dispatched = queue
     .dispatch_pending(state)
     .map(|count| count.cmp(&0))
@@ -108,14 +149,14 @@ fn wait_for_events<State>(
 
   match dispatched {
     Ordering::Equal => {}
-    Ordering::Greater | Ordering::Less => return Ok(()),
+    Ordering::Greater | Ordering::Less => return Ok(Activity::General),
   }
 
   let read = match connection.prepare_read() {
     Some(guard) => guard,
     None => {
       queue.dispatch_pending(state).map_err(WaitError::Wayland)?;
-      return Ok(());
+      return Ok(Activity::General);
     }
   };
   let interests = match flushed {
@@ -127,7 +168,7 @@ fn wait_for_events<State>(
     let Ok(timeout) = timeout(duration);
     timeout
   });
-  let ready = poll_display(display, also, deadline.as_ref())?;
+  let (ready, source) = poll_display(display, also, deadline.as_ref())?;
 
   match (
     bool::then_some(
@@ -139,7 +180,7 @@ fn wait_for_events<State>(
     (Some(()), _) => return Err(WaitError::Closed),
     (None, Some(())) => match read.read().map_err(SocketFault::from) {
       Ok(_) => {}
-      Err(SocketFault::Again) => return Ok(()),
+      Err(SocketFault::Again) => return Ok(Activity::General),
       Err(SocketFault::Closed(fault)) => {
         return Err(WaitError::Wayland(DispatchError::Backend(fault)));
       }
@@ -155,7 +196,7 @@ fn wait_for_events<State>(
   }
 
   queue.dispatch_pending(state).map_err(WaitError::Wayland)?;
-  Ok(())
+  Ok(source)
 }
 
 fn timeout(long: Duration) -> Result<Timespec, Never> {
@@ -171,16 +212,31 @@ fn poll_display<'a>(
   display: PollFd<'a>,
   also: &[BorrowedFd<'a>],
   deadline: Option<&Timespec>,
-) -> Result<PollFlags, WaitError> {
+) -> Result<(PollFlags, Activity), WaitError> {
   let watch = |fd| PollFd::from_borrowed_fd(fd, PollFlags::IN);
 
   match also {
     [] => ready(&mut [display], deadline),
     [fd] => ready(&mut [display, watch(*fd)], deadline),
     extra => {
-      let mut watched = vec![display];
-      watched.extend(extra.iter().copied().map(watch));
-      ready(&mut watched, deadline)
+      let mut local: [_; 9] = core::array::from_fn(|_| display.clone());
+
+      match local.get_mut(..=extra.len()) {
+        Some(watched) => {
+          for (slot, &fd) in watched.iter_mut().skip(1).zip(extra) {
+            *slot = watch(fd);
+          }
+
+          ready(watched, deadline)
+        }
+        None => {
+          let mut watched: Vec<_> = core::iter::once(display)
+            .chain(extra.iter().copied().map(watch))
+            .collect();
+
+          ready(&mut watched, deadline)
+        }
+      }
     }
   }
 }
@@ -195,14 +251,28 @@ fn poll_display<'a>(
 fn ready(
   watched: &mut [PollFd<'_>],
   deadline: Option<&Timespec>,
-) -> Result<PollFlags, WaitError> {
+) -> Result<(PollFlags, Activity), WaitError> {
   match poll(watched, deadline) {
-    Ok(_) => Ok(
-      watched
-        .first()
-        .map_or_else(PollFlags::empty, PollFd::revents),
-    ),
-    Err(rustix::io::Errno::INTR) => Ok(PollFlags::empty()),
+    Ok(count) => {
+      let host = watched.first().map_or_else(PollFlags::empty, PollFd::revents);
+      let source = match (count, Membership::from(host.is_empty())) {
+        (1, Membership::Excluded) => Activity::Host,
+        (1, Membership::Included) => {
+          let Ok(sole) = watched
+            .iter()
+            .skip(1)
+            .position(|fd| !fd.revents().is_empty())
+            .map(fixed_index)
+            .transpose();
+
+          sole.map_or(Activity::General, Activity::Descriptor)
+        }
+        _ => Activity::General,
+      };
+
+      Ok((host, source))
+    }
+    Err(rustix::io::Errno::INTR) => Ok((PollFlags::empty(), Activity::General)),
     Err(fault) => Err(WaitError::Poll(fault)),
   }
 }
@@ -218,5 +288,52 @@ impl ::core::convert::From<bool> for Membership {
       true => Self::Included,
       false => Self::Excluded,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::io::Write;
+  use std::os::unix::net::UnixStream;
+
+  #[test]
+  fn a_single_wakeup_is_relative_to_the_extra_descriptors() -> io::Result<()> {
+    let (host, mut host_sender) = UnixStream::pair()?;
+    let (client, mut client_sender) = UnixStream::pair()?;
+    let (control, mut control_sender) = UnixStream::pair()?;
+    let observe = |extra: &[BorrowedFd<'_>]| -> io::Result<(PollFlags, Activity)> {
+      let display = PollFd::from_borrowed_fd(host.as_fd(), PollFlags::IN);
+      let result = poll_display(display, extra, Some(&Timespec::default()))?;
+      Ok(result)
+    };
+
+    let extra = [client.as_fd(), control.as_fd()];
+    let idle = observe(&extra)?;
+    assert_eq!(idle, (PollFlags::empty(), Activity::General));
+    client_sender.write_all(&[1])?;
+
+    for count in [7, 8, 15] {
+      let mut additional = vec![control.as_fd(); count.min(15)];
+      additional.push(client.as_fd());
+      let Ok(last) = fixed_index(count);
+      let wake = observe(&additional)?;
+      assert_eq!(wake, (PollFlags::empty(), Activity::Descriptor(last)));
+    }
+
+    let first = observe(&extra)?;
+    assert_eq!(first, (PollFlags::empty(), Activity::Descriptor(0)));
+    let second = observe(&[control.as_fd(), client.as_fd()])?;
+    assert_eq!(second, (PollFlags::empty(), Activity::Descriptor(1)));
+    control_sender.write_all(&[2])?;
+    let both = observe(&extra)?;
+    assert_eq!(both, (PollFlags::empty(), Activity::General));
+    host_sender.write_all(&[3])?;
+    let host_only = observe(&[])?;
+    assert_eq!(host_only, (PollFlags::IN, Activity::Host));
+    let mixed = observe(&[client.as_fd()])?;
+    assert_eq!(mixed, (PollFlags::IN, Activity::General));
+
+    Ok(())
   }
 }

@@ -56,16 +56,20 @@ impl Commands for LocalCommands {
   }
 
   fn suspend(&mut self) -> io::Result<()> {
-    let Ok(mut command) = Program::Systemctl.command();
-    command.args([
-      "--check-inhibitors=yes",
-      "--no-ask-password",
-      "--no-block",
-      "suspend",
-    ]);
-
+    let Ok(command) = idle_sleep();
     run(command)
   }
+}
+
+fn idle_sleep() -> Result<Command, Never> {
+  let Ok(mut command) = Program::Systemctl.command();
+  command.args([
+    "--check-inhibitors=yes",
+    "--no-ask-password",
+    "--no-block",
+    "sleep",
+  ]);
+  Ok(command)
 }
 
 impl Actions {
@@ -278,6 +282,17 @@ mod tests {
   use console_core_number_conversion::index;
 
   use super::*;
+
+  #[test]
+  fn idle_uses_the_system_sleep_policy_and_respects_inhibitors() {
+    let Ok(command) = idle_sleep();
+    assert!(command.get_args().eq([
+      "--check-inhibitors=yes",
+      "--no-ask-password",
+      "--no-block",
+      "sleep",
+    ]));
+  }
 
   const WORKERS: u16 = 3;
 

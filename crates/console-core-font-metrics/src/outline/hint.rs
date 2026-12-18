@@ -8,7 +8,7 @@ use super::{
   pen::PathStyle,
 };
 use crate::alloc::{boxed::Box, vec::Vec};
-use raw::types::Fixed;
+use console_core_font_reading::types::Fixed;
 
 /// Configuration settings for a hinting instance.
 #[derive(Clone, Default, Debug)]
@@ -428,12 +428,12 @@ mod tests {
       DrawSettings,
       pen::{NullPen, SvgPen},
     },
-    raw::TableProvider,
+    console_core_font_reading::TableProvider,
   };
 
   #[test]
   fn ignore_hdmx_when_back_compat_enabled() {
-    let font = FontRef::new(font_test_data::TINOS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::TINOS_SUBSET).unwrap();
     let outlines = font.outline_glyphs();
 
     let gid = font.charmap().map('"').unwrap();
@@ -477,7 +477,7 @@ mod tests {
 
   #[test]
   fn round_advance_when_prep_disables_hinting() {
-    let font = FontRef::new(font_test_data::TINOS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::TINOS_SUBSET).unwrap();
     let outlines = font.outline_glyphs();
     let gid = font.charmap().map('"').unwrap();
     let size = Size::new(16.0);
@@ -501,7 +501,7 @@ mod tests {
 
   #[test]
   fn hint_fractional_font_size() {
-    let font = FontRef::new(font_test_data::COUSINE_HINT_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::COUSINE_HINT_SUBSET).unwrap();
     let outlines = font.outline_glyphs();
     let gid = ({
       let Ok(value) = GlyphId::new(1);

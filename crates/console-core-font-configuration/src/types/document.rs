@@ -211,11 +211,11 @@ impl FontConfig {
     }
 
     let config = filesystem::read_text(path).run(files)?;
-    let options = roxmltree::ParsingOptions {
-      dtd: roxmltree::Dtd::Allow,
+    let options = console_core_extensible_markup::ParsingOptions {
+      dtd: console_core_extensible_markup::Dtd::Allow,
       ..Default::default()
     };
-    let document = roxmltree::Document::parse_with_options(&config, options)?;
+    let document = console_core_extensible_markup::Document::parse_with_options(&config, options)?;
     let parts = parse_config(&document)?;
 
     Ok(Opened::Read(parts.collect()))

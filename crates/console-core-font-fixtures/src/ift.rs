@@ -7,7 +7,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use core::iter;
 
-use font_types::{Int24, Tag, Uint24};
+use console_core_font_types::{Int24, Tag, Uint24};
 
 use crate::{be_buffer, bebuffer::BeBuffer};
 

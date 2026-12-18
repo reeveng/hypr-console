@@ -11,7 +11,11 @@ impl Desktop {
     &self,
     parent: &xdg_surface::XdgSurface,
   ) -> core::result::Result<Option<(ObjectId, ObjectId)>, console_core_never::Never> {
-    match self.windows.iter().find(|window| window.shell == *parent) {
+    match self
+      .windows
+      .iter()
+      .find(|window| matches!(&window.protocol,window::Protocol::Xdg{shell,..} if shell==parent))
+    {
       Some(window) => {
         let id = window.surface.id();
         return Ok(Some((id.clone(), id)));
@@ -78,6 +82,7 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     pending: Attachment,
+    damage: Option<Rectangle<u32>>,
   ) -> Result<(), Never> {
     let id = surface.id();
 
@@ -116,7 +121,7 @@ impl Desktop {
       Attachment::Detach => popup::Request::Detach,
     };
 
-    let Ok(effect) = self.advance_popup(&id, request, &pending);
+    let Ok(effect) = self.advance_popup(&id, request, &pending, damage);
 
     match effect {
       Some(popup::Effect::Unmap) => {
@@ -174,6 +179,7 @@ impl Desktop {
         &surface,
         popup::Request::OfferConfigure(popup::Configure { area, serial }),
         &Attachment::Unchanged,
+        None,
       );
     }
 
@@ -218,7 +224,7 @@ impl Desktop {
       .find(|window| window.surface.id() == popup.root)
     {
       Some(window) => {
-        let Ok(found) = self.window_display(window.id);
+        let Ok(found) = self.window_display(window.managed.id);
         found
       }
       None => {
@@ -253,6 +259,7 @@ impl Desktop {
     id: &ObjectId,
     request: popup::Request,
     pending: &Attachment,
+    damage: Option<Rectangle<u32>>,
   ) -> Result<Option<popup::Effect>, Never> {
     let popup = match self
       .popups
@@ -291,12 +298,22 @@ impl Desktop {
       }
       Some(popup::Effect::ReadBuffer) => match pending {
         Attachment::Buffer(buffer) => {
-          let Ok(frame) = copy_surface_buffer(&popup.surface, buffer);
-          let Ok(found) = self.surface_mut(id);
+          let popup_surface = popup.surface.clone();
+          let Ok(found) = self.surfaces.get_mut(id);
 
-          match (found, frame) {
-            (Some(slot), Some(pixels)) => slot.cached = Content::Pixels(pixels),
-            (None, _) | (_, None) => {}
+          match found {
+            Some(slot) => {
+              let Ok(update) = copy_surface_buffer_into(
+                &popup_surface,
+                buffer,
+                &mut slot.frame,
+                damage,
+                &self.pixel_conversion,
+              );
+
+              let Ok(()) = slot.cache_update(update);
+            }
+            None => {}
           }
         }
         Attachment::Unchanged | Attachment::Detach => {}
@@ -417,7 +434,8 @@ impl Desktop {
     }
 
     for child in descendants.into_iter().rev() {
-      let Ok(_closed) = self.advance_popup(&child, popup::Request::Close, &Attachment::Unchanged);
+      let Ok(_closed) =
+        self.advance_popup(&child, popup::Request::Close, &Attachment::Unchanged, None);
     }
 
     Ok(())
@@ -425,7 +443,7 @@ impl Desktop {
 
   fn dismiss_popup(&mut self, id: &ObjectId) -> Result<(), Never> {
     let Ok(()) = self.dismiss_popup_children(id);
-    let Ok(_closed) = self.advance_popup(id, popup::Request::Close, &Attachment::Unchanged);
+    let Ok(_closed) = self.advance_popup(id, popup::Request::Close, &Attachment::Unchanged, None);
 
     Ok(())
   }
@@ -441,7 +459,7 @@ impl Desktop {
       None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(())
   }
@@ -452,7 +470,7 @@ impl Desktop {
       .windows
       .iter()
       .find(|window| window.surface.id() == *surface)
-      .map(|window| window.area.origin)
+      .map(|window| window.managed.desired.area.origin)
       .or_else(|| {
         let Ok(layer) = self.layer_origin(surface);
         layer
@@ -473,7 +491,7 @@ impl Desktop {
           .windows
           .iter()
           .rev()
-          .map(|window| (window.surface.id(), window.area.origin)),
+          .map(|window| (window.surface.id(), window.managed.desired.area.origin)),
       )
       .collect();
     let popups: HashMap<_, _> = self
@@ -693,6 +711,7 @@ impl Desktop {
   ) -> Result<PopupContainment, Never> {
     let links: HashMap<_, _> = self
       .surfaces
+      .entries
       .iter()
       .filter_map(|(id, surface_2)| match &surface_2.role {
         Role::Subsurface(Some(link)) => Some((id, &link.parent)),

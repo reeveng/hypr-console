@@ -1,0 +1,461 @@
+//! Rootless Xwayland. Native clients and the X server share no inherited
+//! display connection. Only the server receives the private shell global.
+
+mod channel;
+mod manager;
+
+use crate::desktop::{
+  Desktop,
+  xwayland::{self, Close},
+};
+use console_compositor_core::{Activation, WindowMode, WindowState, window::Identity};
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_computer_concepts::Equality;
+use console_core_external_programs::command_for;
+use console_core_geometry::Rectangle;
+use console_core_never::Never;
+use console_core_time::Duration;
+use console_operating_system_process_supervision_local::{
+  BoundToParent, LocalSignals, alongside,
+};
+use console_program_lifetime::Effect;
+use console_program_lifetime::threads::{self, LocalThreads};
+use console_wayland::server::{Display, DisplayHandle, backend::ClientData};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::Signal;
+use std::collections::BTreeMap;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+struct PrivateClient;
+
+impl ClientData for PrivateClient {}
+
+struct Record(PathBuf);
+
+impl Record {
+  fn write(path: PathBuf, bytes: &[u8]) -> io::Result<Self> {
+    LocalFiles::run(console_core_atomic_writes::create_private(&path, bytes))
+      .map_err(io::Error::other)?;
+    Ok(Self(path))
+  }
+
+  #[doc = "FamilyLocal restricts authentication to this host while -displayfd allocates a display."]
+  fn authorization(socket: &Path) -> io::Result<Self> {
+    let mut cookie = [0; 16];
+    console_operating_system_randomness::fill(&mut cookie)?;
+    let host = rustix::system::uname();
+    let mut record = 256_u16.to_be_bytes().to_vec();
+
+    for field in [
+      host.nodename().to_bytes(),
+      b"",
+      b"MIT-MAGIC-COOKIE-1",
+      &cookie,
+    ] {
+      let size = u16::try_from(field.len()).map_err(io::Error::other)?;
+      record.extend(size.to_be_bytes());
+      record.extend(field);
+    }
+
+    Self::write(socket.with_extension("xauthority"), &record)
+  }
+}
+
+impl Drop for Record {
+  fn drop(&mut self) {
+    match LocalFiles::run(filesystem::remove_file(&self.0)) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("removing Xwayland session record: {fault}"),
+    }
+  }
+}
+
+struct Process(BoundToParent);
+
+impl Drop for Process {
+  fn drop(&mut self) {
+    let _stopped = LocalSignals::run(
+      self
+        .0
+        .interrupt_and_wait(Signal::TERM, Duration::from_millis(500)),
+    );
+  }
+}
+
+enum Observation {
+  Ready,
+  Associate {
+    xid: u32,
+    serial: u64,
+    identity: Identity,
+    mode: WindowMode,
+    floating: Option<Rectangle<i32>>,
+  },
+  Identity(u32, Identity),
+  Fullscreen(u32, WindowMode),
+  Unmap(u32),
+}
+
+#[doc = "An XID can be recycled while commands for its old surface are queued."]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+  xid: u32,
+  serial: u64,
+}
+
+enum Instruction {
+  Configure(Target, WindowState),
+  Focus(Option<Target>),
+  Close(Target, Close),
+}
+
+enum Mapping {
+  Awaiting {
+    serial: u64,
+    identity: Identity,
+    mode: WindowMode,
+    floating: Option<Rectangle<i32>>,
+  },
+  Attached {
+    window: u64,
+    target: Target,
+    sent: Option<WindowState>,
+  },
+}
+
+pub(crate) struct Server {
+  _process: Process,
+  auth: Record,
+  pub number: u16,
+  _published: Record,
+  messages: channel::Channel<Instruction, Observation>,
+  mappings: BTreeMap<u32, Mapping>,
+  focused: Option<Target>,
+}
+
+impl Server {
+  pub fn start(
+    socket: &Path,
+    display: &mut Display<Desktop>,
+    desktop: &mut Desktop,
+  ) -> io::Result<Self> {
+    let auth = Record::authorization(socket)?;
+    let (server, peer) = UnixStream::pair()?;
+    let (wm, x11) = UnixStream::pair()?;
+    let (mut diagnostics, log) = UnixStream::pair()?;
+    diagnostics.set_nonblocking(true)?;
+    let Ok(mut command) = command_for("Xwayland");
+    command
+      .args([
+        "-rootless",
+        "-noreset",
+        "-nolisten",
+        "tcp",
+        "-wm",
+        "1",
+        "-displayfd",
+        "2",
+        "-auth",
+      ])
+      .arg(&auth.0)
+      .env("WAYLAND_SOCKET", "0")
+      .env("WAYLAND_DISPLAY", socket)
+      .env_remove("DISPLAY")
+      .env_remove("NOTIFY_SOCKET")
+      .stdin(Stdio::from(OwnedFd::from(peer)))
+      .stdout(Stdio::from(OwnedFd::from(x11)))
+      .stderr(Stdio::from(OwnedFd::from(log)));
+    let child = alongside().run(&mut command)?;
+    let process = Process(child);
+    drop(command);
+    let mut handle = display.handle();
+    #[cfg_attr(
+      dylint_lib = "explicit081_no_shared_ownership",
+      expect(
+        explicit081_no_shared_ownership,
+        reason = "Wayland requires Arc<dyn ClientData> to install the private Xwayland connection"
+      )
+    )]
+    let client = handle.insert_client(server, std::sync::Arc::new(PrivateClient))?;
+    let Ok(()) = xwayland::register(&handle, client.id());
+    let (messages, worker) = channel::pair()?;
+    let builder = std::thread::Builder::new().name(String::from("console-xwm"));
+    let thread = LocalThreads::run(threads::spawn(builder, move || {
+      match manager::run(wm, worker) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::debug!("X11 window manager stopped: {fault}"),
+      }
+    }))?;
+    let Ok(()) = threads::let_go(thread);
+    let number = initialize(display, desktop, &messages, &mut diagnostics)?;
+    let published = Record::write(
+      socket.with_extension("xdisplay"),
+      format!(":{number}").as_bytes(),
+    )?;
+    console_core_logging::debug!("rootless Xwayland ready on :{number}");
+    Ok(Self {
+      _process: process,
+      auth,
+      number,
+      _published: published,
+      messages,
+      mappings: BTreeMap::new(),
+      focused: None,
+    })
+  }
+
+  pub fn authority(&self) -> Result<&Path, Never> {
+    Ok(&self.auth.0)
+  }
+
+  pub fn source(&self) -> Result<BorrowedFd<'_>, Never> {
+    Ok(self.messages.wake.as_fd())
+  }
+
+  pub fn receive(&mut self, desktop: &mut Desktop, display: &DisplayHandle) -> io::Result<()> {
+    let pending = self.messages.drain()?;
+
+    for message in pending {
+      match message {
+        Observation::Ready => {}
+        Observation::Associate {
+          xid,
+          serial,
+          identity,
+          mode,
+          floating,
+        } => {
+          let Ok(()) = self.remove(desktop, xid);
+          let _previous = self.mappings.insert(
+            xid,
+            Mapping::Awaiting {
+              serial,
+              identity,
+              mode,
+              floating,
+            },
+          );
+        }
+        Observation::Identity(xid, identity) => match self.mappings.get_mut(&xid) {
+          Some(Mapping::Attached { window, .. }) => {
+            let Ok(()) = desktop.x11_properties(*window, &identity);
+          }
+          Some(Mapping::Awaiting {
+            identity: previous, ..
+          }) => *previous = identity,
+          None => {}
+        },
+        Observation::Fullscreen(xid, mode) => match self.mappings.get_mut(&xid) {
+          Some(Mapping::Attached { window, .. }) => {
+            let _changed = desktop.window_mode(*window, mode);
+          }
+          Some(Mapping::Awaiting { mode: previous, .. }) => *previous = mode,
+          None => {}
+        },
+        Observation::Unmap(xid) => {
+          let Ok(()) = self.remove(desktop, xid);
+        }
+      }
+    }
+
+    for (&xid, mapping) in &mut self.mappings {
+      match mapping {
+        Mapping::Awaiting {
+          serial,
+          identity,
+          mode,
+          floating,
+        } => {
+          let Ok(attached) =
+            desktop.associate_x11(display, *serial, xid, identity, *mode, *floating);
+
+          match attached {
+            Some(window) => {
+              *mapping = Mapping::Attached {
+                window,
+                target: Target {
+                  xid,
+                  serial: *serial,
+                },
+                sent: None,
+              }
+            }
+            None => {}
+          }
+        }
+        Mapping::Attached { .. } => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn remove(&mut self, desktop: &mut Desktop, xid: u32) -> Result<(), Never> {
+    match self.mappings.remove(&xid) {
+      Some(Mapping::Attached { window, .. }) => {
+        let Ok(()) = desktop.unmap_x11(window);
+      }
+      Some(Mapping::Awaiting { .. }) | None => {}
+    }
+
+    Ok(())
+  }
+
+  pub fn publish(&mut self, desktop: &mut Desktop) -> io::Result<()> {
+    let mut focus = None;
+    let Ok(focused) = match desktop.lock_status() {
+      Ok(crate::desktop::session_lock::LockStatus::Unlocked) => desktop.focused_window(),
+      Ok(crate::desktop::session_lock::LockStatus::Locked) => Ok(None),
+    };
+
+    for (&xid, mapping) in &mut self.mappings {
+      let (window, target, sent) = match mapping {
+        Mapping::Attached {
+          window,
+          target,
+          sent,
+        } => (window, target, sent),
+        Mapping::Awaiting { .. } => continue,
+      };
+      let Ok(current) = desktop.x11_state(*window, xid);
+      let (state, close) = match current {
+        Some(values) => values,
+        None => continue,
+      };
+
+      match close {
+        Some(action) => self.messages.post(Instruction::Close(*target, action))?,
+        None => {}
+      }
+
+      match Equality::from(*sent == Some(state)) {
+        Equality::Equal => {}
+        Equality::Unequal => {
+          self.messages.post(Instruction::Configure(*target, state))?;
+          *sent = Some(state);
+        }
+      }
+
+      match (state.activation, Equality::from(focused == Some(*window))) {
+        (Activation::Active, Equality::Equal) => focus = Some(*target),
+        (Activation::Inactive, _) | (_, Equality::Unequal) => {}
+      }
+    }
+
+    match Equality::from(self.focused == focus) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        self.messages.post(Instruction::Focus(focus))?;
+        self.focused = focus;
+      }
+    }
+
+    Ok(())
+  }
+}
+
+fn initialize(
+  display: &mut Display<Desktop>,
+  desktop: &mut Desktop,
+  messages: &channel::Channel<Instruction, Observation>,
+  log: &mut UnixStream,
+) -> io::Result<u16> {
+  use console_operating_system_linux::unix_stream::SystemMonotonicClock;
+  let Ok(start) = SystemMonotonicClock::observe();
+  let mut number = None;
+  let mut ready = Readiness::Starting;
+  let mut line = Vec::new();
+
+  for _ in 0..1024 {
+    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(start);
+
+    match Equality::from(elapsed >= Duration::from_secs(3)) {
+      Equality::Equal => break,
+      Equality::Unequal => {}
+    }
+
+    let mut fds: Vec<_> = [display.as_fd(), messages.wake.as_fd()]
+      .into_iter()
+      .chain(number.is_none().then_some(log.as_fd()))
+      .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
+      .collect();
+    let _events = poll(
+      &mut fds,
+      Some(&Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+      }),
+    )?;
+    let _requests = display.dispatch_clients(desktop)?;
+    display.flush_clients()?;
+
+    number = match number {
+      Some(id) => Some(id),
+      None => read_display(log, &mut line)?,
+    };
+    let pending = messages.drain()?;
+
+    for message in pending {
+      match message {
+        Observation::Ready => ready = Readiness::Ready,
+        Observation::Associate { .. }
+        | Observation::Identity(..)
+        | Observation::Fullscreen(..)
+        | Observation::Unmap(..) => {
+          return Err(io::Error::other(
+            "unexpected X client before session startup",
+          ));
+        }
+      }
+    }
+
+    match (number, ready) {
+      (Some(id), Readiness::Ready) => return Ok(id),
+      (None, _) | (_, Readiness::Starting) => {}
+    }
+  }
+
+  Err(io::Error::other("timed out waiting for Xwayland"))
+}
+
+#[derive(Clone, Copy)]
+enum Readiness {
+  Starting,
+  Ready,
+}
+
+fn read_display(log: &UnixStream, line: &mut Vec<u8>) -> io::Result<Option<u16>> {
+  let mut bytes = [0; 4096];
+  let chunk = match rustix::io::read(log, &mut bytes) {
+    Ok(0) => return Err(io::Error::other("Xwayland exited during initialization")),
+    Ok(size) => bytes.into_iter().take(size),
+    Err(rustix::io::Errno::AGAIN) => return Ok(None),
+    Err(fault) => return Err(io::Error::from(fault)),
+  };
+
+  for byte in chunk {
+    match byte {
+      b'\n' => {
+        match std::str::from_utf8(line) {
+          Ok(text) => match text.parse::<u16>() {
+            Ok(id) => return Ok(Some(id)),
+            Err(_diagnostic) => console_core_logging::debug!("Xwayland: {text}"),
+          },
+          Err(fault) => console_core_logging::debug!("Xwayland diagnostic encoding: {fault}"),
+        }
+
+        line.clear();
+      }
+      _ => match line.len() {
+        0..4096 => line.push(byte),
+        _ => {}
+      },
+    }
+  }
+
+  Ok(None)
+}

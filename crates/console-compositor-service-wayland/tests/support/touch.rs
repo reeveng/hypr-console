@@ -536,3 +536,45 @@ fn expect_surviving_contact_release(
     "the added resource did not receive the surviving contact's release",
   )
 }
+
+#[test]
+fn the_last_virtual_pointer_restores_the_host_seat_capabilities() -> Result<()> {
+  use console_wayland::protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
+
+  let directory = LocalTemporaryDirectories::run(private("nested-virtual-pointer"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::launch(Some(&socket))?;
+  let mut client = Client::connect(&nested)?;
+  let window = client.window("pointer")?;
+  let queue = client.queue.handle();
+  let manager: ZwlrVirtualPointerManagerV1 = client.globals.bind(&queue, 2..=2, ())?;
+  host.send(host::Event::RemovePointerCapability)?;
+  let base = wl_seat::Capability::Keyboard | wl_seat::Capability::Touch;
+  until_handed(
+    &mut client,
+    |observed| {
+      observed.roundtrip()?;
+      Ok(observed.events.touch.capabilities == Some(base))
+    },
+    "host pointer was not removed",
+  )?;
+  let first = manager.create_virtual_pointer(Some(&client.seat), &queue, ());
+  let second = manager.create_virtual_pointer_with_output(Some(&client.seat), None, &queue, ());
+  client.roundtrip()?;
+  let available = Some(base | wl_seat::Capability::Pointer);
+  assert_eq!(client.events.touch.capabilities, available);
+  let _pointer = client.seat.get_pointer(&queue, ());
+  first.destroy();
+  second.motion_absolute(1, 50, 50, 100, 100);
+  second.frame();
+  client.roundtrip()?;
+  assert_eq!(client.events.touch.capabilities, available);
+  assert_eq!(client.events.pointer_focus, Some(window.surface));
+  second.destroy();
+  client.roundtrip()?;
+  assert_eq!(client.events.touch.capabilities, Some(base));
+  assert_eq!(client.events.pointer_focus, None);
+  nested.stop()?;
+  host.stop()
+}

@@ -267,7 +267,7 @@ pub enum Shape {
 }
 
 impl Shape {
-  pub fn of(size: Size<u32>) -> Result<Shape, Never> {
+  pub fn of<T: Ord>(size: Size<T>) -> Result<Shape, Never> {
     use core::cmp::Ordering;
 
     Ok(match size.height.cmp(&size.width) {
@@ -291,7 +291,7 @@ pub enum Mounted {
 }
 
 impl Mounted {
-  pub fn of(panel: Size<u32>) -> Result<Mounted, Never> {
+  pub fn of<T: Ord>(panel: Size<T>) -> Result<Mounted, Never> {
     let Ok(shape) = Shape::of(panel);
 
     Ok(match shape {

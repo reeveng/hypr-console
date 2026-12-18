@@ -6,13 +6,13 @@ use console_core_extensible_markup_writer::XmlWriter;
 use console_core_font_database::{Database, ID};
 use console_core_paths::{NonZeroRect, Size, Transform};
 use console_core_scalable_vector_graphics_values::Color;
-use skrifa::MetadataProvider;
-use skrifa::Tag;
-use skrifa::bitmap::{BitmapData, BitmapFormat};
-use skrifa::outline::{DrawSettings, OutlinePen};
-use skrifa::prelude::LocationRef;
-use skrifa::raw::TableProvider;
-use skrifa::raw::types::BoundingBox;
+use console_core_font_metrics::MetadataProvider;
+use console_core_font_metrics::Tag;
+use console_core_font_metrics::bitmap::{BitmapData, BitmapFormat};
+use console_core_font_metrics::outline::{DrawSettings, OutlinePen};
+use console_core_font_metrics::prelude::LocationRef;
+use console_core_font_metrics::console_core_font_reading::TableProvider;
+use console_core_font_metrics::console_core_font_reading::types::BoundingBox;
 
 use crate::text::OPSZ;
 use crate::text::colr::GlyphPainter;
@@ -352,20 +352,20 @@ impl DatabaseExt for Database {
   ) -> Option<console_core_paths::Path> {
     let Ok(with_face_data) =
       self.with_face_data(id, |data, face_index| -> Option<console_core_paths::Path> {
-        let font = match skrifa::FontRef::from_index(data, face_index) {
+        let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
           ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
           ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
         }?;
         let outline =
           font
             .outline_glyphs()
-            .get(<::skrifa::GlyphId as ::core::convert::From<
+            .get(<::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
             >>::from(glyph_id))?;
 
         let mut builder = PathBuilder::default();
 
-        let size = skrifa::prelude::Size::unscaled();
+        let size = console_core_font_metrics::prelude::Size::unscaled();
 
         let location = font.axes().location(variations.iter().map(|v| {
           let Ok(tag) = Tag::from_be_bytes(v.tag);
@@ -391,7 +391,7 @@ impl DatabaseExt for Database {
 
   fn optical_size_axis(&self, id: ID) -> crate::Presence {
     let Ok(axis) = self.with_face_data(id, |data, face_index| {
-      let font = match skrifa::FontRef::from_index(data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
         ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
         ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
       }?;
@@ -416,24 +416,24 @@ impl DatabaseExt for Database {
   )]
   fn raster(&self, id: ID, glyph_id: GlyphId) -> Option<BitmapImage> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
-      let font = match skrifa::FontRef::from_index(data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
       let bitmap_strikes = font.bitmap_strikes();
 
-      let size = skrifa::prelude::Size::unscaled();
+      let size = console_core_font_metrics::prelude::Size::unscaled();
       let location = LocationRef::default();
       let image = bitmap_strikes.glyph_for_size(
         size,
-        <::skrifa::GlyphId as ::core::convert::From<crate::text::GlyphId>>::from(glyph_id),
+        <::console_core_font_metrics::GlyphId as ::core::convert::From<crate::text::GlyphId>>::from(glyph_id),
       )?;
 
       match image.data {
         BitmapData::Png(data_2) => {
           let metrics = font.glyph_metrics(size, location);
           let bounding_box = metrics
-            .bounds(<::skrifa::GlyphId as ::core::convert::From<
+            .bounds(<::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
             >>::from(glyph_id))
             .map(|bbox| BoundingBox {
@@ -570,7 +570,7 @@ impl DatabaseExt for Database {
   )]
   fn svg(&self, id: ID, glyph_id: GlyphId) -> Option<Node> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Node> {
-      let font = match skrifa::FontRef::from_index(data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
@@ -578,7 +578,7 @@ impl DatabaseExt for Database {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
-      let glyph_data = match svg_table.glyph_data(<::skrifa::GlyphId as ::core::convert::From<
+      let glyph_data = match svg_table.glyph_data(<::console_core_font_metrics::GlyphId as ::core::convert::From<
         crate::text::GlyphId,
       >>::from(glyph_id))
       {
@@ -643,7 +643,7 @@ impl DatabaseExt for Database {
   )]
   fn colr(&self, id: ID, glyph_id: GlyphId, variations: &[crate::FontVariation]) -> Option<Tree> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Tree> {
-      let font = match skrifa::FontRef::from_index(data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
@@ -686,16 +686,16 @@ impl DatabaseExt for Database {
           let Ok(explicit_value) = Color::new_rgba(0, 0, 0, 255);
           explicit_value
         }),
-        transform: skrifa::color::Transform::default(),
-        outline_transform: skrifa::color::Transform::default(),
-        transforms_stack: vec![skrifa::color::Transform::default()],
+        transform: console_core_font_metrics::color::Transform::default(),
+        outline_transform: console_core_font_metrics::color::Transform::default(),
+        transforms_stack: vec![console_core_font_metrics::color::Transform::default()],
         clip_stack: Vec::new(),
       };
 
       let color_glyph =
         font
           .color_glyphs()
-          .get(<::skrifa::GlyphId as ::core::convert::From<
+          .get(<::console_core_font_metrics::GlyphId as ::core::convert::From<
             crate::text::GlyphId,
           >>::from(glyph_id))?;
 

@@ -519,6 +519,8 @@ fn keywords(tab: SettingsTab) -> Result<&'static [&'static str], Never> {
       "charge limit",
       "power mode",
       "suspend",
+      "adaptive sleep",
+      "hibernate",
       "shut down",
     ],
     SettingsTab::Notifications => &["do not disturb", "alerts"],

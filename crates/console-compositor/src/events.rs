@@ -87,12 +87,10 @@ pub fn address_of(said: &str) -> Result<String, Never> {
     None => said.trim(),
   };
 
-  let digits = match first.strip_prefix("0x") {
-    Some(prefixed) => prefixed,
-    None => first,
-  };
-
-  Ok(format!("0x{digits}"))
+  match (first.strip_prefix("console-"), first.strip_prefix("0x")) {
+    (Some(_identifier), _) | (_, Some(_identifier)) => Ok(first.to_owned()),
+    (None, None) => Ok(format!("0x{first}")),
+  }
 }
 
 fn carrying_no_address(line: &str) -> Result<Option<CompositorEvent>, Never> {

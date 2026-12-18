@@ -5,7 +5,7 @@
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#miscellaneous-instructions>
 
 use super::{Engine, OpResult};
-use read_fonts::types::F2Dot14;
+use console_core_font_reading::types::F2Dot14;
 
 impl Engine<'_> {
   pub(super) fn op_getinfo(&mut self) -> OpResult {
@@ -146,8 +146,8 @@ mod getinfo {
 mod tests {
   use super::super::{Engine, HintErrorKind, MockEngine};
   use crate::{SmoothMode, Target};
-  use read_fonts::tables::glyf::bytecode::Opcode;
-  use read_fonts::types::F2Dot14;
+  use console_core_font_reading::tables::glyf::bytecode::Opcode;
+  use console_core_font_reading::types::F2Dot14;
 
   #[test]
   fn getinfo_version_and_font_features() -> Result<(), crate::TestFailure> {

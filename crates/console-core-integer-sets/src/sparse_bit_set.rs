@@ -13,8 +13,8 @@
 use alloc::{collections::VecDeque, vec::Vec};
 use core::cmp::Ordering;
 use core::num::{NonZeroU32, NonZeroU64};
-use std::error::Error;
-use std::fmt;
+use core::error::Error;
+use core::fmt;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

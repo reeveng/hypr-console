@@ -5,7 +5,7 @@ mod data;
 use data::{FEATURES, SCRIPTS};
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
-use std::io::{self, Write as _};
+use std::io::{self, Write};
 
 enum Group {
   Default,

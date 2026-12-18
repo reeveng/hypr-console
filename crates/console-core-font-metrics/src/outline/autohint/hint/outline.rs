@@ -23,7 +23,7 @@ use super::super::{
   topo::{Axis, Dimension},
 };
 use core::cmp::Ordering;
-use raw::tables::glyf::PointMarker;
+use console_core_font_reading::tables::glyf::PointMarker;
 
 /// Align all points of an edge to the same coordinate value.
 ///
@@ -114,10 +114,10 @@ pub(crate) fn align_strong_points(
       .flags
       .marker_presence(touch_flag | PointMarker::WEAK_INTERPOLATION)
     {
-      read_fonts::Presence::Present => {
+      console_core_font_reading::Presence::Present => {
         continue;
       }
-      read_fonts::Presence::Absent => {}
+      console_core_font_reading::Presence::Absent => {}
     }
     let (u, ou) = match dim == Dimension::Vertical {
       true => (point.fy, point.oy),
@@ -288,7 +288,7 @@ pub(crate) fn align_weak_points(outline: &mut Outline, dim: Dimension) -> Option
     let first_touched_ix = match points.iter().position(|point| {
       matches!(
         point.flags.marker_presence(touch_marker),
-        read_fonts::Presence::Present
+        console_core_font_reading::Presence::Present
       )
     }) {
       Some(first_touched_ix) => first_touched_ix,
@@ -306,7 +306,7 @@ pub(crate) fn align_weak_points(outline: &mut Outline, dim: Dimension) -> Option
             .get(point_ix + 1)?
             .flags
             .marker_presence(touch_marker),
-          read_fonts::Presence::Present
+          console_core_font_reading::Presence::Present
         )
       {
         point_ix += 1;
@@ -322,10 +322,10 @@ pub(crate) fn align_weak_points(outline: &mut Outline, dim: Dimension) -> Option
           false => {}
         }
         match points[point_ix].flags.marker_presence(touch_marker) {
-          read_fonts::Presence::Present => {
+          console_core_font_reading::Presence::Present => {
             break;
           }
-          read_fonts::Presence::Absent => {}
+          console_core_font_reading::Presence::Absent => {}
         }
         point_ix += 1;
       }
@@ -499,14 +499,14 @@ mod tests {
     *,
   };
   use crate::{MetadataProvider, attribute::Style};
-  use raw::{
+  use console_core_font_reading::{
     FontRef, TableProvider,
     types::{F2Dot14, GlyphId},
   };
 
   #[test]
   fn hinted_coords_and_metrics_default() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let (outline, metrics) = hint_outline(
       &font,
       16.0,
@@ -573,7 +573,7 @@ mod tests {
 
   #[test]
   fn recorder_collects_edge_and_point_actions() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let glyph = font
       .outline_glyphs()
@@ -635,7 +635,7 @@ mod tests {
 
   #[test]
   fn hinted_coords_and_metrics_cjk() {
-    let font = FontRef::new(font_test_data::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
     let (outline, metrics) = hint_outline(
       &font,
       16.0,
@@ -785,7 +785,7 @@ mod tests {
   /// metrics
   #[test]
   fn missing_edge_metrics() {
-    let font = FontRef::new(font_test_data::CUBIC_GLYF).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF).unwrap();
     let (_outline, metrics) = hint_outline(
       &font,
       16.0,
@@ -805,7 +805,7 @@ mod tests {
 
   #[test]
   fn skia_ahem_test_case() {
-    let font = FontRef::new(font_test_data::AHEM).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::AHEM).unwrap();
     let outline = hint_outline(
       &font,
       24.0,

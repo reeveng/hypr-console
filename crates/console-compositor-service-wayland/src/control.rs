@@ -1,23 +1,20 @@
 //! The scripting boundary is a versioned JSON request/reply API over a Unix
 //! datagram socket. A sender binds its own address to receive its reply.
 
-use crate::binding_spec::{
-  RequestedBinding, RequestedDirection, RequestedVisit, parsed_bindings,
-};
+use crate::binding_spec::parsed_bindings;
 use crate::configuration::Configuration;
 use crate::desktop::output::{
-  AvailableMode, OutputChange, OutputChangeError, OutputConfigurationSnapshot, OutputSnapshot,
+  OutputChange, OutputChangeError, OutputConfigurationSnapshot, OutputSnapshot,
 };
 use crate::desktop::{
   ActionError, Desktop, DesktopAction, LayerSnapshot, Navigation, Rejected, Target,
   WindowSnapshot, WorkspaceSnapshot,
 };
 use crate::host::BoundPath;
-use crate::workspace_spec::{ControlWorkspace, RequestedSpecial};
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::{DisplayScale, InvalidScale, OutputId, Power};
 use console_compositor_core::session::Protection;
-use console_compositor_layout::workspaces::{Direction, SpecialWorkspace, Visit};
+use console_compositor_layout::workspaces::{Direction, Visit};
 use console_core_atomic_writes::{Reader, filesystem::FileSystem};
 use console_core_finite_numbers::FiniteF32;
 use console_core_geometry::{Point, Rectangle, Size};
@@ -26,14 +23,13 @@ use console_core_number_conversion::{fixed_index, index};
 use console_core_screen_orientation::{ParseError, Transform};
 use console_operating_system_linux::unix_datagram::{self, Datagrams};
 use console_operating_system_linux::{Effect, run_shared};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
 
-const VERSION: u16 = 1;
-pub const CONTROL_ENV: &str = "CONSOLE_COMPOSITOR_CONTROL";
+pub use console_compositor_commands::CONTROL_ENV;
 
 #[must_use]
 pub fn path(display: &Path) -> Result<PathBuf, Never> {
@@ -43,123 +39,9 @@ pub fn path(display: &Path) -> Result<PathBuf, Never> {
   Ok(PathBuf::from(path))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-  version: u16,
-  request: Action,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Action {
-  Outputs,
-  OutputConfigurations,
-  ConfigureOutput {
-    output: u32,
-    connector: String,
-    settings: RequestedOutputConfiguration,
-  },
-  FocusOutput {
-    output: u32,
-  },
-  Windows,
-  Workspaces,
-  Layers,
-  SessionProtection,
-  StopWhenUnlocked,
-  SetDisplayPower {
-    power: RequestedPower,
-  },
-  SwitchWorkspace {
-    workspace: ControlWorkspace,
-  },
-  PreviousWorkspace,
-  ToggleSpecialWorkspace {
-    #[serde(default)]
-    name: RequestedSpecial,
-  },
-  MoveWindowToWorkspace {
-    id: Option<u64>,
-    workspace: ControlWorkspace,
-    #[serde(default)]
-    visit: RequestedVisit,
-  },
-  FocusWindow {
-    id: u64,
-  },
-  FocusDirection {
-    direction: RequestedDirection,
-  },
-  SwapDirection {
-    direction: RequestedDirection,
-  },
-  CloseWindow {
-    id: Option<u64>,
-  },
-  ToggleFullscreen {
-    id: Option<u64>,
-  },
-  ToggleFloating {
-    id: Option<u64>,
-  },
-  SetFloatingGeometry {
-    id: Option<u64>,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-  },
-  SetBindings {
-    bindings: Vec<RequestedBinding>,
-  },
-  ReloadConfiguration,
-  RunScript {
-    name: String,
-  },
-  ToggleSplit,
-  SetSplitRatio {
-    ratio: f32,
-  },
-  SetWindowMode {
-    id: u64,
-    mode: RequestedMode,
-  },
-  Stop,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RequestedOutputConfiguration {
-  mode: AvailableMode,
-  x: i32,
-  y: i32,
-  scale_percent: u16,
-  transform: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RequestedMode {
-  Tiled,
-  Fullscreen,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RequestedPower {
-  On,
-  Off,
-}
-
-impl From<RequestedPower> for Power {
-  fn from(requested: RequestedPower) -> Self {
-    match requested {
-      RequestedPower::On => Self::On,
-      RequestedPower::Off => Self::Off,
-    }
-  }
-}
+use console_compositor_commands::{
+  Envelope, OutputConfiguration, REQUEST_BYTES, RequestedMode, Shortcut, VERSION,
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,6 +79,15 @@ enum Reply<'desktop> {
   OutputConfigurationRejected {
     message: &'static str,
   },
+  Shell {
+    windows: Vec<crate::desktop::ShellWindow<'desktop>>,
+    focused: Option<u64>,
+    workspaces: Vec<WorkspaceSnapshot>,
+    outputs: Vec<OutputConfigurationSnapshot>,
+    layers: Vec<LayerSnapshot>,
+    shortcuts: &'desktop [Shortcut],
+    keyboard: Option<(&'desktop [String], u32)>,
+  },
   Windows {
     windows: Vec<WindowSnapshot<'desktop>>,
   },
@@ -227,6 +118,7 @@ enum Reply<'desktop> {
   UnknownScript,
   InvalidGeometry,
   FloatingWindow,
+  NotPinnable,
   InvalidWorkspaceOffset,
 }
 
@@ -239,6 +131,7 @@ pub enum Command {
 pub struct Control<Files: FileSystem> {
   socket: UnixDatagram,
   _path: BoundPath<Files>,
+  packet: Vec<u8>,
 }
 
 impl<Files: FileSystem + Reader> Control<Files> {
@@ -257,6 +150,7 @@ impl<Files: FileSystem + Reader> Control<Files> {
     let control = Self {
       socket,
       _path: bound,
+      packet: (0..REQUEST_BYTES).map(|_| 0).collect(),
     };
     run_shared(unix_datagram::nonblocking(), &control.socket)?;
 
@@ -279,21 +173,20 @@ impl<Files: FileSystem + Reader> Control<Files> {
   }
 
   fn next<Backend>(
-    &self,
+    &mut self,
     desktop: &mut Desktop,
     configuration: &mut Configuration,
     files: &mut Files,
     backend: &mut Backend,
     power: fn(&mut Backend, &mut Desktop, Power) -> io::Result<()>,
   ) -> io::Result<Command> {
-    let mut packet = [0; 4096];
-    let received = run_shared(unix_datagram::receive_from(&mut packet), &self.socket).map(
-      |(bytes, sender)| {
+    let packet = &mut self.packet;
+    let received =
+      run_shared(unix_datagram::receive_from(packet), &self.socket).map(|(bytes, sender)| {
         let Ok(length) = fixed_index(bytes);
 
         (length, sender)
-      },
-    );
+      });
     let (length, sender) = match received {
       Ok(incoming) => incoming,
       Err(fault) => {
@@ -307,7 +200,15 @@ impl<Files: FileSystem + Reader> Control<Files> {
     let request = packet.get(..end).filter(|bytes| bytes.len() < packet.len());
     let (reply, command) = match request {
       Some(bytes) => {
-        let Ok(answered) = answer(desktop, configuration, files, bytes, backend, power);
+        let Ok(answered) = answer(
+          desktop,
+          configuration,
+          files,
+          bytes,
+          backend,
+          power,
+          &sender,
+        );
 
         answered
       }
@@ -354,6 +255,7 @@ fn answer<'desktop, Backend>(
   bytes: &[u8],
   backend: &mut Backend,
   power: fn(&mut Backend, &mut Desktop, Power) -> io::Result<()>,
+  sender: &SocketAddr,
 ) -> Result<(Reply<'desktop>, Command), Never> {
   let action = match serde_json::from_slice::<Envelope>(bytes) {
     Ok(Envelope {
@@ -368,15 +270,25 @@ fn answer<'desktop, Backend>(
   };
 
   Ok(match action {
-    Action::Outputs => {
+    console_compositor_commands::Command::PlaceLaunch { pid, placement } => {
+      let reply = match desktop.launched(pid, placement) {
+        Ok(()) => Reply::Applied,
+        Err(message) => {
+          console_core_logging::warn!("could not place launch: {message}");
+          Reply::InvalidRequest
+        }
+      };
+      (reply, Command::Continue)
+    }
+    console_compositor_commands::Command::Outputs => {
       let Ok(outputs) = desktop.output_snapshots();
       (Reply::Outputs { outputs }, Command::Continue)
     }
-    Action::OutputConfigurations => {
+    console_compositor_commands::Command::OutputConfigurations => {
       let Ok(outputs) = desktop.output_configurations();
       (Reply::OutputConfigurations { outputs }, Command::Continue)
     }
-    Action::ConfigureOutput {
+    console_compositor_commands::Command::ConfigureOutput {
       output,
       connector,
       settings,
@@ -384,26 +296,83 @@ fn answer<'desktop, Backend>(
       let Ok(reply) = configure_output(desktop, OutputId(output), &connector, settings);
       (reply, Command::Continue)
     }
-    Action::FocusOutput { output } => {
+    console_compositor_commands::Command::FocusOutput { output } => {
       let Ok(reply) = command(desktop, DesktopAction::FocusOutput(OutputId(output)));
       reply
     }
-    Action::Windows => {
+    console_compositor_commands::Command::SetColorGains { gains } => match gains.iter().max() {
+      Some(0..=512) => {
+        desktop.gains = gains;
+        let Ok(()) = desktop.request_repaint();
+        (Reply::Applied, Command::Continue)
+      }
+      Some(513..) | None => (Reply::InvalidRequest, Command::Continue),
+    },
+    console_compositor_commands::Command::PasteInto { id } => {
+      let result = match desktop.paste_into(id) {
+        Ok(()) => Reply::Applied,
+        Err(()) => Reply::NoFocusedWindow,
+      };
+      (result, Command::Continue)
+    }
+    console_compositor_commands::Command::SetLayouts { layouts } => {
+      let Ok(reply) = change_keyboard_layout(desktop, Some(layouts), 0);
+
+      (reply, Command::Continue)
+    }
+    console_compositor_commands::Command::SwitchLayout { index: selected } => {
+      let Ok(reply) = change_keyboard_layout(desktop, None, selected);
+
+      (reply, Command::Continue)
+    }
+    console_compositor_commands::Command::RegisterShortcuts { shortcuts } => {
+      match Controller::register(shortcuts, sender.clone()) {
+        Ok(controller) => {
+          desktop.controller = controller;
+          let Ok(()) = desktop.refresh_bindings();
+          (Reply::Applied, Command::Continue)
+        }
+        Err(()) => (Reply::InvalidBinding, Command::Continue),
+      }
+    }
+    console_compositor_commands::Command::Shell => {
+      let Ok(windows) = desktop.shell_windows();
+      let Ok(focused) = desktop.focused_window();
+      let Ok(workspaces) = desktop.workspace_snapshots();
+      let Ok(outputs) = desktop.output_configurations();
+      let Ok(layers) = desktop.layer_snapshots();
+      (
+        Reply::Shell {
+          windows,
+          focused,
+          workspaces,
+          outputs,
+          layers,
+          shortcuts: &desktop.controller.shortcuts,
+          keyboard: desktop
+            .seat
+            .as_ref()
+            .map(|seat| (seat.layouts.as_slice(), seat.active_layout)),
+        },
+        Command::Continue,
+      )
+    }
+    console_compositor_commands::Command::Windows => {
       let Ok(windows) = desktop.snapshots();
 
       (Reply::Windows { windows }, Command::Continue)
     }
-    Action::Workspaces => {
+    console_compositor_commands::Command::Workspaces => {
       let Ok(workspaces) = desktop.workspace_snapshots();
 
       (Reply::Workspaces { workspaces }, Command::Continue)
     }
-    Action::Layers => {
+    console_compositor_commands::Command::Layers => {
       let Ok(layers) = desktop.layer_snapshots();
 
       (Reply::Layers { layers }, Command::Continue)
     }
-    Action::SessionProtection => {
+    console_compositor_commands::Command::SessionProtection => {
       let Ok(state) = desktop.session_protection();
       (
         Reply::SessionProtection {
@@ -414,7 +383,7 @@ fn answer<'desktop, Backend>(
         Command::Continue,
       )
     }
-    Action::SetDisplayPower { power: requested } => {
+    console_compositor_commands::Command::SetDisplayPower { power: requested } => {
       let desired_power = Power::from(requested);
       let reply = match power(backend, desktop, desired_power) {
         Ok(()) => Reply::Applied,
@@ -428,7 +397,7 @@ fn answer<'desktop, Backend>(
 
       (reply, Command::Continue)
     }
-    Action::SwitchWorkspace { workspace } => {
+    console_compositor_commands::Command::SwitchWorkspace { workspace } => {
       let Ok(active) = desktop.active_workspace();
       let destination = match workspace.resolve(active) {
         Ok(destination) => destination,
@@ -438,17 +407,17 @@ fn answer<'desktop, Backend>(
 
       switched
     }
-    Action::PreviousWorkspace => {
+    console_compositor_commands::Command::PreviousWorkspace => {
       let Ok(explicit_value) = command(desktop, DesktopAction::Previous);
       explicit_value
     }
-    Action::ToggleSpecialWorkspace { name } => {
-      let action_2 = DesktopAction::ToggleSpecial(SpecialWorkspace::from(name));
+    console_compositor_commands::Command::ToggleSpecialWorkspace(workspace) => {
+      let action_2 = DesktopAction::ToggleSpecial(workspace.name);
       let Ok(toggled) = command(desktop, action_2);
 
       toggled
     }
-    Action::MoveWindowToWorkspace {
+    console_compositor_commands::Command::MoveWindowToWorkspace {
       id,
       workspace,
       visit,
@@ -475,11 +444,11 @@ fn answer<'desktop, Backend>(
         explicit_value
       }
     }
-    Action::FocusWindow { id } => {
+    console_compositor_commands::Command::FocusWindow { id } => {
       let Ok(explicit_value) = command(desktop, DesktopAction::Focus(id));
       explicit_value
     }
-    Action::FocusDirection { direction } => {
+    console_compositor_commands::Command::FocusDirection { direction } => {
       let Ok(explicit_value) = command(
         desktop,
         DesktopAction::Navigate {
@@ -489,7 +458,7 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::SwapDirection { direction } => {
+    console_compositor_commands::Command::SwapDirection { direction } => {
       let Ok(explicit_value) = command(
         desktop,
         DesktopAction::Navigate {
@@ -499,7 +468,59 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::CloseWindow { id } => {
+    console_compositor_commands::Command::Preselect { side } => {
+      let Ok(reply) = command(desktop, DesktopAction::Preselect(side.map(Direction::from)));
+      reply
+    }
+    console_compositor_commands::Command::TogglePinned { id } => {
+      let Ok(target) = target(id);
+      let Ok(reply) = command(desktop, DesktopAction::TogglePinned(target));
+      reply
+    }
+    console_compositor_commands::Command::PlaceBeside { id, anchor, side } => {
+      let Ok(reply) = command(
+        desktop,
+        DesktopAction::Beside {
+          window: id,
+          anchor,
+          side: Direction::from(side),
+        },
+      );
+      reply
+    }
+    console_compositor_commands::Command::MoveToRoot => {
+      let Ok(reply) = command(desktop, DesktopAction::ToRoot);
+      reply
+    }
+    console_compositor_commands::Command::WorkspaceToOutput { workspace, output } => {
+      let Ok(active) = desktop.active_workspace();
+      let destination = match workspace.resolve(active) {
+        Ok(destination) => destination,
+        Err(_invalid_offset) => return Ok((Reply::InvalidWorkspaceOffset, Command::Continue)),
+      };
+      let Ok(reply) = command(
+        desktop,
+        DesktopAction::ToOutput {
+          workspace: destination,
+          output: OutputId(output),
+        },
+      );
+      reply
+    }
+    console_compositor_commands::Command::DisconnectWindow { id } => {
+      let Ok(reply) = command(desktop, DesktopAction::Disconnect(id));
+      reply
+    }
+    console_compositor_commands::Command::ResizeWindow { id, x, y } => {
+      let Ok(target) = target(id);
+      let Ok(reply) = command(desktop, DesktopAction::Resize { target, x, y });
+      reply
+    }
+    console_compositor_commands::Command::SwapSplit => {
+      let Ok(()) = desktop.swap_split();
+      (Reply::Applied, Command::Continue)
+    }
+    console_compositor_commands::Command::CloseWindow { id } => {
       let Ok(explicit_value) = command(
         desktop,
         DesktopAction::Close({
@@ -509,7 +530,7 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::ToggleFullscreen { id } => {
+    console_compositor_commands::Command::ToggleFullscreen { id } => {
       let Ok(explicit_value) = command(
         desktop,
         DesktopAction::ToggleFullscreen({
@@ -519,7 +540,7 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::ToggleFloating { id } => {
+    console_compositor_commands::Command::ToggleFloating { id } => {
       let Ok(explicit_value) = command(
         desktop,
         DesktopAction::ToggleFloating({
@@ -529,7 +550,7 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::SetFloatingGeometry {
+    console_compositor_commands::Command::SetFloatingGeometry {
       id,
       x,
       y,
@@ -551,7 +572,7 @@ fn answer<'desktop, Backend>(
       );
       explicit_value
     }
-    Action::SetBindings { bindings } => {
+    console_compositor_commands::Command::SetBindings { bindings } => {
       let Ok(scripts) = configuration.scripts();
       let reply = match parsed_bindings(bindings, scripts) {
         Ok(next) => {
@@ -565,7 +586,7 @@ fn answer<'desktop, Backend>(
       };
       (reply, Command::Continue)
     }
-    Action::ReloadConfiguration => {
+    console_compositor_commands::Command::ReloadConfiguration => {
       let reply = match configuration.reload(desktop, files) {
         Ok(()) => Reply::Applied,
         Err(fault) => Reply::ConfigurationFailed {
@@ -575,7 +596,7 @@ fn answer<'desktop, Backend>(
 
       (reply, Command::Continue)
     }
-    Action::RunScript { name } => {
+    console_compositor_commands::Command::RunScript { name } => {
       let Ok(scripts) = configuration.scripts();
       let Ok(script) = scripts.named(&name);
       let reply = match script {
@@ -589,12 +610,12 @@ fn answer<'desktop, Backend>(
 
       (reply, Command::Continue)
     }
-    Action::ToggleSplit => {
+    console_compositor_commands::Command::ToggleSplit => {
       let Ok(()) = desktop.toggle_split();
 
       (Reply::Applied, Command::Continue)
     }
-    Action::SetSplitRatio { ratio } => match FiniteF32::of(ratio) {
+    console_compositor_commands::Command::SetSplitRatio { ratio } => match FiniteF32::of(ratio) {
       Ok(Some(value)) => {
         let Ok(()) = desktop.resize_split(value);
 
@@ -602,7 +623,7 @@ fn answer<'desktop, Backend>(
       }
       Ok(None) => (Reply::InvalidRatio, Command::Continue),
     },
-    Action::SetWindowMode { id, mode } => {
+    console_compositor_commands::Command::SetWindowMode { id, mode } => {
       let requested = match mode {
         RequestedMode::Tiled => WindowMode::Tiled,
         RequestedMode::Fullscreen => WindowMode::Fullscreen,
@@ -626,14 +647,16 @@ fn answer<'desktop, Backend>(
 
       (reply, Command::Continue)
     }
-    Action::Stop => (Reply::Applied, Command::Stop),
-    Action::StopWhenUnlocked => {
+    console_compositor_commands::Command::Stop => (Reply::Applied, Command::Stop),
+    console_compositor_commands::Command::StopWhenUnlocked => {
       let Ok(state) = desktop.session_protection();
 
       match state {
         Protection::Unlocked => (Reply::Applied, Command::Stop),
         Protection::Securing | Protection::Locked => (
-          Reply::SessionProtection { state: ProtectionSnapshot::from(state) },
+          Reply::SessionProtection {
+            state: ProtectionSnapshot::from(state),
+          },
           Command::Continue,
         ),
       }
@@ -641,11 +664,40 @@ fn answer<'desktop, Backend>(
   })
 }
 
+fn change_keyboard_layout(
+  desktop: &mut Desktop,
+  replacement: Option<Vec<String>>,
+  selected: u32,
+) -> Result<Reply<'static>, Never> {
+  use crate::desktop::session_lock::LockStatus;
+
+  let Ok(serial) = desktop.next_serial();
+  let Ok(lock) = desktop.lock_status();
+  let seat = match (lock, desktop.seat.as_mut()) {
+    (LockStatus::Unlocked, Some(seat)) => seat,
+    (LockStatus::Locked, _) | (LockStatus::Unlocked, None) => return Ok(Reply::InvalidRequest),
+  };
+  let layouts = match replacement {
+    Some(layouts) => layouts,
+    None => seat.layouts.clone(),
+  };
+
+  Ok(
+    match seat.change_layout(layouts, u64::from(selected), serial) {
+      Ok(()) => Reply::Applied,
+      Err(fault) => {
+        console_core_logging::warn!("compositor: changing keyboard layout: {fault}");
+        Reply::InvalidRequest
+      }
+    },
+  )
+}
+
 fn configure_output<'desktop>(
   desktop: &mut Desktop,
   output: OutputId,
   connector: &str,
-  settings: RequestedOutputConfiguration,
+  settings: OutputConfiguration,
 ) -> Result<Reply<'desktop>, Never> {
   let scale = match DisplayScale::from_percent(settings.scale_percent) {
     Ok(scale) => scale,
@@ -709,7 +761,46 @@ fn command(
     Err(ActionError::NoFocusedWindow) => Reply::NoFocusedWindow,
     Err(ActionError::InvalidGeometry) => Reply::InvalidGeometry,
     Err(ActionError::FloatingWindow) => Reply::FloatingWindow,
+    Err(ActionError::NotPinnable) => Reply::NotPinnable,
   };
 
   Ok((reply, Command::Continue))
+}
+
+mod controller;
+pub use controller::Controller;
+
+impl<Files: FileSystem> Control<Files> {
+  pub fn deliver_shortcuts(&self, desktop: &mut Desktop) -> Result<(), Never> {
+    let controller = &mut desktop.controller;
+    let endpoint = match &controller.endpoint {
+      Some(endpoint) => endpoint,
+      None => return Ok(()),
+    };
+    let mut lost = None;
+
+    for index in controller.pending.drain(..) {
+      let bytes = index.to_le_bytes();
+
+      match run_shared(
+        unix_datagram::send_to_address(&bytes, endpoint),
+        &self.socket,
+      ) {
+        Ok(()) => {}
+        Err(why) => {
+          console_core_logging::warn!("sending keyboard shortcut to controller: {why}");
+          lost = (why.kind() != io::ErrorKind::WouldBlock).then(Controller::default);
+          break;
+        }
+      }
+    }
+
+    match lost {
+      Some(replacement) => {
+        desktop.controller = replacement;
+        desktop.refresh_bindings()
+      }
+      None => Ok(()),
+    }
+  }
 }

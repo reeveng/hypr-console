@@ -2,10 +2,10 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use read_fonts::types::Fixed;
+use console_core_font_reading::types::Fixed;
 
 /// Type for a normalized variation coordinate.
-pub type NormalizedCoord = read_fonts::types::F2Dot14;
+pub type NormalizedCoord = console_core_font_reading::types::F2Dot14;
 
 /// Font size in pixels per em units.
 ///
@@ -39,7 +39,7 @@ impl Size {
 
   /// Computes a linear scale factor for this font size and the given units
   /// per em value which can be retrieved from the [Metrics](crate::metrics::Metrics)
-  /// type or from the [head](read_fonts::tables::head::Head) table.
+  /// type or from the [head](console_core_font_reading::tables::head::Head) table.
   ///
   /// Returns 1.0 for an unscaled size or when `units_per_em` is 0.
   pub fn linear_scale(self, units_per_em: u16) -> f32 {
@@ -226,7 +226,7 @@ mod tests {
 
   #[test]
   fn effective_coords() {
-    let font = FontRef::new(font_test_data::AVAR2_CHECKER).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::AVAR2_CHECKER).unwrap();
     let location = ({
       let value = font.axes();
       value
@@ -239,7 +239,7 @@ mod tests {
 
   #[test]
   fn effective_coords_for_default() {
-    let font = FontRef::new(font_test_data::AVAR2_CHECKER).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::AVAR2_CHECKER).unwrap();
     let location = ({
       let value = font.axes();
       value

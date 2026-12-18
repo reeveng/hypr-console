@@ -5,7 +5,7 @@ use crate::{FontRef, GlyphId, MetadataProvider, charmap::Charmap};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
-use raw::{
+use console_core_font_reading::{
   ReadError, TableProvider,
   tables::{
     gsub::{
@@ -1072,12 +1072,12 @@ enum ProcessLookupError {
 #[cfg(test)]
 mod tests {
   use super::{super::style, *};
-  use font_test_data::bebuffer::BeBuffer;
-  use raw::{FontData, FontRead};
+  use console_core_font_fixtures::bebuffer::BeBuffer;
+  use console_core_font_reading::{FontData, FontRead};
 
   #[test]
   fn small_caps_subst() {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::BestEffort);
     let style = &style::STYLE_CLASSES[style::StyleClass::LATN_C2SC];
     let mut cluster_shaper = shaper.cluster_shaper(style);
@@ -1096,7 +1096,7 @@ mod tests {
 
   #[test]
   fn small_caps_nominal() {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let style = &style::STYLE_CLASSES[style::StyleClass::LATN_C2SC];
     let mut cluster_shaper = shaper.cluster_shaper(style);
@@ -1115,7 +1115,7 @@ mod tests {
 
   #[test]
   fn exceed_max_depth() {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::BestEffort);
     let style = &style::STYLE_CLASSES[style::StyleClass::LATN];
 
@@ -1153,7 +1153,7 @@ mod tests {
 
   #[test]
   fn dont_cycle_forever() {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::BestEffort);
     let style = &style::STYLE_CLASSES[style::StyleClass::LATN];
 

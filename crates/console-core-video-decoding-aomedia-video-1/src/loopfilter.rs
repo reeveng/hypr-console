@@ -862,7 +862,7 @@ impl<'a, 'b, BD: BitDepth> LfBlock<'a, 'b, BD> {
     #[cfg(target_arch = "aarch64")]
     {
       use crate::src::safe_simd::loopfilter_arm::{ScratchComparison, lf_diff_span};
-      use zerocopy::IntoBytes as _;
+      use zerocopy::IntoBytes;
       let request = ScratchComparison {
         bpc: BD::BPC,
         work: self.scratch.buf.as_bytes(),
@@ -2638,7 +2638,7 @@ mod neon_parity {
 
       let mut simd = buf;
       use crate::src::safe_simd::loopfilter_arm::{CompactRun, lf_compact_run_neon};
-      use zerocopy::IntoBytes as _;
+      use zerocopy::IntoBytes;
       let Ok(run_base) = fixed_index(base);
       let parameters = params.get(..groups).ok_or(Rav1dError::EINVAL)?;
       let request = CompactRun {
@@ -2735,7 +2735,7 @@ mod neon_parity {
   const ALL_WD: [c_int; 4] = [4, 6, 8, 16];
 
   fn diff_span_cell<BD: BitDepth>(bd: BD) {
-    use zerocopy::IntoBytes as _;
+    use zerocopy::IntoBytes;
     let Ok(_guard) = crate::src::safe_simd::token_test_lock();
     let bd_max: u16 = bd.bitdepth_max().into();
     let mut rng = Rng(0xDEAD_BEEF_1234_5678 ^ bd_max as u64);

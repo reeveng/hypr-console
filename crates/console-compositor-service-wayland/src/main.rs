@@ -28,6 +28,7 @@ mod screencopy;
 mod seat;
 mod subsurface;
 mod workspace_spec;
+mod xwayland;
 
 use crate::configuration::{Configuration, Source, VirtualDisplays};
 use crate::control::{Command, Control};
@@ -46,7 +47,7 @@ use console_core_effect::{
 };
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
+use console_core_number_conversion::{fitted, fixed_index};
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system_linux::descriptor_wait;
 use console_operating_system_linux::timer::{self, Deadline};
@@ -74,7 +75,13 @@ enum Mode {
   NativeKms(PathBuf),
 }
 
+enum Compatibility {
+  Native,
+  Xwayland,
+}
+
 struct Options {
+  xwayland: Compatibility,
   config: Option<PathBuf>,
   lock_recovery: Option<PathBuf>,
   mode: Mode,
@@ -90,13 +97,19 @@ enum Output {
 }
 
 impl Output {
-  fn graphics_buffer_importer(&self) -> Result<Option<Box<dyn graphics_buffers::Importer>>, Never> {
+  fn graphics_buffer_importer(
+    &self,
+  ) -> Result<Option<Box<dyn graphics_buffers::Importer>>, Never> {
     match self {
       #[cfg(feature = "vulkan")]
       Self::NativeKms(native) => native.graphics_buffer_importer(),
+      #[cfg(feature = "vulkan")]
+      Self::Nested(_) => presentation::accelerated::Accelerated::nested_importer(),
+      #[cfg(not(feature = "vulkan"))]
+      Self::Nested(_) => Ok(None),
       #[cfg(all(feature = "kms", not(feature = "vulkan")))]
       Self::NativeKms(_) => Ok(None),
-      Self::Nested(_) | Self::Headless | Self::Native(_) => Ok(None),
+      Self::Headless | Self::Native(_) => Ok(None),
     }
   }
 
@@ -112,7 +125,21 @@ impl Output {
   }
 }
 
+#[derive(Clone, Copy)]
+enum TimerState {
+  Disarmed,
+  Armed,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Wakeup {
+  #[default]
+  General,
+  WaylandOnly,
+}
+
 struct Runtime<'service, Dependency: Services> {
+  wakeup: Wakeup,
   listener: UnixListener,
   control: Control<Dependency::Files>,
   control_events: control_events::Events<Dependency::Files>,
@@ -120,10 +147,12 @@ struct Runtime<'service, Dependency: Services> {
   configuration_files: Dependency::Files,
   display_path: PathBuf,
   display: Display<Desktop>,
+  xwayland: Option<xwayland::Server>,
   desktop: Desktop,
   output: Output,
   clock: Dependency::Clock,
   idle_timer: OwnedFd,
+  idle_timer_state: TimerState,
   lock_recovery: Option<Recovery>,
   host: &'service mut Dependency,
 }
@@ -146,11 +175,15 @@ fn options() -> io::Result<Options> {
     io::Error::new(
       io::ErrorKind::InvalidInput,
       format!(
-        "usage: console-compositor-service [--lock-recovery PROGRAM] [--config FILE] {modes} /absolute/path/to/wayland-socket"
+        "usage: console-compositor-service [--xwayland] [--lock-recovery PROGRAM] [--config FILE] {modes} /absolute/path/to/wayland-socket"
       ),
     )
   };
   let mut args = std::env::args_os().skip(1).peekable();
+  let xwayland = match args.next_if(|argument| argument == "--xwayland") {
+    Some(_flag) => Compatibility::Xwayland,
+    None => Compatibility::Native,
+  };
   let recovery = path_argument(&mut args, "--lock-recovery").map_err(|()| usage())?;
   let lock_recovery = recovery
     .map(|path| {
@@ -199,6 +232,7 @@ fn options() -> io::Result<Options> {
 
   match (path, args.next()) {
     (Some(socket), None) => Ok(Options {
+      xwayland,
       config,
       lock_recovery,
       mode,
@@ -251,16 +285,27 @@ fn run(options: Options, host: &mut impl Services) -> Result<(), Failure> {
   let Ok(files) = host.files();
   let Ok(_socket_path) = BoundPath::new(options.socket.clone(), files);
   unix_stream::listener_mode(&listener, unix_stream::Mode::Nonblocking).run(host.listeners())?;
-  let display = Display::new()?;
+  let mut display = Display::new()?;
   let Ok(()) = protocol::globals(&display.handle());
+  let Ok(()) = desktop::color::register(&display.handle());
   let (output, mode, capabilities) = open_output(options.mode, &loaded, host)?;
   let Ok(()) = register_pointer_extensions(&output, &display.handle());
   let Ok(()) = register_presentation_extension(&output, &display.handle());
   let mut desktop = make_desktop(&output, mode, capabilities, host)?;
   let Ok(provided) = host.graphics_buffer_importer();
   let Ok(native) = output.graphics_buffer_importer();
+
+  #[cfg(feature = "kms")]
+  match (&output, &native) {
+    (Output::NativeKms(kms), Some(_)) => {
+      let Ok(()) = kms.register_sync(&mut desktop, &display.handle());
+    }
+    _ => {}
+  }
+
   let Ok(()) = graphics_buffers::register(&mut desktop, &display.handle(), provided.or(native));
-  let Ok(virtual_outputs) = loaded.virtual_outputs();
+  let Ok(configuration) = loaded.start(&mut desktop);
+  let Ok(virtual_outputs) = configuration.virtual_outputs();
 
   match &output {
     Output::Headless => {
@@ -272,8 +317,21 @@ fn run(options: Options, host: &mut impl Services) -> Result<(), Failure> {
     Output::NativeKms(_) => {}
   }
 
-  let Ok(configuration) = loaded.start(&mut desktop);
   let Ok(()) = desktop.register_outputs(&display.handle());
+  let xwayland = match options.xwayland {
+    Compatibility::Xwayland => {
+      match xwayland::Server::start(&options.socket, &mut display, &mut desktop) {
+        Ok(server) => Some(server),
+        Err(fault) => {
+          console_core_logging::warn!(
+            "Xwayland unavailable, continuing with Wayland clients: {fault}"
+          );
+          None
+        }
+      }
+    }
+    Compatibility::Native => None,
+  };
   let Ok(clock) = host.clock();
   let idle_timer = timer::open(timer::Clock::Monotonic).run(host.timers())?;
   let Ok(control_path) = control::path(&options.socket);
@@ -283,23 +341,22 @@ fn run(options: Options, host: &mut impl Services) -> Result<(), Failure> {
   let Ok(control_files) = host.files();
   let Ok(bind) = Control::bind(control_path, control_files);
   let control = bind.run(host.datagrams())?;
-  let lock_recovery = options.lock_recovery.map(|program| {
-    let Ok(recovery) = Recovery::new(program);
-
-    recovery
-  });
+  let Ok(lock_recovery) = options.lock_recovery.map(Recovery::new).transpose();
   let mut runtime = Runtime {
+    wakeup: Wakeup::General,
     listener,
     control,
     control_events,
     configuration,
     configuration_files,
     display_path: options.socket,
+    xwayland,
     display,
     desktop,
     output,
     clock,
     idle_timer,
+    idle_timer_state: TimerState::Disarmed,
     lock_recovery,
     host,
   };
@@ -356,7 +413,11 @@ fn open_output(
   host: &mut impl Services,
 ) -> Result<(Output, OutputMode, Option<wl_seat::Capability>), Failure> {
   Ok(match requested {
-    Mode::Headless => (Output::Headless, OUTPUT, None),
+    Mode::Headless => (
+      Output::Headless,
+      OUTPUT,
+      Some(wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer),
+    ),
     Mode::Nested => {
       let nested = host.open_nested()?;
 
@@ -396,6 +457,7 @@ fn make_desktop(
   match output {
     Output::Nested(host) => {
       let Ok(()) = desktop.use_host_seat();
+      let Ok(()) = desktop.pace_buffers_with_host();
       let Ok(feedback) = host.presentation_feedback();
 
       match feedback {
@@ -423,11 +485,21 @@ fn make_desktop(
   Ok(desktop)
 }
 
+struct Peer {
+  pid: i32,
+  connection: std::os::unix::net::UnixStream,
+}
+
+impl ClientData for Peer {}
+
 impl<Dependency: Services> Runtime<'_, Dependency> {
-  fn turn(&mut self) -> Result<Step<(), ()>, Failure> {
+  fn accept_client(&mut self) -> Result<(), Failure> {
     match unix_stream::accept(&self.listener).run(self.host.listeners()) {
       Ok((stream, _peer)) => {
-        let metadata: Box<dyn ClientData> = Box::new(());
+        let credentials = rustix::net::sockopt::socket_peercred(&stream)?;
+        let pid = credentials.pid.as_raw_nonzero().get();
+        let connection = stream.try_clone()?;
+        let metadata: Box<dyn ClientData> = Box::new(Peer { pid, connection });
         let _client = self
           .display
           .handle()
@@ -443,44 +515,66 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
       }
     }
 
-    let _requests = self.display.dispatch_clients(&mut self.desktop)?;
-    let Ok(()) = self.desktop.apply_output_settings();
-    let Ok(()) = self.desktop.arranged();
-    let command = self.control_turn()?;
+    Ok(())
+  }
 
-    let input_time = self.desktop.seat.as_ref().map(|_seat| {
-      let Ok(elapsed) = self.clock.elapsed();
-      elapsed
-    });
+  fn turn(&mut self) -> Result<Step<(), ()>, Failure> {
+    let wakeup = core::mem::take(&mut self.wakeup);
 
-    match input_time {
-      Some(elapsed) => {
-        let Ok(now) = time(elapsed);
-        let Ok(()) = self.desktop.refresh_focus(now);
-
-        match &mut self.output {
-          Output::Nested(host) => {
-            let Ok(()) = host.publish_input(&mut self.desktop, now);
-          }
-          Output::Headless | Output::Native(_) => {}
-          #[cfg(feature = "kms")]
-          Output::NativeKms(_) => {}
-        }
-      }
-      None => {}
+    match wakeup {
+      Wakeup::General => self.accept_client()?,
+      Wakeup::WaylandOnly => {}
     }
 
-    let Ok(()) = self.queue_pending_scripts();
+    let Ok(before_dispatch) = self.desktop.paint();
+    let Ok(requests) = match self.display.dispatch_clients(&mut self.desktop) {
+      Ok(dispatched) => fixed_index(dispatched),
+      Err(fault) => return Err(Failure::from(fault)),
+    };
+    let incoming = match &mut self.xwayland {
+      Some(server) => server.receive(&mut self.desktop, &self.display.handle()),
+      None => Ok(()),
+    };
+    let Ok(()) = self.check_xwayland(incoming);
+    let Ok(()) = self.desktop.apply_output_settings();
     let Ok(()) = self.desktop.arranged();
+    let Ok(()) = self.control.deliver_shortcuts(&mut self.desktop);
+    let Ok(()) = self.queue_pending_scripts();
+    let command = match wakeup {
+      Wakeup::General => self.control_turn()?,
+      Wakeup::WaylandOnly => Command::Continue,
+    };
+
+    self.refresh_input(requests)?;
+    let Ok(()) = self.queue_pending_scripts();
+    let Ok(()) = self.control.deliver_shortcuts(&mut self.desktop);
+    let Ok(()) = self.desktop.arranged();
+    let outgoing = match &mut self.xwayland {
+      Some(server) => server.publish(&mut self.desktop),
+      None => Ok(()),
+    };
+    let Ok(()) = self.check_xwayland(outgoing);
     let Ok(()) = self.desktop.refresh_output_surfaces();
+    let Ok(()) = self.desktop.refresh_colors();
     let mut display = self.display.handle();
     let Ok(()) = self.desktop.refresh_clipboard(&display);
 
+    match (&self.output, requests, before_dispatch) {
+      (Output::Nested(_), 1.., Paint::Current) => self.display.flush_clients()?,
+      _ => {}
+    }
+
     let Ok(pending_lock) = self.desktop.lock_frame();
     let presented = self.present()?;
-    self
-      .control_events
-      .publish(&self.desktop, self.host.listeners())?;
+    let Ok(()) = self.control_events.publish(&self.desktop);
+
+    match wakeup {
+      Wakeup::General => self
+        .control_events
+        .accept(&self.desktop, self.host.listeners())?,
+      Wakeup::WaylandOnly => {}
+    }
+
     let Ok(lock_after_presentation) = self.desktop.lock_frame();
     let Ok(now) = self.clock.elapsed();
     let retry_lock = match self.lock_recovery.as_mut() {
@@ -494,18 +588,37 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let Ok(fulfill_captures) = self.desktop.fulfill_captures(now);
     let Ok(()) = run_shared(fulfill_captures, self.host.capture_clock());
     let Ok(advance_idle) = self.desktop.advance_idle(now);
+    let Ok(repeat) = self.desktop.controller.advance(now);
+    let Ok(()) = self.control.deliver_shortcuts(&mut self.desktop);
     let Ok(retired) = self.desktop.reap_output_globals(&display, now);
     let deadline = match advance_idle
       .into_iter()
       .chain(retired)
       .chain(retry_lock)
+      .chain(repeat)
       .min()
     {
       Some(remaining) => Deadline::After(remaining),
       None => Deadline::Disarmed,
     };
-    let idle = self.idle_timer.as_fd();
-    timer::arm(idle, deadline).run(self.host.timers())?;
+
+    match (self.idle_timer_state, deadline) {
+      (TimerState::Disarmed, Deadline::Disarmed) => {}
+      (TimerState::Armed, Deadline::Disarmed) => {
+        let idle = self.idle_timer.as_fd();
+        timer::arm(idle, Deadline::Disarmed).run(self.host.timers())?;
+        self.idle_timer_state = TimerState::Disarmed;
+      }
+      (
+        TimerState::Disarmed | TimerState::Armed,
+        scheduled @ (Deadline::After(_) | Deadline::AtUnixSecond(_)),
+      ) => {
+        let idle = self.idle_timer.as_fd();
+        timer::arm(idle, scheduled).run(self.host.timers())?;
+        self.idle_timer_state = TimerState::Armed;
+      }
+    }
+
     self.display.flush_clients()?;
 
     let next = match (command, presented, pending_lock, lock_after_presentation) {
@@ -521,8 +634,47 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     })
   }
 
+  fn refresh_input(&mut self, requests: u64) -> io::Result<()> {
+    match &self.desktop.seat {
+      None => return Ok(()),
+      Some(_seat) => {}
+    }
+
+    let Ok(elapsed) = self.clock.elapsed();
+    let Ok(now) = time(elapsed);
+    let Ok(()) = self.desktop.refresh_after_dispatch(now);
+
+    match &mut self.output {
+      Output::Nested(host) => {
+        let Ok(delivered) = host.publish_input(&mut self.desktop, now);
+
+        match (requests, delivered) {
+          (0, presentation::InputDelivery::Delivered) => self.display.flush_clients()?,
+          (_, presentation::InputDelivery::None)
+          | (1.., presentation::InputDelivery::Delivered) => {}
+        }
+      }
+      Output::Headless | Output::Native(_) => {}
+      #[cfg(feature = "kms")]
+      Output::NativeKms(_) => {}
+    }
+
+    Ok(())
+  }
+
+  fn check_xwayland(&mut self, result: io::Result<()>) -> Result<(), Never> {
+    match result {
+      Err(fault) => {
+        console_core_logging::warn!("Xwayland stopped: {fault}");
+        self.xwayland = None;
+      }
+      Ok(()) => {}
+    }
+
+    Ok(())
+  }
+
   fn control_turn(&mut self) -> io::Result<Command> {
-    let Ok(()) = self.queue_pending_scripts();
     let Ok(dispatch) = Control::dispatch(
       &mut self.desktop,
       &mut self.configuration,
@@ -572,15 +724,20 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
       let Ok(found) = scripts.command(id);
 
       match found {
-        Some(script) => match self.host.queue_script(script, &self.display_path) {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::warn!(
-              "compositor: could not queue {:?}: {fault}",
-              script.program
-            );
+        Some(script) => {
+          match self
+            .host
+            .queue_script(script, &self.display_path, self.xwayland.as_ref())
+          {
+            Ok(()) => {}
+            Err(fault) => {
+              console_core_logging::warn!(
+                "compositor: could not queue {:?}: {fault}",
+                script.program
+              );
+            }
           }
-        },
+        }
         None => console_core_logging::warn!("compositor: script binding is no longer configured"),
       }
     }
@@ -604,7 +761,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
         }
 
         let Ok(current) = self.desktop.paint();
-        let visible = host.draw(&self.desktop, current)?;
+        let visible = host.draw(&mut self.desktop, current)?;
 
         match visible {
           console_wayland::surface::Visible::Yes => {}
@@ -645,7 +802,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
             let Ok(()) = feedback.presented(&self.desktop, |_| {
               Some(frame_feedback::Presented {
                 timestamp,
-                refresh_millihertz: 0,
+                refresh_millihertz: None,
                 retrace: frame_feedback::Retrace::Virtual,
               })
             });
@@ -668,33 +825,71 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
   }
 
   fn wait(&mut self) -> Result<Command, Failure> {
-    let mut sources = vec![
-      self.listener.as_fd(),
+    use console_wayland::waiting::Activity;
+
+    const DISPLAY: u64 = 0;
+    let base = [
       self.display.as_fd(),
+      self.listener.as_fd(),
       self.control.as_fd(),
       self.control_events.as_fd(),
       self.idle_timer.as_fd(),
     ];
     let Ok(watch) = self.configuration.watch_fd();
-    sources.extend(watch);
-    sources.extend(self.lock_recovery.as_ref().and_then(|recovery| {
+    let recovery = self.lock_recovery.as_ref().and_then(|recovery| {
       let Ok(exit) = recovery.exit_descriptor();
       exit
-    }));
+    });
+    let extended;
+    let sources = match (&self.xwayland, watch, recovery) {
+      (None, None, None) => base.as_slice(),
+      _ => {
+        extended = base
+          .into_iter()
+          .chain(self.xwayland.iter().map(|server| {
+            let Ok(fd) = server.source();
+            fd
+          }))
+          .chain(watch)
+          .chain(recovery)
+          .collect::<Vec<_>>();
+
+        extended.as_slice()
+      }
+    };
 
     match &mut self.output {
       Output::Headless => {
-        let mut watched: Vec<_> = sources
-          .into_iter()
-          .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
-          .collect();
-
-        let _wake = descriptor_wait::wait(&mut watched, None).run(self.host.polling())?;
+        let poll_input = |fd| PollFd::from_borrowed_fd(fd, PollFlags::IN);
+        let mut local;
+        let mut extra;
+        let watched = match sources {
+          [display, listener, control, events, idle] => {
+            local = [*display, *listener, *control, *events, *idle].map(poll_input);
+            local.as_mut_slice()
+          }
+          _ => {
+            extra = sources.iter().copied().map(poll_input).collect::<Vec<_>>();
+            extra.as_mut_slice()
+          }
+        };
+        let wake = descriptor_wait::wait(watched, None).run(self.host.polling())?;
+        let display_only = watched.split_first().filter(|(display, others)| {
+          display.revents() == PollFlags::IN && others.iter().all(|fd| fd.revents().is_empty())
+        });
+        self.wakeup = match (wake, display_only) {
+          (descriptor_wait::Wake::Ready, Some(_)) => Wakeup::WaylandOnly,
+          _ => Wakeup::General,
+        };
 
         Ok(Command::Continue)
       }
       Output::Nested(host) => {
-        let closed = host.wait(&sources)?;
+        let (closed, source) = host.wait(sources)?;
+        self.wakeup = match source {
+          Activity::Descriptor(DISPLAY) | Activity::Host => Wakeup::WaylandOnly,
+          Activity::Descriptor(_) | Activity::General => Wakeup::General,
+        };
 
         match closed {
           Closed::Yes => Ok(Command::Stop),
@@ -705,13 +900,13 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
         let (input, polling) = self.host.input_polling();
 
         host
-          .wait(&sources, &mut self.desktop, &self.clock, polling, input)
+          .wait(sources, &mut self.desktop, &self.clock, polling, input)
           .map_err(Failure::from)
       }
       #[cfg(feature = "kms")]
       Output::NativeKms(host) => host
         .wait(
-          &sources,
+          sources,
           &mut self.desktop,
           &self.display.handle(),
           &self.clock,
@@ -743,6 +938,7 @@ mod tests {
     let existing = LocalDatagrams::run(unix_datagram::bind(&control))?;
     let result = LocalHost::run({
       let Ok(explicit_value) = serve(Options {
+        xwayland: Compatibility::Native,
         config: None,
         lock_recovery: None,
         mode: Mode::Headless,

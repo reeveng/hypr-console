@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Gdef<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(mark_attach_class_def_offset_byte_range) = self.mark_attach_class_def_offset_byte_range();
 
         Ok(0..mark_attach_class_def_offset_byte_range.end)
@@ -255,8 +255,8 @@ impl<'a> SomeTable<'a> for Gdef<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Gdef<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Gdef<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -300,15 +300,15 @@ impl GlyphClassDef {
     }
 }
 
-impl font_types::Scalar for GlyphClassDef {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for GlyphClassDef {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         let Ok(value) = self.discriminant_value();
         value.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(value_6) = <u16>::from_raw(raw);
 
         let t = value_6;
@@ -329,7 +329,7 @@ impl<'a> From<GlyphClassDef> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for AttachList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(attach_point_offsets_byte_range) = self.attach_point_offsets_byte_range();
 
         Ok(0..attach_point_offsets_byte_range.end)
@@ -454,14 +454,14 @@ impl<'a> SomeTable<'a> for AttachList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AttachList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AttachList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for AttachPoint<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(point_indices_byte_range) = self.point_indices_byte_range();
 
         Ok(0..point_indices_byte_range.end)
@@ -558,14 +558,14 @@ impl<'a> SomeTable<'a> for AttachPoint<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AttachPoint<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AttachPoint<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for LigCaretList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(lig_glyph_offsets_byte_range) = self.lig_glyph_offsets_byte_range();
 
         Ok(0..lig_glyph_offsets_byte_range.end)
@@ -690,14 +690,14 @@ impl<'a> SomeTable<'a> for LigCaretList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for LigCaretList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for LigCaretList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for LigGlyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(caret_value_offsets_byte_range) = self.caret_value_offsets_byte_range();
 
         Ok(0..caret_value_offsets_byte_range.end)
@@ -801,8 +801,8 @@ impl<'a> SomeTable<'a> for LigGlyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for LigGlyph<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for LigGlyph<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -864,7 +864,7 @@ impl<'a> FontRead<'a> for CaretValue<'a> {
 }
 
 impl<'a> MinByteRange<'a> for CaretValue<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -893,8 +893,8 @@ impl<'a> CaretValue<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for CaretValue<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for CaretValue<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -919,7 +919,7 @@ impl Format<u16> for CaretValueFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for CaretValueFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(coordinate_byte_range) = self.coordinate_byte_range();
 
         Ok(0..coordinate_byte_range.end)
@@ -1015,8 +1015,8 @@ impl<'a> SomeTable<'a> for CaretValueFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for CaretValueFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for CaretValueFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1026,7 +1026,7 @@ impl Format<u16> for CaretValueFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for CaretValueFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(caret_value_point_index_byte_range) = self.caret_value_point_index_byte_range();
 
         Ok(0..caret_value_point_index_byte_range.end)
@@ -1108,8 +1108,8 @@ impl<'a> SomeTable<'a> for CaretValueFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for CaretValueFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for CaretValueFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1119,7 +1119,7 @@ impl Format<u16> for CaretValueFormat3<'_> {
 }
 
 impl<'a> MinByteRange<'a> for CaretValueFormat3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(device_offset_byte_range) = self.device_offset_byte_range();
 
         Ok(0..device_offset_byte_range.end)
@@ -1222,8 +1222,8 @@ impl<'a> SomeTable<'a> for CaretValueFormat3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for CaretValueFormat3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for CaretValueFormat3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1233,7 +1233,7 @@ impl Format<u16> for MarkGlyphSets<'_> {
 }
 
 impl<'a> MinByteRange<'a> for MarkGlyphSets<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(coverage_offsets_byte_range) = self.coverage_offsets_byte_range();
 
         Ok(0..coverage_offsets_byte_range.end)
@@ -1350,8 +1350,8 @@ impl<'a> SomeTable<'a> for MarkGlyphSets<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MarkGlyphSets<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MarkGlyphSets<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

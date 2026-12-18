@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{MetadataProvider, attribute::Style, prelude::Size};
 use alloc::sync::Arc;
-use raw::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   types::{F2Dot14, F26Dot6, GlyphId},
 };

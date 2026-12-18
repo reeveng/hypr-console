@@ -2,8 +2,8 @@
 
 use console_core_integer_sets::Presence;
 use console_core_never::Never;
-use font_types::Nullable;
-use font_types::{BigEndian, F2Dot14, FixedSize, Offset16};
+use console_core_font_types::Nullable;
+use console_core_font_types::{BigEndian, F2Dot14, FixedSize, Offset16};
 
 use super::ValueFormat;
 use crate::{
@@ -615,8 +615,8 @@ impl<'a> FontReadWithArgs<'a> for ValueRecord {
   }
 }
 
-impl std::fmt::Debug for ValueRecord {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for ValueRecord {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     let mut record = f.debug_struct("ValueRecord");
 
     let adjustments = [
@@ -644,10 +644,10 @@ impl std::fmt::Debug for ValueRecord {
       let Ok(value) = offset.get();
 
       match value.nullness() {
-        Ok(font_types::Nullness::NonNull) => {
+        Ok(console_core_font_types::Nullness::NonNull) => {
           let _updated_fields = record.field(name, &value);
         }
-        Ok(font_types::Nullness::Null) => {}
+        Ok(console_core_font_types::Nullness::Null) => {}
       }
     }
 
@@ -689,8 +689,8 @@ impl<'a> ValueRecord {
       let Ok(nullness) = offset.nullness();
 
       match nullness {
-        font_types::Nullness::Null => None,
-        font_types::Nullness::NonNull => Some((name, Value::Device(offset))),
+        console_core_font_types::Nullness::Null => None,
+        console_core_font_types::Nullness::NonNull => Some((name, Value::Device(offset))),
       }
     };
     let fields = [

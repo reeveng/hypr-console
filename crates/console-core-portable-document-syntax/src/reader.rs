@@ -3,7 +3,10 @@
 use crate::answers::{ObjectReadMode, ObjectStorage};
 use crate::byte_reader::Advance;
 use crate::object::ObjectIdentifier;
-use crate::sync::Arc;
+#[cfg(not(feature = "std"))]
+use alloc::rc::Rc;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 use crate::trivia::{Comment, is_eol_character, is_white_space_character};
 use crate::xref::XRef;
 use alloc::vec::Vec;
@@ -157,7 +160,10 @@ struct ReaderContextData<'a> {
 )]
 pub struct ReaderContext<'a> {
   mode: ObjectReadMode,
-  data: Option<Arc<ReaderContextData<'a>>>,
+  data: cfg_select! {
+    feature = "std" => { Option<Arc<ReaderContextData<'a>>> }
+    _ => { Option<Rc<ReaderContextData<'a>>> }
+  },
 }
 
 impl<'a> ReaderContext<'a> {
@@ -169,15 +175,18 @@ impl<'a> ReaderContext<'a> {
     )
   )]
   pub(crate) fn new(xref: &'a XRef, mode: ObjectReadMode) -> Result<Self, Never> {
-    Ok(Self {
-      mode,
-      data: Some(Arc::new(ReaderContextData {
-        xref,
-        storage: ObjectStorage::Standalone,
-        obj_number: None,
-        parent_chain: Vec::new(),
-      })),
-    })
+    let data = ReaderContextData {
+      xref,
+      storage: ObjectStorage::Standalone,
+      obj_number: None,
+      parent_chain: Vec::new(),
+    };
+    let shared = cfg_select! {
+      feature = "std" => { Arc::new(data) }
+      _ => { Rc::new(data) }
+    };
+
+    Ok(Self { mode, data: Some(shared) })
   }
 
   pub fn dummy() -> Result<Self, Never> {
@@ -233,7 +242,10 @@ impl<'a> ReaderContext<'a> {
   )]
   pub(crate) fn set_obj_number(&mut self, id: ObjectIdentifier) -> Result<(), Never> {
     match &mut self.data {
-      Some(data) => Arc::make_mut(data).obj_number = Some(id),
+      Some(data) => cfg_select! {
+        feature = "std" => { Arc::make_mut(data).obj_number = Some(id) }
+        _ => { Rc::make_mut(data).obj_number = Some(id) }
+      },
       None => {}
     }
 
@@ -256,7 +268,10 @@ impl<'a> ReaderContext<'a> {
   )]
   pub(crate) fn set_object_storage(&mut self, storage: ObjectStorage) -> Result<(), Never> {
     match &mut self.data {
-      Some(data) => Arc::make_mut(data).storage = storage,
+      Some(data) => cfg_select! {
+        feature = "std" => { Arc::make_mut(data).storage = storage }
+        _ => { Rc::make_mut(data).storage = storage }
+      },
       None => {}
     }
 
@@ -295,7 +310,10 @@ impl<'a> ReaderContext<'a> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    Arc::make_mut(data).parent_chain.push(id);
+    cfg_select! {
+        feature = "std" => { Arc::make_mut(data).parent_chain.push(id) }
+        _ => { Rc::make_mut(data).parent_chain.push(id) }
+      };
     Ok(())
   }
 }

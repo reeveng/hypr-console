@@ -1,0 +1,4 @@
+round,order,server,idle_pss_kib,scaled_capture_us,scaled_capture_cpu_us,partial_capture_us,partial_capture_cpu_us,full_damage_capture_us,full_damage_capture_cpu_us,pointer_0_p50_us,pointer_0_p99_us,pointer_32_p50_us,pointer_32_p99_us,batch_1_per_s,batch_16_per_s,batch_128_per_s,batch_0_per_s,fixed_cpu_pct,fixed_sync_p50_us,fixed_sync_p99_us,workspace_reply_us,workspace_pixel_ms,workspace_retries
+1,1,Console,6461,2132.03,1864.58,2359.68,2111.11,2390.01,2126.44,38,194,106,546,18841,147721,202032,22901,6.25,224.28,437.67,252.02,6.512,0
+1,2,Before,6119,2328.86,2057.47,2272.01,2035.71,2360.74,2095.24,46,201,138,551,19332,129949,184202,22784,8.0,208.61,335.52,157.37,5.898,0
+1,3,Hyprland,109769,16659.72,4400.0,16661.14,4466.67,16666.86,5583.33,37,220,236,697,19015,64943,81463,28976,8.25,567.08,832.76,378.65,16.238,0

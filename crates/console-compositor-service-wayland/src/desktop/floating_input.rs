@@ -50,23 +50,23 @@ impl Desktop {
       None => return Ok(floating::Effect::None),
     };
 
-    let Ok(placement) = self.workspaces.floating(window.id);
+    let Ok(placement) = self.workspaces.floating(window.managed.id);
 
-    match (window.mode, placement) {
+    match (window.managed.desired.mode, placement) {
       (WindowMode::Tiled, Some(_)) => {}
       (WindowMode::Fullscreen, _) | (WindowMode::Tiled, None) => {
         return Ok(floating::Effect::None);
       }
     }
 
-    let Ok(display) = self.window_display(window.id);
+    let Ok(display) = self.window_display(window.managed.id);
     let Ok(bounds) = display.area();
     let Ok(at) = seat.position();
     let grab = floating::Grab {
-      window: window.id,
+      window: window.managed.id,
       button,
       at,
-      area: window.area,
+      area: window.managed.desired.area,
       bounds,
       gesture,
     };

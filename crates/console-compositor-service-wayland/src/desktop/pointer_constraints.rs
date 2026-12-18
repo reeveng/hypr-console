@@ -1,6 +1,6 @@
 //! Wayland pointer constraints, committed with the surface they belong to.
 
-use super::{Desktop, LockStatus, Paint, PointerTarget};
+use super::{Desktop, LockStatus, PointerTarget, SceneChange};
 use crate::protocol::unsupported_request;
 use crate::region::Region;
 use console_compositor_core::input::pointer::constraint::{
@@ -120,6 +120,13 @@ struct CursorHint {
 }
 
 impl Constraints {
+  pub(super) fn focus_refresh(&self) -> Result<super::FocusRefresh, Never> {
+    Ok(match (self.bindings.len(), &self.warp) {
+      (0, None) => super::FocusRefresh::Current,
+      (1.., _) | (0, Some(_)) => super::FocusRefresh::Pending,
+    })
+  }
+
   pub(super) fn commit(&mut self, surface: &ObjectId) -> Result<(), Never> {
     match self.bindings.get_mut(surface) {
       Some(binding) => {
@@ -384,7 +391,7 @@ impl Desktop {
 
   pub(super) fn repaint_constraint(&mut self, changed: Option<Effect>) -> Result<(), Never> {
     match changed {
-      Some(Effect::Activate | Effect::Deactivate) => self.paint = Paint::Pending,
+      Some(Effect::Activate | Effect::Deactivate) => self.change = SceneChange::Visibility,
       None => {}
     }
 
@@ -452,7 +459,7 @@ impl Desktop {
       None => return Ok(()),
     };
     let Ok(phase) = binding.lifetime.phase();
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     match (removal, binding.wire, phase, binding.hint.current) {
       (Removal::Client, Wire::Lock(_), Phase::Active, Some(local)) => {

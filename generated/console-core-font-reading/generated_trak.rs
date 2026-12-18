@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Trak<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(reserved_byte_range) = self.reserved_byte_range();
 
         Ok(0..reserved_byte_range.end)
@@ -152,14 +152,14 @@ impl<'a> SomeTable<'a> for Trak<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Trak<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Trak<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for TrackData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(track_table_byte_range) = self.track_table_byte_range();
 
         Ok(0..track_table_byte_range.end)
@@ -293,8 +293,8 @@ impl<'a> SomeTable<'a> for TrackData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for TrackData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for TrackData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

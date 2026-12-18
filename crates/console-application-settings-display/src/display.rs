@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use console_compositor::Monitor;
+use console_monitor::Monitor;
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_i64};

@@ -468,7 +468,7 @@ impl<'a> TableProvider<'a> for &'a FontTables {
     self.load_table()
   }
 
-  fn cvt(&self) -> Result<&'a [font_types::BigEndian<i16>], ReadError> {
+  fn cvt(&self) -> Result<&'a [console_core_font_types::BigEndian<i16>], ReadError> {
     let Ok(value_1) = Tag::new(b"cvt ");
 
     let cvt_data = self.cvt_data().ok_or(ReadError::TableIsMissing(value_1))?;
@@ -616,7 +616,7 @@ mod tests {
 
   #[test]
   fn missing_tables_are_missing() -> ::core::result::Result<(), crate::read::ReadError> {
-    let tables = &match FontTables::new(font_test_data::AHEM, 0) {
+    let tables = &match FontTables::new(console_core_font_fixtures::AHEM, 0) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => return ::core::result::Result::Err(read_error),
     };
@@ -637,7 +637,7 @@ mod tests {
   fn table_function_matches_font_ref() -> ::core::result::Result<(), crate::test_support::Failure>
   {
     let font =
-      crate::test_support::fixture_value(FontRef::new(font_test_data::AHEM), "fixture value")?;
+      crate::test_support::fixture_value(FontRef::new(console_core_font_fixtures::AHEM), "fixture value")?;
     let font_copy = font.clone();
     let table_fn = FontTableFunction::new(Arc::new(move |tag| {
       let table = match font_copy.data_for_tag(tag) {

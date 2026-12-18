@@ -1,7 +1,7 @@
 //! Point projection.
 
 use super::graphics::{CoordAxis, GraphicsState};
-use read_fonts::types::{F26Dot6, Point};
+use console_core_font_reading::types::{F26Dot6, Point};
 
 const UNIT_VECTOR: i32 = 0x4000;
 
@@ -197,7 +197,7 @@ mod tests {
   fn project_one_axis() {
     let mut state = GraphicsState {
       proj_vector: {
-        let Ok(math_result_1) = math::normalize14(read_fonts::types::Point { x: 1, y: 0 });
+        let Ok(math_result_1) = math::normalize14(console_core_font_reading::types::Point { x: 1, y: 0 });
         math_result_1
       },
       ..Default::default()
@@ -267,7 +267,7 @@ mod tests {
   fn project_both_axes() {
     let mut state = GraphicsState {
       proj_vector: {
-        let Ok(math_result_2) = math::normalize14(read_fonts::types::Point {
+        let Ok(math_result_2) = math::normalize14(console_core_font_reading::types::Point {
           x: 0x4000,
           y: 0x4000,
         });

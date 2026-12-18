@@ -25,14 +25,15 @@
 //! than a window -- so it is a feature with a question inside it rather than a
 //! fix someone is owed.
 //!
-//! What it asks of the machine besides the compositor is `/proc`: a window's
-//! process says what started it, and a terminal's process tree says what was
-//! going on inside it. Nothing here spawns a program to find something out.
+//! Window recovery uses `/proc` to identify a terminal's shell and directory.
+//! Foreground jobs belong to the running session. The hibernate command hands
+//! that session to the kernel without saving or launching window commands.
 
 use console_core_arguments::{Flag, Takes};
 
 pub mod already;
 pub mod ending;
+pub mod hibernate;
 pub mod lua;
 pub mod session;
 pub mod starting;

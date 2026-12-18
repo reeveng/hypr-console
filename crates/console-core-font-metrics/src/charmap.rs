@@ -14,7 +14,7 @@
 //! Comprehensive mapping of characters to positioned glyphs requires a process called
 //! shaping. For more detail, see: [Why do I need a shaping engine?](https://harfbuzz.github.io/why-do-i-need-a-shaping-engine.html)
 
-use read_fonts::{
+use console_core_font_reading::{
   FontData, FontRef, TableProvider,
   tables::cmap::{
     self, Cmap, Cmap4, Cmap4Iter, Cmap12, Cmap12Iter, Cmap14, Cmap14Iter, CmapIterLimits,
@@ -23,7 +23,7 @@ use read_fonts::{
   types::GlyphId,
 };
 
-pub use read_fonts::tables::cmap::MapVariant;
+pub use console_core_font_reading::tables::cmap::MapVariant;
 
 /// Mapping of characters to nominal glyph identifiers.
 ///
@@ -464,11 +464,11 @@ impl<'a> MappingSelection<'a> {
 mod tests {
   use super::*;
   use crate::MetadataProvider;
-  use read_fonts::FontRef;
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn choose_format_12_over_4() {
-    let font = FontRef::new(font_test_data::CMAP12_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1).unwrap();
     let charmap = font.charmap();
     assert!(matches!(
       charmap.codepoint_subtable.unwrap().subtable,
@@ -478,7 +478,7 @@ mod tests {
 
   #[test]
   fn choose_format_4() {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR).unwrap();
     let charmap = font.charmap();
     assert!(matches!(
       charmap.codepoint_subtable.unwrap().subtable,
@@ -488,7 +488,7 @@ mod tests {
 
   #[test]
   fn choose_symbol() {
-    let font = FontRef::new(font_test_data::CMAP4_SYMBOL_PUA).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP4_SYMBOL_PUA).unwrap();
     let charmap = font.charmap();
     assert!(charmap.is_symbol());
     assert!(matches!(
@@ -499,7 +499,7 @@ mod tests {
 
   #[test]
   fn map_format_4() {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR).unwrap();
     let charmap = font.charmap();
     assert_eq!(
       charmap.map('A'),
@@ -533,7 +533,7 @@ mod tests {
 
   #[test]
   fn map_format_12() {
-    let font = FontRef::new(font_test_data::CMAP12_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1).unwrap();
     let charmap = font.charmap();
     assert_eq!(charmap.map(' '), None);
     assert_eq!(
@@ -585,7 +585,7 @@ mod tests {
 
   #[test]
   fn map_symbol_pua() {
-    let font = FontRef::new(font_test_data::CMAP4_SYMBOL_PUA).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP4_SYMBOL_PUA).unwrap();
     let charmap = font.charmap();
     assert!(charmap.codepoint_subtable.as_ref().unwrap().is_symbol);
     assert_eq!(
@@ -666,7 +666,7 @@ mod tests {
   #[test]
   fn map_variants() {
     use super::MapVariant::*;
-    let font = FontRef::new(font_test_data::CMAP14_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1).unwrap();
     let charmap = font.charmap();
     let selector = '\u{e0100}';
     assert_eq!(charmap.map_variant('a', selector), None);
@@ -695,10 +695,10 @@ mod tests {
   #[test]
   fn mappings() {
     for font_data in [
-      font_test_data::VAZIRMATN_VAR,
-      font_test_data::CMAP12_FONT1,
-      font_test_data::SIMPLE_GLYF,
-      font_test_data::CMAP4_SYMBOL_PUA,
+      console_core_font_fixtures::VAZIRMATN_VAR,
+      console_core_font_fixtures::CMAP12_FONT1,
+      console_core_font_fixtures::SIMPLE_GLYF,
+      console_core_font_fixtures::CMAP4_SYMBOL_PUA,
     ] {
       let font = FontRef::new(font_data).unwrap();
       let charmap = font.charmap();
@@ -715,7 +715,7 @@ mod tests {
 
   #[test]
   fn variant_mappings() {
-    let font = FontRef::new(font_test_data::CMAP14_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1).unwrap();
     let charmap = font.charmap();
     for (codepoint, selector, variant) in charmap.variant_mappings() {
       assert_eq!(charmap.map_variant(codepoint, selector), Some(variant));

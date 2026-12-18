@@ -154,7 +154,7 @@ impl Engine<'_> {
     let vector = match Equality::from((x, y) == (0, 0)) {
       Equality::Equal => self.graphics.proj_vector,
       Equality::Unequal => {
-        let Ok(math_result_1) = math::normalize14(read_fonts::types::Point { x, y });
+        let Ok(math_result_1) = math::normalize14(console_core_font_reading::types::Point { x, y });
         math_result_1
       }
     };
@@ -187,7 +187,7 @@ impl Engine<'_> {
     let vector = match Equality::from((x, y) == (0, 0)) {
       Equality::Equal => self.graphics.freedom_vector,
       Equality::Unequal => {
-        let Ok(math_result_2) = math::normalize14(read_fonts::types::Point { x, y });
+        let Ok(math_result_2) = math::normalize14(console_core_font_reading::types::Point { x, y });
         math_result_2
       }
     };
@@ -540,7 +540,7 @@ fn line_vector(
   }
 
   Ok({
-    let Ok(math_result_4) = math::normalize14(read_fonts::types::Point { x: a, y: b });
+    let Ok(math_result_4) = math::normalize14(console_core_font_reading::types::Point { x: a, y: b });
     math_result_4
   })
 }

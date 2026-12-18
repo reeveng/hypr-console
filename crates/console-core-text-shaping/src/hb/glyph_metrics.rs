@@ -5,7 +5,7 @@ use crate::{
     tables::TableRanges,
   },
 };
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{
     glyf::Glyf,

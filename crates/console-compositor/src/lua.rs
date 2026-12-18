@@ -36,38 +36,31 @@ pub enum Exec<'a> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LaunchRules(String);
+pub struct LaunchRules(pub(crate) Vec<(String, Option<String>)>);
 
 impl LaunchRules {
   pub fn with_tag(mut self, tag: &str) -> Result<Self, Never> {
-    let Ok(value) = quote(&format!("+{tag}"));
-
-    match self.0.as_bytes() {
-      [] => {}
-      [_, ..] => self.0.push_str(", "),
-    }
-
-    self.0.push_str(&format!(r#"["tag"] = {value}"#));
-
+    self.0.push(("tag".to_owned(), Some(format!("+{tag}"))));
     Ok(self)
   }
 
   pub fn from_legacy(prefix: &str) -> Result<Self, Never> {
-    let entries = prefix
-      .split(';')
-      .map(str::trim)
-      .filter(|rule| !rule.is_empty());
-    let rendered: Vec<String> = entries
-      .map(|rule| {
-        let (key, value) = match rule.split_once(' ') {
-          Some((key, value)) => {
-            let Ok(quoted_value) = quote(value);
+    let rules = prefix.split(';').map(str::trim).filter(|rule| !rule.is_empty())
+      .map(|rule| match rule.split_once(' ') {
+        Some((key, value)) => (key.to_owned(), Some(value.to_owned())),
+        None => (rule.to_owned(), None),
+      }).collect();
+    Ok(Self(rules))
+  }
 
-            (key, quoted_value)
-          }
-          None => (rule, "true".to_owned()),
+  fn render(&self) -> Result<String, Never> {
+    let rendered: Vec<String> = self.0.iter()
+      .map(|(key, value)| {
+        let Ok(rendered_value) = match value {
+          Some(text) => quote(text),
+          None => Ok("true".to_owned()),
         };
-        let name = match key {
+        let name = match key.as_str() {
           "fullscreenstate" => "fullscreen_state",
           "noinitialfocus" => "no_initial_focus",
           "keepaspectratio" => "keep_aspect_ratio",
@@ -77,11 +70,11 @@ impl LaunchRules {
         };
         let Ok(quoted_name) = quote(name);
 
-        format!("[{quoted_name}] = {value}")
+        format!("[{quoted_name}] = {rendered_value}")
       })
       .collect();
 
-    Ok(Self(rendered.join(", ")))
+    Ok(rendered.join(", "))
   }
 }
 
@@ -90,7 +83,10 @@ pub fn exec(command: &str, form: Exec<'_>) -> Result<String, Never> {
 
   Ok(match form {
     Exec::Dispatcher => format!("hl.dsp.{EXEC}({quoted})"),
-    Exec::WithRules(LaunchRules(rules)) => format!("hl.{EXEC}({quoted}, {{{rules}}})"),
+    Exec::WithRules(settings) => {
+      let Ok(rules) = settings.render();
+      format!("hl.{EXEC}({quoted}, {{{rules}}})")
+    }
   })
 }
 
@@ -157,19 +153,7 @@ pub enum FullscreenMode {
   Fullscreen,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowChange<'a> {
-  MoveToWorkspace(&'a str),
-  MoveTo(i64, i64),
-  Resize {
-    x: i64,
-    y: i64,
-    coordinates: Coordinates,
-  },
-  ToggleFloating,
-  TogglePinned,
-  ToggleFullscreen(FullscreenMode),
-}
+pub use crate::operation::WindowChange;
 
 impl WindowChange<'_> {
   pub(crate) fn dispatcher(self, address: &str) -> Result<String, Never> {

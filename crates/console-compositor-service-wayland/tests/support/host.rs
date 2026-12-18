@@ -9,6 +9,7 @@ use console_core_effect::{
 };
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
+use console_core_number_conversion::index;
 use console_core_time::Duration;
 use console_input_event_devices::keys::KeyCode;
 use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling};
@@ -69,8 +70,15 @@ pub enum Event {
   TouchCancel,
   Present,
   HoldPresentation(SyncSender<()>),
+  HoldFrames(SyncSender<()>),
+  ReleaseFrames,
   ReportDamage(SyncSender<Option<Rectangle<i32>>>),
   WatchPixels(Vec<Point<u32>>, SyncSender<()>),
+  AwaitPixel {
+    slot: u32,
+    expected: [u8; 4],
+    reply: SyncSender<std::result::Result<(), String>>,
+  },
   ReportFrame(SyncSender<FrameObservation>),
   HoldBuffers(SyncSender<()>),
   ReleaseBuffers,
@@ -98,6 +106,13 @@ enum BufferRelease {
   #[default]
   Immediate,
   Held(Vec<wl_buffer::WlBuffer>),
+}
+
+#[derive(Default)]
+enum FrameDelivery {
+  #[default]
+  Immediate,
+  Held(Vec<wl_callback::WlCallback>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,11 +235,36 @@ impl Host {
                 runtime.presentation = Presentation::Held;
                 done.send(())?;
               }
+              Event::HoldFrames(done) => {
+                runtime.delivery = FrameDelivery::Held(Vec::new());
+                done.send(())?;
+              }
+              Event::ReleaseFrames => match std::mem::take(&mut runtime.delivery) {
+                FrameDelivery::Held(callbacks) => {
+                  for callback in callbacks {
+                    callback.done(1);
+                  }
+                }
+                FrameDelivery::Immediate => {}
+              },
               Event::ReportDamage(reply) => reply.send(runtime.damage)?,
               Event::WatchPixels(points, ready) => {
                 runtime.watched_pixels = points;
                 runtime.pixels = PixelSamples::Waiting;
+                runtime.pixel_waiter = None;
                 ready.send(())?;
+              }
+              Event::AwaitPixel {
+                slot,
+                expected,
+                reply,
+              } => {
+                runtime.pixel_waiter = Some(PixelWaiter {
+                  slot,
+                  expected,
+                  reply,
+                });
+                let Ok(()) = runtime.notify_pixel_waiter();
               }
               Event::ReportFrame(reply) => reply.send(FrameObservation {
                 damage: runtime.damage,
@@ -355,6 +395,14 @@ impl Host {
     Ok(())
   }
 
+  pub fn hold_frames(&self) -> Result<()> {
+    let (done, ready) = sync_channel(1);
+    self.send(Event::HoldFrames(done))?;
+    ready.recv_timeout(Duration::from_secs(5))?;
+
+    Ok(())
+  }
+
   pub fn watch_pixels(&self, points: Vec<Point<u32>>) -> Result<()> {
     let (ready, waiting) = sync_channel(1);
     self.send(Event::WatchPixels(points, ready))?;
@@ -369,6 +417,18 @@ impl Host {
     let observation = result.recv_timeout(Duration::from_secs(5))?;
 
     Ok(observation)
+  }
+
+  pub fn await_pixel(&self, slot: u32, expected: [u8; 4]) -> Result<()> {
+    let (reply, result) = sync_channel(1);
+    self.send(Event::AwaitPixel {
+      slot,
+      expected,
+      reply,
+    })?;
+    let outcome = result.recv_timeout(Duration::from_secs(5))?;
+
+    outcome.map_err(Failure::from)
   }
 
   pub fn stop(mut self) -> Result<()> {
@@ -426,13 +486,22 @@ impl Drop for Host {
   }
 }
 
+struct PixelWaiter {
+  slot: u32,
+  expected: [u8; 4],
+  reply: SyncSender<std::result::Result<(), String>>,
+}
+
 #[derive(Default)]
 struct State {
   presentation: Presentation,
+  delivery: FrameDelivery,
+  frame_requests: Vec<wl_callback::WlCallback>,
   buffer_release: BufferRelease,
   attached: Option<wl_buffer::WlBuffer>,
   watched_pixels: Vec<Point<u32>>,
   pixels: PixelSamples,
+  pixel_waiter: Option<PixelWaiter>,
   pending_damage: Option<Rectangle<i32>>,
   damage: Option<Rectangle<i32>>,
   feedback: Vec<wp_presentation_feedback::WpPresentationFeedback>,
@@ -468,9 +537,38 @@ impl State {
       },
     };
 
+    let Ok(()) = self.notify_pixel_waiter();
+
     match &mut self.buffer_release {
       BufferRelease::Immediate => buffer.release(),
       BufferRelease::Held(buffers) => buffers.push(buffer),
+    }
+
+    Ok(())
+  }
+
+  fn notify_pixel_waiter(&mut self) -> std::result::Result<(), Never> {
+    let ready = match (&self.pixel_waiter, &self.pixels) {
+      (Some(waiter), PixelSamples::Captured(pixels)) => {
+        let Ok(at) = index(waiter.slot);
+
+        match Equality::from(pixels.get(at) == Some(&waiter.expected)) {
+          Equality::Equal => Some(Ok(())),
+          Equality::Unequal => None,
+        }
+      }
+      (Some(_), PixelSamples::Failed(message)) => Some(Err(message.clone())),
+      (Some(_), PixelSamples::Waiting) | (None, _) => None,
+    };
+
+    match ready {
+      Some(outcome) => match self.pixel_waiter.take() {
+        Some(waiter) => {
+          let _sent = waiter.reply.send(outcome);
+        }
+        None => {}
+      },
+      None => {}
     }
 
     Ok(())
@@ -592,10 +690,13 @@ impl State {
       Event::Quit
       | Event::Present
       | Event::HoldPresentation(_)
+      | Event::HoldFrames(_)
+      | Event::ReleaseFrames
       | Event::ReportDamage(_)
       | Event::HoldBuffers(_)
       | Event::ReleaseBuffers
       | Event::WatchPixels(_, _)
+      | Event::AwaitPixel { .. }
       | Event::ReportFrame(_)
       | Event::ReportPointerCapture(_)
       | Event::ReleasePointerCapture
@@ -784,6 +885,13 @@ requests!(
       wl_surface::Request::Commit => {
         let Ok(()) = state.buffer_committed();
 
+        for callback in state.frame_requests.drain(..) {
+          match &mut state.delivery {
+            FrameDelivery::Immediate => callback.done(1),
+            FrameDelivery::Held(callbacks) => callbacks.push(callback),
+          }
+        }
+
         match state.presentation {
           Presentation::Automatic => {
             let Ok(()) = state.present();
@@ -803,7 +911,9 @@ requests!(
           size: Size { width, height },
         });
       }
-      wl_surface::Request::Frame { callback } => init.init(callback, ()).done(1),
+      wl_surface::Request::Frame { callback } => {
+        state.frame_requests.push(init.init(callback, ()));
+      }
       _ => {}
     }
   }

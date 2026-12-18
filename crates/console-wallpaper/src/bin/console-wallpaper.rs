@@ -181,6 +181,16 @@ impl<Dependency: Host> Interpreter for Desktop<'_, Dependency> {
 
         WallpaperEvent::Weather(said)
       }
+      WallpaperEffect::PublishWeather(weather) => {
+        match scene::publish_weather(*weather).run(self.host.storage()) {
+          Ok(()) => {}
+          Err(fault) => {
+            console_core_logging::warn!("could not share weather with live wallpapers: {fault}");
+          }
+        }
+
+        return Ok(Vec::new());
+      }
       WallpaperEffect::Paint(picture) => {
         let Ok(event) = self.paint(picture, Motion::Play);
         event

@@ -12,7 +12,7 @@ use crate::hb::{
 };
 use alloc::boxed::Box;
 use core::convert::TryFrom;
-use read_fonts::{
+use console_core_font_reading::{
   tables::{
     aat,
     ankr::Ankr,

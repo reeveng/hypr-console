@@ -3,7 +3,7 @@
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
 use console_core_integer_sets::Overlap;
-use font_types::GlyphId;
+use console_core_font_types::GlyphId;
 
 use crate::{
   FontRead, ReadError, Tag,
@@ -29,7 +29,7 @@ use crate::tables::layout::{
 
 mod ctx {
   use console_core_never::Never;
-  use font_types::GlyphId;
+  use console_core_font_types::GlyphId;
   use std::collections::HashMap;
 
   use crate::{
@@ -365,10 +365,10 @@ impl Gsub<'_> {
     let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
     match lookup_list_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(());
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -403,12 +403,12 @@ impl Gsub<'_> {
     let Ok(feature_list_nullness) = feature_list_offset.nullness();
 
     match feature_list_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         let Ok(value_12) = IntSet::empty();
 
         return Ok(value_12);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -436,8 +436,8 @@ impl Gsub<'_> {
     let Ok(script_list_offset) = self.script_list_offset();
     let Ok(script_list_nullness) = script_list_offset.nullness();
     let feature_tables = match script_list_nullness {
-      font_types::Nullness::Null => font_types::Nullness::Null,
-      font_types::Nullness::NonNull => {
+      console_core_font_types::Nullness::Null => console_core_font_types::Nullness::Null,
+      console_core_font_types::Nullness::NonNull => {
         let Ok(feature_list_offset) = self.feature_list_offset();
         let Ok(feature_list_nullness) = feature_list_offset.nullness();
         feature_list_nullness
@@ -445,11 +445,11 @@ impl Gsub<'_> {
     };
 
     match feature_tables {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         let Ok(empty) = IntSet::empty();
         return Ok(empty);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -469,10 +469,10 @@ impl Gsub<'_> {
     let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
     match lookup_list_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(());
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -599,8 +599,8 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     let Ok(offset) = self.coverage_offset();
 
     match offset.nullness() {
-      Ok(font_types::Nullness::Null) => return Ok(()),
-      Ok(font_types::Nullness::NonNull) => {}
+      Ok(console_core_font_types::Nullness::Null) => return Ok(()),
+      Ok(console_core_font_types::Nullness::NonNull) => {}
     }
 
     let coverage = self.coverage()?;
@@ -669,8 +669,8 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => return Ok(()),
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::Null => return Ok(()),
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let Ok(glyph_count) = self.glyph_count();
@@ -744,8 +744,8 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => return Ok(()),
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::Null => return Ok(()),
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let Ok(sequence_count) = self.sequence_count();
@@ -844,8 +844,8 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => return Ok(()),
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::Null => return Ok(()),
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let Ok(alternate_set_count) = self.alternate_set_count();
@@ -944,8 +944,8 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => return Ok(()),
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::Null => return Ok(()),
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let Ok(ligature_set_count) = self.ligature_set_count();
@@ -1284,7 +1284,7 @@ fn selected_context_classes<'a>(
   ctx: &ClosureCtx,
 ) -> Result<Option<ContextClasses<'a>>, ReadError> {
   use console_core_integer_sets::Emptiness;
-  use font_types::Nullness;
+  use console_core_font_types::Nullness;
 
   let coverage_table = contextual.coverage()?;
   let coverage = match coverage_table {
@@ -1694,10 +1694,10 @@ where
     let Ok(extension_nullness) = extension_offset.nullness();
 
     match extension_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let extension = self.extension()?;
@@ -1736,10 +1736,10 @@ impl Intersect for SingleSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1754,10 +1754,10 @@ impl Intersect for SingleSubstFormat2<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1772,10 +1772,10 @@ impl Intersect for MultipleSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1790,10 +1790,10 @@ impl Intersect for AlternateSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1808,10 +1808,10 @@ impl Intersect for LigatureSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -1888,10 +1888,10 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let own_coverage = self.coverage()?;
@@ -2033,8 +2033,8 @@ mod tests {
 
   #[test]
   fn smoke_test() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::SIMPLE)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::SIMPLE_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::SIMPLE)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::SIMPLE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a"])?;
 
     check_closure(
@@ -2047,8 +2047,8 @@ mod tests {
 
   #[test]
   fn recursive() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::RECURSIVE)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::RECURSIVE)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a"])?;
     check_closure(&glyph_map, &result, &["a", "b", "c", "d"])?;
     Ok(())
@@ -2056,8 +2056,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_nop() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["three", "four", "e", "f"])?;
     check_closure(&glyph_map, &nop, &["three", "four", "e", "f"])?;
@@ -2066,8 +2066,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_chained_f1() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXTUAL_GLYPHS)?;
     let gsub6f1 = compute_closure(
       &gsub,
       &glyph_map,
@@ -2085,8 +2085,8 @@ mod tests {
 
   #[test]
   fn contextual_lookups_chained_f3() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXTUAL_GLYPHS)?;
     let gsub6f3 = compute_closure(&gsub, &glyph_map, &["space", "e"])?;
     check_closure(&glyph_map, &gsub6f3, &["space", "e", "e.2"])?;
 
@@ -2097,8 +2097,8 @@ mod tests {
 
   #[test]
   fn contextual_plain_f1() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXTUAL_GLYPHS)?;
     let gsub5f1 = compute_closure(&gsub, &glyph_map, &["a", "b"])?;
     check_closure(&glyph_map, &gsub5f1, &["a", "b", "a_b"])?;
     Ok(())
@@ -2106,8 +2106,8 @@ mod tests {
 
   #[test]
   fn contextual_plain_f3() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXTUAL_GLYPHS)?;
     let gsub5f3 = compute_closure(&gsub, &glyph_map, &["f", "g"])?;
     check_closure(&glyph_map, &gsub5f3, &["f", "g", "f.2"])?;
     Ok(())
@@ -2115,8 +2115,8 @@ mod tests {
 
   #[test]
   fn recursive_context() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::RECURSIVE_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["b", "B"])?;
     check_closure(&glyph_map, &nop, &["b", "B"])?;
@@ -2131,8 +2131,8 @@ mod tests {
 
   #[test]
   fn feature_variations() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::VARIATIONS_CLOSURE)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::VARIATIONS_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::VARIATIONS_CLOSURE)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::VARIATIONS_GLYPHS)?;
 
     let input = compute_closure(&gsub, &glyph_map, &["a"])?;
     check_closure(&glyph_map, &input, &["a", "b", "c"])?;
@@ -2141,8 +2141,8 @@ mod tests {
 
   #[test]
   fn chain_context_format3() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CHAIN_CONTEXT_FORMAT3_BITS)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CHAIN_CONTEXT_FORMAT3_BITS)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["c", "z"])?;
     check_closure(&glyph_map, &nop, &["c", "z"])?;
@@ -2154,9 +2154,9 @@ mod tests {
 
   #[test]
   fn closure_ignore_unreachable_glyphs() -> Result<(), Failure> {
-    let font = FontRef::new(font_test_data::closure::CONTEXT_ONLY_REACHABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::closure::CONTEXT_ONLY_REACHABLE)?;
     let gsub = font.gsub()?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a", "b", "c", "d", "e", "f", "period"])?;
     check_closure(
       &glyph_map,
@@ -2168,8 +2168,8 @@ mod tests {
 
   #[test]
   fn cyclical_context() -> Result<(), Failure> {
-    let gsub = get_gsub(font_test_data::closure::CYCLIC_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(font_test_data::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let gsub = get_gsub(console_core_font_fixtures::closure::CYCLIC_CONTEXTUAL)?;
+    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["a", "b", "c"])?;
     check_closure(&glyph_map, &nop, &["a", "b", "c"])?;
@@ -2178,7 +2178,7 @@ mod tests {
 
   #[test]
   fn collect_all_features() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::closure::CONTEXTUAL)?;
+    let font = FontRef::new(console_core_font_fixtures::closure::CONTEXTUAL)?;
     let gsub = font.gsub()?;
     let ret = gsub.collect_features(
       &{
@@ -2209,7 +2209,7 @@ mod tests {
   #[test]
   fn collect_all_features_with_feature_filter()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::closure::CONTEXTUAL)?;
+    let font = FontRef::new(console_core_font_fixtures::closure::CONTEXTUAL)?;
     let gsub = font.gsub()?;
 
     let Ok(mut feature_tags) = IntSet::empty();
@@ -2241,7 +2241,7 @@ mod tests {
   #[test]
   fn collect_all_features_with_script_filter()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::closure::CONTEXTUAL)?;
+    let font = FontRef::new(console_core_font_fixtures::closure::CONTEXTUAL)?;
     let gsub = font.gsub()?;
 
     let Ok(mut script_tags) = IntSet::empty();

@@ -11,7 +11,7 @@ use super::{
 };
 use alloc::vec::Vec;
 use core::ops::Range;
-use raw::{
+use console_core_font_reading::{
   tables::glyf::{PointFlags, PointMarker},
   types::{F2Dot14, F26Dot6},
 };
@@ -121,7 +121,7 @@ impl Point {
   pub fn is_on_curve(&self) -> bool {
     matches!(
       self.flags.curve_membership(),
-      read_fonts::tables::glyf::CurveMembership::OnCurve
+      console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     )
   }
 
@@ -421,8 +421,8 @@ impl Outline {
     for i in 0..points.len() {
       let point = points[i];
       match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
-        read_fonts::Presence::Present => continue,
-        read_fonts::Presence::Absent => {}
+        console_core_font_reading::Presence::Present => continue,
+        console_core_font_reading::Presence::Absent => {}
       }
       match point.in_dir == Direction::None && point.out_dir == Direction::None {
         true => {
@@ -471,12 +471,12 @@ impl Outline {
       let point = points[i];
       let mut make_weak = false;
       match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
-        read_fonts::Presence::Present => continue,
-        read_fonts::Presence::Absent => {}
+        console_core_font_reading::Presence::Present => continue,
+        console_core_font_reading::Presence::Absent => {}
       }
       match !matches!(
         point.flags.curve_membership(),
-        read_fonts::tables::glyf::CurveMembership::OnCurve
+        console_core_font_reading::tables::glyf::CurveMembership::OnCurve
       ) {
         true => {
           make_weak = true;
@@ -721,7 +721,7 @@ mod tests {
   use super::super::super::{DrawSettings, pen::SvgPen};
   use super::*;
   use crate::{MetadataProvider, prelude::Size};
-  use raw::{FontRef, TableProvider, types::GlyphId};
+  use console_core_font_reading::{FontRef, TableProvider, types::GlyphId};
 
   #[test]
   fn direction_from_vectors() {
@@ -773,7 +773,7 @@ mod tests {
 
   #[test]
   fn fill_outline() {
-    let outline = make_outline(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
+    let outline = make_outline(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
     use Direction::*;
     let expected = &[
       (107, 0, Left, Left, 3),
@@ -843,10 +843,10 @@ mod tests {
 
   #[test]
   fn orientation() {
-    let tt_outline = make_outline(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
+    let tt_outline = make_outline(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
 
     assert_eq!(tt_outline.orientation, Some(Orientation::CounterClockwise));
-    let ps_outline = make_outline(font_test_data::CANTARELL_VF_TRIMMED, 4);
+    let ps_outline = make_outline(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 4);
 
     assert_eq!(ps_outline.orientation, Some(Orientation::Clockwise));
   }
@@ -862,42 +862,42 @@ mod tests {
 
   #[test]
   fn mostly_off_curve_to_path_scan_backward() {
-    compare_path_conversion(font_test_data::MOSTLY_OFF_CURVE, PathStyle::FreeType);
+    compare_path_conversion(console_core_font_fixtures::MOSTLY_OFF_CURVE, PathStyle::FreeType);
   }
 
   #[test]
   fn mostly_off_curve_to_path_scan_forward() {
-    compare_path_conversion(font_test_data::MOSTLY_OFF_CURVE, PathStyle::HarfBuzz);
+    compare_path_conversion(console_core_font_fixtures::MOSTLY_OFF_CURVE, PathStyle::HarfBuzz);
   }
 
   #[test]
   fn starting_off_curve_to_path_scan_backward() {
-    compare_path_conversion(font_test_data::STARTING_OFF_CURVE, PathStyle::FreeType);
+    compare_path_conversion(console_core_font_fixtures::STARTING_OFF_CURVE, PathStyle::FreeType);
   }
 
   #[test]
   fn starting_off_curve_to_path_scan_forward() {
-    compare_path_conversion(font_test_data::STARTING_OFF_CURVE, PathStyle::HarfBuzz);
+    compare_path_conversion(console_core_font_fixtures::STARTING_OFF_CURVE, PathStyle::HarfBuzz);
   }
 
   #[test]
   fn cubic_to_path_scan_backward() {
-    compare_path_conversion(font_test_data::CUBIC_GLYF, PathStyle::FreeType);
+    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::FreeType);
   }
 
   #[test]
   fn cubic_to_path_scan_forward() {
-    compare_path_conversion(font_test_data::CUBIC_GLYF, PathStyle::HarfBuzz);
+    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::HarfBuzz);
   }
 
   #[test]
   fn cff_to_path_scan_backward() {
-    compare_path_conversion(font_test_data::CANTARELL_VF_TRIMMED, PathStyle::FreeType);
+    compare_path_conversion(console_core_font_fixtures::CANTARELL_VF_TRIMMED, PathStyle::FreeType);
   }
 
   #[test]
   fn cff_to_path_scan_forward() {
-    compare_path_conversion(font_test_data::CANTARELL_VF_TRIMMED, PathStyle::HarfBuzz);
+    compare_path_conversion(console_core_font_fixtures::CANTARELL_VF_TRIMMED, PathStyle::HarfBuzz);
   }
 
   /// Ensures autohint path conversion matches the base scaler path

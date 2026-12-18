@@ -1,6 +1,6 @@
 //! Parsing for CFF FDSelect tables.
 
-use font_types::GlyphId;
+use console_core_font_types::GlyphId;
 
 pub use super::v1::FdSelect;
 
@@ -94,11 +94,11 @@ impl FdSelect<'_> {
 
 #[cfg(test)]
 mod tests {
-  use font_test_data::bebuffer::BeBuffer;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
 
   use super::{FdSelect, GlyphId};
   use crate::FontRead;
-  use std::ops::Range;
+  use core::ops::Range;
 
   #[test]
   fn select_font_index() -> ::core::result::Result<(), crate::test_support::Failure> {
@@ -148,7 +148,7 @@ mod tests {
     let glyph_count = last.end;
     Ok({
       let format0 = {
-        let mut buf = font_test_data::bebuffer::BeBuffer::default();
+        let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
         buf.extend([0u8]);
 
         let Ok(length) = console_core_number_conversion::index(glyph_count);
@@ -172,7 +172,7 @@ mod tests {
         buf
       };
       let format3 = {
-        let mut buf = font_test_data::bebuffer::BeBuffer::default();
+        let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
         buf.extend([3u8]);
 
         buf.extend([({
@@ -188,7 +188,7 @@ mod tests {
         buf
       };
       let format4 = {
-        let mut buf = font_test_data::bebuffer::BeBuffer::default();
+        let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
         buf.extend([4u8]);
 
         buf.extend([({

@@ -838,7 +838,7 @@ impl<'a> MultiItemVariationData<'a> {
 
 #[cfg(test)]
 mod tests {
-  use font_types::GlyphId16;
+  use console_core_font_types::GlyphId16;
 
   use crate::FontData;
   use crate::types::{F2Dot14, Matrix};
@@ -927,7 +927,7 @@ mod tests {
   }
 
   fn font_with_empty_axis_indices() -> Result<Vec<u8>, ReadError> {
-    let mut bytes = font_test_data::varc::CJK_6868.to_vec();
+    let mut bytes = console_core_font_fixtures::varc::CJK_6868.to_vec();
     let (varc_offset, _) = sfnt_table_range(&bytes, *b"VARC")?;
     let field = varc_offset.checked_add(16).ok_or(ReadError::OutOfBounds)?;
     let Ok(data) = FontData::new(&bytes);
@@ -954,7 +954,7 @@ mod tests {
 
   #[test]
   fn read_cjk_0x6868() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     table.coverage()?;
     ::core::result::Result::Ok(())
@@ -962,7 +962,7 @@ mod tests {
 
   #[test]
   fn identify_all_conditional_types() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     let conditions = table.conditions()?;
 
@@ -982,7 +982,7 @@ mod tests {
   #[test]
   fn read_condition_format1_axis_range()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1026,7 +1026,7 @@ mod tests {
   #[test]
   fn read_condition_format2_variable_value()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1056,7 +1056,7 @@ mod tests {
 
   #[test]
   fn read_condition_format3_and() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1093,7 +1093,7 @@ mod tests {
 
   #[test]
   fn read_condition_format4_or() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1130,7 +1130,7 @@ mod tests {
 
   #[test]
   fn read_condition_format5_negate() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1165,7 +1165,7 @@ mod tests {
 
   #[test]
   fn read_axis_indices_list() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(table.axis_indices_count(), ::core::result::Result::Ok(2));
     assert_eq!(
@@ -1184,7 +1184,7 @@ mod tests {
   #[test]
   fn compute_sparse_region_scalar_handles_boundaries_and_products()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let varc = font.varc()?;
     let store = crate::test_support::fixture_value(
       match varc.multi_var_store() {
@@ -1249,7 +1249,7 @@ mod tests {
   #[test]
   fn axis_indices_offset_out_of_bounds_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let mut bytes = font_test_data::varc::CJK_6868.to_vec();
+    let mut bytes = console_core_font_fixtures::varc::CJK_6868.to_vec();
     let (varc_offset, varc_len) = sfnt_table_range(&bytes, *b"VARC")?;
 
     let axis_indices_offset = varc_offset.checked_add(16).ok_or(ReadError::OutOfBounds)?;
@@ -1266,7 +1266,7 @@ mod tests {
   #[test]
   fn var_composite_glyphs_offset_out_of_bounds_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let mut bytes = font_test_data::varc::CJK_6868.to_vec();
+    let mut bytes = console_core_font_fixtures::varc::CJK_6868.to_vec();
     let (varc_offset, varc_len) = sfnt_table_range(&bytes, *b"VARC")?;
 
     let glyphs_offset = varc_offset.checked_add(20).ok_or(ReadError::OutOfBounds)?;
@@ -1283,7 +1283,7 @@ mod tests {
   #[test]
   fn parse_component_with_missing_translate_data_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
 
     let Ok(data) = FontData::new(&[0x10, 0x00, 0x01]);
@@ -1301,7 +1301,7 @@ mod tests {
   #[test]
   fn parse_component_with_invalid_axis_indices_index_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
 
     let Ok(data) = FontData::new(&[0x02, 0x00, 0x01, 0x7F]);
@@ -1319,7 +1319,7 @@ mod tests {
   #[test]
   fn parse_component_reserved_fields_are_consumed()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
 
     let flags = 0x0001_8010_u32;
@@ -1360,7 +1360,7 @@ mod tests {
   #[test]
   fn parse_component_reserved_fields_truncation_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
 
     let flags = 0x0001_8010_u32;
@@ -1394,7 +1394,7 @@ mod tests {
 
   #[test]
   fn parse_component_gid_is_24bit_path() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::GID_IS_24BIT.bits();
@@ -1427,7 +1427,7 @@ mod tests {
   #[test]
   fn parse_component_gid_is_24bit_truncation_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::GID_IS_24BIT.bits();
@@ -1498,7 +1498,7 @@ mod tests {
   #[test]
   fn parse_component_with_axes_nonzero_count_consumes_axis_values()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(
       match table.axis_indices(1) {
@@ -1543,7 +1543,7 @@ mod tests {
   #[test]
   fn parse_component_scale_x_only_applies_to_scale_y()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::HAVE_SCALE_X.bits();
@@ -1572,7 +1572,7 @@ mod tests {
   #[test]
   fn parse_component_scale_x_and_scale_y_are_independent()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let Ok(bits) = super::VarcFlags::HAVE_SCALE_X.bits();
     let Ok(have_scale_y_bits) = super::VarcFlags::HAVE_SCALE_Y.bits();
@@ -1604,7 +1604,7 @@ mod tests {
   #[test]
   fn parse_component_multibyte_condition_and_var_indices()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let Ok(bits) = super::VarcFlags::HAVE_CONDITION.bits();
     let Ok(axis_values_have_variation_bits) = super::VarcFlags::AXIS_VALUES_HAVE_VARIATION.bits();
@@ -1660,7 +1660,7 @@ mod tests {
   #[test]
   fn parse_component_truncated_multibyte_condition_index_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::HAVE_CONDITION.bits();
@@ -1736,7 +1736,7 @@ mod tests {
   #[test]
   fn parse_component_axes_truncated_i16_payload_detected_on_fetch()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(
       match table.axis_indices(1) {
@@ -1785,7 +1785,7 @@ mod tests {
   #[test]
   fn parse_component_axes_truncated_i32_payload_detected_on_fetch()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(
       match table.axis_indices(1) {
@@ -1834,7 +1834,7 @@ mod tests {
   #[test]
   fn parse_component_axes_payload_overshoot_causes_following_field_error()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::varc::CONDITIONALS)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(
       match table.axis_indices(1) {
@@ -1882,7 +1882,7 @@ mod tests {
   fn generated_condition_varints_roundtrip()
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::varc::CJK_6868),
+      FontRef::new(console_core_font_fixtures::varc::CJK_6868),
       "fixture value",
     )?;
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;
@@ -1931,7 +1931,7 @@ mod tests {
   fn generated_axis_values_single_run_roundtrip()
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::varc::CONDITIONALS),
+      FontRef::new(console_core_font_fixtures::varc::CONDITIONALS),
       "fixture value",
     )?;
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;
@@ -2067,7 +2067,7 @@ mod tests {
   fn parse_component_truncated_condition_varint_boundaries_error()
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::varc::CJK_6868),
+      FontRef::new(console_core_font_fixtures::varc::CJK_6868),
       "fixture value",
     )?;
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;
@@ -2108,7 +2108,7 @@ mod tests {
 
   #[test]
   fn read_glyph_6868() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let gid = crate::test_support::fixture_value(
       match font.cmap() {
         ::core::result::Result::Ok(read_value) => read_value,
@@ -2347,7 +2347,7 @@ mod tests {
   #[test]
   fn read_multivar_store_region_list() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let font = FontRef::new(font_test_data::varc::CJK_6868)?;
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
     let varstore = crate::test_support::fixture_value(
       match table.multi_var_store() {
@@ -2425,7 +2425,7 @@ mod tests {
   fn read_multivar_store_delta_sets() -> ::core::result::Result<(), crate::test_support::Failure>
   {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::varc::CJK_6868),
+      FontRef::new(console_core_font_fixtures::varc::CJK_6868),
       "fixture value",
     )?;
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;

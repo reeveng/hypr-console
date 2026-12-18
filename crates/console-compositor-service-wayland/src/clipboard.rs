@@ -18,7 +18,10 @@ use console_wayland::server::{
 };
 use std::collections::HashMap;
 
+mod control;
 mod drag;
+mod primary;
+use control::Selection;
 pub use drag::{DragProgress, DragStart};
 
 #[derive(Default)]
@@ -160,21 +163,29 @@ impl<Client: Clone + Eq> SingleEffectMachine for Delivery<Client> {
 }
 
 pub enum Offer {
-  Selection(wl_data_source::WlDataSource),
+  Selection(Selection),
   Drag,
 }
 
 #[derive(Default)]
 pub struct Clipboard {
+  primary: primary::Primary,
   devices: Vec<wl_data_device::WlDataDevice>,
   sources: HashMap<ObjectId, Source>,
-  selected: Option<wl_data_source::WlDataSource>,
+  selected: Option<Selection>,
+  watchers: Vec<control::Watcher>,
   delivery: Delivery<ClientId>,
   dragging: Option<drag::Active>,
   drops: HashMap<ObjectId, drag::Dropped>,
 }
 
 impl Clipboard {
+  pub fn recipients(&self) -> Result<u64, Never> {
+    let Ok(primary) = self.primary.recipients();
+    let Ok(clipboard) = console_core_number_conversion::fixed_index(self.devices.len());
+    Ok(primary.saturating_add(clipboard))
+  }
+
   fn advance(
     &mut self,
     request: DeliveryRequest<ClientId>,
@@ -196,6 +207,7 @@ impl Clipboard {
     display: &DisplayHandle,
     focus: Option<ClientId>,
   ) -> Result<(), Never> {
+    let Ok(()) = self.primary.refresh(display, focus.as_ref(), &self.sources);
     let Ok(delivery) = self.advance(DeliveryRequest::Refresh(focus));
     let focused = match delivery {
       Some(SendSelection(focused)) => focused,
@@ -203,9 +215,10 @@ impl Clipboard {
     };
 
     let selected = self.selected.as_ref().and_then(|source| {
+      let Ok(source_id) = source.id();
       self
         .sources
-        .get(&source.id())
+        .get(&source_id)
         .map(|contents| (source, contents))
     });
 
@@ -255,9 +268,13 @@ impl Clipboard {
       ::core::option::Option::None => {}
     }
 
+    self.replace_selection(source.map(Selection::Client))
+  }
+
+  fn replace_selection(&mut self, source: Option<Selection>) -> Result<(), Never> {
     match core::mem::replace(&mut self.selected, source) {
       Some(previous) => {
-        previous.cancelled();
+        let Ok(()) = previous.cancelled();
       }
       ::core::option::Option::None => {}
     }
@@ -270,7 +287,7 @@ fn send_offer(
   display: &DisplayHandle,
   client: &Client,
   device: &wl_data_device::WlDataDevice,
-  source: &wl_data_source::WlDataSource,
+  source: &Selection,
   contents: &Source,
 ) -> Result<(), Never> {
   let Ok(offered) = create_offer(
@@ -320,6 +337,8 @@ fn create_offer(
 }
 
 pub fn register(display: &DisplayHandle) -> Result<(), Never> {
+  let Ok(()) = control::register(display);
+  let Ok(()) = primary::register(display);
   let _global =
     display.create_global::<Desktop, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
 
@@ -434,7 +453,11 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for Desktop {
     let destroyed = state
       .clipboard
       .selected
-      .take_if(|selected| selected == resource);
+      .take_if(|selected| {
+        let Ok(id) = selected.id();
+
+        id == resource.id()
+      });
 
     match destroyed {
       Some(source) => {
@@ -442,6 +465,15 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for Desktop {
         let Ok(()) = state.clipboard.changed();
       }
       None => {}
+    }
+  }
+}
+
+impl Desktop {
+  fn selection_access(&self, device: ObjectId, serial: u32) -> Result<SelectionAccess, Never> {
+    match (&self.seat, self.lock_status()) {
+      (Some(seat), Ok(LockStatus::Unlocked)) => seat.selection_access(device, serial),
+      (None, _) | (_, Ok(LockStatus::Locked)) => Ok(SelectionAccess::Denied),
     }
   }
 }
@@ -463,17 +495,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Desktop {
 
     match (resource.version(), request) {
       (REQ_SET_SELECTION_SINCE.., Request::SetSelection { source, serial }) => {
-        let available = state
-          .seat
-          .as_ref()
-          .filter(|_| matches!(state.lock_status(), Ok(LockStatus::Unlocked)));
-        let access = match available {
-          Some(seat) => {
-            let Ok(access) = seat.selection_access(resource.id(), serial);
-            access
-          }
-          None => SelectionAccess::Denied,
-        };
+        let Ok(access) = state.selection_access(resource.id(), serial);
 
         match access {
           SelectionAccess::Granted => {
@@ -568,16 +590,19 @@ impl Dispatch<wl_data_offer::WlDataOffer, Offer> for Desktop {
         let Ok(focused) = state.clipboard_client();
         let clipboard = &state.clipboard;
         let receiving = clipboard.selected.as_ref().filter(|source| {
+          let Ok(source_id) = source.id();
           focused == Some(client.id())
             && *source == source_offered
             && clipboard
               .sources
-              .get(&source.id())
+              .get(&source_id)
               .is_some_and(|contents| contents.formats.contains(&mime_type))
         });
 
         match receiving {
-          Some(source) => source.send(mime_type, std::os::fd::AsFd::as_fd(&fd)),
+          Some(source) => {
+            let Ok(()) = source.send(mime_type, std::os::fd::AsFd::as_fd(&fd));
+          }
           None => {}
         }
       }

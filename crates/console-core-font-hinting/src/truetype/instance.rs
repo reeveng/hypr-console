@@ -13,7 +13,7 @@ use super::{
 };
 use alloc::vec::Vec;
 use console_core_never::Never;
-use read_fonts::{
+use console_core_font_reading::{
   TableProvider,
   types::{F2Dot14, F26Dot6, Fixed, Point},
 };
@@ -403,14 +403,14 @@ struct OutlineValidation {
 mod tests {
   use super::{super::FontProgram, HintInstance};
   use crate::{HintError, HintErrorKind, HintOutline};
-  use read_fonts::{
+  use console_core_font_reading::{
     FontRef,
     types::{F2Dot14, F26Dot6, GlyphId, Point},
   };
 
   #[test]
-  fn invalid_caller_buffers_report_errors() -> Result<(), read_fonts::ReadError> {
-    let font = FontRef::new(font_test_data::CVAR)?;
+  fn invalid_caller_buffers_report_errors() -> Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::CVAR)?;
     let font_program = FontProgram::new(&font)?;
     let mut scaled = [Point::<F26Dot6>::default(); 4];
     let mut phantom = [Point::<F26Dot6>::default(); 4];
@@ -482,7 +482,7 @@ mod tests {
   fn scaled_cvar_cvt() -> Result<(), crate::TestFailure> {
     use crate::test_support::Required;
 
-    let font = FontRef::new(font_test_data::CVAR).required()?;
+    let font = FontRef::new(console_core_font_fixtures::CVAR).required()?;
     let font_program = FontProgram::new(&font).required()?;
     let mut instance = HintInstance::default();
     let coords = [0.5, -0.5].map(|input| {
@@ -497,7 +497,7 @@ mod tests {
         &font_program,
         crate::Scale {
           factor: ({
-            let Ok(value) = read_fonts::types::Fixed::from_bits(scale);
+            let Ok(value) = console_core_font_reading::types::Fixed::from_bits(scale);
             value
           }),
           ppem,

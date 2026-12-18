@@ -106,7 +106,7 @@ impl Desktop {
       None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
     self.arrangement = Arrangement::Pending;
 
     Ok(())
@@ -129,6 +129,7 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     attachment: Attachment,
+    damage: Option<Rectangle<u32>>,
   ) -> Result<(), Never> {
     let layer = match self
       .layers
@@ -160,7 +161,7 @@ impl Desktop {
         let Ok(()) = self.dismiss_popup_children(&id);
       }
       Ok(layer_shell::Content::Read) => {
-        let Ok(()) = self.read_layer_buffer(surface, &attachment);
+        let Ok(()) = self.read_layer_buffer(surface, &attachment, damage);
       }
       Err(error) => layer
         .wire
@@ -174,27 +175,57 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     attachment: &Attachment,
+    damage: Option<Rectangle<u32>>,
   ) -> Result<(), Never> {
     let buffer = match attachment {
       Attachment::Buffer(buffer) => buffer,
       Attachment::Unchanged | Attachment::Detach => return Ok(()),
     };
-    let Ok(frame) = copy_surface_buffer(surface, buffer);
-    let Ok(found) = self.surface_mut(&surface.id());
+    let Ok(found) = self.surfaces.get_mut(&surface.id());
 
-    match (found, frame) {
-      (Some(slot), Some(pixels)) => slot.cached = Content::Pixels(pixels),
-      (None, _) | (_, None) => {}
+    match found {
+      Some(slot) => {
+        let Ok(update) = copy_surface_buffer_into(
+          surface,
+          buffer,
+          &mut slot.frame,
+          damage,
+          &self.pixel_conversion,
+        );
+
+        let Ok(()) = slot.cache_update(update);
+      }
+      None => {}
     }
 
     Ok(())
   }
 
   pub(super) fn arrange_layers(&mut self) -> Result<(), Never> {
+    match self.layers.as_slice() {
+      [] => {
+        for display in &self.outputs {
+          let Ok(full) = display.area();
+
+          match Equality::from(self.layer_work_areas.get(&display.id) == Some(&full)) {
+            Equality::Equal => {}
+            Equality::Unequal => {
+              let _previous = self.layer_work_areas.insert(display.id, full);
+              self.arrangement = Arrangement::Pending;
+            }
+          }
+        }
+
+        return Ok(());
+      }
+      [_, ..] => {}
+    }
+
     let Ok(outputs) = self.displays();
     let displays: Vec<_> = outputs.collect();
     let mapped = self
       .surfaces
+      .entries
       .iter()
       .filter_map(|(id, slot)| slot.frame.as_ref().map(|_| id.clone()))
       .collect();

@@ -1,9 +1,9 @@
 use console_core_computer_concepts::Equality;
 use console_core_scalable_vector_graphics_values::Color;
-use skrifa::instance::LocationRef;
-use skrifa::prelude::Size;
-use skrifa::raw::types::Point;
-use skrifa::{
+use console_core_font_metrics::instance::LocationRef;
+use console_core_font_metrics::prelude::Size;
+use console_core_font_metrics::console_core_font_reading::types::Point;
+use console_core_font_metrics::{
   MetadataProvider,
   color::{Brush, ColorStop, Extend, Transform},
   outline::DrawSettings,
@@ -79,7 +79,7 @@ fn append_path_command(
   Ok(())
 }
 
-impl skrifa::outline::OutlinePen for Builder<'_> {
+impl console_core_font_metrics::outline::OutlinePen for Builder<'_> {
   fn move_to(&mut self, x: f32, y: f32) {
     let Ok(()) = self.add_point(Point { x, y });
     let Ok(()) = append_path_command(self.path, format_args!("M {x} {y} "));
@@ -182,7 +182,7 @@ impl XmlWriterExt for console_core_extensible_markup_writer::XmlWriter {
 }
 
 pub(crate) struct GlyphPainter<'a> {
-  pub(crate) font: &'a skrifa::FontRef<'a>,
+  pub(crate) font: &'a console_core_font_metrics::FontRef<'a>,
 
   pub(crate) location: LocationRef<'a>,
   pub(crate) svg: &'a mut console_core_extensible_markup_writer::XmlWriter,
@@ -467,7 +467,7 @@ impl GlyphPainter<'_> {
 
   fn outline_glyph(
     &mut self,
-    glyph_id: skrifa::GlyphId,
+    glyph_id: console_core_font_metrics::GlyphId,
   ) -> Result<Option<console_core_paths::FloatRectangle>, Never> {
     self.path_buf.clear();
     self.outline_transform = self.transform;
@@ -583,7 +583,7 @@ impl GlyphPainter<'_> {
   }
 }
 
-impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
+impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
   fn push_transform(&mut self, transform: Transform) {
     self.transforms_stack.push(self.transform);
     self.transform = self.transform * transform;
@@ -600,7 +600,7 @@ impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
 
   fn fill_glyph(
     &mut self,
-    glyph_id: skrifa::GlyphId,
+    glyph_id: console_core_font_metrics::GlyphId,
     brush_transform: Option<Transform>,
     brush: Brush<'_>,
   ) {
@@ -618,7 +618,7 @@ impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
     }
   }
 
-  fn push_clip_glyph(&mut self, glyph_id: skrifa::GlyphId) {
+  fn push_clip_glyph(&mut self, glyph_id: console_core_font_metrics::GlyphId) {
     let Ok(bounds) = self.outline_glyph(glyph_id);
 
     let path = self.path_buf.clone();
@@ -628,7 +628,7 @@ impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
     self.clip_stack.push(root_bounds);
   }
 
-  fn push_clip_box(&mut self, clip_box: skrifa::raw::types::BoundingBox<f32>) {
+  fn push_clip_box(&mut self, clip_box: console_core_font_metrics::console_core_font_reading::types::BoundingBox<f32>) {
     let x_min = clip_box.x_min;
     let x_max = clip_box.x_max;
     let y_min = clip_box.y_min;
@@ -707,8 +707,8 @@ impl<'a> skrifa::color::ColorPainter for GlyphPainter<'a> {
     let Ok(()) = self.paint_brush(brush);
   }
 
-  fn push_layer(&mut self, composite_mode: skrifa::color::CompositeMode) {
-    use skrifa::color::CompositeMode;
+  fn push_layer(&mut self, composite_mode: console_core_font_metrics::color::CompositeMode) {
+    use console_core_font_metrics::color::CompositeMode;
 
     let composite_mode_2 = match composite_mode {
       CompositeMode::SrcOver => "normal",

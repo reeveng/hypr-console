@@ -455,6 +455,33 @@ pub enum AnimationFrame {
 
 struct AnimationCallback;
 
+enum Upload<'pixels> {
+  Retained(BufferRevision),
+  Packed(&'pixels [u8]),
+}
+
+pub struct UploadedFrame(std::fs::File);
+
+impl UploadedFrame {
+  #[doc = "Read the last submitted pixels before submitting a replacement."]
+  pub fn read(&self, pixels: &mut [u8]) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    self.0.read_exact_at(pixels, 0)
+  }
+}
+
+pub enum OpaqueUpload {
+  Submitted(UploadedFrame),
+  Waiting,
+  Unsupported,
+}
+
+enum FramePacing {
+  Independent,
+  RequestCallback,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Damage {
   pub at: Point<i32>,
@@ -762,6 +789,7 @@ struct Frame {
 enum Reuse {
   Writable,
   Retained,
+  Opaque,
 }
 
 enum RegionPixels<'a> {
@@ -794,14 +822,26 @@ impl Frame {
     hand: &QueueHandle<Bound>,
     size: Size<u32>,
   ) -> Result<Frame, SurfaceError> {
-    let storage =
-      ShmBuffer::new(shm, hand, size, wl_shm::Format::Argb8888).map_err(SurfaceError::Memory)?;
+    Self::allocate(shm, hand, size, Reuse::Writable)
+  }
+
+  fn allocate(
+    shm: &wl_shm::WlShm,
+    hand: &QueueHandle<Bound>,
+    size: Size<u32>,
+    reuse: Reuse,
+  ) -> Result<Frame, SurfaceError> {
+    let format = match reuse {
+      Reuse::Opaque => wl_shm::Format::Xrgb8888,
+      Reuse::Writable | Reuse::Retained => wl_shm::Format::Argb8888,
+    };
+    let storage = ShmBuffer::new(shm, hand, size, format).map_err(SurfaceError::Memory)?;
 
     Ok(Frame {
       storage,
       size,
       ownership: Ownership::default(),
-      reuse: Reuse::Writable,
+      reuse,
     })
   }
 
@@ -831,6 +871,7 @@ fn free(
   hand: &QueueHandle<Bound>,
   device: Size<u32>,
 ) -> Result<Frame, SurfaceError> {
+  spare.retain(|frame| frame.reuse != Reuse::Opaque);
   let Ok((taken, kept)) = pick_free(std::mem::take(spare), device, |frame| {
     let Ok(held) = frame.ownership.held();
     (frame.size, held)
@@ -850,11 +891,21 @@ fn retained_frame(
   hand: &QueueHandle<Bound>,
   device: Size<u32>,
 ) -> Result<Option<Frame>, SurfaceError> {
+  frame_for(spare, shm, hand, device, Reuse::Writable)
+}
+
+fn frame_for(
+  spare: &mut Vec<Frame>,
+  shm: &wl_shm::WlShm,
+  hand: &QueueHandle<Bound>,
+  device: Size<u32>,
+  reuse: Reuse,
+) -> Result<Option<Frame>, SurfaceError> {
   spare.retain(|frame| frame.size == device);
 
   match spare
     .iter()
-    .rposition(|frame| frame.ownership.held() == Ok(Buffer::Released))
+    .rposition(|frame| frame.reuse == reuse && frame.ownership.held() == Ok(Buffer::Released))
   {
     Some(position) => {
       #[cfg_attr(
@@ -867,8 +918,8 @@ fn retained_frame(
       let frame = spare.swap_remove(position);
       Ok(Some(frame))
     }
-    None => match spare.len() {
-      0..=1 => Frame::new(shm, hand, device).map(Some),
+    None => match spare.iter().filter(|frame| frame.reuse == reuse).count() {
+      0..=1 => Frame::allocate(shm, hand, device, reuse).map(Some),
       _ => Ok(None),
     },
   }
@@ -2848,7 +2899,9 @@ impl Surface {
     update: impl FnOnce(&mut Retained, Size<u32>) -> io::Result<()>,
   ) -> impl crate::Effect<Visible, SurfaceError, Self> {
     move |presentation: &mut Self| {
-      presentation.draw_retained_using(&mut (), |retained, size, ()| update(retained, size))
+      presentation.draw_retained_using(FramePacing::Independent, &mut (), |retained, size, ()| {
+        update(retained, size)
+      })
     }
   }
 
@@ -2859,17 +2912,30 @@ impl Surface {
   ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
   {
     move |(surface, dependency): &mut (&mut Self, &mut Dependency)| {
-      surface.draw_retained_using(*dependency, update)
+      surface.draw_retained_using(FramePacing::Independent, *dependency, update)
+    }
+  }
+
+  #[doc = "Submit retained pixels and request the next animation frame in the same commit."]
+  #[doc = "Wait for animation_frame to become ready before drawing the next frame."]
+  #[must_use]
+  pub fn draw_retained_paced_with<'surface, 'drawing, Dependency>(
+    update: impl FnOnce(&mut Retained, Size<u32>, &mut Dependency) -> io::Result<()>,
+  ) -> impl crate::Effect<Visible, SurfaceError, (&'surface mut Self, &'drawing mut Dependency)>
+  {
+    move |(surface, dependency): &mut (&mut Self, &mut Dependency)| {
+      surface.draw_retained_using(FramePacing::RequestCallback, *dependency, update)
     }
   }
 
   fn draw_retained_using<Dependency>(
     &mut self,
+    pacing: FramePacing,
     dependency: &mut Dependency,
     update: impl FnOnce(&mut Retained, Size<u32>, &mut Dependency) -> io::Result<()>,
   ) -> Result<Visible, SurfaceError> {
-    let (logical, up) = match (self.bound.logical, self.bound.up.as_ref()) {
-      (Some(logical), Some(up)) => (logical, up),
+    let logical = match (self.bound.logical, self.bound.up.as_ref()) {
+      (Some(logical), Some(_)) => logical,
       (None, _) | (_, None) => return Ok(Visible::NotYet),
     };
     let Ok(device) = self.bound.scale.device(logical);
@@ -2902,8 +2968,54 @@ impl Surface {
     let Ok(pending_damage) = self.bound.retained.damage_since(shown);
 
     match pending_damage {
-      Change::Clean => return Ok(Visible::Yes),
+      Change::Clean => {
+        match pacing {
+          FramePacing::RequestCallback => self.perform(Self::pace_animation())?,
+          FramePacing::Independent => {}
+        }
+
+        return Ok(Visible::Yes);
+      }
       Change::Partial(_) | Change::Full => {}
+    }
+
+    self.upload(device, Upload::Retained(shown), pacing, painting)
+  }
+
+  #[doc = "Send a complete packed ARGB8888 frame without building a retained copy."]
+  #[doc = "Retry with current pixels after a release if no buffer was available."]
+  #[must_use]
+  pub fn draw_packed_paced(
+    size: Size<u32>,
+    pixels: &[u8],
+  ) -> impl crate::Effect<Visible, SurfaceError, Self> {
+    move |surface: &mut Self| {
+      let Ok(painting) = start_painting(surface.bound.timing.as_ref());
+      surface.upload(
+        size,
+        Upload::Packed(pixels),
+        FramePacing::RequestCallback,
+        painting,
+      )
+    }
+  }
+
+  fn upload(
+    &mut self,
+    device: Size<u32>,
+    source: Upload<'_>,
+    pacing: FramePacing,
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<Visible, SurfaceError> {
+    let logical = match (self.bound.logical, self.bound.up.as_ref()) {
+      (Some(logical), Some(_)) => logical,
+      (None, _) | (_, None) => return Ok(Visible::NotYet),
+    };
+    let Ok(expected) = self.bound.scale.device(logical);
+
+    match Equality::from(device == expected) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(Visible::NotYet),
     }
 
     let hand = self.queue.handle();
@@ -2912,13 +3024,122 @@ impl Surface {
       Some(released) => released,
       None => return Ok(Visible::NotYet),
     };
-    let Ok(mut revision) = frame.ownership.revision();
     let Ok(memory) = frame.storage.retained_memory();
-    let damage = self
-      .bound
-      .retained
-      .prepare(memory, &mut revision, shown)
-      .map_err(SurfaceError::Memory)?;
+    let (revision, damage) = match source {
+      Upload::Retained(shown) => {
+        let Ok(mut revision) = frame.ownership.revision();
+        let damage = self
+          .bound
+          .retained
+          .prepare(memory, &mut revision, shown)
+          .map_err(SurfaceError::Memory)?;
+
+        (revision, damage)
+      }
+      Upload::Packed(pixels) => {
+        crate::memory::LocalSharedMemory::run(memory.write_pixels(pixels))
+          .map_err(SurfaceError::Memory)?;
+        let Ok(()) = self.bound.retained.discard();
+        self.bound.retained_geometry = None;
+
+        (BufferRevision::default(), Change::Full)
+      }
+    };
+    self.commit_upload(frame, revision, damage, pacing, painting)
+  }
+
+  #[doc = "Copy packed XRGB into a released host buffer in one kernel transfer."]
+  #[doc = "The returned descriptor is for readback before the next submission."]
+  #[must_use]
+  pub fn draw_opaque_paced(
+    size: Size<u32>,
+    source: BorrowedFd<'_>,
+    offset: u64,
+  ) -> impl crate::Effect<OpaqueUpload, SurfaceError, Self> {
+    move |surface: &mut Self| surface.upload_opaque(size, source, offset)
+  }
+
+  fn upload_opaque(
+    &mut self,
+    size: Size<u32>,
+    source: BorrowedFd<'_>,
+    offset: u64,
+  ) -> Result<OpaqueUpload, SurfaceError> {
+    let logical = match (self.bound.logical, &self.bound.up) {
+      (Some(logical), Some(_)) => logical,
+      (None, _) | (_, None) => return Ok(OpaqueUpload::Waiting),
+    };
+    let Ok(device) = self.bound.scale.device(logical);
+
+    match Equality::from(device == size) {
+      Equality::Equal => {}
+      Equality::Unequal => return Ok(OpaqueUpload::Unsupported),
+    }
+
+    let Ok(painting) = start_painting(self.bound.timing.as_ref());
+    let hand = self.queue.handle();
+    let available = frame_for(
+      &mut self.bound.spare,
+      &self.bound.shm,
+      &hand,
+      size,
+      Reuse::Opaque,
+    )?;
+    let mut frame = match available {
+      Some(frame) => frame,
+      None => return Ok(OpaqueUpload::Waiting),
+    };
+    let Ok(memory) = frame.storage.retained_memory();
+    let Ok(destination) = memory.descriptor();
+    let length = u64::from(size.width)
+      .saturating_mul(u64::from(size.height))
+      .saturating_mul(4);
+    let transfer =
+      console_core_atomic_writes::filesystem::copy_range(offset..offset.saturating_add(length));
+    let copied = crate::Effect::run(transfer, &mut (source, destination));
+    let snapshot = match copied {
+      Ok(written) => match Equality::from(written == length) {
+        Equality::Equal => destination.try_clone_to_owned().map(std::fs::File::from),
+        Equality::Unequal => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+      },
+      Err(fault) => Err(fault),
+    };
+    let saved = match snapshot {
+      Ok(file) => file,
+      Err(_fallback_to_paint) => {
+        self.bound.spare.push(frame);
+        return Ok(OpaqueUpload::Unsupported);
+      }
+    };
+    let Ok(()) = self.bound.retained.discard();
+    self.bound.retained_geometry = None;
+    let submitted = self.commit_upload(
+      frame,
+      BufferRevision::default(),
+      Change::Full,
+      FramePacing::RequestCallback,
+      painting,
+    )?;
+
+    Ok(match submitted {
+      Visible::Yes => OpaqueUpload::Submitted(UploadedFrame(saved)),
+      Visible::NotYet => OpaqueUpload::Waiting,
+    })
+  }
+
+  fn commit_upload(
+    &mut self,
+    mut frame: Frame,
+    revision: BufferRevision,
+    damage: Change,
+    pacing: FramePacing,
+    painting: Option<console_response_times::frames::Painting>,
+  ) -> Result<Visible, SurfaceError> {
+    let (logical, up) = match (self.bound.logical, self.bound.up.as_ref()) {
+      (Some(logical), Some(up)) => (logical, up),
+      (None, _) | (_, None) => return Ok(Visible::NotYet),
+    };
+    let hand = self.queue.handle();
     let Ok(()) = frame.storage.retained_written();
     let Ok(()) = submit_retained(up, &frame, logical, damage);
 
@@ -2934,7 +3155,16 @@ impl Surface {
     });
 
     match self.bound.up.as_ref() {
-      Some(active) => active.surface.commit(),
+      Some(active) => {
+        match (pacing, &self.bound.animation) {
+          (FramePacing::RequestCallback, None) => {
+            self.bound.animation = Some(active.surface.frame(&hand, AnimationCallback));
+          }
+          (FramePacing::Independent, _) | (_, Some(_)) => {}
+        }
+
+        active.surface.commit();
+      }
       None => return Ok(Visible::NotYet),
     }
 
@@ -3001,10 +3231,20 @@ impl Surface {
 
     match Equality::from(revision == BufferRevision::default()) {
       Equality::Equal => {
-        let pixels = shown
+        let mut pixels = shown
           .storage
           .take_pixels(&mut self.bound.scratch)
           .map_err(SurfaceError::Memory)?;
+
+        match shown.reuse {
+          Reuse::Opaque => {
+            for [_, _, _, alpha] in pixels.as_chunks_mut::<4>().0 {
+              *alpha = 255;
+            }
+          }
+          Reuse::Writable | Reuse::Retained => {}
+        }
+
         let inherited = self
           .bound
           .retained
@@ -3034,6 +3274,31 @@ impl Surface {
     also: &[BorrowedFd<'_>],
     until: Option<Duration>,
   ) -> impl crate::Effect<(), SurfaceError, Self> {
+    move |surface: &mut Self| {
+      let _source = surface.wait_for_events(also, until)?;
+      Ok(())
+    }
+  }
+
+  #[must_use]
+  #[doc = "Like `wait`, returning the index in `also` when one additional descriptor was the sole wakeup."]
+  pub fn wait_with_source(
+    also: &[BorrowedFd<'_>],
+    until: Option<Duration>,
+  ) -> impl crate::Effect<Option<u64>, SurfaceError, Self> {
+    move |surface: &mut Self| {
+      let activity = surface.wait_for_events(also, until)?;
+      let Ok(source) = activity.descriptor();
+      Ok(source)
+    }
+  }
+
+  #[must_use]
+  #[doc = "Report a sole host or extra descriptor wakeup. Mixed and unpolled turns require general dispatch."]
+  pub fn wait_with_activity(
+    also: &[BorrowedFd<'_>],
+    until: Option<Duration>,
+  ) -> impl crate::Effect<waiting::Activity, SurfaceError, Self> {
     move |surface: &mut Self| surface.wait_for_events(also, until)
   }
 
@@ -3041,7 +3306,7 @@ impl Surface {
     &mut self,
     also: &[BorrowedFd<'_>],
     until: Option<Duration>,
-  ) -> Result<(), SurfaceError> {
+  ) -> Result<waiting::Activity, SurfaceError> {
     match self.bound.timing.as_mut() {
       Some(timing) => {
         let Ok(()) = timing.end_input_turn();
@@ -3056,36 +3321,36 @@ impl Surface {
       (caller, keyboard) => caller.or(keyboard),
     };
 
-    match crate::Effect::run(
-      waiting::wait(also, deadline),
+    let source = match crate::Effect::run(
+      waiting::wait_with_activity(also, deadline),
       &mut waiting::EventDispatch {
         connection: &self.connection,
         queue: &mut self.queue,
         state: &mut self.bound,
       },
     ) {
-      Ok(()) | Err(WaitError::Poll(_)) => {
-        let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
-        let Ok(due) = self.bound.keys.repeat.due(after_wait);
-
-        match due {
-          Some(code) => {
-            let Ok(()) = self.bound.record_key(code, KeyPressKind::Repeated);
-          }
-          None => {}
-        }
-
-        Ok(())
-      }
+      Ok(source) => source,
+      Err(WaitError::Poll(_)) => waiting::Activity::General,
       Err(WaitError::Closed) => {
         self.bound.closed = Closure::Ended;
-        Err(SurfaceError::Hung)
+        return Err(SurfaceError::Hung);
       }
       Err(WaitError::Wayland(fault)) => {
         self.bound.closed = Closure::Ended;
-        Err(SurfaceError::Went(fault))
+        return Err(SurfaceError::Went(fault));
       }
+    };
+    let Ok(after_wait) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(due) = self.bound.keys.repeat.due(after_wait);
+
+    match due {
+      Some(code) => {
+        let Ok(()) = self.bound.record_key(code, KeyPressKind::Repeated);
+      }
+      None => {}
     }
+
+    Ok(source)
   }
 }
 

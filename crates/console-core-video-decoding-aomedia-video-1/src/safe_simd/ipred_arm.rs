@@ -546,7 +546,7 @@ pub(crate) fn cfl_ac_dispatch<BD: BitDepth>(
   extraction: CflAcExtraction,
 ) -> Result<PredictionDispatch, Never> {
   use crate::src::safe_simd::pixel_access::reinterpret_slice;
-  use crate::src::strided::Strided as _;
+  use crate::src::strided::Strided;
 
   match crate::src::ablate::is_off(crate::src::ablate::Family::IntraPred) {
     true => return Ok(PredictionDispatch::ScalarFallback),

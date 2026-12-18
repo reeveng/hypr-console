@@ -46,6 +46,7 @@ use core::ptr;
 use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
+use console_core_screen_orientation::Mounted;
 
 pub const LIT: u32 = 0x00ff_ffff;
 
@@ -75,6 +76,15 @@ pub struct Panel {
 pub enum Orientation {
   Upright,
   LeftSideUp,
+}
+
+impl From<Mounted> for Orientation {
+  fn from(mounted: Mounted) -> Self {
+    match mounted {
+      Mounted::Sideways => Self::LeftSideUp,
+      Mounted::Upright => Self::Upright,
+    }
+  }
 }
 
 enum Placement {
@@ -114,6 +124,7 @@ pub struct Screen<'a> {
   pixel_count: u64,
   panel: Panel,
   orientation: Orientation,
+  picture: Size<u64>,
   scale: u64,
   columns: u64,
   rows: u64,
@@ -164,14 +175,13 @@ impl Screen<'static> {
 impl Panel {
   #[must_use]
   pub fn orientation(&self) -> Result<Orientation, Never> {
-    Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&(self.height.0), &(self.width.0)) {
-        Some(::core::cmp::Ordering::Greater) => Orientation::LeftSideUp,
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-          Orientation::Upright
-        }
-      },
-    )
+    let Ok(size) = self.size();
+    let Ok(mounted) = Mounted::of(size);
+    Ok(Orientation::from(mounted))
+  }
+
+  fn size(&self) -> Result<Size<u64>, Never> {
+    Ok(Size { width: self.width.0, height: self.height.0 })
   }
 
   fn pixels(&self) -> Result<u64, ScreenError> {
@@ -191,12 +201,12 @@ impl<'a> Screen<'a> {
   }
 
   fn open(pixels: PixelMemory<'a>, pixel_count: u64, panel: Panel) -> Result<Self, ScreenError> {
-    let Ok(orientation) = panel.orientation();
-
-    let (across, down) = match orientation {
-      Orientation::Upright => (panel.width.0, panel.height.0),
-      Orientation::LeftSideUp => (panel.height.0, panel.width.0),
-    };
+    let Ok(size) = panel.size();
+    let Ok(mounted) = Mounted::of(size);
+    let orientation = Orientation::from(mounted);
+    let Ok(transform) = mounted.transform();
+    let Ok(picture) = transform.picture_size(size);
+    let Size { width: across, height: down } = picture;
 
     let wanted = GLYPH
       .checked_mul(COLUMNS_WANTED)
@@ -221,6 +231,7 @@ impl<'a> Screen<'a> {
           pixel_count: needed,
           panel,
           orientation,
+          picture,
           scale,
           columns,
           rows,
@@ -371,10 +382,7 @@ impl<'a> Screen<'a> {
     first_row: u64,
     rows: impl IntoIterator<Item = impl IntoIterator<Item = u32>>,
   ) -> Result<Presentation, Never> {
-    let (wide, tall) = match self.orientation {
-      Orientation::Upright => (self.panel.width.0, self.panel.height.0),
-      Orientation::LeftSideUp => (self.panel.height.0, self.panel.width.0),
-    };
+    let Size { width: wide, height: tall } = self.picture;
     let Size { width, height } = size;
 
     match (width, height, width.cmp(&wide), height.cmp(&tall)) {

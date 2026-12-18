@@ -10,12 +10,14 @@
 extern crate alloc;
 
 pub mod floating;
+pub mod frame;
 pub mod input;
-pub mod output;
+pub use console_monitor::output;
 pub mod popup;
 pub mod rendering;
 pub mod session;
 pub mod transfer;
+pub mod window;
 
 use console_core_geometry::Rectangle;
 use console_core_state_machine::{

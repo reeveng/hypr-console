@@ -2,8 +2,8 @@ use core::mem::size_of;
 use core::ptr;
 use core::slice;
 
-use read_fonts::types::F2Dot14;
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::F2Dot14;
+use console_core_font_reading::types::GlyphId;
 
 use crate::hb::charmap::Charmap;
 use crate::hb::face::FontKind;
@@ -11,7 +11,7 @@ use crate::hb::face::Scale;
 use crate::hb::glyph_metrics::GlyphMetrics;
 
 use super::buffer::{GlyphInfo, GlyphPosition, hb_buffer_t};
-use super::face::{GlyphExtents, hb_font_t};
+use super::face::{GlyphExtents, Shaper};
 
 /// Raw C-style view over a batch of glyph ids and advance widths.
 #[derive(Clone, Copy, Debug)]
@@ -127,13 +127,13 @@ impl<'a> IntoIterator for AdvanceWidthBatch<'a> {
 
 /// Default implementations backed by font tables.
 pub struct BuiltinFontFuncs<'a> {
-  face: &'a hb_font_t<'a>,
+  face: &'a Shaper<'a>,
   glyph_metrics: core::cell::OnceCell<GlyphMetrics<'a>>,
   charmap: core::cell::OnceCell<Charmap<'a>>,
 }
 
 impl<'a> BuiltinFontFuncs<'a> {
-  pub(crate) fn new(face: &'a hb_font_t<'a>) -> Self {
+  pub(crate) fn new(face: &'a Shaper<'a>) -> Self {
     Self {
       face,
       glyph_metrics: core::cell::OnceCell::new(),
@@ -295,7 +295,7 @@ pub(crate) struct FontFuncsDispatch<'a, 'u> {
 
 impl<'a, 'u> FontFuncsDispatch<'a, 'u> {
   pub(crate) fn new(
-    face: &'a hb_font_t<'a>,
+    face: &'a Shaper<'a>,
     scale: Scale,
     funcs: Option<&'u mut (dyn FontFuncs + 'u)>,
   ) -> Self {
@@ -307,7 +307,7 @@ impl<'a, 'u> FontFuncsDispatch<'a, 'u> {
   }
 
   #[inline(always)]
-  pub(crate) fn font(&self) -> &'a hb_font_t<'a> {
+  pub(crate) fn font(&self) -> &'a Shaper<'a> {
     self.builtin.face
   }
 

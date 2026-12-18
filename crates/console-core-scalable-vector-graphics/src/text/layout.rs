@@ -8,13 +8,13 @@ use console_core_finite_numbers::NonZeroPositiveF32;
 use console_core_font_database::{Database, ID};
 use console_core_never::Never;
 use console_core_paths::{NonZeroRect, Point, ScaleFactors, Transform};
-use harfrust::ShapeOptions;
+use console_core_text_shaping::ShapeOptions;
 use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv};
-use skrifa::MetadataProvider;
-use skrifa::Tag;
-use skrifa::prelude::Size;
-use skrifa::raw::TableProvider;
-use unicode_script::UnicodeScript;
+use console_core_font_metrics::MetadataProvider;
+use console_core_font_metrics::Tag;
+use console_core_font_metrics::prelude::Size;
+use console_core_font_metrics::console_core_font_reading::TableProvider;
+use console_core_writing_scripts::UnicodeScript;
 
 use crate::tree::{BBox, IsValidLength};
 use crate::{
@@ -1727,7 +1727,7 @@ impl DatabaseExt for Database {
   #[inline(never)]
   fn load_font(&self, id: ID, variations: &[crate::FontVariation]) -> Option<ResolvedFont> {
     let Ok(face_data) = self.with_face_data(id, |data, face_index| {
-      let font = match skrifa::FontRef::from_index(data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
         Ok(font) => font,
         Err(problem) => {
           console_core_logging::debug!("Cannot read metrics for SVG font {id:?}: {problem}");
@@ -1745,12 +1745,12 @@ impl DatabaseExt for Database {
   #[inline(never)]
   fn glyph_coverage(&self, id: ID, character: char) -> crate::Presence {
     let Ok(glyph) = self.with_face_data(id, |font_data, face_index| {
-      let font = match skrifa::FontRef::from_index(font_data, face_index) {
+      let font = match console_core_font_metrics::FontRef::from_index(font_data, face_index) {
         ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
         ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
       }?;
 
-      skrifa::charmap::Charmap::new(&font).map(character)
+      console_core_font_metrics::charmap::Charmap::new(&font).map(character)
     });
 
     glyph
@@ -1790,7 +1790,7 @@ fn positive_font_metric(value: FontMeasure) -> Result<Option<NonZeroU16>, Never>
 
 fn resolve_font_metrics(
   id: ID,
-  font: &skrifa::FontRef<'_>,
+  font: &console_core_font_metrics::FontRef<'_>,
   variations: &[crate::FontVariation],
 ) -> Result<Option<ResolvedFont>, Never> {
   let location = font.axes().location(variations.iter().map(|variation| {
@@ -1847,7 +1847,7 @@ fn resolve_font_metrics(
 }
 
 fn underline_metrics(
-  metrics: &skrifa::metrics::Metrics,
+  metrics: &console_core_font_metrics::metrics::Metrics,
   units_per_em: NonZeroU16,
 ) -> Result<Option<(i16, NonZeroU16)>, Never> {
   let fallback_thickness = match NonZeroU16::new(units_per_em.get().wrapping_div(12)) {
@@ -1881,8 +1881,8 @@ fn underline_metrics(
 }
 
 fn script_offsets(
-  font: &skrifa::FontRef<'_>,
-  coordinates: &[skrifa::instance::NormalizedCoord],
+  font: &console_core_font_metrics::FontRef<'_>,
+  coordinates: &[console_core_font_metrics::instance::NormalizedCoord],
   units_per_em: NonZeroU16,
 ) -> Result<(i16, i16), Never> {
   let Ok(mut subscript) = rounded_font_metric(FontMeasure(f32::from(units_per_em.get()) / 0.2));
@@ -1906,7 +1906,7 @@ fn script_offsets(
     [] => {}
     [_, ..] => match font.mvar() {
       Ok(mvar) => {
-        use skrifa::raw::tables::mvar::tags::{SBYO, SPYO};
+        use console_core_font_metrics::console_core_font_reading::tables::mvar::tags::{SBYO, SPYO};
 
         let delta = |tag| match mvar.metric_delta(tag, coordinates) {
           Ok(delta) => {
@@ -2052,11 +2052,11 @@ fn shape_text_with_font(
   let Ok(with_face_data) = console_core_font_database.with_face_data(
     font.id,
     |font_data, face_index| -> Option<Vec<Glyph>> {
-      use harfrust::{Feature, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation};
+      use console_core_text_shaping::{Feature, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation};
 
       use crate::text::OPSZ;
 
-      let hr_font = match harfrust::FontRef::from_index(font_data, face_index) {
+      let hr_font = match console_core_text_shaping::FontRef::from_index(font_data, face_index) {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
@@ -2095,7 +2095,7 @@ fn shape_text_with_font(
       }
 
       let Ok(bidi_info) =
-        unicode_bidi::BidiInfo::new(text, Some(unicode_bidi::Level::LEFT_TO_RIGHT));
+        console_core_text_direction::BidiInfo::new(text, Some(console_core_text_direction::Level::LEFT_TO_RIGHT));
       let Ok(paragraphs) = bidi_info.paragraphs();
       let paragraph = paragraphs.first()?;
       let line = paragraph.range.clone();
@@ -2151,8 +2151,8 @@ fn shape_text_with_font(
         };
         let Ok(direction) = level.direction();
         let shaper_direction = match direction {
-          unicode_bidi::Direction::LeftToRight => harfrust::Direction::LeftToRight,
-          unicode_bidi::Direction::RightToLeft => harfrust::Direction::RightToLeft,
+          console_core_text_direction::Direction::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
+          console_core_text_direction::Direction::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
         };
 
         let mut buffer = UnicodeBuffer::new();
@@ -2173,11 +2173,11 @@ fn shape_text_with_font(
 }
 
 fn append_run_glyphs(
-  output: &harfrust::GlyphBuffer,
+  output: &console_core_text_shaping::GlyphBuffer,
   text: &str,
   start: u32,
   font: ResolvedFont,
-  direction: unicode_bidi::Direction,
+  direction: console_core_text_direction::Direction,
   glyphs: &mut Vec<Glyph>,
 ) -> Result<(), Never> {
   let infos = output.glyph_infos();
@@ -2186,8 +2186,8 @@ fn append_run_glyphs(
 
   for ((position, info), ordinal) in positions.iter().zip(infos).zip(0u64..) {
     let neighbor = match direction {
-      unicode_bidi::Direction::LeftToRight => ordinal.checked_add(1),
-      unicode_bidi::Direction::RightToLeft => ordinal.checked_sub(1),
+      console_core_text_direction::Direction::LeftToRight => ordinal.checked_add(1),
+      console_core_text_direction::Direction::RightToLeft => ordinal.checked_sub(1),
     };
     let following = neighbor.and_then(|index| {
       let Ok(slot) = console_core_number_conversion::index(index);
@@ -2253,9 +2253,9 @@ impl From<bool> for LetterSpacing {
 }
 
 fn script_letter_spacing(
-  script: unicode_script::Script,
+  script: console_core_writing_scripts::Script,
 ) -> ::core::result::Result<LetterSpacing, ::console_core_never::Never> {
-  use unicode_script::Script;
+  use console_core_writing_scripts::Script;
 
   ::core::result::Result::Ok(LetterSpacing::from(!matches!(
     script,

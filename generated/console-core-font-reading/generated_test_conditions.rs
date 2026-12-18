@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for MajorMinorVersion<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(always_present_byte_range) = self.always_present_byte_range();
 
         Ok(0..always_present_byte_range.end)
@@ -159,8 +159,8 @@ impl<'a> SomeTable<'a> for MajorMinorVersion<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MajorMinorVersion<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MajorMinorVersion<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -282,7 +282,7 @@ impl GotFlags {
     }
 }
 
-impl std::ops::BitOr for GotFlags {
+impl core::ops::BitOr for GotFlags {
     type Output = Self;
 
     #[inline]
@@ -293,14 +293,14 @@ impl std::ops::BitOr for GotFlags {
     }
 }
 
-impl std::ops::BitOrAssign for GotFlags {
+impl core::ops::BitOrAssign for GotFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for GotFlags {
+impl core::ops::BitXor for GotFlags {
     type Output = Self;
 
     #[inline]
@@ -311,14 +311,14 @@ impl std::ops::BitXor for GotFlags {
     }
 }
 
-impl std::ops::BitXorAssign for GotFlags {
+impl core::ops::BitXorAssign for GotFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for GotFlags {
+impl core::ops::BitAnd for GotFlags {
     type Output = Self;
 
     #[inline]
@@ -329,14 +329,14 @@ impl std::ops::BitAnd for GotFlags {
     }
 }
 
-impl std::ops::BitAndAssign for GotFlags {
+impl core::ops::BitAndAssign for GotFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for GotFlags {
+impl core::ops::Sub for GotFlags {
     type Output = Self;
 
     #[inline]
@@ -347,14 +347,14 @@ impl std::ops::Sub for GotFlags {
     }
 }
 
-impl std::ops::SubAssign for GotFlags {
+impl core::ops::SubAssign for GotFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for GotFlags {
+impl core::ops::Not for GotFlags {
     type Output = Self;
 
     #[inline]
@@ -363,8 +363,8 @@ impl std::ops::Not for GotFlags {
     }
 }
 
-impl std::fmt::Debug for GotFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for GotFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] =
             &[("FOO", Self::FOO), ("BAR", Self::BAR), ("BAZ", Self::BAZ)];
         let mut separator = "";
@@ -389,38 +389,38 @@ impl std::fmt::Debug for GotFlags {
     }
 }
 
-impl std::fmt::Binary for GotFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for GotFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for GotFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for GotFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for GotFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for GotFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for GotFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for GotFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for GotFlags {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for GotFlags {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -435,7 +435,7 @@ impl<'a> From<GotFlags> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for FlagDay<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(flags_byte_range) = self.flags_byte_range();
 
         Ok(0..flags_byte_range.end)
@@ -589,8 +589,8 @@ impl<'a> SomeTable<'a> for FlagDay<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for FlagDay<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for FlagDay<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

@@ -2,97 +2,25 @@
 
 use crate::configuration::Scripts;
 use crate::desktop::{Binding, Bindings, DesktopAction, Navigation, Target, modifier_for};
-use crate::workspace_spec::{AbsoluteWorkspace, RequestedSpecial};
+use console_compositor_commands::workspace::AbsoluteWorkspace;
 use console_compositor_core::input::{Chord, Modifier, Modifiers};
-use console_compositor_layout::workspaces::{Direction, SpecialWorkspace, Visit};
+use console_compositor_layout::workspaces::{Direction, Visit};
 use console_input_event_devices::keys::KeyCode;
-use serde::Deserialize;
 use std::fmt;
 
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestedVisit {
-  #[default]
-  Stay,
-  Switch,
-}
+pub use console_compositor_commands::RequestedBinding;
+use console_compositor_commands::{BindingCommand, RequestedModifier};
 
-impl From<RequestedVisit> for Visit {
-  fn from(value: RequestedVisit) -> Self {
-    match value {
-      RequestedVisit::Stay => Self::Stay,
-      RequestedVisit::Switch => Self::Switch,
-    }
-  }
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RequestedDirection {
-  Left,
-  Right,
-  Up,
-  Down,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RequestedModifier {
-  Shift,
-  Control,
-  Alt,
-  Super,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RequestedBinding {
-  key: Box<str>,
-  modifiers: Box<[RequestedModifier]>,
-  command: BindingCommand,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum BindingCommand {
-  SwitchWorkspace {
-    workspace: AbsoluteWorkspace,
-  },
-  PreviousWorkspace,
-  ToggleSpecialWorkspace {
-    #[serde(default)]
-    name: RequestedSpecial,
-  },
-  MoveWindowToWorkspace {
-    workspace: AbsoluteWorkspace,
-    #[serde(default)]
-    visit: RequestedVisit,
-  },
-  FocusDirection {
-    direction: RequestedDirection,
-  },
-  SwapDirection {
-    direction: RequestedDirection,
-  },
-  CloseWindow,
-  ToggleFullscreen,
-  ToggleFloating,
-  RunScript {
-    name: String,
-  },
-}
-
-impl BindingCommand {
-  fn compile(self, scripts: &Scripts) -> Result<Binding, InvalidBinding> {
-    let action = match self {
-      Self::SwitchWorkspace {
+fn compile(command: BindingCommand, scripts: &Scripts) -> Result<Binding, InvalidBinding> {
+    let action = match command {
+      BindingCommand::SwitchWorkspace {
         workspace: AbsoluteWorkspace(workspace),
       } => DesktopAction::Switch(workspace),
-      Self::PreviousWorkspace => DesktopAction::Previous,
-      Self::ToggleSpecialWorkspace { name } => {
-        DesktopAction::ToggleSpecial(SpecialWorkspace::from(name))
+      BindingCommand::PreviousWorkspace => DesktopAction::Previous,
+      BindingCommand::ToggleSpecialWorkspace(workspace) => {
+        DesktopAction::ToggleSpecial(workspace.name)
       }
-      Self::MoveWindowToWorkspace {
+      BindingCommand::MoveWindowToWorkspace {
         workspace: AbsoluteWorkspace(workspace),
         visit,
       } => DesktopAction::Move {
@@ -100,18 +28,20 @@ impl BindingCommand {
         workspace,
         visit: Visit::from(visit),
       },
-      Self::FocusDirection { direction } => DesktopAction::Navigate {
+      BindingCommand::FocusDirection { direction } => DesktopAction::Navigate {
         direction: Direction::from(direction),
         operation: Navigation::Focus,
       },
-      Self::SwapDirection { direction } => DesktopAction::Navigate {
+      BindingCommand::SwapDirection { direction } => DesktopAction::Navigate {
         direction: Direction::from(direction),
         operation: Navigation::Swap,
       },
-      Self::CloseWindow => DesktopAction::Close(Target::Focused),
-      Self::ToggleFullscreen => DesktopAction::ToggleFullscreen(Target::Focused),
-      Self::ToggleFloating => DesktopAction::ToggleFloating(Target::Focused),
-      Self::RunScript { name } => {
+      BindingCommand::CloseWindow => DesktopAction::Close(Target::Focused),
+      BindingCommand::ToggleFullscreen => DesktopAction::ToggleFullscreen(Target::Focused),
+      BindingCommand::ToggleFloating => DesktopAction::ToggleFloating(Target::Focused),
+      BindingCommand::TogglePinned => DesktopAction::TogglePinned(Target::Focused),
+      BindingCommand::Preselect { side } => DesktopAction::Preselect(side.map(Direction::from)),
+      BindingCommand::RunScript { name } => {
         let Ok(found) = scripts.named(&name);
         let id = found.ok_or(InvalidBinding::UnknownScript(name))?;
 
@@ -121,18 +51,6 @@ impl BindingCommand {
 
     Ok(Binding::Desktop(action))
   }
-}
-
-impl From<RequestedDirection> for Direction {
-  fn from(value: RequestedDirection) -> Self {
-    match value {
-      RequestedDirection::Left => Self::Left,
-      RequestedDirection::Right => Self::Right,
-      RequestedDirection::Up => Self::Up,
-      RequestedDirection::Down => Self::Down,
-    }
-  }
-}
 
 #[derive(Debug)]
 pub enum InvalidBinding {
@@ -186,7 +104,7 @@ pub fn parsed_bindings(
       key: key.0,
       modifiers,
     };
-    let action = request.command.compile(scripts)?;
+    let action = compile(request.command, scripts)?;
 
     bindings.insert(chord, action).map_or(Ok(()), |_previous| {
       Err(InvalidBinding::DuplicateChord(request.key))

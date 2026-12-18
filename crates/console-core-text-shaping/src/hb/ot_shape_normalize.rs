@@ -2,11 +2,11 @@ use crate::hb::unicode::Codepoint;
 
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
-use super::hb_font_t;
+use super::Shaper;
 use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::{ComposeFn, DecomposeFn, MAX_COMBINING_MARKS};
 use super::unicode::{CharExt, hb_unicode_funcs_t};
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::GlyphId;
 
 impl GlyphInfo {
   declare_buffer_var!(
@@ -317,7 +317,7 @@ fn compare_combining_class(pa: &GlyphInfo, pb: &GlyphInfo) -> bool {
 pub fn _hb_ot_shape_normalize<'a, 'x>(
   plan: &'a ShapePlan,
   buffer: &'x mut hb_buffer_t,
-  _face: &'a hb_font_t<'a>,
+  _face: &'a Shaper<'a>,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
 ) {
   match buffer.is_empty() {

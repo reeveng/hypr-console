@@ -165,7 +165,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::super::{super::zone::ZonePointer, Engine, MockEngine, math};
-  use read_fonts::types::F26Dot6;
+  use console_core_font_reading::types::F26Dot6;
 
   #[test]
   fn measure_ppem_and_point_size() -> Result<(), crate::TestFailure> {
@@ -443,7 +443,7 @@ mod tests {
   fn set_test_vectors(
     engine: &mut Engine,
   ) -> core::result::Result<(), console_core_never::Never> {
-    let Ok(v) = math::normalize14(read_fonts::types::Point { x: 100, y: 50 });
+    let Ok(v) = math::normalize14(console_core_font_reading::types::Point { x: 100, y: 50 });
     engine.graphics.proj_vector = v;
     engine.graphics.dual_proj_vector = v;
     engine.graphics.freedom_vector = v;

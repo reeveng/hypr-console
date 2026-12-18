@@ -51,6 +51,42 @@ impl Avx2 {
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
+      reason = "Only AVX2 detection constructs this token"
+    )
+  )]
+  pub fn source_over_solid_bgra(
+    self,
+    pixel: [u8; 4],
+    coverage: u8,
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    // SAFETY: This token guarantees AVX2.
+    unsafe { composite::source_over_solid_bgra_avx2(pixel, coverage, destination) }
+  }
+
+  #[inline]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "Only AVX2 detection constructs this token"
+    )
+  )]
+  pub fn source_over_mask_bgra(
+    self,
+    coverage: &[u8],
+    tint: [u8; 4],
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    // SAFETY: This token guarantees AVX2.
+    unsafe { composite::source_over_mask_bgra_avx2(coverage, tint, destination) }
+  }
+
+  #[inline]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
       reason = "The token constructor detects the instruction set required by this filter entry point"
     )
   )]
@@ -127,6 +163,42 @@ impl Avx512 {
   ) -> Result<(), Infallible> {
     // SAFETY: This token also guarantees AVX2.
     unsafe { composite::source_over_rgba16(source, pixels) }
+  }
+
+  #[inline]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "This token guarantees AVX2, AVX-512F, and AVX-512BW"
+    )
+  )]
+  pub fn source_over_solid_bgra(
+    self,
+    pixel: [u8; 4],
+    coverage: u8,
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    // SAFETY: This token guarantees AVX2, AVX-512F, and AVX-512BW.
+    unsafe { composite::source_over_solid_bgra_avx512(pixel, coverage, destination) }
+  }
+
+  #[inline]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "This token also guarantees AVX2"
+    )
+  )]
+  pub fn source_over_mask_bgra(
+    self,
+    coverage: &[u8],
+    tint: [u8; 4],
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    // SAFETY: This token also guarantees AVX2.
+    unsafe { composite::source_over_mask_bgra_avx2(coverage, tint, destination) }
   }
 
   #[inline]

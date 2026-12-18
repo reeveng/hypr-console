@@ -180,7 +180,7 @@ mod tests {
 
   #[test]
   fn read_sample() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::SIMPLE_GLYF)?;
+    let font = FontRef::new(console_core_font_fixtures::SIMPLE_GLYF)?;
     let table = font.os2()?;
     assert_eq!(table.version(), Ok(4));
     ::core::result::Result::Ok(())

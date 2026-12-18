@@ -314,6 +314,25 @@ fn turned(
     Event::None | Event::Closed => {}
   }
 
+  match &desktop.bound.shortcuts {
+    Some(feed) => match feed.pressed() {
+      Ok(Some(number)) => {
+        let Ok(index) = console_core_number_conversion::index(u64::from(number));
+
+        match desktop.bound.handed.get(index) {
+          Some(binding) => {
+            let Ok(started) = perform(&binding.pressed, &mut desktop.out, heard.saying, host);
+            desktop.running.extend(started);
+          }
+          None => console_core_logging::warn!("unknown shortcut {number}"),
+        }
+      }
+      Ok(None) => {}
+      Err(why) => console_core_logging::warn!("reading keyboard shortcut: {why}"),
+    },
+    None => {}
+  }
+
   let Ok(()) = handle_turn(
     Turn {
       turning: &mut desktop.turning,
@@ -343,7 +362,14 @@ fn turned(
   };
 
   Ok(
-    match wait(wake_2, &desktop.devices, heard.listening).run(host) {
+    match wait(
+      wake_2,
+      &desktop.devices,
+      heard.listening,
+      desktop.bound.shortcuts.as_ref(),
+    )
+    .run(host)
+    {
       Ok(Activity::Signaled) => {
         let Ok(()) = desktop.turning.hunt_now();
 
@@ -369,14 +395,16 @@ fn wait<'turn, Dependency: Notifications>(
   wake: Wake,
   devices: &'turn BTreeMap<String, Device>,
   listening: &'turn Subscription,
+  shortcuts: Option<&'turn console_compositor::native::ShortcutFeed>,
 ) -> impl Effect<Activity, Unscrolled, Dependency> {
-  move |host: &mut Dependency| wait_with(wake, devices, listening, host)
+  move |host: &mut Dependency| wait_with(wake, devices, listening, shortcuts, host)
 }
 
 fn wait_with(
   wake: Wake,
   devices: &BTreeMap<String, Device>,
   listening: &Subscription,
+  shortcuts: Option<&console_compositor::native::ShortcutFeed>,
   host: &mut impl Notifications,
 ) -> Result<Activity, Unscrolled> {
   let patience = match wake {
@@ -396,6 +424,7 @@ fn wait_with(
   };
 
   let mut watch = vec![PollFd::new(&listening.rung, PollFlags::IN)];
+  watch.extend(shortcuts.map(|feed| PollFd::new(feed, PollFlags::IN)));
 
   watch.extend(
     listening
@@ -496,13 +525,13 @@ mod wait_tests {
       drained: Vec::new(),
     };
 
-    let interrupted = wait(Wake::OnInput, &devices, &listening).run(&mut poll)?;
+    let interrupted = wait(Wake::OnInput, &devices, &listening, None).run(&mut poll)?;
     assert_eq!(interrupted, Activity::Quiet);
     assert_eq!(poll.timeout, None);
     assert!(poll.drained.is_empty());
 
     poll.wake = descriptor_wait::Wake::Ready;
-    let ready = wait(Wake::Within(POLL), &devices, &listening).run(&mut poll)?;
+    let ready = wait(Wake::Within(POLL), &devices, &listening, None).run(&mut poll)?;
     assert_eq!(ready, Activity::Signaled);
     assert_eq!(poll.timeout, Some(Duration::from_millis(20)));
     assert_eq!(poll.drained, [Drained::Compositor, Drained::Changes]);
@@ -616,6 +645,7 @@ enum Event {
 }
 
 struct Bound {
+  shortcuts: Option<console_compositor::native::ShortcutFeed>,
   watch: BindingWatch,
   handed: Vec<KeyBinding>,
 }
@@ -734,6 +764,7 @@ impl Bound {
     Ok(Self {
       watch,
       handed: Vec::new(),
+      shortcuts: None,
     })
   }
 
@@ -754,6 +785,25 @@ impl Bound {
     wanted: Vec<KeyBinding>,
     compositor: &mut impl Connection,
   ) -> Result<(), Never> {
+    let Ok(native) = compositor.native_control();
+
+    match native {
+      Some(at) => {
+        let shortcuts = wanted.iter().map(|one| one.shortcut.clone()).collect();
+
+        match console_compositor::native::ShortcutFeed::register(&at, shortcuts) {
+          Ok(feed) => {
+            self.shortcuts = Some(feed);
+            self.handed = wanted;
+          }
+          Err(why) => console_core_logging::warn!("registering keyboard shortcuts: {why}"),
+        }
+
+        return Ok(());
+      }
+      None => {}
+    }
+
     let Ok(holding) = binds::current_binds_with().run(compositor);
 
     match &holding {

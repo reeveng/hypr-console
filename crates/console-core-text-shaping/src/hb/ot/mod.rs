@@ -6,9 +6,9 @@ use crate::hb::ot_layout_gsubgpos::{BinaryCache, MappingCache};
 use crate::hb::tables::TableRanges;
 use alloc::vec::Vec;
 use lookup::{LookupCache, LookupInfo};
-use read_fonts::tables::layout::{ClassRangeRecord, RangeRecord};
-use read_fonts::types::GlyphId16;
-use read_fonts::{
+use console_core_font_reading::tables::layout::{ClassRangeRecord, RangeRecord};
+use console_core_font_reading::types::GlyphId16;
+use console_core_font_reading::{
   FontData, FontRef, ReadError, ResolveOffset, TableProvider,
   tables::{
     gdef::Gdef,
@@ -571,7 +571,7 @@ impl<'a> LayoutTable<'a> {
     for (index, rec) in feature_variation_records.iter().enumerate() {
       let Ok(condition_set_offset) = rec.condition_set_offset();
 
-      match condition_set_offset.nullness() == Ok(read_fonts::types::Nullness::Null) {
+      match condition_set_offset.nullness() == Ok(console_core_font_reading::types::Nullness::Null) {
         true => {
           return Some(
             ({

@@ -9,11 +9,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use console_core_bounded_reads::ReadError;
-use console_core_effect::async_effect::{AsyncClock, yield_now};
+use console_core_effect::async_effect::AsyncClock;
 use console_core_effect::{
   Audience, Cause, Classification, Classified, Effect, Exit, LiveClock, Recovery, Runtime,
   Schedule, Supervisor, WorkerEvent,
 };
+use console_core_iteration::{Step, iterate_async};
 use console_core_never::Never;
 use console_core_reconnect::{FIRST, LONGEST, STOOD};
 use console_core_synchronization::nonpoison::Mutex;
@@ -208,16 +209,17 @@ async fn forward(
   readiness: &Readiness,
   clock: &AsyncClock,
 ) -> Result<(), Fault> {
-  let Ok(mut frames) = Frames::new(socket, sources::SOURCE_FRAME_BYTES);
+  use console_compositor::socket::Connection;
+  let Ok(native) = console_compositor::LocalCompositor::default().native_control();
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "the async feed yields between messages and ends when the socket, publication channel, or scope closes"
-    )
-  )]
-  loop {
+  match native {
+    Some(endpoint) => return forward_native(socket, say, readiness, clock, &endpoint).await,
+    None => {}
+  }
+
+  let Ok(input) = Frames::new(socket, sources::SOURCE_FRAME_BYTES);
+
+  iterate_async(input, |mut frames| async move {
     let received = frames
       .read(readiness, clock, None)
       .await
@@ -228,13 +230,55 @@ async fn forward(
     let frame = received.ok_or(Fault::Closed)?;
     let Ok(change) = sources::line_change(EventGroup::Compositor, frame);
 
-    match say.send_async(change).await {
-      Ok(()) => {}
-      Err(std::sync::mpsc::SendError(_undelivered)) => return Ok(()),
+    Ok(match say.send_async(change).await {
+      Ok(()) => Step::Again(frames),
+      Err(std::sync::mpsc::SendError(_undelivered)) => Step::Halt(()),
+    })
+  })
+  .await
+}
+
+async fn forward_native(
+  socket: &UnixStream,
+  say: &Publisher,
+  readiness: &Readiness,
+  clock: &AsyncClock,
+  endpoint: &std::path::Path,
+) -> Result<(), Fault> {
+  use console_compositor::native::{Changes, WorkspaceUpdate, read_update};
+  use rustix::event::epoll::EventFlags;
+
+  iterate_async(Changes::default(), |mut changes| async move {
+    socket_effect::ready_before(socket, readiness, clock, EventFlags::IN, None)
+      .await
+      .map_err(Fault::Waiting)?;
+    let update = read_update(socket).map_err(|fault| Fault::Reading(ReadError::Io(fault)))?;
+
+    match update {
+      WorkspaceUpdate::Disconnected => return Err(Fault::Closed),
+      WorkspaceUpdate::Pending => return Ok(Step::Again(changes)),
+      WorkspaceUpdate::Changed => {}
     }
 
-    yield_now().await;
-  }
+    let updates = changes
+      .refresh(endpoint)
+      .map_err(|fault| Fault::Reading(ReadError::Io(io::Error::other(fault))))?;
+
+    for text in updates {
+      let change = console_program_contract::Change {
+        event_group: EventGroup::Compositor,
+        text,
+      };
+
+      match say.send_async(change).await {
+        Ok(()) => {}
+        Err(std::sync::mpsc::SendError(_undelivered)) => return Ok(Step::Halt(())),
+      }
+    }
+
+    Ok(Step::Again(changes))
+  })
+  .await
 }
 
 fn report(event: WorkerEvent<'_, Fault>) -> Result<(), Never> {

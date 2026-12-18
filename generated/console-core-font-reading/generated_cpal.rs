@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Cpal<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(color_record_indices_byte_range) = self.color_record_indices_byte_range();
 
         Ok(0..color_record_indices_byte_range.end)
@@ -306,8 +306,8 @@ impl<'a> SomeTable<'a> for Cpal<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Cpal<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Cpal<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -426,7 +426,7 @@ impl PaletteType {
     }
 }
 
-impl std::ops::BitOr for PaletteType {
+impl core::ops::BitOr for PaletteType {
     type Output = Self;
 
     #[inline]
@@ -437,14 +437,14 @@ impl std::ops::BitOr for PaletteType {
     }
 }
 
-impl std::ops::BitOrAssign for PaletteType {
+impl core::ops::BitOrAssign for PaletteType {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for PaletteType {
+impl core::ops::BitXor for PaletteType {
     type Output = Self;
 
     #[inline]
@@ -455,14 +455,14 @@ impl std::ops::BitXor for PaletteType {
     }
 }
 
-impl std::ops::BitXorAssign for PaletteType {
+impl core::ops::BitXorAssign for PaletteType {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for PaletteType {
+impl core::ops::BitAnd for PaletteType {
     type Output = Self;
 
     #[inline]
@@ -473,14 +473,14 @@ impl std::ops::BitAnd for PaletteType {
     }
 }
 
-impl std::ops::BitAndAssign for PaletteType {
+impl core::ops::BitAndAssign for PaletteType {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for PaletteType {
+impl core::ops::Sub for PaletteType {
     type Output = Self;
 
     #[inline]
@@ -491,14 +491,14 @@ impl std::ops::Sub for PaletteType {
     }
 }
 
-impl std::ops::SubAssign for PaletteType {
+impl core::ops::SubAssign for PaletteType {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for PaletteType {
+impl core::ops::Not for PaletteType {
     type Output = Self;
 
     #[inline]
@@ -507,8 +507,8 @@ impl std::ops::Not for PaletteType {
     }
 }
 
-impl std::fmt::Debug for PaletteType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for PaletteType {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             (
                 "USABLE_WITH_LIGHT_BACKGROUND",
@@ -541,38 +541,38 @@ impl std::fmt::Debug for PaletteType {
     }
 }
 
-impl std::fmt::Binary for PaletteType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for PaletteType {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for PaletteType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for PaletteType {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for PaletteType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for PaletteType {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for PaletteType {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for PaletteType {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for PaletteType {
-    type Raw = <u32 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for PaletteType {
+    type Raw = <u32 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u32>::from_raw(raw);
 
         Self::from_bits_truncate(bits)

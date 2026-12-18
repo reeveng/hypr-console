@@ -66,11 +66,11 @@ impl From<bool> for TextDirection {
   }
 }
 
-impl From<unicode_bidi::Direction> for TextDirection {
-  fn from(direction: unicode_bidi::Direction) -> Self {
+impl From<console_core_text_direction::Direction> for TextDirection {
+  fn from(direction: console_core_text_direction::Direction) -> Self {
     match direction {
-      unicode_bidi::Direction::RightToLeft => Self::RightToLeft,
-      unicode_bidi::Direction::LeftToRight => Self::LeftToRight,
+      console_core_text_direction::Direction::RightToLeft => Self::RightToLeft,
+      console_core_text_direction::Direction::LeftToRight => Self::LeftToRight,
     }
   }
 }

@@ -4,6 +4,7 @@
 use super::*;
 use console_compositor_layout::Tile;
 use console_compositor_layout::workspaces::{SpecialWorkspace, Visibility};
+use console_operating_system_linux::{run_shared, unix_stream};
 use serde::ser::SerializeStruct;
 
 #[derive(Clone, Copy)]
@@ -34,9 +35,27 @@ pub enum DesktopAction {
     direction: workspaces::Direction,
     operation: Navigation,
   },
+  Disconnect(u64),
+  ToOutput {
+    workspace: WorkspaceId,
+    output: OutputId,
+  },
+  ToRoot,
+  Beside {
+    window: u64,
+    anchor: u64,
+    side: workspaces::Direction,
+  },
+  Resize {
+    target: Target,
+    x: i32,
+    y: i32,
+  },
   Close(Target),
   ToggleFullscreen(Target),
   ToggleFloating(Target),
+  TogglePinned(Target),
+  Preselect(Option<workspaces::Direction>),
   PlaceFloating {
     target: Target,
     area: Rectangle<i32>,
@@ -49,6 +68,7 @@ pub enum ActionError {
   NoFocusedWindow,
   UnknownWindow,
   FloatingWindow,
+  NotPinnable,
   InvalidGeometry,
 }
 
@@ -117,12 +137,84 @@ impl Desktop {
           visit: Visit::Switch,
         }
       }
+      DesktopAction::ToOutput { workspace, output } => {
+        workspaces::Request::ToOutput { workspace, output }
+      }
+      DesktopAction::ToRoot => {
+        let target_window = self.target_window(Target::Focused)?;
+
+        workspaces::Request::ToRoot(target_window)
+      }
+      DesktopAction::Beside {
+        window,
+        anchor,
+        side,
+      } => workspaces::Request::Beside {
+        window,
+        anchor,
+        side,
+      },
+      DesktopAction::Disconnect(requested) => {
+        let Ok(lock) = self.lock_status();
+
+        match lock {
+          LockStatus::Locked => return Err(ActionError::UnknownWindow),
+          LockStatus::Unlocked => {}
+        }
+
+        let id = self.target_window(Target::Window(requested))?;
+        let window = self
+          .windows
+          .iter_mut()
+          .find(|entry| entry.managed.id == id)
+          .ok_or(ActionError::UnknownWindow)?;
+
+        match &mut window.protocol {
+          window::Protocol::X11 { close, .. } => {
+            *close = Some(xwayland::Close::Disconnect);
+            return Ok(());
+          }
+          window::Protocol::Xdg { .. } => {}
+        }
+
+        let surface = &window.surface;
+        let client = surface.client().ok_or(ActionError::UnknownWindow)?;
+        let peer = client
+          .get_data::<crate::Peer>()
+          .ok_or(ActionError::UnknownWindow)?;
+        run_shared(
+          unix_stream::shutdown(std::net::Shutdown::Both),
+          &peer.connection,
+        )
+        .map_err(|_| ActionError::UnknownWindow)?;
+        return Ok(());
+      }
+      DesktopAction::Resize { target, x, y } => {
+        let window = self.target_window(target)?;
+        let Ok(floating) = self.workspaces.floating(window);
+
+        match floating {
+          Some(mut area) => {
+            area.size.width = area.size.width.saturating_add(x).max(1);
+            area.size.height = area.size.height.saturating_add(y).max(1);
+            self.floating_request(window, area)?
+          }
+          None => {
+            let Ok(focused) = self.focused_window();
+            (focused == Some(window))
+              .then_some(())
+              .ok_or(ActionError::NoFocusedWindow)?;
+            let Ok(()) = self.adjust_branch(BranchChange::ResizeWindow { x, y });
+            return Ok(());
+          }
+        }
+      }
       DesktopAction::Close(target) => {
         let id = self.target_window(target)?;
         let window = self
           .windows
           .iter_mut()
-          .find(|candidate| candidate.id == id)
+          .find(|candidate| candidate.managed.id == id)
           .ok_or(ActionError::UnknownWindow)?;
         let Ok(()) = window.request_close();
         return Ok(());
@@ -137,6 +229,22 @@ impl Desktop {
           core::cmp::Ordering::Less | core::cmp::Ordering::Greater => WindowMode::Fullscreen,
         };
         workspaces::Request::SetMode { window, mode }
+      }
+      DesktopAction::Preselect(side) => {
+        let Ok(()) = self.workspaces.preselect(side);
+        return Ok(());
+      }
+      DesktopAction::TogglePinned(target) => {
+        let window = self.target_window(target)?;
+        self
+          .workspaces
+          .toggle_pin(window)
+          .map_err(|error| match error {
+            workspaces::PinError::UnknownWindow => ActionError::UnknownWindow,
+            workspaces::PinError::RequiresRegularFloatingWindow => ActionError::NotPinnable,
+          })?;
+        self.property_revision = self.property_revision.wrapping_add(1);
+        return Ok(());
       }
       DesktopAction::ToggleFloating(target) => {
         let window = self.target_window(target)?;
@@ -172,15 +280,7 @@ impl Desktop {
       DesktopAction::PlaceFloating { target, area } => {
         let window = self.target_window(target)?;
 
-        match (area.size.width, area.size.height) {
-          (1.., 1..) => {}
-          _ => return Err(ActionError::InvalidGeometry),
-        }
-
-        let Ok(display) = self.window_display(window);
-        let Ok(fitted) = display.fit(area);
-        let placement = workspaces::WindowPlacement::Floating(fitted);
-        workspaces::Request::SetPlacement { window, placement }
+        self.floating_request(window, area)?
       }
       DesktopAction::Navigate {
         direction,
@@ -190,7 +290,10 @@ impl Desktop {
         let window = self.target_window(Target::Focused)?;
 
         let selected = {
-          let optional_selected = self.windows.iter().find(|candidate| candidate.id == window);
+          let optional_selected = self
+            .windows
+            .iter()
+            .find(|candidate| candidate.managed.id == window);
 
           match optional_selected {
             Some(matched_selected) => matched_selected,
@@ -210,10 +313,10 @@ impl Desktop {
           .windows
           .iter()
           .filter(|candidate| {
-            let Ok(candidate_floating) = self.workspaces.floating(candidate.id);
+            let Ok(candidate_floating) = self.workspaces.floating(candidate.managed.id);
             candidate.frame.is_some()
               && matches!(
-                self.window_visibility(candidate.id),
+                self.window_visibility(candidate.managed.id),
                 Ok(Visibility::Interactive)
               )
               && (matches!(operation, Navigation::Focus) || candidate_floating.is_none())
@@ -259,6 +362,22 @@ impl Desktop {
     Ok(())
   }
 
+  fn floating_request(
+    &self,
+    window: u64,
+    area: Rectangle<i32>,
+  ) -> Result<workspaces::Request, ActionError> {
+    match (area.size.width, area.size.height) {
+      (1.., 1..) => {}
+      _ => return Err(ActionError::InvalidGeometry),
+    }
+
+    let Ok(display) = self.window_display(window);
+    let Ok(fitted) = display.fit(area);
+    let placement = workspaces::WindowPlacement::Floating(fitted);
+    Ok(workspaces::Request::SetPlacement { window, placement })
+  }
+
   fn target_window(&self, target: Target) -> Result<u64, ActionError> {
     match target {
       Target::Focused => {
@@ -268,7 +387,7 @@ impl Desktop {
       Target::Window(id) => self
         .windows
         .iter()
-        .any(|window| window.id == id && window.frame.is_some())
+        .any(|window| window.managed.id == id && window.frame.is_some())
         .then_some(id)
         .ok_or(ActionError::UnknownWindow),
     }
@@ -284,7 +403,10 @@ impl Desktop {
         let Ok(display) = self.window_display(*window);
         floating.map(|area| (*window, display, area))
       }
-      workspaces::Request::SelectOutput(_)
+      workspaces::Request::Beside { .. }
+      | workspaces::Request::ToOutput { .. }
+      | workspaces::Request::ToRoot(_)
+      | workspaces::Request::SelectOutput(_)
       | workspaces::Request::Add { .. }
       | workspaces::Request::Remove { .. }
       | workspaces::Request::Switch { .. }
@@ -327,12 +449,12 @@ impl Desktop {
       workspaces::Effect::Unchanged => {}
       workspaces::Effect::Focus | workspaces::Effect::Arrange => {
         self.arrangement = Arrangement::Pending;
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
       workspaces::Effect::Visibility { moved } => {
         let Ok(()) = self.change_visibility(moved);
         self.arrangement = Arrangement::Pending;
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
     }
 
@@ -344,9 +466,9 @@ impl Desktop {
       .windows
       .iter()
       .filter(|window| {
-        moved == Some(window.id)
+        moved == Some(window.managed.id)
           || !matches!(
-            self.window_visibility(window.id),
+            self.window_visibility(window.managed.id),
             Ok(Visibility::Interactive)
           )
       })
@@ -382,7 +504,10 @@ impl Desktop {
     let Ok(workspace) = self.workspaces.workspace_visibility(id);
 
     Ok(
-      match (workspace, fullscreen.filter(|window| window.id != id)) {
+      match (
+        workspace,
+        fullscreen.filter(|window| window.managed.id != id),
+      ) {
         (Visibility::Interactive, Some(_)) => Visibility::Hidden,
         (visible, _) => visible,
       },
@@ -397,7 +522,7 @@ impl Desktop {
       self
         .windows
         .iter()
-        .find(|window| window.id == id && window.frame.is_some())
+        .find(|window| window.managed.id == id && window.frame.is_some())
     };
     let Ok(exclusive) = self.workspaces.fullscreen(workspace);
     let fullscreen = exclusive.and_then(mapped);
@@ -407,7 +532,7 @@ impl Desktop {
     };
     let fallback = || {
       self.windows.iter().rev().find(|window| {
-        let Ok(location) = self.workspaces.workspace_of(window.id);
+        let Ok(location) = self.workspaces.workspace_of(window.managed.id);
         window.frame.is_some() && location == Some(workspace)
       })
     };
@@ -423,7 +548,7 @@ impl Desktop {
         .map(|workspace| {
           let Ok(visible_focus) = self.workspace_focus(workspace);
           let windows = self.windows.iter().filter(|window| {
-            let Ok(location) = self.workspaces.workspace_of(window.id);
+            let Ok(location) = self.workspaces.workspace_of(window.managed.id);
             window.frame.is_some() && location == Some(workspace)
           });
           let Ok(count) = fixed_index(windows.count());
@@ -438,7 +563,7 @@ impl Desktop {
           WorkspaceSnapshot {
             id: workspace.clone(),
             presentation,
-            focused: visible_focus.map(|window| window.id),
+            focused: visible_focus.map(|window| window.managed.id),
             fullscreen,
             windows: count,
           }
@@ -449,9 +574,9 @@ impl Desktop {
 }
 
 fn tile(window: &Window) -> Result<Tile, Never> {
-  let area = window.area;
+  let area = window.managed.desired.area;
   Ok(Tile {
-    window: window.id,
+    window: window.managed.id,
     area: Rectangle {
       origin: Point {
         x: f64::from(area.origin.x),

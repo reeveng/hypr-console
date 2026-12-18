@@ -30,7 +30,7 @@ impl<'a> Cvar<'a> {
       shared_point_numbers,
       header_data,
       serialized_data,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     })
   }
 
@@ -106,7 +106,7 @@ impl TupleDelta for CvtDelta {
 
 #[cfg(test)]
 mod tests {
-  use font_types::F2Dot14;
+  use console_core_font_types::F2Dot14;
 
   use crate::{FontRef, TableProvider};
 
@@ -196,7 +196,7 @@ mod tests {
   #[test]
   fn scaled_deltas() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font =
-      crate::test_support::fixture_value(FontRef::new(font_test_data::CVAR), "fixture value")?;
+      crate::test_support::fixture_value(FontRef::new(console_core_font_fixtures::CVAR), "fixture value")?;
 
     let cvar = crate::test_support::fixture_value(font.cvar(), "fixture value")?;
     let fixture_value = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
@@ -241,7 +241,7 @@ mod tests {
 
   #[test]
   fn raw_tuple_deltas() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::CVAR)?;
+    let font = FontRef::new(console_core_font_fixtures::CVAR)?;
     let cvar = font.cvar()?;
     let Ok(axis_count) = match font.fvar() {
       ::core::result::Result::Ok(read_value) => read_value,

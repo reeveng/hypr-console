@@ -495,7 +495,7 @@ pub(crate) fn cdef_filter_dispatch<BD: BitDepth>(
   request: &CdefFilter<'_, '_, BD>,
 ) -> Rav1dResult<CdefDispatch> {
   use crate::src::ablate::{Family, is_off, note};
-  use archmage::SimdToken as _;
+  use archmage::SimdToken;
 
   match is_off(Family::Cdef).then_some(()) {
     Some(()) => return Ok(CdefDispatch::Unavailable),
@@ -554,7 +554,7 @@ pub fn cdef_dir_dispatch<BD: BitDepth>(
   bitdepth: BD,
 ) -> Rav1dResult<Option<i32>> {
   use crate::include::common::bitdepth::BPC;
-  use archmage::SimdToken as _;
+  use archmage::SimdToken;
 
   match crate::src::ablate::is_off(crate::src::ablate::Family::Cdef).then_some(()) {
     Some(()) => return Ok(None),
@@ -583,7 +583,7 @@ mod tests {
   use super::*;
   use crate::src::cdef::CdefEdgeFlags;
   use crate::src::tables::dav1d_cdef_directions;
-  use archmage::SimdToken as _;
+  use archmage::SimdToken;
 
   #[derive(Clone, Copy)]
   struct TestCdefRow {

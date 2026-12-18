@@ -19,11 +19,11 @@ pub struct LayoutGlyph {
 
   pub font_size: f32,
 
-  pub font_weight: fontdb::Weight,
+  pub font_weight: console_core_font_database::Weight,
 
   pub line_height_opt: Option<f32>,
 
-  pub font_id: fontdb::ID,
+  pub font_id: console_core_font_database::ID,
 
   pub glyph_id: u16,
 
@@ -33,7 +33,7 @@ pub struct LayoutGlyph {
 
   pub w: f32,
 
-  pub level: unicode_bidi::Level,
+  pub level: console_core_text_direction::Level,
 
   pub x_offset: f32,
 

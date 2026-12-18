@@ -1,4 +1,7 @@
 //! Supervise an opted-in Console compositor login for the Linux user manager.
+//!
+//! The login creates the shared runtime directory so panels can start before
+//! another service opens a session socket.
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -13,7 +16,7 @@ use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
 use console_core_external_programs::{Program, command_for};
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_core_time::Duration;
 use console_operating_system_linux::Effect;
@@ -51,6 +54,7 @@ struct Runtime {
   directory: PathBuf,
   display: PathBuf,
   control: PathBuf,
+  xdisplay: Option<u16>,
 }
 
 impl Runtime {
@@ -70,6 +74,7 @@ impl Runtime {
       Err(TryLockError::Error(fault)) => return Err(Failure::from(fault)),
     }
 
+    LocalFiles::run(filesystem::create_folders(&root.join("console")))?;
     let directory = LocalTemporaryDirectories::run(private_under(root, "wl"))?;
     let display = directory.join("w");
     let Ok(control) = native::control_path(&display);
@@ -79,7 +84,25 @@ impl Runtime {
       directory,
       display,
       control,
+      xdisplay: None,
     })
+  }
+
+  fn discover_xwayland(&mut self) -> io::Result<()> {
+    let path = self.display.with_extension("xdisplay");
+    let number = match LocalFiles::run(filesystem::read_text(&path)) {
+      Ok(text) => text,
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => return Ok(()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+      },
+    };
+    let digits = number
+      .strip_prefix(':')
+      .ok_or_else(|| io::Error::other("invalid Xwayland display record"))?;
+    let display = digits.parse::<u16>().map_err(io::Error::other)?;
+    self.xdisplay = Some(display);
+    Ok(())
   }
 
   fn place(&self, command: &mut Command) -> Result<(), Never> {
@@ -91,7 +114,17 @@ impl Runtime {
       .env(SESSION_DESKTOP, "console-rust")
       .env_remove(session::SIGNATURE)
       .env_remove("WAYLAND_SOCKET")
-      .env_remove("DISPLAY");
+      .env_remove("DISPLAY")
+      .env_remove("XAUTHORITY");
+
+    match self.xdisplay {
+      Some(number) => {
+        command
+          .env("DISPLAY", format!(":{number}"))
+          .env("XAUTHORITY", self.display.with_extension("xauthority"));
+      }
+      None => {}
+    }
 
     Ok(())
   }
@@ -219,6 +252,15 @@ pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
   let Ok(mut command) = command_for(invocation.compositor);
   let Ok(()) = runtime.place(&mut command);
 
+  let Ok(xwayland) = LocalPlaces.variable_text("CONSOLE_XWAYLAND");
+
+  match xwayland.as_deref() {
+    Some("0") => {}
+    Some(_) | None => {
+      command.arg("--xwayland");
+    }
+  }
+
   match invocation.lock_recovery {
     Some(program) => {
       command.arg("--lock-recovery").arg(program);
@@ -229,11 +271,11 @@ pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
   let Ok(()) = invocation.output.add_to(&mut command);
   command.arg(&runtime.display).stdin(Stdio::null());
   let Ok(compositor) = acquire_release(
-    |launch: &mut Command| alongside().run(launch).map_err(Failure::from),
+    |(launch, _): &mut (Command, Runtime)| alongside().run(launch).map_err(Failure::from),
     |mut child: BoundToParent, _exit: &Exit<(), Failure>| stop_compositor(&mut child),
   );
-  let exited = compositor.scoped(&mut command, |_, child| {
-    supervise(&runtime, child, stops.as_fd(), idle)
+  let exited = compositor.scoped(&mut (command, runtime), |(_, session_runtime), child| {
+    supervise(session_runtime, child, stops.as_fd(), idle)
   });
 
   match exited {
@@ -250,7 +292,7 @@ pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
   )
 )]
 fn supervise(
-  runtime: &Runtime,
+  runtime: &mut Runtime,
   child: &mut BoundToParent,
   stopped: BorrowedFd<'_>,
   idle: IdleStartup,
@@ -265,6 +307,11 @@ fn supervise(
     Ok(Startup::Ready) => {}
     Ok(Startup::Interrupted) => return Exit::Success(()),
     Err(fault) => return Exit::Failure(Cause::Fail(fault)),
+  }
+
+  match runtime.discover_xwayland() {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("Xwayland environment unavailable: {fault}"),
   }
 
   match record_control(runtime) {
@@ -297,7 +344,10 @@ fn record_control(runtime: &Runtime) -> Result<(), Failure> {
     None => return Ok(()),
   };
   let at = socket.with_extension(switching_compositor::CONTROL_RECORD);
-  let control = runtime.control.to_str().ok_or("the compositor control path must be UTF-8")?;
+  let control = runtime
+    .control
+    .to_str()
+    .ok_or("the compositor control path must be UTF-8")?;
   LocalFiles::run(console_core_atomic_writes::whole(&at, control.as_bytes()))?;
 
   Ok(())
@@ -436,9 +486,18 @@ fn start_target(runtime: &Runtime, idle: IdleStartup) -> Result<(), Failure> {
     session::SIGNATURE,
     "WAYLAND_SOCKET",
     "DISPLAY",
+    "XAUTHORITY",
   ];
   let mut import = vec!["import-environment", RUNTIME];
   import.extend_from_slice(IMPORT);
+
+  import.extend(
+    runtime
+      .xdisplay
+      .iter()
+      .flat_map(|_display| ["DISPLAY", "XAUTHORITY"]),
+  );
+
   let Ok(switch_path) = switching_compositor::socket().run(&mut LocalPlaces);
 
   match switch_path {
@@ -493,6 +552,7 @@ fn stop_target() -> Result<(), Failure> {
     .and_then(|status| require_success(status, "stopping the Rust compositor desktop"));
   let mut unset = vec!["unset-environment"];
   unset.extend_from_slice(IMPORT);
+  unset.extend(["DISPLAY", "XAUTHORITY"]);
   unset.push(switching_compositor::SOCKET);
   let cleared = manager(&unset, None)
     .and_then(|status| require_success(status, "clearing the Rust compositor environment"));
@@ -540,6 +600,52 @@ fn stop_compositor(child: &mut BoundToParent) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn login_exports_only_its_own_local_x_display() -> Result<(), Failure> {
+    use console_core_temporary_directories::private;
+    use std::ffi::OsStr;
+    let directory = LocalTemporaryDirectories::run(private("x11-login"))?;
+    let mut runtime = Runtime::create(&directory)?;
+    let Ok(mut command) = command_for("session-client");
+    command
+      .env("DISPLAY", ":99")
+      .env("XAUTHORITY", "outer-session");
+    runtime.discover_xwayland()?;
+    let Ok(()) = runtime.place(&mut command);
+    let variable = |cmd: &Command, key: &str| {
+      cmd
+        .get_envs()
+        .find(|(name, _)| *name == OsStr::new(key))
+        .and_then(|(_, value)| value.map(OsString::from))
+    };
+    assert_eq!(variable(&command, "DISPLAY"), None);
+    assert_eq!(variable(&command, "XAUTHORITY"), None);
+    let record = runtime.display.with_extension("xdisplay");
+    LocalFiles::run(console_core_atomic_writes::whole(&record, b"other-host:1"))?;
+
+    match runtime.discover_xwayland() {
+      Ok(()) => return Err(Failure::from("accepted remote display")),
+      Err(rejected) => assert_eq!(rejected.kind(), io::ErrorKind::Other),
+    }
+
+    LocalFiles::run(console_core_atomic_writes::whole(&record, b":42"))?;
+    runtime.discover_xwayland()?;
+    let Ok(()) = runtime.place(&mut command);
+    assert_eq!(variable(&command, "DISPLAY"), Some(OsString::from(":42")));
+    assert_eq!(
+      variable(&command, "XAUTHORITY"),
+      Some(
+        runtime
+          .display
+          .with_extension("xauthority")
+          .into_os_string()
+      )
+    );
+    drop(runtime);
+    LocalFiles::run(filesystem::remove_folder_tree(directory))?;
+    Ok(())
+  }
 
   #[test]
   fn login_passes_the_device_path_through_to_the_compositor() -> Result<(), Failure> {

@@ -8,7 +8,7 @@ pub struct Instruction<'a> {
   pub pc: u64,
 }
 
-impl std::fmt::Display for Instruction<'_> {
+impl core::fmt::Display for Instruction<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(f, "{}", self.opcode.name())?;
 

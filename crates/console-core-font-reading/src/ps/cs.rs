@@ -1941,7 +1941,7 @@ mod tests {
     use crate::test_support::fixture_value;
     use Command::*;
 
-    let cff2 = font_test_data::cff2::EXAMPLE;
+    let cff2 = console_core_font_fixtures::cff2::EXAMPLE;
     let charstring = fixture_value(cff2.get(0xc8..=0xe1), "CFF2 example subroutine")?;
     let variations = fixture_value(cff2.get(18..), "CFF2 example variation store")?;
     let Ok(variation_data) = FontData::new(variations);

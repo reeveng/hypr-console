@@ -10,7 +10,7 @@ use console_core_font_hinting::{
 #[test]
 fn bytecode_hints_caller_owned_points_without_a_scaler() -> Result<(), Box<dyn std::error::Error>>
 {
-  let font = FontRef::new(font_test_data::SIMPLE_GLYF)?;
+  let font = FontRef::new(console_core_font_fixtures::SIMPLE_GLYF)?;
   let program = FontProgram::new(&font)?;
   let head = font.head()?;
   let Ok(units_per_em) = head.units_per_em();

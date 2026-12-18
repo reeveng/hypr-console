@@ -18,7 +18,7 @@ use super::super::{
   topo::Dimension,
 };
 use crate::{FontRef, MetadataProvider, instance::NormalizedCoord, prelude::Size};
-use raw::types::F2Dot14;
+use console_core_font_reading::types::F2Dot14;
 
 impl UnscaledStyleMetrics {
   /// Creates a set of metrics for the given font, normalized coordinates
@@ -395,12 +395,12 @@ mod tests {
     *,
   };
   use crate::attribute::Style;
-  use raw::{FontRef, TableProvider};
+  use console_core_font_reading::{FontRef, TableProvider};
 
   #[test]
   fn scaled_metrics_default() {
     let scaled_metrics = make_scaled_metrics(
-      font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
       StyleClass::HEBR,
     );
 
@@ -434,7 +434,7 @@ mod tests {
   #[test]
   fn cjk_scaled_metrics() {
     let scaled_metrics = make_scaled_metrics(
-      font_test_data::NOTOSERIFTC_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
       StyleClass::HANI,
     );
 

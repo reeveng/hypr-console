@@ -1,5 +1,9 @@
 //! Scan out an extended desktop through one DRM card and one session lease.
 
+mod hdr;
+mod signal;
+pub use signal::{AdaptiveSync, DynamicRange, Signal};
+
 use super::presentation::{Presentations, Progress, Slot};
 use super::routing;
 use super::session::{DeviceLease, Session};
@@ -29,6 +33,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 struct Card {
+  node: u32,
   descriptor: OwnedFd,
   _lease: DeviceLease,
 }
@@ -91,6 +96,7 @@ pub enum PresentationClock {
 }
 
 pub struct PresentedOutput {
+  pub adaptive_sync: AdaptiveSync,
   pub connector: Connector,
   pub timestamp: Duration,
   pub sequence: u64,
@@ -124,9 +130,11 @@ struct Head {
   second: Frame,
   power: Power,
   shared: Presentation,
+  signal: signal::Applied,
 }
 
 struct Frame {
+  staging: hdr::Staging,
   buffer: dumbbuffer::DumbBuffer,
   framebuffer: framebuffer::Handle,
 }
@@ -176,6 +184,16 @@ impl Scanout {
     power: Power,
     rank: impl FnMut(&str, Size<u32>, u32) -> Option<u32>,
   ) -> io::Result<Self> {
+    Self::open_with_signals(session, path, power, rank, |_| Signal::default())
+  }
+
+  pub fn open_with_signals(
+    session: &Session,
+    path: &Path,
+    power: Power,
+    rank: impl FnMut(&str, Size<u32>, u32) -> Option<u32>,
+    mut signal: impl FnMut(&str) -> Signal,
+  ) -> io::Result<Self> {
     let card = Self::open_card(session, path)?;
     let configurations = plans(&card, rank)?;
     let clock = match drm::Device::get_driver_capability(
@@ -208,6 +226,11 @@ impl Scanout {
     }
 
     scanout.verify_routes()?;
+
+    for head in &mut scanout.outputs {
+      let name = format!("{}-{}", head.output.interface, head.output.number);
+      let Ok(()) = head.configure_signal(&scanout.card, signal(&name));
+    }
 
     Ok(scanout)
   }
@@ -255,6 +278,7 @@ impl Scanout {
       second,
       power,
       shared: Presentation::default(),
+      signal: signal::Applied::default(),
     };
 
     match head.set_power(&self.card, power, Slot::First) {
@@ -303,9 +327,15 @@ impl Scanout {
     let flags = fcntl_getfl(&descriptor)?;
     fcntl_setfl(&descriptor, flags | OFlags::NONBLOCK)?;
     Ok(Card {
+      node: rustix::fs::minor(stat.st_rdev),
       descriptor,
       _lease: lease,
     })
+  }
+
+  #[doc = "The kernel device number identifies the same hardware through any symlink, so another path cannot acquire a second lease."]
+  pub fn node_number(&self) -> Result<u32, Never> {
+    Ok(self.card.node)
   }
 
   pub fn outputs(&self) -> Result<impl Iterator<Item = ConnectedOutput> + '_, Never> {
@@ -347,6 +377,28 @@ impl Scanout {
     self.submit_with(&mut paint, |draw, connector, pixels, mode| {
       draw(connector, pixels, mode)
     })
+  }
+
+  #[doc = "Queue one output independently. Read completions with presented_outputs."]
+  pub fn submit_output<Dependency>(
+    &mut self,
+    connector: Connector,
+    dependency: &mut Dependency,
+    mut paint: impl FnMut(&mut Dependency, Connector, &mut [u8], OutputMode) -> io::Result<()>,
+  ) -> io::Result<Submission> {
+    let head = self.outputs.iter_mut()
+      .find(|head| head.output.connector == connector && head.power == Power::On)
+      .ok_or_else(|| io::Error::other("inactive DRM connector"))?;
+    let slot = match self.flips.writable(head.controller) {
+      Ok(Some(slot)) => slot,
+      Ok(None) => return Ok(Submission::WaitingForFlip),
+    };
+    let buffer = head.paint(&self.card, slot, dependency, &mut paint)?;
+    self.card.page_flip(head.controller, buffer, PageFlipFlags::EVENT, None)?;
+    let Ok(()) = self.flips.queued(head.controller, slot);
+    let Ok(()) = head.shared.queued(Displayed::Software);
+
+    Ok(Submission::Queued)
   }
 
   pub fn submit_with<Dependency>(
@@ -402,25 +454,33 @@ impl Scanout {
     Ok(Submission::Queued)
   }
 
-  #[doc = "Queue one mode-sized linear XRGB8888 DMA buffer on an active output. Keep the buffer contents unchanged until a later flip has replaced it or the output is disabled. A rejected import or flip leaves the previous frame visible."]
+  pub fn dynamic_range(&self, connector: Connector) -> Result<Option<DynamicRange>, Never> {
+    Ok(self.outputs.iter().find(|head| head.output.connector == connector)
+      .map(|head| match head.signal.color {
+        signal::AppliedColor::Sdr => DynamicRange::Sdr,
+        signal::AppliedColor::Hdr10 { .. } => DynamicRange::Hdr10,
+      }))
+  }
+
+  #[doc = "Queue one mode-sized linear XRGB8888 or HDR XRGB2101010 DMA buffer on an active output. Keep the buffer contents unchanged until a later flip has replaced it or the output is disabled. A rejected import or flip leaves the previous frame visible."]
   pub fn submit_shared(
     &mut self,
     connector: Connector,
     source: SharedFrame<'_>,
     polling: &mut impl Polling,
   ) -> io::Result<SharedSubmission> {
-    let Ok(progress) = self.flips.progress();
-
-    match progress {
-      Progress::Ready => {}
-      Progress::Waiting => return Ok(SharedSubmission::WaitingForDisplay),
-    }
-
     let active = self
       .outputs
       .iter()
       .find(|head| head.output.connector == connector && head.power == Power::On)
       .ok_or_else(|| io::Error::other("the shared buffer output is disabled or disconnected"))?;
+
+    match (&active.signal.color, source.range) {
+      (signal::AppliedColor::Hdr10 { .. }, DynamicRange::Hdr10)
+      | (signal::AppliedColor::Sdr, DynamicRange::Sdr) => {}
+      _ => return Err(io::Error::other("buffer encoding does not match the output signal")),
+    }
+
     let Ok(size) = active.output.size();
 
     match (
@@ -443,7 +503,10 @@ impl Scanout {
       .ok_or_else(|| io::Error::other("missing shared buffer output"))?;
     let Ok(position) = index(*controller_position);
     let Ok(writable) = self.flips.writable(controller);
-    let slot = writable.ok_or_else(|| io::Error::other("missing writable DRM buffer"))?;
+    let slot = match writable {
+      Some(slot) => slot,
+      None => return Ok(SharedSubmission::WaitingForDisplay),
+    };
     let producer = source.producer().run(polling)?;
 
     match producer {
@@ -554,6 +617,18 @@ impl Scanout {
   }
 
   pub fn presented(&mut self) -> io::Result<Option<Presented>> {
+    self.collect_events(Presentations::finish_batch)
+  }
+
+  #[doc = "Return completed connectors immediately, including while peers are in flight."]
+  pub fn presented_outputs(&mut self) -> io::Result<Option<Presented>> {
+    self.collect_events(Presentations::take_completed)
+  }
+
+  fn collect_events(
+    &mut self,
+    collect: impl FnOnce(&mut Presentations) -> Result<Option<Vec<super::presentation::Flip>>, Never>,
+  ) -> io::Result<Option<Presented>> {
     let events = match self.card.receive_events() {
       Ok(events) => events,
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
@@ -588,7 +663,7 @@ impl Scanout {
       }
     }
 
-    let Ok(batch) = self.flips.finish_batch();
+    let Ok(batch) = collect(&mut self.flips);
 
     Ok(batch.and_then(|flips| {
       let latest = flips.iter().map(|flip| flip.timestamp).max()?;
@@ -597,10 +672,15 @@ impl Scanout {
         .filter_map(|flip| {
           let offset = self.head_by_controller.get(&flip.controller)?;
           let Ok(position) = index(*offset);
-          self.outputs.get(position).map(|head| PresentedOutput {
-            connector: head.output.connector,
-            timestamp: flip.timestamp,
-            sequence: flip.sequence,
+          self.outputs.get(position).map(|head| {
+            let Ok(adaptive_sync) = head.signal.adaptive_sync();
+
+            PresentedOutput {
+              adaptive_sync,
+              connector: head.output.connector,
+              timestamp: flip.timestamp,
+              sequence: flip.sequence,
+            }
           })
         })
         .collect();
@@ -747,7 +827,19 @@ impl Head {
       slot,
     };
     let mut mapped = card.map_dumb_buffer(&mut frame.buffer)?;
-    paint(dependency, self.output.connector, mapped.as_mut(), layout)?;
+    let connector = self.output.connector;
+
+    match &self.signal.color {
+      signal::AppliedColor::Sdr => {
+        paint(dependency, connector, mapped.as_mut(), layout)?;
+      }
+      signal::AppliedColor::Hdr10 { tables, .. } => {
+        let mut drawing = (dependency, paint);
+        frame.staging.paint(tables, mapped.as_mut(), &mut drawing, |(services, draw), pixels| {
+          draw(services, connector, pixels, layout)
+        })?;
+      }
+    }
 
     Ok(frame.framebuffer)
   }
@@ -792,6 +884,10 @@ impl Drop for Scanout {
       Err(fault) => {
         console_core_logging::debug!("could not finish the pending DRM page flips: {fault}")
       }
+    }
+
+    for head in &mut self.outputs {
+      let Ok(()) = head.signal.restore(&self.card);
     }
 
     for previous in self
@@ -1277,8 +1373,16 @@ mod tests {
 
 impl Frame {
   fn open(card: &Card, size: Size<u32>) -> io::Result<Self> {
-    let buffer = card.create_dumb_buffer((size.width, size.height), DrmFourcc::Xrgb8888, 32)?;
-    let registered = card.add_framebuffer(&buffer, 24, 32);
+    Self::open_format(card, size, DynamicRange::Sdr)
+  }
+
+  fn open_format(card: &Card, size: Size<u32>, range: DynamicRange) -> io::Result<Self> {
+    let (format, depth) = match range {
+      DynamicRange::Sdr => (DrmFourcc::Xrgb8888, 24),
+      DynamicRange::Hdr10 => (DrmFourcc::Xrgb2101010, 30),
+    };
+    let buffer = card.create_dumb_buffer((size.width, size.height), format, 32)?;
+    let registered = card.add_framebuffer(&buffer, depth, 32);
     let framebuffer = match registered {
       Ok(handle) => handle,
       Err(fault) => {
@@ -1297,6 +1401,7 @@ impl Frame {
       }
     };
     let mut frame = Self {
+      staging: hdr::Staging::default(),
       buffer,
       framebuffer,
     };

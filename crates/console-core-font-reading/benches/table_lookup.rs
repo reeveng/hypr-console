@@ -11,13 +11,13 @@ use console_core_font_reading::{
 use console_core_never::Never;
 use core::hint::black_box;
 use criterion::Criterion;
-use font_types::BigEndian;
+use console_core_font_types::BigEndian;
 
 const TEST_FONTS: &[(&str, &[u8])] = &[
-  ("glyf", font_test_data::TINOS_SUBSET),
-  ("glyf+gvar", font_test_data::AMSTELVAR_AVAR2_A),
-  ("cff", font_test_data::NOTO_SERIF_DISPLAY_TRIMMED),
-  ("cff2", font_test_data::CANTARELL_VF_TRIMMED),
+  ("glyf", console_core_font_fixtures::TINOS_SUBSET),
+  ("glyf+gvar", console_core_font_fixtures::AMSTELVAR_AVAR2_A),
+  ("cff", console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
+  ("cff2", console_core_font_fixtures::CANTARELL_VF_TRIMMED),
 ];
 
 fn main() -> Result<(), ReadError> {

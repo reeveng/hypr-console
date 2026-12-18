@@ -1,14 +1,14 @@
 //! TrueType outline types.
 
-use std::mem::size_of;
+use core::mem::size_of;
 
 use super::super::{
   DrawError, Hinting, OutlinePen,
   path::{ToPathError, to_path},
   pen::PathStyle,
 };
-use raw::tables::glyf::PointCoord;
-use read_fonts::{
+use console_core_font_reading::tables::glyf::PointCoord;
+use console_core_font_reading::{
   tables::glyf::{Glyph, PointFlags},
   types::{F26Dot6, Fixed, GlyphId, Point},
 };
@@ -110,7 +110,7 @@ impl Outline<'_> {
     }
     match size != 0 {
       true => {
-        size += std::mem::align_of::<i32>();
+        size += core::mem::align_of::<i32>();
       }
       false => {}
     }

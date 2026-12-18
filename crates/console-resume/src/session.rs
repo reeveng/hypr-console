@@ -6,6 +6,8 @@
 //! like once it was there -- which workspace, where, how big, floating or pinned
 //! or filling the screen -- and it is read as windows appear, because a program
 //! that has just been started has no window yet to move.
+//! Console and Hyprland can attach a launch tag to a window when it maps.
+//! Untagged launches use the saved application identity and title.
 //!
 //! ## A desktop with nothing on it is not a session
 //!
@@ -423,9 +425,17 @@ impl<Services: WatchServices> CheckpointPoll<'_, Services> {
     }
 
     let Ok(now) = self.services.now();
-    let Ok(()) = report_setup(self.cursor.watcher.step(now, rule.at, really, rule.recall, self.services));
+    let Ok(()) = report_setup(self.cursor.watcher.step(
+      now,
+      rule.at,
+      really,
+      rule.recall,
+      self.services,
+    ));
     let Ok(after_setup) = self.services.now();
-    let Ok(worth) = self.changes.worth_saving(after_setup, self.cursor.saved_when, rule.interval);
+    let Ok(worth) = self
+      .changes
+      .worth_saving(after_setup, self.cursor.saved_when, rule.interval);
 
     Ok(match worth {
       Worth::Saving => Ready::Yes,
@@ -448,9 +458,10 @@ impl<Services: WatchServices> CheckpointPoll<'_, Services> {
     }
 
     let Ok(stirred) = console_compositor::events::read(text);
-    self.counts.title_events = self.counts.title_events.saturating_add(u64::from(
-      matches!(stirred, CompositorEvent::WindowRenamed(_)),
-    ));
+    self.counts.title_events = self.counts.title_events.saturating_add(u64::from(matches!(
+      stirred,
+      CompositorEvent::WindowRenamed(_)
+    )));
     let Ok(observed) = self.services.now();
 
     note(&mut self.changes, &stirred, observed)
@@ -1590,6 +1601,7 @@ impl Sessions {
                 "console-resume: launching {}: {fault}",
                 target.first_class
               );
+              continue;
             }
             DispatchResult::Success => {}
           }
@@ -1597,7 +1609,7 @@ impl Sessions {
         Really::Simulated => println!("starting {}", target.first_class),
       }
 
-      let _old_tag = tags.insert(target.address.clone(), tag);
+      let _previous = tags.insert(target.address.clone(), tag);
     }
 
     Ok(tags)
@@ -1819,22 +1831,24 @@ impl Sessions {
     let Ok(subscriber) = services.subscribe();
     let Ok(patience) = Schedule::asking_every(interval, TICK);
     let Ok(started) = services.now();
-    let rule = CheckpointWatch { at: &at, interval, recall, patience };
+    let rule = CheckpointWatch {
+      at: &at,
+      interval,
+      recall,
+      patience,
+    };
     let state = CheckpointCursor {
       saved_when: started,
       watcher: setup::Watcher::default(),
       subscriber,
       previous: None,
     };
-    let watched = console_core_iteration::iterate(
-      (state, services),
-      |(mut cursor, provider)| {
-        Ok(match self.watch_checkpoint(&rule, &mut cursor, provider) {
-          Ok(()) => Step::Again((cursor, provider)),
-          Err(fault) => Step::Halt(fault),
-        })
-      },
-    );
+    let watched = console_core_iteration::iterate((state, services), |(mut cursor, provider)| {
+      Ok(match self.watch_checkpoint(&rule, &mut cursor, provider) {
+        Ok(()) => Step::Again((cursor, provider)),
+        Err(fault) => Step::Halt(fault),
+      })
+    });
 
     match watched {
       Ok(fault) => Err(fault),
@@ -1858,15 +1872,23 @@ impl Sessions {
     };
     let Ok(waited) = console_waiting::until_handed(rule.patience, &mut observation, |poll| {
       poll.check(rule, self.really)
-    }).run(&mut clock);
-    let CheckpointPoll { changes, counts, cursor: observed, services: provider } = observation;
+    })
+    .run(&mut clock);
+    let CheckpointPoll {
+      changes,
+      counts,
+      cursor: observed,
+      services: provider,
+    } = observation;
     let Ok(reason) = changes.checkpoint_reason(waited);
     let Ok(before) = provider.now();
     let mut writes = WindowWrites::default();
     let saved = checkpoint(rule.at, self.duplicates, provider, &mut writes);
     let Ok(finished) = provider.now();
     let Ok(cpu_after) = provider.checkpoint_cpu_time();
-    let cpu = cpu_before.zip(cpu_after).map(|(earlier, later)| later.saturating_sub(earlier));
+    let cpu = cpu_before
+      .zip(cpu_after)
+      .map(|(earlier, later)| later.saturating_sub(earlier));
     let outcome = match &saved {
       Ok(outcome) => *outcome,
       Err(_checkpoint_error) => CheckpointOutcome::Failed,

@@ -9,7 +9,7 @@ description = "The fonts and tables the font reader, metrics and hinting crates 
 [dependencies]
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-font-types = { package = "console-core-font-types", path = "../console-core-font-types" }
+console-core-font-types = { path = "../console-core-font-types" }
 
 [lints]
 workspace = true

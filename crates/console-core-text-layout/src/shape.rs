@@ -12,10 +12,10 @@ use core::fmt;
 use core::mem;
 use core::ops::Range;
 
-use fontdb::{Pitch, Style};
+use console_core_font_database::{Pitch, Style};
 use std::collections::hash_map::Entry;
-use unicode_script::{Script, UnicodeScript};
-use unicode_segmentation::{ClusterKind, UnicodeSegmentation};
+use console_core_writing_scripts::{Script, UnicodeScript};
+use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shaping {
@@ -81,9 +81,9 @@ const NUM_SHAPE_PLANS: u32 = 6;
 
 #[derive(Default)]
 pub struct ShapeBuffer {
-  shape_plan_cache: VecDeque<(fontdb::ID, harfrust::ShapePlan)>,
+  shape_plan_cache: VecDeque<(console_core_font_database::ID, console_core_text_shaping::ShapePlan)>,
 
-  harfrust_buffer: Option<harfrust::UnicodeBuffer>,
+  harfrust_buffer: Option<console_core_text_shaping::UnicodeBuffer>,
 
   scripts: Vec<Script>,
 
@@ -188,11 +188,11 @@ fn shape_fallback(
 ) -> Result<Vec<u32>, console_core_never::Never> {
   let mut buffer = match scratch.harfrust_buffer.take() {
     Some(recycled) => recycled,
-    None => harfrust::UnicodeBuffer::new(),
+    None => console_core_text_shaping::UnicodeBuffer::new(),
   };
   let direction = match options.span_direction {
-    crate::TextDirection::LeftToRight => harfrust::Direction::LeftToRight,
-    crate::TextDirection::RightToLeft => harfrust::Direction::RightToLeft,
+    crate::TextDirection::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
+    crate::TextDirection::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
   };
   buffer.set_direction(direction);
 
@@ -212,8 +212,8 @@ fn shape_fallback(
     .iter()
     .map(|feature| {
       let Ok(bytes) = feature.tag.as_bytes();
-      let Ok(tag) = harfrust::Tag::new(bytes);
-      harfrust::Feature::new(tag, feature.value, feature_start..feature_end)
+      let Ok(tag) = console_core_text_shaping::Tag::new(bytes);
+      console_core_text_shaping::Feature::new(tag, feature.value, feature_start..feature_end)
     })
     .collect();
 
@@ -221,7 +221,7 @@ fn shape_fallback(
   let Ok(plan) = shape_plan(&mut scratch.shape_plan_cache, font, &buffer, &features);
   let shaped = shaper.shape(
     buffer,
-    harfrust::ShapeOptions::new().plan(plan).features(&features),
+    console_core_text_shaping::ShapeOptions::new().plan(plan).features(&features),
   );
   let Ok(missing) = append_shaped_glyphs(glyphs, font, attrs_list, options, &shaped);
   scratch.harfrust_buffer = Some(shaped.clear());
@@ -230,15 +230,15 @@ fn shape_fallback(
 }
 
 fn shape_plan<'a>(
-  cache: &'a mut VecDeque<(fontdb::ID, harfrust::ShapePlan)>,
+  cache: &'a mut VecDeque<(console_core_font_database::ID, console_core_text_shaping::ShapePlan)>,
   font: &Font,
-  buffer: &harfrust::UnicodeBuffer,
-  features: &[harfrust::Feature],
-) -> Result<Option<&'a harfrust::ShapePlan>, console_core_never::Never> {
+  buffer: &console_core_text_shaping::UnicodeBuffer,
+  features: &[console_core_text_shaping::Feature],
+) -> Result<Option<&'a console_core_text_shaping::ShapePlan>, console_core_never::Never> {
   let Ok(id) = font.id();
   let Ok(instance) = font.shaper_instance();
   let language = buffer.language();
-  let key = harfrust::ShapePlanKey::new(Some(buffer.script()), buffer.direction())
+  let key = console_core_text_shaping::ShapePlanKey::new(Some(buffer.script()), buffer.direction())
     .features(features)
     .instance(Some(instance))
     .language(language.as_ref());
@@ -259,7 +259,7 @@ fn shape_plan<'a>(
   }
 
   let Ok(shaper) = font.shaper();
-  let plan = harfrust::ShapePlan::new(
+  let plan = console_core_text_shaping::ShapePlan::new(
     shaper,
     buffer.direction(),
     Some(buffer.script()),
@@ -284,7 +284,7 @@ fn append_shaped_glyphs(
   font: &Font,
   attrs_list: &AttrsList,
   options: FallbackShaping,
-  shaped: &harfrust::GlyphBuffer,
+  shaped: &console_core_text_shaping::GlyphBuffer,
 ) -> Result<Vec<u32>, console_core_never::Never> {
   let Ok(metrics) = font.metrics();
   let Ok(font_id) = font.id();
@@ -742,7 +742,7 @@ fn fill_missing_basic_glyphs(
     Some(parsed) => parsed,
     None => return Ok(()),
   };
-  let charmap = skrifa::MetadataProvider::charmap(&face);
+  let charmap = console_core_font_metrics::MetadataProvider::charmap(&face);
   let Ok(metrics) = font.metrics();
   let Ok(glyph_metrics) = crate::font::advances_per_em(&face);
   let Ok(font_id) = font.id();
@@ -799,7 +799,7 @@ fn shape_skip_glyphs(
 
   let Ok(font_id) = font.id();
   let Ok(font_monospace_em_width) = font.monospace_em_width();
-  let charmap = skrifa::MetadataProvider::charmap(&face);
+  let charmap = console_core_font_metrics::MetadataProvider::charmap(&face);
   let Ok(metrics) = font.metrics();
   let Ok(glyph_metrics) = crate::font::advances_per_em(&face);
   let scale = f32::from(metrics.units_per_em);
@@ -869,8 +869,8 @@ pub struct ShapeGlyph {
   pub ascent: f32,
   pub descent: f32,
   pub font_monospace_em_width: Option<f32>,
-  pub font_id: fontdb::ID,
-  pub font_weight: fontdb::Weight,
+  pub font_id: console_core_font_database::ID,
+  pub font_weight: console_core_font_database::Weight,
   pub glyph_id: u16,
   pub color_opt: Option<Color>,
   pub metadata: u32,
@@ -913,7 +913,7 @@ impl ShapeGlyph {
     x: crate::HorizontalPosition,
     y: crate::VerticalPosition,
     w: crate::GlyphWidth,
-    level: unicode_bidi::Level,
+    level: console_core_text_direction::Level,
   ) -> Result<LayoutGlyph, console_core_never::Never> {
     let crate::HorizontalPosition(x_2) = x;
 
@@ -997,8 +997,8 @@ fn shape_ellipsis(
   {
     let Ok(attrs_list) = AttrsList::new(attrs);
     let level = match span_direction {
-      crate::TextDirection::RightToLeft => unicode_bidi::Level::RIGHT_TO_LEFT,
-      crate::TextDirection::LeftToRight => unicode_bidi::Level::LEFT_TO_RIGHT,
+      crate::TextDirection::RightToLeft => console_core_text_direction::Level::RIGHT_TO_LEFT,
+      crate::TextDirection::LeftToRight => console_core_text_direction::Level::LEFT_TO_RIGHT,
     };
     let Ok(word) = ShapeWord::new(
       font_system,
@@ -1058,7 +1058,7 @@ impl ShapeWord {
     line: &str,
     attrs_list: &AttrsList,
     word_range: Range<u32>,
-    level: unicode_bidi::Level,
+    level: console_core_text_direction::Level,
     whitespace: crate::Whitespace,
     shaping: Shaping,
   ) -> Result<Self, console_core_never::Never> {
@@ -1263,7 +1263,7 @@ impl ShapeWord {
 
 #[derive(Clone, Debug)]
 pub struct ShapeSpan {
-  pub level: unicode_bidi::Level,
+  pub level: console_core_text_direction::Level,
   pub words: Vec<ShapeWord>,
 
   pub decoration_spans: Vec<(Range<u32>, GlyphDecorationData)>,
@@ -1343,7 +1343,7 @@ fn punctuation_break(
     Some(parsed) => parsed,
     None => return Ok(PunctuationBreak::KeepTogether),
   };
-  let charmap = skrifa::MetadataProvider::charmap(&face);
+  let charmap = console_core_font_metrics::MetadataProvider::charmap(&face);
   let decision = glyphs.iter().zip(probe.chars()).any(|(glyph, character)| {
     let Ok(expected) = crate::font::glyph_in(&charmap, character);
     glyph.glyph_id != expected
@@ -1356,7 +1356,7 @@ impl ShapeSpan {
   pub(crate) fn empty() -> Result<Self, console_core_never::Never> {
     {
       Ok(Self {
-        level: unicode_bidi::Level::LEFT_TO_RIGHT,
+        level: console_core_text_direction::Level::LEFT_TO_RIGHT,
         words: Vec::default(),
         decoration_spans: Vec::new(),
       })
@@ -1369,7 +1369,7 @@ impl ShapeSpan {
     attrs_list: &AttrsList,
     span_range: Range<u32>,
     line_direction: crate::TextDirection,
-    level: unicode_bidi::Level,
+    level: console_core_text_direction::Level,
     shaping: Shaping,
   ) -> Result<Self, console_core_never::Never> {
     let line_rtl = line_direction == crate::TextDirection::RightToLeft;
@@ -1411,8 +1411,8 @@ impl ShapeSpan {
     console_core_logging::trace!(
       "  Span {}: '{}'",
       match direction {
-        unicode_bidi::Direction::RightToLeft => "RTL",
-        unicode_bidi::Direction::LeftToRight => "LTR",
+        console_core_text_direction::Direction::RightToLeft => "RTL",
+        console_core_text_direction::Direction::LeftToRight => "LTR",
       },
       span
     );
@@ -1731,7 +1731,7 @@ struct VlRange {
   span: u32,
   start: WordGlyphPos,
   end: WordGlyphPos,
-  level: unicode_bidi::Level,
+  level: console_core_text_direction::Level,
 }
 
 impl Default for VlRange {
@@ -1740,7 +1740,7 @@ impl Default for VlRange {
       span: Default::default(),
       start: Default::default(),
       end: Default::default(),
-      level: unicode_bidi::Level::LEFT_TO_RIGHT,
+      level: console_core_text_direction::Level::LEFT_TO_RIGHT,
     }
   }
 }
@@ -1824,7 +1824,7 @@ impl ShapeLine {
     let mut cached_spans = mem::take(&mut font_system.shape_buffer.spans);
     cached_spans.clear();
     cached_spans.extend(self.spans.drain(..).rev());
-    let Ok(bidi) = unicode_bidi::BidiInfo::new(line, None);
+    let Ok(bidi) = console_core_text_direction::BidiInfo::new(line, None);
     let Ok(paragraphs) = bidi.paragraphs();
     let direction = match paragraphs.first() {
       Some(paragraph) => {
@@ -1844,7 +1844,7 @@ impl ShapeLine {
     );
 
     for para_info in paragraphs {
-      let Ok(paragraph) = unicode_bidi::Paragraph::new(&bidi, para_info);
+      let Ok(paragraph) = console_core_text_direction::Paragraph::new(&bidi, para_info);
       let Ok(()) = self.append_paragraph(
         font_system,
         line,
@@ -1872,7 +1872,7 @@ impl ShapeLine {
     line: &str,
     attrs_list: &AttrsList,
     cached_spans: &mut Vec<ShapeSpan>,
-    paragraph: &unicode_bidi::Paragraph<'_, '_>,
+    paragraph: &console_core_text_direction::Paragraph<'_, '_>,
     shaping: Shaping,
   ) -> Result<(), console_core_never::Never> {
     let Ok((_, info)) = paragraph.details();
@@ -1993,9 +1993,9 @@ impl ShapeLine {
     let level = match direction {
       crate::TextDirection::RightToLeft => {
         glyphs.reverse();
-        unicode_bidi::Level::RIGHT_TO_LEFT
+        console_core_text_direction::Level::RIGHT_TO_LEFT
       }
-      crate::TextDirection::LeftToRight => unicode_bidi::Level::LEFT_TO_RIGHT,
+      crate::TextDirection::LeftToRight => console_core_text_direction::Level::LEFT_TO_RIGHT,
     };
 
     Ok(ShapeSpan {
@@ -2009,9 +2009,9 @@ impl ShapeLine {
   }
 
   fn adjust_levels(
-    para: &unicode_bidi::Paragraph,
-  ) -> Result<Vec<unicode_bidi::Level>, console_core_never::Never> {
-    use unicode_bidi::BidiClass::{
+    para: &console_core_text_direction::Paragraph,
+  ) -> Result<Vec<console_core_text_direction::Level>, console_core_never::Never> {
+    use console_core_text_direction::BidiClass::{
       AL, AN, B, BN, CS, EN, ES, ET, FSI, L, LRE, LRI, LRO, NSM, ON, PDF, PDI, R, RLE, RLI, RLO,
       S, WS,
     };
@@ -2079,7 +2079,7 @@ impl ShapeLine {
 
   fn reorder(&self, ranges: &[VlRange]) -> Result<Vec<Range<u32>>, console_core_never::Never> {
     let levels: Vec<_> = ranges.iter().map(|range| range.level).collect();
-    let Ok(order) = unicode_bidi::BidiInfo::reorder_visual(&levels);
+    let Ok(order) = console_core_text_direction::BidiInfo::reorder_visual(&levels);
 
     Ok(
       order
@@ -2785,7 +2785,7 @@ impl ShapeLine {
               None => return Ok(()),
             })
             .level
-            .direction() == Ok(unicode_bidi::Direction::RightToLeft));
+            .direction() == Ok(console_core_text_direction::Direction::RightToLeft));
 
           let mut ending_line = VisualLine::default();
           let start = match Equality::from(congruent) {
@@ -2834,8 +2834,8 @@ impl ShapeLine {
         (None, true, true) => {
           current_visual_line.ranges.push(
             match self.ellipsis_vlrange(match self.direction {
-              crate::TextDirection::RightToLeft => unicode_bidi::Level::RIGHT_TO_LEFT,
-              crate::TextDirection::LeftToRight => unicode_bidi::Level::LEFT_TO_RIGHT,
+              crate::TextDirection::RightToLeft => console_core_text_direction::Level::RIGHT_TO_LEFT,
+              crate::TextDirection::LeftToRight => console_core_text_direction::Level::LEFT_TO_RIGHT,
             }) {
               Ok(value) => value,
             },
@@ -3067,7 +3067,7 @@ impl ShapeLine {
 
   fn ellipsis_vlrange(
     &self,
-    level: unicode_bidi::Level,
+    level: console_core_text_direction::Level,
   ) -> Result<VlRange, console_core_never::Never> {
     {
       Ok(VlRange {
@@ -3085,11 +3085,11 @@ impl ShapeLine {
     &self,
     before: Option<&VlRange>,
     after: Option<&VlRange>,
-  ) -> Result<unicode_bidi::Level, console_core_never::Never> {
+  ) -> Result<console_core_text_direction::Level, console_core_never::Never> {
     {
       let fallback = match self.direction {
-        crate::TextDirection::RightToLeft => unicode_bidi::Level::RIGHT_TO_LEFT,
-        crate::TextDirection::LeftToRight => unicode_bidi::Level::LEFT_TO_RIGHT,
+        crate::TextDirection::RightToLeft => console_core_text_direction::Level::RIGHT_TO_LEFT,
+        crate::TextDirection::LeftToRight => console_core_text_direction::Level::LEFT_TO_RIGHT,
       };
 
       Ok(match (before, after) {
@@ -3458,7 +3458,7 @@ impl ShapeLine {
     glyph: &ShapeGlyph,
     options: &GlyphPlacement,
     expansion: crate::UsedWidth,
-    level: unicode_bidi::Level,
+    level: console_core_text_direction::Level,
   ) -> Result<LayoutGlyph, console_core_never::Never> {
     let size = glyph
       .metrics_opt
@@ -4001,7 +4001,7 @@ struct FallbackShaping {
 #[derive(Debug)]
 pub struct WordShaping {
   pub word_range: Range<u32>,
-  pub level: unicode_bidi::Level,
+  pub level: console_core_text_direction::Level,
   pub whitespace: crate::Whitespace,
   pub shaping: Shaping,
 }
@@ -4010,7 +4010,7 @@ pub struct WordShaping {
 pub struct SpanShaping {
   pub span_range: Range<u32>,
   pub line_direction: crate::TextDirection,
-  pub level: unicode_bidi::Level,
+  pub level: console_core_text_direction::Level,
   pub shaping: Shaping,
 }
 

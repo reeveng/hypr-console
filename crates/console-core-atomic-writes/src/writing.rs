@@ -55,12 +55,18 @@ impl Writer for LocalFiles {
       WritePolicy::ReplaceWithPermissions(permissions) => {
         crate::replace_with_permissions(at, bytes, permissions)
       }
-      WritePolicy::Create => crate::create_file(at, bytes),
+      WritePolicy::Create => {
+        crate::create_file(at, bytes, rustix::fs::Mode::from_raw_mode(0o644))
+      }
       WritePolicy::ReplaceWithFolders => crate::whole_in_folders(at, bytes, Replacement::Allowed),
       WritePolicy::ReplaceWithFoldersAndPermissions(permissions) => {
         crate::replace_in_folders_with_permissions(at, bytes, permissions)
       }
-      WritePolicy::CreateWithFolders => crate::whole_in_folders(at, bytes, Replacement::Rejected),
+      WritePolicy::CreateWithFolders => crate::whole_in_folders(
+        at,
+        bytes,
+        Replacement::Rejected(rustix::fs::Mode::from_raw_mode(0o644)),
+      ),
       WritePolicy::WriteAndSync => crate::write_file_and_sync(at, bytes),
     }
   }

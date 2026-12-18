@@ -45,14 +45,14 @@ impl<'a> SomeTable<'a> for Glyf<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Glyf<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Glyf<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for SimpleGlyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_data_byte_range) = self.glyph_data_byte_range();
 
         Ok(0..glyph_data_byte_range.end)
@@ -260,8 +260,8 @@ impl<'a> SomeTable<'a> for SimpleGlyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for SimpleGlyph<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for SimpleGlyph<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -398,7 +398,7 @@ impl SimpleGlyphFlags {
     }
 }
 
-impl std::ops::BitOr for SimpleGlyphFlags {
+impl core::ops::BitOr for SimpleGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -409,14 +409,14 @@ impl std::ops::BitOr for SimpleGlyphFlags {
     }
 }
 
-impl std::ops::BitOrAssign for SimpleGlyphFlags {
+impl core::ops::BitOrAssign for SimpleGlyphFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for SimpleGlyphFlags {
+impl core::ops::BitXor for SimpleGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -427,14 +427,14 @@ impl std::ops::BitXor for SimpleGlyphFlags {
     }
 }
 
-impl std::ops::BitXorAssign for SimpleGlyphFlags {
+impl core::ops::BitXorAssign for SimpleGlyphFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for SimpleGlyphFlags {
+impl core::ops::BitAnd for SimpleGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -445,14 +445,14 @@ impl std::ops::BitAnd for SimpleGlyphFlags {
     }
 }
 
-impl std::ops::BitAndAssign for SimpleGlyphFlags {
+impl core::ops::BitAndAssign for SimpleGlyphFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for SimpleGlyphFlags {
+impl core::ops::Sub for SimpleGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -463,14 +463,14 @@ impl std::ops::Sub for SimpleGlyphFlags {
     }
 }
 
-impl std::ops::SubAssign for SimpleGlyphFlags {
+impl core::ops::SubAssign for SimpleGlyphFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for SimpleGlyphFlags {
+impl core::ops::Not for SimpleGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -479,8 +479,8 @@ impl std::ops::Not for SimpleGlyphFlags {
     }
 }
 
-impl std::fmt::Debug for SimpleGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for SimpleGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("ON_CURVE_POINT", Self::ON_CURVE_POINT),
             ("X_SHORT_VECTOR", Self::X_SHORT_VECTOR),
@@ -519,38 +519,38 @@ impl std::fmt::Debug for SimpleGlyphFlags {
     }
 }
 
-impl std::fmt::Binary for SimpleGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for SimpleGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for SimpleGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for SimpleGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for SimpleGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for SimpleGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for SimpleGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for SimpleGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for SimpleGlyphFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for SimpleGlyphFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -565,7 +565,7 @@ impl<'a> From<SimpleGlyphFlags> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for CompositeGlyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(component_data_byte_range) = self.component_data_byte_range();
 
         Ok(0..component_data_byte_range.end)
@@ -722,8 +722,8 @@ impl<'a> SomeTable<'a> for CompositeGlyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for CompositeGlyph<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for CompositeGlyph<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -872,7 +872,7 @@ impl CompositeGlyphFlags {
     }
 }
 
-impl std::ops::BitOr for CompositeGlyphFlags {
+impl core::ops::BitOr for CompositeGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -883,14 +883,14 @@ impl std::ops::BitOr for CompositeGlyphFlags {
     }
 }
 
-impl std::ops::BitOrAssign for CompositeGlyphFlags {
+impl core::ops::BitOrAssign for CompositeGlyphFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for CompositeGlyphFlags {
+impl core::ops::BitXor for CompositeGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -901,14 +901,14 @@ impl std::ops::BitXor for CompositeGlyphFlags {
     }
 }
 
-impl std::ops::BitXorAssign for CompositeGlyphFlags {
+impl core::ops::BitXorAssign for CompositeGlyphFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for CompositeGlyphFlags {
+impl core::ops::BitAnd for CompositeGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -919,14 +919,14 @@ impl std::ops::BitAnd for CompositeGlyphFlags {
     }
 }
 
-impl std::ops::BitAndAssign for CompositeGlyphFlags {
+impl core::ops::BitAndAssign for CompositeGlyphFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for CompositeGlyphFlags {
+impl core::ops::Sub for CompositeGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -937,14 +937,14 @@ impl std::ops::Sub for CompositeGlyphFlags {
     }
 }
 
-impl std::ops::SubAssign for CompositeGlyphFlags {
+impl core::ops::SubAssign for CompositeGlyphFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for CompositeGlyphFlags {
+impl core::ops::Not for CompositeGlyphFlags {
     type Output = Self;
 
     #[inline]
@@ -953,8 +953,8 @@ impl std::ops::Not for CompositeGlyphFlags {
     }
 }
 
-impl std::fmt::Debug for CompositeGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for CompositeGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("ARG_1_AND_2_ARE_WORDS", Self::ARG_1_AND_2_ARE_WORDS),
             ("ARGS_ARE_XY_VALUES", Self::ARGS_ARE_XY_VALUES),
@@ -991,38 +991,38 @@ impl std::fmt::Debug for CompositeGlyphFlags {
     }
 }
 
-impl std::fmt::Binary for CompositeGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for CompositeGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for CompositeGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for CompositeGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for CompositeGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for CompositeGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for CompositeGlyphFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for CompositeGlyphFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for CompositeGlyphFlags {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for CompositeGlyphFlags {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -1112,7 +1112,7 @@ impl<'a> FontRead<'a> for Glyph<'a> {
 }
 
 impl<'a> MinByteRange<'a> for Glyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Simple(item) => item.min_byte_range(),
             Self::Composite(item) => item.min_byte_range(),
@@ -1138,8 +1138,8 @@ impl<'a> Glyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for Glyph<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Glyph<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }

@@ -6,7 +6,7 @@
 #[cfg(all(unix, not(target_os = "android")))]
 use console_core_never::Never;
 #[cfg(all(unix, not(target_os = "android")))]
-use unicode_script::Script;
+use console_core_writing_scripts::Script;
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
 #[path = "other.rs"]

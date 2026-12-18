@@ -1155,11 +1155,13 @@ dependencies = [
  "console-application-settings-security",
  "console-battery",
  "console-battery-alert-settings",
+ "console-bus",
  "console-core-arguments",
  "console-core-atomic-writes",
  "console-core-external-programs",
  "console-core-internal-programs",
  "console-core-localization",
+ "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-state-machine",
@@ -1169,8 +1171,10 @@ dependencies = [
  "console-notifications",
  "console-operating-system-battery",
  "console-operating-system-battery-local",
+ "console-operating-system-linux",
  "console-panel-user-interface",
  "console-program-contract",
+ "console-resource-usage",
 ]
 
 [[package]]
@@ -1218,6 +1222,7 @@ dependencies = [
  "console-core-words",
  "console-events",
  "console-home-screen",
+ "console-monitor",
  "console-night-light",
  "console-notifications",
  "console-panel-user-interface",
@@ -1757,6 +1762,7 @@ name = "console-compositor"
 version = "0.1.0"
 dependencies = [
  "console-applications",
+ "console-compositor-commands",
  "console-compositor-core",
  "console-concurrency",
  "console-core-atomic-writes",
@@ -1780,6 +1786,7 @@ dependencies = [
  "console-core-time",
  "console-core-words",
  "console-input-alphabets",
+ "console-monitor",
  "console-operating-system-files",
  "console-operating-system-linux",
  "console-operating-system-palette",
@@ -1795,6 +1802,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-compositor-commands"
+version = "0.1.0"
+dependencies = [
+ "console-compositor-core",
+ "console-compositor-layout",
+ "console-core-computer-concepts",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-monitor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "console-compositor-core"
 version = "0.1.0"
 dependencies = [
@@ -1803,6 +1824,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-screen-orientation",
  "console-core-state-machine",
+ "console-monitor",
 ]
 
 [[package]]
@@ -1821,9 +1843,11 @@ name = "console-compositor-service-wayland"
 version = "0.1.0"
 dependencies = [
  "console-compositor",
+ "console-compositor-commands",
  "console-compositor-core",
  "console-compositor-layout",
  "console-core-atomic-writes",
+ "console-core-color",
  "console-core-computer-concepts",
  "console-core-effect",
  "console-core-external-programs",
@@ -1838,17 +1862,22 @@ dependencies = [
  "console-core-pixel-buffers",
  "console-core-places",
  "console-core-screen-orientation",
+ "console-core-shapes",
  "console-core-state-machine",
  "console-core-temporary-directories",
  "console-core-time",
+ "console-draw-painting",
  "console-input-event-devices",
  "console-input-keymaps",
+ "console-monitor",
  "console-operating-system-file-watching",
  "console-operating-system-file-watching-local",
  "console-operating-system-linux",
  "console-operating-system-process-supervision-local",
+ "console-operating-system-randomness",
  "console-program-contract",
  "console-program-lifetime",
+ "console-response-times",
  "console-signals",
  "console-waiting",
  "console-wayland",
@@ -1856,6 +1885,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]
@@ -1993,6 +2023,7 @@ dependencies = [
  "console-application-calculator-configuration",
  "console-core-external-programs",
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-processes",
  "console-core-state-machine",
  "console-core-temporary-directories",
@@ -3349,6 +3380,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-perfect-hash",
  "console-core-postscript-tokens",
+ "console-core-synchronization",
  "flate2",
  "md5",
  "memchr",
@@ -4153,6 +4185,7 @@ dependencies = [
  "console-core-paths",
  "console-core-picture-scaling",
  "console-core-shapes",
+ "console-core-single-instruction-multiple-data",
  "console-core-text-layout",
  "criterion",
 ]
@@ -4624,6 +4657,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-operation-slots",
+ "console-core-screen-orientation",
  "console-core-state-machine",
  "console-core-uniform-resource-locators",
  "console-core-web-engine",
@@ -4936,6 +4970,18 @@ dependencies = [
  "console-core-temporary-directories",
  "console-program-lifetime",
  "console-repository",
+]
+
+[[package]]
+name = "console-monitor"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts",
+ "console-core-geometry",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-screen-orientation",
+ "serde",
 ]
 
 [[package]]
@@ -5357,6 +5403,7 @@ dependencies = [
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-places",
  "console-core-time",
  "console-operating-system-files",
  "console-operating-system-linux-descriptor-polling",
@@ -5579,6 +5626,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-sleep"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine",
+]
+
+[[package]]
 name = "console-operating-system-unified-extensible-firmware-interface"
 version = "0.1.0"
 dependencies = [
@@ -5600,6 +5654,7 @@ dependencies = [
  "console-kernel-handles",
  "console-kernel-paravirtual-devices",
  "console-operating-system-files",
+ "console-operating-system-sleep",
  "console-program-lifetime",
  "console-program-runtime",
 ]
@@ -6246,6 +6301,7 @@ dependencies = [
  "console-notifications",
  "console-operating-system-linux",
  "console-operating-system-process-supervision-local",
+ "console-operating-system-sleep",
  "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-local",
  "console-program-contract",
@@ -7204,6 +7260,16 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link",
 ]
 
 [[package]]
@@ -8855,6 +8921,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -9007,6 +9074,23 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "yoke"

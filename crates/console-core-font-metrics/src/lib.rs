@@ -18,15 +18,11 @@
 #[cfg(not(any(feature = "libm", feature = "std")))]
 compile_error!("Either feature \"std\" or \"libm\" must be enabled for this crate.");
 
-#[cfg(not(any(test, feature = "std")))]
-#[macro_use]
-extern crate core as std;
 
 #[macro_use]
 extern crate alloc;
 
-/// Expose our "raw" underlying parser crate.
-pub extern crate read_fonts as raw;
+pub use console_core_font_reading;
 
 pub mod attribute;
 pub mod bitmap;
@@ -60,7 +56,7 @@ pub mod prelude {
   };
 }
 
-pub use read_fonts::{
+pub use console_core_font_reading::{
   FontRef,
   types::{GlyphId, GlyphId16, Tag},
 };

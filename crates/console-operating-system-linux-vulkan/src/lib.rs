@@ -100,8 +100,22 @@ impl Vulkan {
 
   pub fn render(&mut self, scene: &Scene, pixels: &mut [u32]) -> io::Result<()> {
     let resources = active_resources(self.resources.as_mut())?;
+    let Ok(count) = fixed_index(pixels.len());
+    resources.render(
+      scene,
+      &mut self.words,
+      count.saturating_mul(4),
+      pixels,
+      Buffer::read,
+    )
+  }
 
-    resources.render(scene, &mut self.words, pixels)
+  #[doc = "Write tightly packed native-endian pixels into the completed damage region."]
+  pub fn render_bytes(&mut self, scene: &Scene, pixels: &mut [u8]) -> io::Result<()> {
+    let resources = active_resources(self.resources.as_mut())?;
+    let Ok(bytes) = fixed_index(pixels.len());
+
+    resources.render(scene, &mut self.words, bytes, pixels, Buffer::read_bytes)
   }
 
   pub fn snapshot(&mut self, descriptor: BorrowedFd<'_>, layout: LinearLayout) -> io::Result<Vec<u8>> {
@@ -112,13 +126,21 @@ impl Vulkan {
 }
 
 impl QueueResources {
-  fn render(&mut self, scene: &Scene, words: &mut Vec<u32>, pixels: &mut [u32]) -> io::Result<()> {
+  fn render<Pixel>(
+    &mut self,
+    scene: &Scene,
+    words: &mut Vec<u32>,
+    supplied: u64,
+    pixels: &mut [Pixel],
+    read: impl FnOnce(&mut Buffer, &mut [Pixel]) -> io::Result<()>,
+  ) -> io::Result<()> {
     self.commands.ready()?;
     let target = scene.write(words)?;
     let [width, height, _, _, _] = target;
-    let Ok(supplied) = fixed_index(pixels.len());
     let required = u64::from(width).saturating_mul(u64::from(height));
-    (required == supplied).then_some(()).ok_or_else(|| io::Error::other("Vulkan output slice does not match the damage region"))?;
+    (required.saturating_mul(4) == supplied)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("Vulkan output slice does not match the damage region"))?;
 
     match required {
       0 => return Ok(()),
@@ -138,7 +160,7 @@ impl QueueResources {
       let Ok(()) = pipeline.record(command, input, output, target);
     })?;
 
-    output.read(pixels)
+    read(output, pixels)
   }
 
   #[cfg_attr(

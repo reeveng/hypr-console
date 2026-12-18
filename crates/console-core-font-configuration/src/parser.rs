@@ -1,8 +1,8 @@
 use crate::*;
-use roxmltree::Node;
+use console_core_extensible_markup::Node;
 
 pub fn parse_config<'a>(
-  xml_doc: &'a roxmltree::Document,
+  xml_doc: &'a console_core_extensible_markup::Document,
 ) -> Result<impl Iterator<Item = Result<ConfigPart>> + 'a> {
   let fontconfig = xml_doc.root_element().map_err(Error::Xml)?;
   let Ok(root_tag) = fontconfig.tag_name();
@@ -380,7 +380,7 @@ fn parse_expr(node: Node) -> Result<Expression> {
   let nodes = descendants.filter(|node_2| {
     let Ok(element) = node_2.is_element();
 
-    matches!(element, roxmltree::NodeMatch::Matches)
+    matches!(element, console_core_extensible_markup::NodeMatch::Matches)
   });
   let mut computed = std::collections::HashMap::new();
 
@@ -390,7 +390,7 @@ fn parse_expr(node: Node) -> Result<Expression> {
       .filter(|child| {
         let Ok(element) = child.is_element();
 
-        matches!(element, roxmltree::NodeMatch::Matches)
+        matches!(element, console_core_extensible_markup::NodeMatch::Matches)
       })
       .fold(
         (computed, Vec::new()),
@@ -562,11 +562,11 @@ fn get_texts<'a>(
       let Ok(element) = n.is_element();
 
       match element {
-        roxmltree::NodeMatch::Matches => {
+        console_core_extensible_markup::NodeMatch::Matches => {
           let Ok(explicit_value) = n.text();
           explicit_value
         }
-        roxmltree::NodeMatch::Different => None,
+        console_core_extensible_markup::NodeMatch::Different => None,
       }
     }),
   )
@@ -588,7 +588,7 @@ mod tests {
       #[test]
       fn $name() {
         let attempted = (|text: &str| -> crate::Result<_> {
-          let doc = roxmltree::Document::parse(text).map_err(Error::Xml)?;
+          let doc = console_core_extensible_markup::Document::parse(text).map_err(Error::Xml)?;
           let node = doc.root_element().map_err(Error::Xml)?;
 
           $test_fn(node)
@@ -610,7 +610,7 @@ mod tests {
     ($name:ident, $test_fn:ident, $text:expr, $value:expr,) => {
       #[test]
       fn $name() -> crate::Result<()> {
-        let doc = roxmltree::Document::parse($text).map_err(Error::Xml)?;
+        let doc = console_core_extensible_markup::Document::parse($text).map_err(Error::Xml)?;
         let node = doc.root_element().map_err(Error::Xml)?;
         let ret = $test_fn(node)?;
         let expected = $value;

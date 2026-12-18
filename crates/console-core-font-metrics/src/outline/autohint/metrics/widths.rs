@@ -9,7 +9,7 @@ use super::super::{
   topo::{Axis, Dimension, compute_segments, link_segments},
 };
 use crate::MetadataProvider;
-use raw::{TableProvider, types::F2Dot14};
+use console_core_font_reading::{TableProvider, types::F2Dot14};
 
 /// Compute all stem widths and initialize standard width and height for the
 /// given script.
@@ -153,12 +153,12 @@ mod tests {
     super::super::{shape::ShaperMode, style},
     *,
   };
-  use raw::FontRef;
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn computed_widths() {
     check_widths(
-      font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
       super::StyleClass::HEBR,
       [
         (
@@ -184,7 +184,7 @@ mod tests {
   #[test]
   fn fallback_widths() {
     check_widths(
-      font_test_data::CANTARELL_VF_TRIMMED,
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED,
       super::StyleClass::LATN,
       [
         (
@@ -210,7 +210,7 @@ mod tests {
   #[test]
   fn cjk_computed_widths() {
     check_widths(
-      font_test_data::NOTOSERIFTC_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
       super::StyleClass::HANI,
       [
         (

@@ -6,7 +6,7 @@
 //! ```
 //! # use core::result::Result;
 //! # use console_core_font_metrics::{instance::{Size, Location}, color::{ColorGlyphFormat, ColorPainter, PaintError}, GlyphId, MetadataProvider};
-//! # fn get_colr_bb(font: read_fonts::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId, size: Size) -> Result<(), PaintError> {
+//! # fn get_colr_bb(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId, size: Size) -> Result<(), PaintError> {
 //! match font.color_glyphs()
 //!       .get_with_format(glyph_id, ColorGlyphFormat::ColrV1)
 //!       .expect("Glyph not found.")
@@ -27,7 +27,7 @@
 //! ```
 //! # use core::result::Result;
 //! # use console_core_font_metrics::{instance::{Size, Location}, color::{ColorGlyphFormat, ColorPainter, PaintError}, GlyphId, MetadataProvider};
-//! # fn paint_colr(font: read_fonts::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId) -> Result<(), PaintError> {
+//! # fn paint_colr(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId) -> Result<(), PaintError> {
 //! let color_glyph = font.color_glyphs()
 //!                     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1)
 //!                     .expect("Glyph not found");
@@ -42,7 +42,7 @@ mod traversal;
 #[cfg(test)]
 mod traversal_tests;
 
-use raw::{
+use console_core_font_reading::{
   FontRef,
   tables::{colr, cpal},
   types::BigEndian,
@@ -50,9 +50,9 @@ use raw::{
 #[cfg(test)]
 use serde::{Deserialize, Serialize};
 
-pub use read_fonts::tables::colr::{CompositeMode, Extend};
+pub use console_core_font_reading::tables::colr::{CompositeMode, Extend};
 
-use read_fonts::{
+use console_core_font_reading::{
   ReadError, TableProvider,
   types::{BoundingBox, GlyphId, Point},
 };
@@ -60,7 +60,7 @@ use read_fonts::{
 #[doc(inline)]
 pub use cpal::ColorRecord;
 
-use std::{fmt::Debug, ops::Range};
+use core::{fmt::Debug, ops::Range};
 
 use traversal::{
   PaintDecycler, get_clipbox_font_units, traverse_v0_range, traverse_with_callbacks,
@@ -85,7 +85,7 @@ pub enum PaintError {
   DepthLimitExceeded,
 }
 
-impl std::fmt::Display for PaintError {
+impl core::fmt::Display for PaintError {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       PaintError::ParseError(read_error) => {
@@ -621,15 +621,15 @@ mod tests {
     prelude::{LocationRef, Size},
   };
 
-  use raw::tables::cpal;
-  use read_fonts::{FontRef, types::BoundingBox};
+  use console_core_font_reading::tables::cpal;
+  use console_core_font_reading::{FontRef, types::BoundingBox};
 
   use super::{Brush, ColorPainter, CompositeMode, GlyphId, Transform};
   use crate::color::traversal_tests::test_glyph_defs::{COLORED_CIRCLES_V0, COLORED_CIRCLES_V1};
 
   #[test]
   fn has_colrv1_glyph_test() {
-    let colr_font = font_test_data::COLRV0V1_VARIABLE;
+    let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
     let font = FontRef::new(colr_font).unwrap();
     let get_colrv1_glyph = |codepoint: &[char]| {
       font.charmap().map(codepoint[0]).and_then(|glyph_id| {
@@ -669,7 +669,7 @@ mod tests {
 
   #[test]
   fn paintcolrglyph_cycle_test() {
-    let colr_font = font_test_data::COLRV0V1_VARIABLE;
+    let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
     let font = FontRef::new(colr_font).unwrap();
     let cycle_glyph_id = font.charmap().map(PAINTCOLRGLYPH_CYCLE[0]).unwrap();
     let colrv1_glyph = font
@@ -688,7 +688,7 @@ mod tests {
 
   #[test]
   fn no_cliplist_test() {
-    let colr_font = font_test_data::COLRV1_NO_CLIPLIST;
+    let colr_font = console_core_font_fixtures::COLRV1_NO_CLIPLIST;
     let font = FontRef::new(colr_font).unwrap();
     let cycle_glyph_id = ({
       let Ok(value) = GlyphId::new(1);
@@ -709,7 +709,7 @@ mod tests {
 
   #[test]
   fn colrv0_no_bbox_test() {
-    let colr_font = font_test_data::COLRV0V1;
+    let colr_font = console_core_font_fixtures::COLRV0V1;
     let font = FontRef::new(colr_font).unwrap();
     let colrv0_glyph_id = ({
       let Ok(value) = GlyphId::new(168);
@@ -729,7 +729,7 @@ mod tests {
   #[test]
   fn cpal_test() {
     use crate::color::ColorRecord;
-    let cpal_font = font_test_data::COLRV0V1;
+    let cpal_font = console_core_font_fixtures::COLRV0V1;
     let font = FontRef::new(cpal_font).unwrap();
     let palettes = font.color_palettes();
     assert_eq!(palettes.len(), 3);

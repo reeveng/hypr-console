@@ -1,13 +1,20 @@
 use crate::object::ObjectIdentifier;
 use crate::object::Stream;
-use crate::sync::HashMap;
-use crate::sync::{Arc, Mutex, MutexExt};
+use crate::sync::MutexExt;
 use crate::util::SegmentList;
 use alloc::borrow::Cow;
+#[cfg(not(feature = "std"))]
+use alloc::{collections::BTreeMap, rc::Rc};
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
+#[cfg(feature = "std")]
+use console_core_synchronization::nonpoison::Mutex;
+#[cfg(not(feature = "std"))]
+use core::cell::RefCell;
 use core::fmt::{Debug, Formatter};
+#[cfg(feature = "std")]
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone)]
 #[cfg_attr(
@@ -21,7 +28,7 @@ pub struct PdfData {
   #[cfg(feature = "std")]
   inner: Arc<dyn AsRef<[u8]> + Send + Sync>,
   #[cfg(not(feature = "std"))]
-  inner: Arc<dyn AsRef<[u8]>>,
+  inner: Rc<dyn AsRef<[u8]>>,
 }
 
 impl Debug for PdfData {
@@ -58,8 +65,8 @@ impl<T: AsRef<[u8]> + Send + Sync + 'static> From<Arc<T>> for PdfData {
     reason = "The public conversion retains the caller's immutable single-threaded PDF bytes"
   )
 )]
-impl<T: AsRef<[u8]> + 'static> From<Arc<T>> for PdfData {
-  fn from(data: Arc<T>) -> Self {
+impl<T: AsRef<[u8]> + 'static> From<Rc<T>> for PdfData {
+  fn from(data: Rc<T>) -> Self {
     Self { inner: data }
   }
 }
@@ -74,7 +81,10 @@ impl From<Vec<u8>> for PdfData {
   )]
   fn from(data: Vec<u8>) -> Self {
     Self {
-      inner: Arc::new(data),
+      inner: cfg_select! {
+        feature = "std" => { Arc::new(data) }
+        _ => { Rc::new(data) }
+      },
     }
   }
 }
@@ -83,7 +93,10 @@ pub(crate) struct Data {
   data: PdfData,
 
   decoded: SegmentList<Option<Vec<u8>>, 32>,
-  map: Mutex<HashMap<ObjectIdentifier, u64>>,
+  map: cfg_select! {
+    feature = "std" => { Mutex<HashMap<ObjectIdentifier, u64>> }
+    _ => { RefCell<BTreeMap<ObjectIdentifier, u64>> }
+  },
 }
 
 impl Debug for Data {
@@ -99,7 +112,10 @@ impl Data {
     Ok(Self {
       data,
       decoded,
-      map: Mutex::new(HashMap::new()),
+      map: cfg_select! {
+        feature = "std" => { Mutex::new(HashMap::new()) }
+        _ => { RefCell::new(BTreeMap::new()) }
+      },
     })
   }
 

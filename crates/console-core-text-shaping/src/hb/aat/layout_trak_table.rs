@@ -1,12 +1,12 @@
-use read_fonts::FontData;
-use read_fonts::tables::trak::TrackTableEntry;
-use read_fonts::types::{BigEndian, Fixed};
+use console_core_font_reading::FontData;
+use console_core_font_reading::tables::trak::TrackTableEntry;
+use console_core_font_reading::types::{BigEndian, Fixed};
 
-use crate::hb::{buffer::hb_buffer_t, face::Scale, hb_font_t, ot_shape_plan::ShapePlan};
+use crate::hb::{buffer::hb_buffer_t, face::Scale, Shaper, ot_shape_plan::ShapePlan};
 
 pub fn apply(
   _plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   scale: Scale,
   point_size: Option<f32>,
   buffer: &mut hb_buffer_t,
@@ -48,7 +48,7 @@ trait TrakExt {
   fn get_v_tracking(&self, ptem: f32, track: f32) -> f32;
 }
 
-impl TrakExt for read_fonts::tables::trak::Trak<'_> {
+impl TrakExt for console_core_font_reading::tables::trak::Trak<'_> {
   fn get_h_tracking(&self, ptem: f32, track: f32) -> f32 {
     self.horiz().ok().flatten().map_or(0.0, |t| {
       t.get_tracking(
@@ -80,7 +80,7 @@ trait TrackDataExt {
   fn get_tracking(&self, offset_data: FontData, ptem: f32, track: f32) -> f32;
 }
 
-impl TrackDataExt for read_fonts::tables::trak::TrackData<'_> {
+impl TrackDataExt for console_core_font_reading::tables::trak::TrackData<'_> {
   fn get_tracking(&self, offset_data: FontData, ptem: f32, track: f32) -> f32 {
     let sizes = match self.size_table(offset_data) {
       Ok(sizes) => sizes,

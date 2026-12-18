@@ -76,6 +76,16 @@ impl Accelerated {
     })
   }
 
+  pub(crate) fn nested_importer() -> Result<Option<Box<dyn Importer>>, Never> {
+    match Self::open(DeviceSelection::Hardware) {
+      Ok(renderer) => renderer.importer(),
+      Err(fault) => {
+        console_core_logging::debug!("compositor: nested Vulkan import unavailable: {fault}");
+        Ok(None)
+      }
+    }
+  }
+
   pub(crate) fn importer(&self) -> Result<Option<Box<dyn Importer>>, Never> {
     let available = match self.device.try_lock() {
       Ok(device) => {
@@ -112,7 +122,7 @@ impl Accelerated {
     };
 
     match surface.render(target, &mut commands) {
-      Ok(()) => Ok(()),
+      Ok(()) => super::apply_gains_to_damage(bytes, layout, clip, desktop.gains),
       Err(fault) => {
         console_core_logging::debug!(
           "compositor: Vulkan composition fell back for this frame: {fault}"
@@ -134,6 +144,7 @@ struct ImportedPixels {
 impl Importer for GraphicsImporter {
   fn formats(&self) -> &[Format] {
     &[
+      Format::Xrgb2101010,
       Format::BlueGreenRedUnused,
       Format::BlueGreenRedAlpha,
       Format::RedGreenBlueUnused,
@@ -159,6 +170,10 @@ impl Importer for GraphicsImporter {
 }
 
 impl Pixels for ImportedPixels {
+  fn scanout_descriptor(&self) -> Result<Option<std::os::fd::BorrowedFd<'_>>, Never> {
+    Ok(Some(self.descriptor.as_fd()))
+  }
+
   fn snapshot(&self) -> io::Result<Vec<u8>> {
     let mut device = self.device.try_lock()?;
 
@@ -218,15 +233,11 @@ impl<'image> Renderer<&'image Frame> for Surface<'_> {
       i64::from(self.pitch),
     )
     .map_err(|fault| io::Error::other(format!("Vulkan target layout: {fault:?}")))?;
-    let requested = checked_index(area).map_err(io::Error::other)?;
     rows
       .validate_len(self.bytes.len())
       .map_err(|fault| io::Error::other(format!("Vulkan target storage: {fault:?}")))?;
 
     let projection = Projection { clip, ..full };
-    let target_pixels = self.bytes.as_chunks::<4>().0;
-    let scene = &mut self.renderer.scene;
-    let Ok(()) = scene.reset(clip);
     let background = match commands.next() {
       Some(Draw::Clear(color)) => color,
       Some(Draw::Image(_) | Draw::Border(_)) | None => {
@@ -235,9 +246,45 @@ impl<'image> Renderer<&'image Frame> for Surface<'_> {
         ));
       }
     };
+    let first = commands.next();
+    let mut remaining = commands.peekable();
+    let storage_error = |fault| io::Error::other(format!("Vulkan target storage: {fault:?}"));
+
+    let mut software = super::SoftwareRenderer {
+      bytes: self.bytes,
+      pitch: self.pitch,
+    };
+
+    let single = match (&first, remaining.peek()) {
+      (None | Some(Draw::Border(_)), None) => {
+        let mut simple = std::iter::once(Draw::Clear(background)).chain(first);
+        return software
+          .render_projected(projection, &mut simple)
+          .map_err(storage_error);
+      }
+      (Some(Draw::Image(image)), None) => {
+        let Ok(packed) = super::full_frame(image, target.logical);
+        packed
+          .filter(|frame| frame.size == target.pixels)
+          .map(|_| image)
+      }
+      _ => None,
+    };
+
+    match single {
+      Some(image) => {
+        return super::composite_window(self.bytes, projection, image, Some(background))
+          .map_err(storage_error);
+      }
+      None => {}
+    }
+
+    let target_pixels = self.bytes.as_chunks::<4>().0;
+    let scene = &mut self.renderer.scene;
+    let Ok(()) = scene.reset(clip);
     scene.fill(clip, background)?;
 
-    for draw in commands {
+    for draw in first.into_iter().chain(remaining) {
       match draw {
         Draw::Clear(color) => scene.fill(clip, color)?,
         Draw::Border(border) => {
@@ -259,7 +306,32 @@ impl<'image> Renderer<&'image Frame> for Surface<'_> {
       }
     }
 
+    #[cfg(target_endian = "little")]
+    match row_bytes.cmp(&u64::from(self.pitch)) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+      std::cmp::Ordering::Equal => {
+        let from = checked_index(start).map_err(io::Error::other)?;
+        let end = checked_index(start.saturating_add(area.saturating_mul(4)))
+          .map_err(io::Error::other)?;
+        let packed = self
+          .bytes
+          .get_mut(from..end)
+          .ok_or_else(|| io::Error::other("Vulkan target is too short"))?;
+        let mut device = self.renderer.device.try_lock()?;
+        return device.render_bytes(scene, packed);
+      }
+    }
+
+    self.render_rows(rows, size)
+  }
+}
+
+impl Surface<'_> {
+  fn render_rows(&mut self, rows: RowLayout, size: Size<u32>) -> io::Result<()> {
+    let Ok(area) = size.area();
+    let requested = checked_index(area).map_err(io::Error::other)?;
     let Ok(width) = index(size.width);
+    let target_pixels = self.bytes.as_chunks::<4>().0;
     let canvas = &mut self.renderer.pixels;
     canvas
       .try_reserve(
@@ -271,7 +343,7 @@ impl<'image> Renderer<&'image Frame> for Surface<'_> {
     canvas.resize(requested.min(canvas.capacity()), 0);
 
     let mut device = self.renderer.device.try_lock()?;
-    device.render(scene, canvas)?;
+    device.render(&self.renderer.scene, canvas)?;
     let destination = rows
       .rows_mut(self.bytes)
       .map_err(|fault| io::Error::other(format!("Vulkan target storage: {fault:?}")))?;
@@ -412,6 +484,79 @@ mod tests {
   }
 
   #[test]
+  #[ignore = "opt-in Vulkan staging benchmark on a hardware device"]
+  fn benchmark_vulkan_readback() -> io::Result<()> {
+    use console_waiting::clock::SystemMonotonicClock;
+
+    const FRAMES: u32 = 96;
+    let mut renderer = Accelerated::open(DeviceSelection::Hardware)?;
+    let pixels = Size {
+      width: 1920,
+      height: 1200,
+    };
+    let target = Target {
+      logical: pixels,
+      pixels,
+      clip: None,
+    };
+    let mut frame = Frame {
+      size: pixels,
+      pixels: vec![255; const { 7680 * 1200 }],
+      format: PixelFormat::Opaque,
+    };
+    let mut bytes = vec![0; const { 7684 * 1200 }];
+
+    for (name, format) in [
+      ("opaque", PixelFormat::Opaque),
+      ("premultiplied", PixelFormat::Premultiplied),
+    ] {
+      frame.format = format;
+
+      for pitch in [7684, 7680, 7680, 7684] {
+        let commands = || {
+          [
+            Draw::Clear([17, 91, 39]),
+            Draw::Image(Image {
+              resource: &frame,
+              area: Rectangle {
+                origin: Point::default(),
+                size: Size {
+                  width: 1920,
+                  height: 1200,
+                },
+              },
+              crop: None,
+              transform: PictureTransform::NORMAL,
+            }),
+          ]
+          .into_iter()
+        };
+        let mut surface = Surface {
+          renderer: &mut renderer,
+          bytes: &mut bytes,
+          pitch,
+        };
+
+        for _ in 0..8 {
+          render_when_ready(&mut surface, target, commands)?;
+        }
+
+        let Ok(started) = SystemMonotonicClock::observe();
+
+        for _ in 0..FRAMES {
+          render_when_ready(&mut surface, target, commands)?;
+        }
+
+        let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+        let milliseconds = elapsed.as_secs_f64() * 1_000.0 / f64::from(FRAMES);
+        println!("{name} pitch {pitch}, {FRAMES} frames, {milliseconds:.3} ms per frame");
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
   #[ignore = "requires a Vulkan device or a configured software Vulkan driver"]
   fn vulkan_matches_the_software_renderer_for_clipped_transformed_images() -> io::Result<()> {
     let mut renderer = Accelerated::open(DeviceSelection::Any)?;
@@ -442,6 +587,14 @@ mod tests {
       },
     };
 
+    let full = Target {
+      logical,
+      pixels: extent,
+      clip: None,
+    };
+    check_clear(&mut renderer, full, pitch)?;
+    check_single_image(&mut renderer, full, pitch)?;
+
     for rotation in console_core_screen_orientation::EVERY {
       let transform = PictureTransform {
         rotation,
@@ -458,6 +611,93 @@ mod tests {
         }),
       };
       assert_vulkan_matches_software(&mut renderer, target, &frame, area, transform, pitch)?;
+      assert_vulkan_matches_software(&mut renderer, full, &frame, area, transform, 48)?;
+    }
+
+    Ok(())
+  }
+
+  fn check_clear(renderer: &mut Accelerated, target: Target, pitch: u32) -> io::Result<()> {
+    let mut cleared = [0x93; 459];
+    let mut surface = Surface {
+      renderer,
+      bytes: &mut cleared,
+      pitch,
+    };
+    surface.render(target, &mut std::iter::once(Draw::Clear([17, 91, 39])))?;
+
+    for row in cleared.chunks_exact(51) {
+      let (pixels, padding) = row.as_chunks::<4>();
+      assert_eq!(pixels, [[39, 91, 17, 255]; 12]);
+      assert_eq!(padding, [0x93; 3]);
+    }
+
+    Ok(())
+  }
+
+  fn check_single_image(
+    renderer: &mut Accelerated,
+    target: Target,
+    pitch: u32,
+  ) -> io::Result<()> {
+    for (format, sample, expected) in [
+      (PixelFormat::Opaque, [37, 37, 37, 37], [37, 37, 37, 255]),
+      (PixelFormat::Premultiplied, [0, 0, 0, 0], [39, 91, 17, 255]),
+      (
+        PixelFormat::Premultiplied,
+        [0, 10, 0, 128],
+        [19, 55, 8, 255],
+      ),
+    ] {
+      let solid = Frame {
+        size: target.pixels,
+        pixels: sample.repeat(108),
+        format,
+      };
+      let clip = Bounds {
+        x0: 1,
+        y0: 2,
+        x1: 11,
+        y1: 8,
+      };
+      let mut actual = [0x93; 459];
+      let mut clipped = Surface {
+        renderer,
+        bytes: &mut actual,
+        pitch,
+      };
+      let commands = [
+        Draw::Clear([17, 91, 39]),
+        Draw::Image(Image {
+          resource: &solid,
+          area: Rectangle {
+            origin: Point::default(),
+            size: Size {
+              width: 8,
+              height: 6,
+            },
+          },
+          transform: PictureTransform::NORMAL,
+          crop: None,
+        }),
+      ];
+      clipped.render(
+        Target {
+          clip: Some(clip),
+          ..target
+        },
+        &mut commands.into_iter(),
+      )?;
+
+      let mut cleared = [0x93; 459];
+
+      for row in cleared.chunks_exact_mut(51).skip(2).take(6) {
+        for pixel in row.as_chunks_mut::<4>().0.iter_mut().skip(1).take(10) {
+          *pixel = expected;
+        }
+      }
+
+      assert_eq!(actual, cleared);
     }
 
     Ok(())

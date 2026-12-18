@@ -6,7 +6,7 @@ use crate::buffers::{Buffer, MAX_SIDE, PIXEL_BYTES, frame_pixels};
 use crate::desktop::Desktop;
 use crate::desktop::output::OutputBinding;
 use crate::desktop::session_lock::LockStatus;
-use crate::presentation::{Cursor, paint_region};
+use crate::presentation::{Cursor, capture_source, paint_region};
 use crate::protocol::unsupported_request;
 use console_compositor_core::output::{OutputGeometry, OutputId};
 use console_core_computer_concepts::Equality;
@@ -124,9 +124,16 @@ impl Captures {
 
   pub fn fulfill(
     &mut self,
-    desktop: &Desktop,
+    desktop: &mut Desktop,
     now: Duration,
   ) -> core::result::Result<(), console_core_never::Never> {
+    match self.pending.as_slice() {
+      [] => return Ok(()),
+      [_, ..] => {
+        let Ok(()) = desktop.resolve_buffers();
+      }
+    }
+
     let frames = &mut self.frames;
     let revisions = &self.revisions;
     let Ok(lock) = desktop.lock_status();
@@ -300,6 +307,26 @@ pub fn copy_output(
     .filter(|_| resource.is_alive())
     .ok_or_else(|| io::Error::other("capture buffer disappeared"));
   let backing = available_buffer?;
+
+  match Equality::from(bounds.size == pixels) {
+    Equality::Equal => {
+      let Ok(source) = capture_source(desktop, bound, cursor);
+
+      let supported = source.filter(|frame| {
+        frame.size == pixels || matches!(backing.check_packed_capture(pixels), Ok(()))
+      });
+
+      match supported {
+        Some(frame) => match Equality::from(frame.size == pixels) {
+          Equality::Equal => return backing.write_opaque_frame(frame),
+          Equality::Unequal => return backing.write_scaled_frame(frame),
+        },
+        None => {}
+      }
+    }
+    Equality::Unequal => {}
+  }
+
   let allocation = frame_pixels(bounds.size);
   let mut scene = allocation?;
   let Ok(()) = paint_region(desktop, bound, &mut scene, bounds, cursor);

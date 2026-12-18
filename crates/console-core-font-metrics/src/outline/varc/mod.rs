@@ -2,7 +2,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, ReadError, TableProvider,
   tables::{
     layout::Condition,
@@ -52,7 +52,7 @@ struct VarcSharedContext<'a, 'b> {
   font_coords: &'b [F2Dot14],
   size: Size,
   path_style: PathStyle,
-  coverage: &'b read_fonts::tables::layout::CoverageTable<'a>,
+  coverage: &'b console_core_font_reading::tables::layout::CoverageTable<'a>,
   var_store: Option<&'b MultiItemVariationStore<'a>>,
   store_regions: Option<(
     &'b MultiItemVariationStore<'a>,
@@ -122,7 +122,7 @@ impl<'a> BaseOutlines<'a> {
 #[derive(Clone)]
 pub(crate) struct Outlines<'a> {
   varc: Varc<'a>,
-  coverage: read_fonts::tables::layout::CoverageTable<'a>,
+  coverage: console_core_font_reading::tables::layout::CoverageTable<'a>,
   var_store: Option<MultiItemVariationStore<'a>>,
   regions: Option<SparseVariationRegionList<'a>>,
   base: BaseOutlines<'a>,
@@ -402,10 +402,10 @@ impl<'a> Outlines<'a> {
 
       let coords_the_same = !({
         let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_AXES);
-        (explicit_value == read_fonts::Presence::Present)
+        (explicit_value == console_core_font_reading::Presence::Present)
       }) && !({
         let Ok(explicit_value) = flags.contains(VarcFlags::RESET_UNSPECIFIED_AXES);
-        (explicit_value == read_fonts::Presence::Present)
+        (explicit_value == console_core_font_reading::Presence::Present)
       });
 
       let component_coords = match coords_the_same {
@@ -533,7 +533,7 @@ impl<'a> Outlines<'a> {
     let flags = component.flags();
     let Ok(contains) = flags.contains(VarcFlags::RESET_UNSPECIFIED_AXES);
 
-    match (contains == read_fonts::Presence::Present) {
+    match (contains == console_core_font_reading::Presence::Present) {
       true => {
         expand_coords(coords, font_coords.len(), font_coords);
       }
@@ -544,7 +544,7 @@ impl<'a> Outlines<'a> {
 
     let Ok(flags_contains) = flags.contains(VarcFlags::HAVE_AXES);
 
-    match !(flags_contains == read_fonts::Presence::Present) {
+    match !(flags_contains == console_core_font_reading::Presence::Present) {
       true => {
         return Ok(());
       }
@@ -729,7 +729,7 @@ impl<'a> Outlines<'a> {
 
     let Ok(contains) = flags.contains(VarcFlags::HAVE_TRANSLATE_X);
 
-    match (contains == read_fonts::Presence::Present) {
+    match (contains == console_core_font_reading::Presence::Present) {
       true => {
         let delta = delta_iter.next().unwrap_or(0.0);
         transform.set_translate_x(transform.translate_x() + delta);
@@ -738,7 +738,7 @@ impl<'a> Outlines<'a> {
     }
     let Ok(flags_contains) = flags.contains(VarcFlags::HAVE_TRANSLATE_Y);
 
-    match (flags_contains == read_fonts::Presence::Present) {
+    match (flags_contains == console_core_font_reading::Presence::Present) {
       true => {
         let delta = delta_iter.next().unwrap_or(0.0);
         transform.set_translate_y(transform.translate_y() + delta);
@@ -748,7 +748,7 @@ impl<'a> Outlines<'a> {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_ROTATION);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         let delta = delta_iter.next().unwrap_or(0.0);
@@ -759,7 +759,7 @@ impl<'a> Outlines<'a> {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_X);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         let delta = delta_iter.next().unwrap_or(0.0);
@@ -770,7 +770,7 @@ impl<'a> Outlines<'a> {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_Y);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         let delta = delta_iter.next().unwrap_or(0.0);
@@ -798,12 +798,12 @@ impl<'a> Outlines<'a> {
     });
     let Ok(intersects) = flags.intersects(SKEW_OR_CENTER);
 
-    match (intersects == read_fonts::Overlap::Intersecting) {
+    match (intersects == console_core_font_reading::Overlap::Intersecting) {
       true => {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SKEW_X);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             let delta = delta_iter.next().unwrap_or(0.0);
@@ -814,7 +814,7 @@ impl<'a> Outlines<'a> {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SKEW_Y);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             let delta = delta_iter.next().unwrap_or(0.0);
@@ -825,7 +825,7 @@ impl<'a> Outlines<'a> {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_TCENTER_X);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             let delta = delta_iter.next().unwrap_or(0.0);
@@ -836,7 +836,7 @@ impl<'a> Outlines<'a> {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_TCENTER_Y);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             let delta = delta_iter.next().unwrap_or(0.0);
@@ -851,7 +851,7 @@ impl<'a> Outlines<'a> {
     match !(({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_Y);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         transform.set_scale_y(transform.scale_x());
@@ -1209,7 +1209,7 @@ impl<P: OutlinePen + ?Sized> OutlinePen for TransformPen<'_, P> {
 mod tests {
   use super::*;
   use crate::outline::pen::PathElement;
-  use read_fonts::{FontRef, TableProvider};
+  use console_core_font_reading::{FontRef, TableProvider};
 
   fn coord(value: f32) -> F2Dot14 {
     ({
@@ -1282,7 +1282,7 @@ mod tests {
 
   #[test]
   fn compute_tuple_deltas_no_variation_index_is_noop_after_resize() {
-    let font = FontRef::new(font_test_data::varc::CJK_6868).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868).unwrap();
     let varc = font.varc().unwrap();
     let store = varc.multi_var_store().unwrap().unwrap();
     let regions = store.region_list().unwrap();
@@ -1323,7 +1323,7 @@ mod tests {
 
   #[test]
   fn compute_tuple_deltas_invalid_outer_index_errors() {
-    let font = FontRef::new(font_test_data::varc::CJK_6868).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868).unwrap();
     let varc = font.varc().unwrap();
     let store = varc.multi_var_store().unwrap().unwrap();
     let regions = store.region_list().unwrap();
@@ -1343,7 +1343,7 @@ mod tests {
 
   #[test]
   fn compute_tuple_deltas_matches_manual_decode() {
-    let font = FontRef::new(font_test_data::varc::CJK_6868).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868).unwrap();
     let varc = font.varc().unwrap();
     let store = varc.multi_var_store().unwrap().unwrap();
     let regions = store.region_list().unwrap();
@@ -1549,7 +1549,7 @@ mod tests {
     let mut delta_iter = deltas.iter().copied();
     let Ok(contains) = flags.contains(VarcFlags::HAVE_TRANSLATE_X);
 
-    match (contains == read_fonts::Presence::Present) {
+    match (contains == console_core_font_reading::Presence::Present) {
       true => {
         transform.set_translate_x(transform.translate_x() + delta_iter.next().unwrap_or(0.0));
       }
@@ -1557,7 +1557,7 @@ mod tests {
     }
     let Ok(flags_contains) = flags.contains(VarcFlags::HAVE_TRANSLATE_Y);
 
-    match (flags_contains == read_fonts::Presence::Present) {
+    match (flags_contains == console_core_font_reading::Presence::Present) {
       true => {
         transform.set_translate_y(transform.translate_y() + delta_iter.next().unwrap_or(0.0));
       }
@@ -1566,7 +1566,7 @@ mod tests {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_ROTATION);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         transform.set_rotation(transform.rotation() + delta_iter.next().unwrap_or(0.0) / 4096.0);
@@ -1576,7 +1576,7 @@ mod tests {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_X);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         transform.set_scale_x(transform.scale_x() + delta_iter.next().unwrap_or(0.0) / 1024.0);
@@ -1586,7 +1586,7 @@ mod tests {
     match (({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_Y);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         transform.set_scale_y(transform.scale_y() + delta_iter.next().unwrap_or(0.0) / 1024.0);
@@ -1613,12 +1613,12 @@ mod tests {
     });
     let Ok(intersects) = flags.intersects(SKEW_OR_CENTER);
 
-    match (intersects == read_fonts::Overlap::Intersecting) {
+    match (intersects == console_core_font_reading::Overlap::Intersecting) {
       true => {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SKEW_X);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             transform.set_skew_x(transform.skew_x() + delta_iter.next().unwrap_or(0.0) / 4096.0);
@@ -1628,7 +1628,7 @@ mod tests {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SKEW_Y);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             transform.set_skew_y(transform.skew_y() + delta_iter.next().unwrap_or(0.0) / 4096.0);
@@ -1638,7 +1638,7 @@ mod tests {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_TCENTER_X);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             transform.set_center_x(transform.center_x() + delta_iter.next().unwrap_or(0.0));
@@ -1648,7 +1648,7 @@ mod tests {
         match (({
           let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_TCENTER_Y);
           explicit_value
-        }) == read_fonts::Presence::Present)
+        }) == console_core_font_reading::Presence::Present)
         {
           true => {
             transform.set_center_y(transform.center_y() + delta_iter.next().unwrap_or(0.0));
@@ -1661,7 +1661,7 @@ mod tests {
     match !(({
       let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_SCALE_Y);
       explicit_value
-    }) == read_fonts::Presence::Present)
+    }) == console_core_font_reading::Presence::Present)
     {
       true => {
         transform.set_scale_y(transform.scale_x());
@@ -1673,7 +1673,7 @@ mod tests {
 
   #[test]
   fn apply_transform_variations_matches_reference_path() {
-    let font = FontRef::new(font_test_data::varc::CJK_6868).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868).unwrap();
     let outlines = Outlines::new(&font).unwrap();
     let coverage = outlines.varc.coverage().unwrap();
     let var_store = outlines.varc.multi_var_store().unwrap();
@@ -1789,7 +1789,7 @@ mod tests {
 
   #[test]
   fn draw_varc_6868_freetype_path_head_snapshot() {
-    let font = FontRef::new(font_test_data::varc::CJK_6868).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868).unwrap();
     let outlines = Outlines::new(&font).unwrap();
     let gid = font.cmap().unwrap().map_codepoint(0x6868_u32).unwrap();
     let outline = outlines.outline(gid).unwrap().unwrap();

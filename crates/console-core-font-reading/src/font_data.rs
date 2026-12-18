@@ -4,12 +4,12 @@
 //! widths come from the wire type, and a zero-copy record is checked by
 //! `bytemuck` before it is borrowed, including its alignment and array length.
 
-use std::ops::{Bound, Range, RangeBounds};
+use core::ops::{Bound, Range, RangeBounds};
 
 use bytemuck::AnyBitPattern;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use font_types::{BigEndian, FixedSize, Scalar};
+use console_core_font_types::{BigEndian, FixedSize, Scalar};
 
 use crate::array::{ComputedArray, VarLenArray};
 use crate::read::{ComputeSize, FontReadWithArgs, ReadError};
@@ -259,7 +259,7 @@ impl<'a> FontData<'a> {
     &self,
     range: Range<u64>,
   ) -> Result<&'a [T], ReadError> {
-    match std::mem::size_of::<T>() {
+    match core::mem::size_of::<T>() {
       0 => return Err(ReadError::InvalidArrayLen),
       _nonzero => {}
     }
@@ -415,9 +415,9 @@ impl<'a> From<&'a [u8]> for FontData<'a> {
 }
 
 #[cfg(feature = "std")]
-impl<'a> From<FontData<'a>> for std::borrow::Cow<'a, [u8]> {
+impl<'a> From<FontData<'a>> for alloc::borrow::Cow<'a, [u8]> {
   fn from(source: FontData<'a>) -> Self {
-    std::borrow::Cow::Borrowed(source.bytes)
+    alloc::borrow::Cow::Borrowed(source.bytes)
   }
 }
 

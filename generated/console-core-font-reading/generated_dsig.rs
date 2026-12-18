@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Dsig<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(signature_records_byte_range) = self.signature_records_byte_range();
 
         Ok(0..signature_records_byte_range.end)
@@ -139,8 +139,8 @@ impl<'a> SomeTable<'a> for Dsig<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Dsig<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Dsig<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -258,7 +258,7 @@ impl PermissionFlags {
     }
 }
 
-impl std::ops::BitOr for PermissionFlags {
+impl core::ops::BitOr for PermissionFlags {
     type Output = Self;
 
     #[inline]
@@ -269,14 +269,14 @@ impl std::ops::BitOr for PermissionFlags {
     }
 }
 
-impl std::ops::BitOrAssign for PermissionFlags {
+impl core::ops::BitOrAssign for PermissionFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for PermissionFlags {
+impl core::ops::BitXor for PermissionFlags {
     type Output = Self;
 
     #[inline]
@@ -287,14 +287,14 @@ impl std::ops::BitXor for PermissionFlags {
     }
 }
 
-impl std::ops::BitXorAssign for PermissionFlags {
+impl core::ops::BitXorAssign for PermissionFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for PermissionFlags {
+impl core::ops::BitAnd for PermissionFlags {
     type Output = Self;
 
     #[inline]
@@ -305,14 +305,14 @@ impl std::ops::BitAnd for PermissionFlags {
     }
 }
 
-impl std::ops::BitAndAssign for PermissionFlags {
+impl core::ops::BitAndAssign for PermissionFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for PermissionFlags {
+impl core::ops::Sub for PermissionFlags {
     type Output = Self;
 
     #[inline]
@@ -323,14 +323,14 @@ impl std::ops::Sub for PermissionFlags {
     }
 }
 
-impl std::ops::SubAssign for PermissionFlags {
+impl core::ops::SubAssign for PermissionFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for PermissionFlags {
+impl core::ops::Not for PermissionFlags {
     type Output = Self;
 
     #[inline]
@@ -339,8 +339,8 @@ impl std::ops::Not for PermissionFlags {
     }
 }
 
-impl std::fmt::Debug for PermissionFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for PermissionFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[("CANNOT_BE_RESIGNED", Self::CANNOT_BE_RESIGNED)];
         let mut separator = "";
 
@@ -364,38 +364,38 @@ impl std::fmt::Debug for PermissionFlags {
     }
 }
 
-impl std::fmt::Binary for PermissionFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for PermissionFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for PermissionFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for PermissionFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for PermissionFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for PermissionFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for PermissionFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for PermissionFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for PermissionFlags {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for PermissionFlags {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -460,7 +460,7 @@ impl<'a> SomeRecord<'a> for SignatureRecord {
 }
 
 impl<'a> MinByteRange<'a> for SignatureBlockFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(signature_byte_range) = self.signature_byte_range();
 
         Ok(0..signature_byte_range.end)
@@ -573,8 +573,8 @@ impl<'a> SomeTable<'a> for SignatureBlockFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for SignatureBlockFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for SignatureBlockFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

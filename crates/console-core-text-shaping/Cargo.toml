@@ -38,8 +38,8 @@ repository = "https://github.com/harfbuzz/harfrust"
 [features]
 default = ["std"]
 experimental_font_api = []
-libm = ["dep:libm", "read-fonts/libm"]
-std = ["read-fonts/std", "console-core-integer-sets/std"]
+libm = ["dep:libm", "console-core-font-reading/libm"]
+std = ["console-core-font-reading/std", "console-core-integer-sets/std"]
 
 [lib]
 name = "console_core_text_shaping"
@@ -71,8 +71,7 @@ features = ["extern_crate_alloc"]
 workspace = true
 optional = true
 
-[dependencies.read-fonts]
-package = "console-core-font-reading"
+[dependencies.console-core-font-reading]
 path = "../console-core-font-reading"
 version = "0.41.0"
 features = ["experimental_font_api"]

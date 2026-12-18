@@ -1,15 +1,15 @@
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::GlyphId;
 
 use super::buffer::{GlyphPosition, hb_buffer_t};
 use super::face::GlyphExtents;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_shape_plan::ShapePlan;
 use super::unicode::*;
-use super::{Direction, hb_font_t};
+use super::{Direction, Shaper};
 
 struct FallbackShapeContext<'a, 'x, 'u> {
   plan: &'a ShapePlan,
-  face: &'a hb_font_t<'a>,
+  face: &'a Shaper<'a>,
   buffer: &'x mut hb_buffer_t,
   adjust_offsets_when_zeroing: bool,
   font_funcs: &'x mut FontFuncsDispatch<'a, 'u>,
@@ -94,7 +94,7 @@ fn recategorize_combining_class(u: u32, mut class: u8) -> u8 {
 
 pub fn _hb_ot_shape_fallback_mark_position_recategorize_marks(
   _: &ShapePlan,
-  _: &hb_font_t,
+  _: &Shaper,
   buffer: &mut hb_buffer_t,
 ) {
   let len = buffer.len;
@@ -138,7 +138,7 @@ fn zero_mark_advances(
 }
 
 fn position_mark(
-  face: &hb_font_t,
+  face: &Shaper,
   direction: Direction,
   font_funcs: &mut FontFuncsDispatch<'_, '_>,
   glyph: GlyphId,
@@ -469,7 +469,7 @@ fn position_cluster(ctx: &mut FallbackShapeContext, start: usize, end: usize) {
 
 pub fn position_marks<'a, 'x>(
   plan: &'a ShapePlan,
-  face: &'a hb_font_t<'a>,
+  face: &'a Shaper<'a>,
   buffer: &'x mut hb_buffer_t,
   adjust_offsets_when_zeroing: bool,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
@@ -502,11 +502,11 @@ pub fn position_marks<'a, 'x>(
   position_cluster(&mut ctx, start, len);
 }
 
-pub fn _hb_ot_shape_fallback_kern(_: &ShapePlan, _: &hb_font_t, _: &mut hb_buffer_t) {}
+pub fn _hb_ot_shape_fallback_kern(_: &ShapePlan, _: &Shaper, _: &mut hb_buffer_t) {}
 
 pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
   plan: &'a ShapePlan,
-  face: &'a hb_font_t<'a>,
+  face: &'a Shaper<'a>,
   buffer: &'x mut hb_buffer_t,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
 ) {

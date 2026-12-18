@@ -220,3 +220,116 @@ global_asm!(
   stack_offset = const STACK_OFFSET,
   user_context_offset = const USER_CONTEXT_OFFSET,
 );
+
+#[cfg(feature = "native-hibernation")]
+impl Context {
+  pub(super) fn capture(
+    &self,
+    stack: &console_kernel::hibernation::Stack,
+  ) -> Result<console_kernel::hibernation::Image, Never> {
+    let r = &self.registers;
+    let words = [
+      r.rax,
+      r.rbx,
+      r.rcx,
+      r.rdx,
+      r.rsi,
+      r.rdi,
+      r.rbp,
+      r.r8,
+      r.r9,
+      r.r10,
+      r.r11,
+      r.r12,
+      r.r13,
+      r.r14,
+      r.r15,
+      self.instruction,
+      self.flags,
+      self.stack,
+    ];
+    let fp = &self.floating_point;
+    let mut floating = [0; 512];
+    let bytes = fp
+      .control
+      .iter()
+      .chain(&fp.x87_state)
+      .chain(&fp.simd_control)
+      .chain(&fp.remaining);
+
+    for (out, byte) in floating.iter_mut().zip(bytes) {
+      *out = *byte;
+    }
+
+    console_kernel::hibernation::Image::capture(words, floating, stack)
+  }
+
+  pub(super) fn from_image(
+    restored: crate::virtio_block::recovery::hibernation::RestoredTask,
+    page: &mut console_kernel::hibernation::Stack,
+  ) -> Result<Self, Never> {
+    let Ok(image) = restored.into_image();
+    let Ok(
+      [
+        rax,
+        rbx,
+        rcx,
+        rdx,
+        rsi,
+        rdi,
+        rbp,
+        r8,
+        r9,
+        r10,
+        r11,
+        r12,
+        r13,
+        r14,
+        r15,
+        instruction,
+        flags,
+        stack,
+      ],
+    ) = image.words();
+    let [_, floating, pages @ ..] = &image.0;
+
+    for (out, sector) in page.as_chunks_mut::<512>().0.iter_mut().zip(pages) {
+      *out = *sector;
+    }
+
+    let Ok(mut context) = Self::initial(0);
+    context.registers = Registers {
+      rax,
+      rbx,
+      rcx,
+      rdx,
+      rsi,
+      rdi,
+      rbp,
+      r8,
+      r9,
+      r10,
+      r11,
+      r12,
+      r13,
+      r14,
+      r15,
+    };
+    context.instruction = instruction;
+    context.stack = stack;
+    context.flags = flags;
+    let fp = &mut context.floating_point;
+    let bytes = fp
+      .control
+      .iter_mut()
+      .chain(&mut fp.x87_state)
+      .chain(&mut fp.simd_control)
+      .chain(&mut fp.remaining);
+
+    for (out, byte) in bytes.zip(floating) {
+      *out = *byte;
+    }
+
+    Ok(context)
+  }
+}

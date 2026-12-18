@@ -27,7 +27,7 @@ use crate::src::levels::Filter2d;
 #[cfg(target_arch = "aarch64")]
 use crate::src::mc::get_filter;
 use crate::src::safe_simd::pixel_access::Flex;
-use crate::src::strided::Strided as _;
+use crate::src::strided::Strided;
 #[cfg(target_arch = "aarch64")]
 use console_core_video_interpolation::convolve8;
 

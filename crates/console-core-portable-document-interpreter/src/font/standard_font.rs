@@ -9,7 +9,7 @@ use crate::font::{
 use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{standard, symbol, zapf_dings};
 use console_core_font_metrics::GlyphId;
-use console_core_font_metrics::raw::TableProvider;
+use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_portable_document_syntax::object::Dict;
 use console_core_portable_document_syntax::object::Name;
 use console_core_portable_document_syntax::object::dict::keys::{

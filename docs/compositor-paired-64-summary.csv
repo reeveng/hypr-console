@@ -1,0 +1,14 @@
+metric,before,after,paired_percent,low95,high95,result
+batch 1/s,57821,56987.5,-0.355,-4.321,2.688,uncertain
+batch 128/s,326752.5,332422,2.301,0.697,2.969,stable
+batch 16/s,256403.5,256731,1.511,-0.260,2.699,stable
+focus ns,1.59,1.33,-17.610,-21.605,-14.465,faster
+full_redraw p50 ms,1.005,1.083,4.025,-0.394,11.204,uncertain
+full_redraw p95 ms,1.97,2.0410000000000004,2.635,-12.809,17.869,uncertain
+full_redraw p99 ms,2.779,2.8285,7.316,-8.895,24.943,uncertain
+retained_dirty_rows p50 ms,0.319,0.331,4.274,-6.494,11.448,uncertain
+retained_dirty_rows p95 ms,0.768,0.7955,12.573,-6.195,21.893,uncertain
+retained_dirty_rows p99 ms,1.4740000000000002,1.4445000000000001,3.511,-15.277,26.772,uncertain
+rotate 270 ms,2.3615000000000004,2.1734999999999998,-5.735,-12.278,2.066,uncertain
+rotate 90 ms,2.4189999999999996,2.292,-5.201,-10.828,-2.849,uncertain
+sync/s,72128.5,73494,1.701,-2.151,8.803,uncertain

@@ -1,5 +1,5 @@
 use alloc::vec::Vec;
-use unicode_bidi::{BidiClass, BidiInfo, ParagraphInfo, bidi_class};
+use console_core_text_direction::{BidiClass, BidiInfo, ParagraphInfo, bidi_class};
 
 #[derive(Debug)]
 pub struct BidiParagraphs<'text> {
@@ -54,7 +54,7 @@ fn ascii_paragraphs(text: &str) -> Result<Vec<ParagraphInfo>, console_core_never
     let Ok(end) = console_core_number_conversion::fitted::<_, u32>(position);
     paragraphs.push(ParagraphInfo {
       range: start..end,
-      level: unicode_bidi::Level::LEFT_TO_RIGHT,
+      level: console_core_text_direction::Level::LEFT_TO_RIGHT,
     });
     start = end.saturating_add(1);
   }
@@ -64,7 +64,7 @@ fn ascii_paragraphs(text: &str) -> Result<Vec<ParagraphInfo>, console_core_never
   match ::core::cmp::PartialOrd::partial_cmp(&(start), &(length)) {
     Some(::core::cmp::Ordering::Less) => paragraphs.push(ParagraphInfo {
       range: start..length,
-      level: unicode_bidi::Level::LEFT_TO_RIGHT,
+      level: console_core_text_direction::Level::LEFT_TO_RIGHT,
     }),
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }

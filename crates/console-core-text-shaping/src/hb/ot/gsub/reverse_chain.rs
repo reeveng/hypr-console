@@ -4,7 +4,7 @@ use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{
   Apply, WouldApply, WouldApplyContext, match_backtrack, match_lookahead,
 };
-use read_fonts::tables::gsub::ReverseChainSingleSubstFormat1;
+use console_core_font_reading::tables::gsub::ReverseChainSingleSubstFormat1;
 
 impl WouldApply for ReverseChainSingleSubstFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> bool {

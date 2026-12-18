@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use read_fonts::{
+use console_core_font_reading::{
   FontData, FontRead, FontRef, TableProvider, TopLevelTable,
   tables::{
     ankr::Ankr,

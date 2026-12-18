@@ -4,7 +4,7 @@
 
 include!("../../../../generated/console-core-font-reading/generated_name.rs");
 
-pub use font_types::NameId;
+pub use console_core_font_types::NameId;
 
 impl<'a> Name<'a> {
   #[must_use]
@@ -156,7 +156,7 @@ impl NameRecord {
   ) -> core::result::Result<traversal::FieldType<'a>, console_core_never::Never> {
     Ok(FieldType::StringOffset(traversal::StringOffset {
       offset: <crate::traversal::OffsetType as ::core::convert::From<
-        ::core::result::Result<::font_types::Offset16, ::console_core_never::Never>,
+        ::core::result::Result<::console_core_font_types::Offset16, ::console_core_never::Never>,
       >>::from(self.string_offset()),
       target: self
         .string(data)
@@ -174,7 +174,7 @@ impl LangTagRecord {
   ) -> core::result::Result<traversal::FieldType<'a>, console_core_never::Never> {
     Ok(FieldType::StringOffset(traversal::StringOffset {
       offset: <crate::traversal::OffsetType as ::core::convert::From<
-        ::core::result::Result<::font_types::Offset16, ::console_core_never::Never>,
+        ::core::result::Result<::console_core_font_types::Offset16, ::console_core_never::Never>,
       >>::from(self.lang_tag_offset()),
       target: self
         .lang_tag(data)
@@ -192,8 +192,8 @@ impl<'a> IntoIterator for NameString<'a> {
   }
 }
 
-impl std::fmt::Display for NameString<'_> {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Display for NameString<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     for c in self.chars() {
       c.fmt(f)?;
     }
@@ -202,8 +202,8 @@ impl std::fmt::Display for NameString<'_> {
   }
 }
 
-impl std::fmt::Debug for NameString<'_> {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for NameString<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     write!(f, "\"{self}\"")
   }
 }
@@ -483,12 +483,12 @@ mod tests {
       pos: 0,
     };
 
-    assert!(chars.eq(['ऄ', std::char::REPLACEMENT_CHARACTER].into_iter()))
+    assert!(chars.eq(['ऄ', core::char::REPLACEMENT_CHARACTER].into_iter()))
   }
 
   #[test]
   fn high_surrogate_followed_by_non_low() {
-    let rep = std::char::REPLACEMENT_CHARACTER;
+    let rep = core::char::REPLACEMENT_CHARACTER;
 
     let chars = CharIter {
       data: &[0xD8, 0x00, 0x00, 0x41],

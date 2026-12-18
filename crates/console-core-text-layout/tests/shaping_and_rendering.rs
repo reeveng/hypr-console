@@ -1,6 +1,6 @@
 use common::DrawTestCfg;
 use console_core_text_layout::Attrs;
-use fontdb::Family;
+use console_core_font_database::Family;
 
 mod common;
 
@@ -124,7 +124,7 @@ fn test_english_mixed_with_arabic_paragraph_rendering() -> Result<(), Box<dyn st
 fn test_ligature_segmentation() -> Result<(), Box<dyn std::error::Error>> {
   use console_core_text_layout::{Buffer, FontSystem, LineHeight, Metrics, Shaping};
 
-  let Ok(mut database) = fontdb::Database::new();
+  let Ok(mut database) = console_core_font_database::Database::new();
   let font = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read("fonts/Inter-Regular.ttf"),
   )?;

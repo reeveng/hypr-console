@@ -287,8 +287,17 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
         WallpaperEffect::ReadWeather(answer),
         WallpaperEvent::Weather(weather),
       ),
-      observation(SUNSET, at, Wanted::default()),
     ]);
+
+    match weather {
+      Some(observed) => {
+        let publish = WallpaperEffect::PublishWeather(observed);
+        expected.push(plain(Effect::Custom(publish)));
+      }
+      None => {}
+    }
+
+    expected.push(observation(SUNSET, at, Wanted::default()));
   }
 
   expected.push(plain(Effect::Unsubscribe(COMPOSITOR)));

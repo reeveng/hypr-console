@@ -271,11 +271,11 @@ impl VariationAxisRecord {
 #[cfg(test)]
 mod tests {
   use crate::{FontRef, TableProvider};
-  use font_types::{F2Dot14, Fixed, NameId, Tag};
+  use console_core_font_types::{F2Dot14, Fixed, NameId, Tag};
 
   #[test]
   fn axes() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let fvar = font.fvar()?;
     assert_eq!(fvar.axis_count(), Ok(1));
     let fixture_value = crate::test_support::fixture_value(
@@ -331,7 +331,7 @@ mod tests {
   #[test]
   fn instances() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::VAZIRMATN_VAR),
+      FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR),
       "fixture value",
     )?;
     let fvar = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
@@ -370,7 +370,7 @@ mod tests {
   #[test]
   fn normalize() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::VAZIRMATN_VAR),
+      FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR),
       "fixture value",
     )?;
     let fvar = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
@@ -435,7 +435,7 @@ mod tests {
   #[test]
   fn user_to_normalized() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::from_index(font_test_data::VAZIRMATN_VAR, 0),
+      FontRef::from_index(console_core_font_fixtures::VAZIRMATN_VAR, 0),
       "fixture value",
     )?;
     let fvar = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
@@ -504,7 +504,7 @@ mod tests {
   #[test]
   fn avar2() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::AVAR2_CHECKER),
+      FontRef::new(console_core_font_fixtures::AVAR2_CHECKER),
       "fixture value",
     )?;
     let avar = match font.avar() {
@@ -568,7 +568,7 @@ mod tests {
   #[test]
   fn avar2_no_panic_with_wrong_size_coords_array()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::AVAR2_CHECKER)?;
+    let font = FontRef::new(console_core_font_fixtures::AVAR2_CHECKER)?;
     let avar = match font.avar() {
       Ok(value) => Some(value),
       Err(_unavailable_axis_variations) => None,
@@ -605,7 +605,7 @@ mod tests {
   #[test]
   fn avar2_clamps_hidden_axis_for_amstelvar_repro()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::AMSTELVAR_AVAR2_A)?;
+    let font = FontRef::new(console_core_font_fixtures::AMSTELVAR_AVAR2_A)?;
     let avar = match font.avar() {
       Ok(value) => Some(value),
       Err(_unavailable_axis_variations) => None,

@@ -76,6 +76,29 @@ pub(crate) fn launch_command<'command>(
   command: &'command str,
   programs: &mut impl Programs,
 ) -> Result<Cow<'command, str>, Never> {
+  let Ok(words) = console_applications::words::split(command);
+  let parsed_words = match words {
+    Some(parsed) => parsed,
+    None => {
+      let first = command
+        .split_whitespace()
+        .next()
+        .into_iter()
+        .map(|word| word.trim_matches(['\'', '"']).to_owned());
+      first.collect()
+    }
+  };
+  let Ok(terminal) =
+    crate::terminal::restore(&parsed_words, &crate::terminal::Occupant::default());
+
+  match terminal {
+    Some(prompt) => {
+      let Ok(safe) = command_from_argv(&prompt);
+      return Ok(Cow::Owned(safe));
+    }
+    None => {}
+  }
+
   let Ok(renamed) = renamed_command(command);
 
   Ok(match renamed {
@@ -249,6 +272,27 @@ mod tests {
     let arguments: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();
 
     command_from_argv(&arguments)
+  }
+
+  #[test]
+  fn older_terminal_records_cannot_run_saved_programs_again() {
+    for (saved, expected) in [
+      (
+        "alacritty --working-directory '/some folder' -e sh -c 'run job'",
+        "alacritty --working-directory '/some folder'",
+      ),
+      ("kitty --directory /code deploy", "kitty --directory /code"),
+      ("foot -e bash -i -c 'old script' bash '' rm file", "foot"),
+      ("foot -e deploy && echo 'unfinished", "foot"),
+      (
+        "/nix/store/.kitty-wrapped --directory /code deploy",
+        ".kitty-wrapped --directory /code",
+      ),
+      ("firefox --new-window", "firefox --new-window"),
+    ] {
+      let Ok(reopened) = launch_command(saved, &mut LocalPrograms);
+      assert_eq!(reopened, expected);
+    }
   }
 
   #[test]

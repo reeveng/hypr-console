@@ -6,17 +6,17 @@ use crate::hb::aat::layout_common::{
 };
 use crate::hb::buffer::BufferState;
 use crate::hb::ot_layout::MAX_CONTEXT_LENGTH;
-use crate::hb::{GlyphInfo, hb_font_t};
+use crate::hb::{GlyphInfo, Shaper};
 use alloc::vec;
-use read_fonts::tables::aat;
-use read_fonts::tables::aat::{ExtendedStateTable, NoPayload, StateEntry};
-use read_fonts::tables::morx::{
+use console_core_font_reading::tables::aat;
+use console_core_font_reading::tables::aat::{ExtendedStateTable, NoPayload, StateEntry};
+use console_core_font_reading::tables::morx::{
   ContextualEntryData, ContextualSubtable, InsertionEntryData, LigatureSubtable, Subtable,
   SubtableKind,
 };
-use read_fonts::types::{BigEndian, FixedSize, GlyphId16};
+use console_core_font_reading::types::{BigEndian, FixedSize, GlyphId16};
 
-pub fn compile_flags(face: &hb_font_t, builder: &AatMapBuilder, map: &mut AatMap) -> Option<()> {
+pub fn compile_flags(face: &Shaper, builder: &AatMapBuilder, map: &mut AatMap) -> Option<()> {
   let has_feature = |kind: u16, setting: u16| {
     builder
       .current_features

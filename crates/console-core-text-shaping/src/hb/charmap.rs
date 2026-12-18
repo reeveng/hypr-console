@@ -1,7 +1,7 @@
 use crate::hb::tables::{SelectedCmapSubtable, TableRanges};
 
 use super::cache::hb_cache_t;
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::cmap::{Cmap, Cmap14, CmapSubtable, LegacyEncoding, MapVariant},
   types::GlyphId,

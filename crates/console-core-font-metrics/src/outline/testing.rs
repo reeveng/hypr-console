@@ -2,7 +2,7 @@
 
 use super::OutlinePen;
 use core::str::FromStr;
-use raw::{
+use console_core_font_reading::{
   tables::glyf::PointFlags,
   types::{F2Dot14, F26Dot6, GlyphId, Point},
 };

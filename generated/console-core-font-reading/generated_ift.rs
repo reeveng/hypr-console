@@ -91,7 +91,7 @@ impl<'a> FontRead<'a> for Ift<'a> {
 }
 
 impl<'a> MinByteRange<'a> for Ift<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -117,8 +117,8 @@ impl<'a> Ift<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for Ift<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Ift<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -252,7 +252,7 @@ impl PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::ops::BitOr for PatchMapFieldPresenceFlags {
+impl core::ops::BitOr for PatchMapFieldPresenceFlags {
     type Output = Self;
 
     #[inline]
@@ -263,14 +263,14 @@ impl std::ops::BitOr for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::ops::BitOrAssign for PatchMapFieldPresenceFlags {
+impl core::ops::BitOrAssign for PatchMapFieldPresenceFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for PatchMapFieldPresenceFlags {
+impl core::ops::BitXor for PatchMapFieldPresenceFlags {
     type Output = Self;
 
     #[inline]
@@ -281,14 +281,14 @@ impl std::ops::BitXor for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::ops::BitXorAssign for PatchMapFieldPresenceFlags {
+impl core::ops::BitXorAssign for PatchMapFieldPresenceFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for PatchMapFieldPresenceFlags {
+impl core::ops::BitAnd for PatchMapFieldPresenceFlags {
     type Output = Self;
 
     #[inline]
@@ -299,14 +299,14 @@ impl std::ops::BitAnd for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::ops::BitAndAssign for PatchMapFieldPresenceFlags {
+impl core::ops::BitAndAssign for PatchMapFieldPresenceFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for PatchMapFieldPresenceFlags {
+impl core::ops::Sub for PatchMapFieldPresenceFlags {
     type Output = Self;
 
     #[inline]
@@ -317,14 +317,14 @@ impl std::ops::Sub for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::ops::SubAssign for PatchMapFieldPresenceFlags {
+impl core::ops::SubAssign for PatchMapFieldPresenceFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for PatchMapFieldPresenceFlags {
+impl core::ops::Not for PatchMapFieldPresenceFlags {
     type Output = Self;
 
     #[inline]
@@ -333,8 +333,8 @@ impl std::ops::Not for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::fmt::Debug for PatchMapFieldPresenceFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for PatchMapFieldPresenceFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("CFF_CHARSTRINGS_OFFSET", Self::CFF_CHARSTRINGS_OFFSET),
             ("CFF2_CHARSTRINGS_OFFSET", Self::CFF2_CHARSTRINGS_OFFSET),
@@ -361,38 +361,38 @@ impl std::fmt::Debug for PatchMapFieldPresenceFlags {
     }
 }
 
-impl std::fmt::Binary for PatchMapFieldPresenceFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for PatchMapFieldPresenceFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for PatchMapFieldPresenceFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for PatchMapFieldPresenceFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for PatchMapFieldPresenceFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for PatchMapFieldPresenceFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for PatchMapFieldPresenceFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for PatchMapFieldPresenceFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for PatchMapFieldPresenceFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for PatchMapFieldPresenceFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -411,7 +411,7 @@ impl Format<u8> for PatchMapFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PatchMapFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(patch_format_byte_range) = self.patch_format_byte_range();
 
         Ok(0..patch_format_byte_range.end)
@@ -765,14 +765,14 @@ impl<'a> SomeTable<'a> for PatchMapFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PatchMapFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PatchMapFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for GlyphMap<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(entry_index_byte_range) = self.entry_index_byte_range();
 
         Ok(0..entry_index_byte_range.end)
@@ -908,14 +908,14 @@ impl<'a> SomeTable<'a> for GlyphMap<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for GlyphMap<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for GlyphMap<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for FeatureMap<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(entry_map_data_byte_range) = self.entry_map_data_byte_range();
 
         Ok(0..entry_map_data_byte_range.end)
@@ -1054,8 +1054,8 @@ impl<'a> SomeTable<'a> for FeatureMap<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for FeatureMap<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for FeatureMap<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1237,7 +1237,7 @@ impl Format<u8> for PatchMapFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PatchMapFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(url_template_byte_range) = self.url_template_byte_range();
 
         Ok(0..url_template_byte_range.end)
@@ -1529,14 +1529,14 @@ impl<'a> SomeTable<'a> for PatchMapFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PatchMapFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PatchMapFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for MappingEntries<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(entry_data_byte_range) = self.entry_data_byte_range();
 
         Ok(0..entry_data_byte_range.end)
@@ -1610,14 +1610,14 @@ impl<'a> SomeTable<'a> for MappingEntries<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MappingEntries<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MappingEntries<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for EntryData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(trailing_data_byte_range) = self.trailing_data_byte_range();
 
         Ok(0..trailing_data_byte_range.end)
@@ -1914,8 +1914,8 @@ impl<'a> SomeTable<'a> for EntryData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for EntryData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for EntryData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2052,7 +2052,7 @@ impl EntryFormatFlags {
     }
 }
 
-impl std::ops::BitOr for EntryFormatFlags {
+impl core::ops::BitOr for EntryFormatFlags {
     type Output = Self;
 
     #[inline]
@@ -2063,14 +2063,14 @@ impl std::ops::BitOr for EntryFormatFlags {
     }
 }
 
-impl std::ops::BitOrAssign for EntryFormatFlags {
+impl core::ops::BitOrAssign for EntryFormatFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for EntryFormatFlags {
+impl core::ops::BitXor for EntryFormatFlags {
     type Output = Self;
 
     #[inline]
@@ -2081,14 +2081,14 @@ impl std::ops::BitXor for EntryFormatFlags {
     }
 }
 
-impl std::ops::BitXorAssign for EntryFormatFlags {
+impl core::ops::BitXorAssign for EntryFormatFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for EntryFormatFlags {
+impl core::ops::BitAnd for EntryFormatFlags {
     type Output = Self;
 
     #[inline]
@@ -2099,14 +2099,14 @@ impl std::ops::BitAnd for EntryFormatFlags {
     }
 }
 
-impl std::ops::BitAndAssign for EntryFormatFlags {
+impl core::ops::BitAndAssign for EntryFormatFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for EntryFormatFlags {
+impl core::ops::Sub for EntryFormatFlags {
     type Output = Self;
 
     #[inline]
@@ -2117,14 +2117,14 @@ impl std::ops::Sub for EntryFormatFlags {
     }
 }
 
-impl std::ops::SubAssign for EntryFormatFlags {
+impl core::ops::SubAssign for EntryFormatFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for EntryFormatFlags {
+impl core::ops::Not for EntryFormatFlags {
     type Output = Self;
 
     #[inline]
@@ -2133,8 +2133,8 @@ impl std::ops::Not for EntryFormatFlags {
     }
 }
 
-impl std::fmt::Debug for EntryFormatFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for EntryFormatFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("FEATURES_AND_DESIGN_SPACE", Self::FEATURES_AND_DESIGN_SPACE),
             ("CHILD_INDICES", Self::CHILD_INDICES),
@@ -2167,38 +2167,38 @@ impl std::fmt::Debug for EntryFormatFlags {
     }
 }
 
-impl std::fmt::Binary for EntryFormatFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for EntryFormatFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for EntryFormatFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for EntryFormatFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for EntryFormatFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for EntryFormatFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for EntryFormatFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for EntryFormatFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for EntryFormatFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for EntryFormatFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -2263,7 +2263,7 @@ impl<'a> SomeRecord<'a> for DesignSpaceSegment {
 }
 
 impl<'a> MinByteRange<'a> for IdStringData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(id_data_byte_range) = self.id_data_byte_range();
 
         Ok(0..id_data_byte_range.end)
@@ -2337,14 +2337,14 @@ impl<'a> SomeTable<'a> for IdStringData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IdStringData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IdStringData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for TableKeyedPatch<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(patch_offsets_byte_range) = self.patch_offsets_byte_range();
 
         Ok(0..patch_offsets_byte_range.end)
@@ -2485,14 +2485,14 @@ impl<'a> SomeTable<'a> for TableKeyedPatch<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for TableKeyedPatch<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for TableKeyedPatch<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for TablePatch<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(brotli_stream_byte_range) = self.brotli_stream_byte_range();
 
         Ok(0..brotli_stream_byte_range.end)
@@ -2617,8 +2617,8 @@ impl<'a> SomeTable<'a> for TablePatch<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for TablePatch<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for TablePatch<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2737,7 +2737,7 @@ impl TablePatchFlags {
     }
 }
 
-impl std::ops::BitOr for TablePatchFlags {
+impl core::ops::BitOr for TablePatchFlags {
     type Output = Self;
 
     #[inline]
@@ -2748,14 +2748,14 @@ impl std::ops::BitOr for TablePatchFlags {
     }
 }
 
-impl std::ops::BitOrAssign for TablePatchFlags {
+impl core::ops::BitOrAssign for TablePatchFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for TablePatchFlags {
+impl core::ops::BitXor for TablePatchFlags {
     type Output = Self;
 
     #[inline]
@@ -2766,14 +2766,14 @@ impl std::ops::BitXor for TablePatchFlags {
     }
 }
 
-impl std::ops::BitXorAssign for TablePatchFlags {
+impl core::ops::BitXorAssign for TablePatchFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for TablePatchFlags {
+impl core::ops::BitAnd for TablePatchFlags {
     type Output = Self;
 
     #[inline]
@@ -2784,14 +2784,14 @@ impl std::ops::BitAnd for TablePatchFlags {
     }
 }
 
-impl std::ops::BitAndAssign for TablePatchFlags {
+impl core::ops::BitAndAssign for TablePatchFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for TablePatchFlags {
+impl core::ops::Sub for TablePatchFlags {
     type Output = Self;
 
     #[inline]
@@ -2802,14 +2802,14 @@ impl std::ops::Sub for TablePatchFlags {
     }
 }
 
-impl std::ops::SubAssign for TablePatchFlags {
+impl core::ops::SubAssign for TablePatchFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for TablePatchFlags {
+impl core::ops::Not for TablePatchFlags {
     type Output = Self;
 
     #[inline]
@@ -2818,8 +2818,8 @@ impl std::ops::Not for TablePatchFlags {
     }
 }
 
-impl std::fmt::Debug for TablePatchFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for TablePatchFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("REPLACE_TABLE", Self::REPLACE_TABLE),
             ("DROP_TABLE", Self::DROP_TABLE),
@@ -2846,38 +2846,38 @@ impl std::fmt::Debug for TablePatchFlags {
     }
 }
 
-impl std::fmt::Binary for TablePatchFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for TablePatchFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for TablePatchFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for TablePatchFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for TablePatchFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for TablePatchFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for TablePatchFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for TablePatchFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for TablePatchFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for TablePatchFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -2892,7 +2892,7 @@ impl<'a> From<TablePatchFlags> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for GlyphKeyedPatch<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(brotli_stream_byte_range) = self.brotli_stream_byte_range();
 
         Ok(0..brotli_stream_byte_range.end)
@@ -3043,8 +3043,8 @@ impl<'a> SomeTable<'a> for GlyphKeyedPatch<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for GlyphKeyedPatch<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for GlyphKeyedPatch<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3163,7 +3163,7 @@ impl GlyphKeyedFlags {
     }
 }
 
-impl std::ops::BitOr for GlyphKeyedFlags {
+impl core::ops::BitOr for GlyphKeyedFlags {
     type Output = Self;
 
     #[inline]
@@ -3174,14 +3174,14 @@ impl std::ops::BitOr for GlyphKeyedFlags {
     }
 }
 
-impl std::ops::BitOrAssign for GlyphKeyedFlags {
+impl core::ops::BitOrAssign for GlyphKeyedFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for GlyphKeyedFlags {
+impl core::ops::BitXor for GlyphKeyedFlags {
     type Output = Self;
 
     #[inline]
@@ -3192,14 +3192,14 @@ impl std::ops::BitXor for GlyphKeyedFlags {
     }
 }
 
-impl std::ops::BitXorAssign for GlyphKeyedFlags {
+impl core::ops::BitXorAssign for GlyphKeyedFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for GlyphKeyedFlags {
+impl core::ops::BitAnd for GlyphKeyedFlags {
     type Output = Self;
 
     #[inline]
@@ -3210,14 +3210,14 @@ impl std::ops::BitAnd for GlyphKeyedFlags {
     }
 }
 
-impl std::ops::BitAndAssign for GlyphKeyedFlags {
+impl core::ops::BitAndAssign for GlyphKeyedFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for GlyphKeyedFlags {
+impl core::ops::Sub for GlyphKeyedFlags {
     type Output = Self;
 
     #[inline]
@@ -3228,14 +3228,14 @@ impl std::ops::Sub for GlyphKeyedFlags {
     }
 }
 
-impl std::ops::SubAssign for GlyphKeyedFlags {
+impl core::ops::SubAssign for GlyphKeyedFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for GlyphKeyedFlags {
+impl core::ops::Not for GlyphKeyedFlags {
     type Output = Self;
 
     #[inline]
@@ -3244,8 +3244,8 @@ impl std::ops::Not for GlyphKeyedFlags {
     }
 }
 
-impl std::fmt::Debug for GlyphKeyedFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for GlyphKeyedFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("NONE", Self::NONE),
             ("WIDE_GLYPH_IDS", Self::WIDE_GLYPH_IDS),
@@ -3272,38 +3272,38 @@ impl std::fmt::Debug for GlyphKeyedFlags {
     }
 }
 
-impl std::fmt::Binary for GlyphKeyedFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for GlyphKeyedFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for GlyphKeyedFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for GlyphKeyedFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for GlyphKeyedFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for GlyphKeyedFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for GlyphKeyedFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for GlyphKeyedFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for GlyphKeyedFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for GlyphKeyedFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -3318,7 +3318,7 @@ impl<'a> From<GlyphKeyedFlags> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for GlyphPatches<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_data_offsets_byte_range) = self.glyph_data_offsets_byte_range();
 
         Ok(0..glyph_data_offsets_byte_range.end)
@@ -3493,14 +3493,14 @@ impl<'a> SomeTable<'a> for GlyphPatches<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for GlyphPatches<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for GlyphPatches<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for GlyphData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(data_byte_range) = self.data_byte_range();
 
         Ok(0..data_byte_range.end)
@@ -3574,8 +3574,8 @@ impl<'a> SomeTable<'a> for GlyphData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for GlyphData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for GlyphData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

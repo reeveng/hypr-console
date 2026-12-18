@@ -14,6 +14,7 @@ console-browser-site-isolation.workspace = true
 console-core-bitmap-font.workspace = true
 console-core-checksums.workspace = true
 console-core-geometry.workspace = true
+console-core-screen-orientation.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-operation-slots = { path = "../console-core-operation-slots" }

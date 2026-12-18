@@ -7,8 +7,8 @@ use super::{InlineOperands, Instruction, Opcode};
 #[derive(Copy, Clone, Debug)]
 pub struct DecodeError;
 
-impl std::fmt::Display for DecodeError {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for DecodeError {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     f.write_str("unexpected end of bytecode")
   }
 }

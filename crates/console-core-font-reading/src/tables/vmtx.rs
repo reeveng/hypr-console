@@ -6,7 +6,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use font_types::{BigEndian, GlyphId, Tag};
+use console_core_font_types::{BigEndian, GlyphId, Tag};
 
 #[derive(Clone, Default)]
 pub struct Vmtx<'a> {
@@ -129,8 +129,8 @@ impl<'a> SomeTable<'a> for Vmtx<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Vmtx<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Vmtx<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
   }
 }

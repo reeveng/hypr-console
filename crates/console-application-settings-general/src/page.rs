@@ -322,7 +322,7 @@ fn setting_rows(
   let Ok(about) = crate::about::rows();
   rows.extend(about);
   let Ok(compositor) = crate::about::compositor_row();
-  rows.extend(compositor);
+  rows.push(compositor);
 
   let Ok(applications) =
     console_default_applications::LocalDesktopPreferences::run(editors::installed());

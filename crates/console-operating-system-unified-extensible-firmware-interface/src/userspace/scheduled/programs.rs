@@ -26,6 +26,8 @@ pub(super) enum Program {
   Client,
   Server,
   Worker,
+  #[cfg(feature = "native-hibernation")]
+  Hibernate,
   #[cfg(feature = "native-ipc-benchmark")]
   Benchmark,
   #[cfg(feature = "native-ipc-benchmark")]
@@ -93,6 +95,8 @@ impl Program {
         &raw const scheduled_server_start,
         &raw const scheduled_server_end,
       ),
+      #[cfg(feature = "native-hibernation")]
+      Self::Hibernate => (&raw const sleeping_start, &raw const sleeping_end),
       Self::Worker => (
         &raw const scheduled_worker_start,
         &raw const scheduled_worker_end,
@@ -164,4 +168,38 @@ global_asm!(
   ring = const crate::userspace::paging::BENCHMARK_RING,
   ring_mask = const super::benchmark::RING_CAPACITY - 1,
   completion_offset = const super::benchmark::RING_CAPACITY * 8,
+);
+
+#[cfg(feature = "native-hibernation")]
+unsafe extern "C" {
+  static sleeping_start: u8;
+  static sleeping_resume: u8;
+  static sleeping_end: u8;
+}
+
+#[cfg(feature = "native-hibernation")]
+pub(super) fn resume_address() -> Result<u64, super::Error> {
+  let Ok(base) = fixed_index((&raw const sleeping_start).addr());
+  instruction_address(&raw const sleeping_resume, base)
+}
+
+#[cfg(feature = "native-hibernation")]
+global_asm!(
+  ".global sleeping_start, sleeping_resume, sleeping_end",
+  "sleeping_start:",
+  "mov r12, 19",
+  "push 11",
+  "mov eax, 12",
+  "movq xmm5, rax",
+  "mov eax, 1",
+  "int {syscall}",
+  "sleeping_resume:",
+  "pop rax",
+  "add rax, r12",
+  "movq rcx, xmm5",
+  "add rax, rcx",
+  "int {syscall}",
+  "ud2",
+  "sleeping_end:",
+  syscall = const USER_SYSCALL.0,
 );

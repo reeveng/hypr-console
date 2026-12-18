@@ -16,7 +16,7 @@ impl Sid {
     Self(raw)
   }
 
-  pub const fn to_u16(self) -> std::result::Result<u16, console_core_never::Never> {
+  pub const fn to_u16(self) -> core::result::Result<u16, console_core_never::Never> {
     Ok(self.0)
   }
 

@@ -6,7 +6,7 @@ include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 use crate::collections::IntSet;
 use crate::{FontRef, TableProvider};
 use console_core_computer_concepts::Equality;
-use std::ops::Range;
+use core::ops::Range;
 
 const WINDOWS_SYMBOL_ENCODING: u16 = 0;
 const WINDOWS_UNICODE_BMP_ENCODING: u16 = 1;
@@ -777,7 +777,7 @@ impl Iterator for Cmap6Iter<'_> {
     let Ok(value_49) = glyph_id.get();
 
     let gid =
-      <::font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_49);
+      <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_49);
     let codepoint = ::core::primitive::u32::wrapping_add(self.first, self.pos);
 
     match (1, &mut self.pos) {
@@ -865,7 +865,7 @@ impl Iterator for Cmap10Iter<'_> {
     let Ok(value_50) = glyph_id.get();
 
     let gid =
-      <::font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_50);
+      <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_50);
     let codepoint = ::core::primitive::u32::wrapping_add(self.first, self.pos);
 
     match (1, &mut self.pos) {
@@ -1411,7 +1411,7 @@ impl<'a> Cmap14<'a> {
     let selector_record = match selector_records.binary_search_by(|rec| {
       let Ok(var_selector) = rec.var_selector();
       let rec_selector: u32 = <::core::primitive::u32 as ::core::convert::From<
-        ::font_types::Uint24,
+        ::console_core_font_types::Uint24,
       >>::from(var_selector);
       rec_selector.cmp(&selector_2)
     }) {
@@ -1554,7 +1554,7 @@ impl<'a> Cmap14<'a> {
               .map(|m| {
                 let Ok(glyph_id) = m.glyph_id();
 
-                <::font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(
+                <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(
                   glyph_id,
                 )
               }),
@@ -1607,7 +1607,7 @@ impl Iterator for Cmap14Iter<'_> {
       let selector_record = self.selector_record.as_ref()?;
       let Ok(var_selector) = selector_record.var_selector();
       let selector: u32 = <::core::primitive::u32 as ::core::convert::From<
-        ::font_types::Uint24,
+        ::console_core_font_types::Uint24,
       >>::from(var_selector);
 
       match self.default_uvs.as_mut() {
@@ -1626,8 +1626,8 @@ impl Iterator for Cmap14Iter<'_> {
             return Some((
               codepoint,
               selector,
-              MapVariant::Variant(<::font_types::GlyphId as ::core::convert::From<
-                ::font_types::GlyphId16,
+              MapVariant::Variant(<::console_core_font_types::GlyphId as ::core::convert::From<
+                ::console_core_font_types::GlyphId16,
               >>::from(variant)),
             ));
           }
@@ -1664,7 +1664,7 @@ impl Iterator for Cmap14Iter<'_> {
 
 #[derive(Clone)]
 struct DefaultUvsIter<'a> {
-  ranges: std::slice::Iter<'a, UnicodeRange>,
+  ranges: core::slice::Iter<'a, UnicodeRange>,
   cur_range: Range<u32>,
 }
 
@@ -1700,7 +1700,7 @@ impl Iterator for DefaultUvsIter<'_> {
 
 #[derive(Clone)]
 struct NonDefaultUvsIter<'a> {
-  iter: std::slice::Iter<'a, UvsMapping>,
+  iter: core::slice::Iter<'a, UvsMapping>,
 }
 
 impl<'a> NonDefaultUvsIter<'a> {
@@ -1720,7 +1720,7 @@ impl Iterator for NonDefaultUvsIter<'_> {
     let mapping = self.iter.next()?;
     let Ok(unicode_value) = mapping.unicode_value();
     let codepoint: u32 = <::core::primitive::u32 as ::core::convert::From<
-      ::font_types::Uint24,
+      ::console_core_font_types::Uint24,
     >>::from(unicode_value);
     let Ok(mapping_glyph_id) = mapping.glyph_id();
     let Ok(value_29) = GlyphId16::new(mapping_glyph_id);
@@ -1734,21 +1734,21 @@ impl Iterator for NonDefaultUvsIter<'_> {
 
 #[cfg(test)]
 mod tests {
-  use font_test_data::{be_buffer, bebuffer::BeBuffer};
+  use console_core_font_fixtures::{be_buffer, bebuffer::BeBuffer};
 
   use super::*;
   use crate::{FontRef, GlyphId, TableProvider};
 
   #[test]
   fn map_codepoints() -> Result<(), ReadError> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let cmap = font.cmap()?;
     let Ok(()) = verify_mappings(
       &cmap,
       &[('A', Some(1)), ('À', Some(2)), ('`', Some(3)), ('B', None)],
     );
 
-    let simple = FontRef::new(font_test_data::SIMPLE_GLYF)?;
+    let simple = FontRef::new(console_core_font_fixtures::SIMPLE_GLYF)?;
     let simple_cmap = simple.cmap()?;
     let Ok(()) = verify_mappings(&simple_cmap, &[(' ', Some(1)), ('B', None)]);
     let Ok(()) = verify_mappings(&simple_cmap, &[(0xE_u32, Some(2))]);
@@ -1814,7 +1814,7 @@ mod tests {
   #[test]
   fn map_variants() -> ::core::result::Result<(), crate::test_support::Failure> {
     use super::MapVariant::*;
-    let font = FontRef::new(font_test_data::CMAP14_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap = font.cmap()?;
     let cmap14 = crate::test_support::fixture_value(
       {
@@ -1847,7 +1847,7 @@ mod tests {
   #[test]
   #[cfg(feature = "std")]
   fn cmap14_closure_glyphs() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::CMAP14_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap = font.cmap()?;
     let Ok(mut unicodes) = IntSet::empty();
     let Ok(_previous_presence) = (unicodes).insert(0x4e08_u32);
@@ -1880,7 +1880,7 @@ mod tests {
 
   #[test]
   fn cmap4_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let cmap4 = crate::test_support::fixture_value(
       {
         let Ok(explicit_value) = find_cmap4(&match font.cmap() {
@@ -1901,7 +1901,7 @@ mod tests {
     }
 
     assert_eq!(count, 4);
-    let font_2 = FontRef::new(font_test_data::SIMPLE_GLYF)?;
+    let font_2 = FontRef::new(console_core_font_fixtures::SIMPLE_GLYF)?;
     let cmap4_2 = crate::test_support::fixture_value(
       {
         let Ok(explicit_value) = find_cmap4(&match font_2.cmap() {
@@ -1927,7 +1927,7 @@ mod tests {
 
   #[test]
   fn cmap4_iter_explicit_notdef() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let cmap4 = crate::test_support::fixture_value(
       {
         let Ok(explicit_value) = find_cmap4(&match font.cmap() {
@@ -1981,7 +1981,7 @@ mod tests {
 
             236, 0, 0, 326,
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     for &word in cmap4_data {
       buf.extend([word]);
@@ -2017,7 +2017,7 @@ mod tests {
 
   #[test]
   fn cmap6_map() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP6)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP6)?;
     let cmap = font.cmap()?;
 
     let subtable = cmap.subtable(0)?;
@@ -2068,7 +2068,7 @@ mod tests {
 
   #[test]
   fn cmap6_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP6)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP6)?;
     let cmap = font.cmap()?;
 
     let subtable = cmap.subtable(0)?;
@@ -2108,7 +2108,7 @@ mod tests {
 
   #[test]
   fn cmap10_map() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP10)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP10)?;
     let cmap = font.cmap()?;
 
     let subtable = cmap.subtable(0)?;
@@ -2159,7 +2159,7 @@ mod tests {
 
   #[test]
   fn cmap10_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP10)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP10)?;
     let cmap = font.cmap()?;
 
     let subtable = cmap.subtable(0)?;
@@ -2197,7 +2197,7 @@ mod tests {
 
   #[test]
   fn cmap12_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP12_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1)?;
     let cmap12 = crate::test_support::fixture_value(
       {
         let Ok(explicit_value) = find_cmap12(&match font.cmap() {
@@ -2306,7 +2306,7 @@ mod tests {
   #[test]
   fn cmap12_iter_glyph_limit() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::CMAP12_FONT1),
+      FontRef::new(console_core_font_fixtures::CMAP12_FONT1),
       "fixture value",
     )?;
     let cmap12 = crate::test_support::fixture_value(
@@ -2511,7 +2511,7 @@ mod tests {
 
   #[test]
   fn cmap14_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP14_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap14 = crate::test_support::fixture_value(
       {
         let Ok(explicit_value) = find_cmap14(&match font.cmap() {
@@ -2633,7 +2633,7 @@ mod tests {
 
   #[test]
   fn cmap4_bad_data() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let buf = font_test_data::cmap::repetitive_cmap4()?;
+    let buf = console_core_font_fixtures::cmap::repetitive_cmap4()?;
     let cmap4 = crate::test_support::fixture_value(
       Cmap4::read({
         let Ok(explicit_value) = FontData::new(&buf);
@@ -2701,7 +2701,7 @@ mod tests {
 
   #[test]
   fn best_subtable_full() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VORG)?;
+    let font = FontRef::new(console_core_font_fixtures::VORG)?;
     let cmap = font.cmap()?;
     let (index, record, _) =
       crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
@@ -2718,7 +2718,7 @@ mod tests {
 
   #[test]
   fn best_subtable_bmp() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP12_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1)?;
     let cmap = font.cmap()?;
     let (index, record, _) =
       crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
@@ -2731,7 +2731,7 @@ mod tests {
 
   #[test]
   fn best_subtable_symbol() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP4_SYMBOL_PUA)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP4_SYMBOL_PUA)?;
     let cmap = font.cmap()?;
     let (index, record, _) =
       crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
@@ -2745,7 +2745,7 @@ mod tests {
 
   #[test]
   fn uvs_subtable() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CMAP14_FONT1)?;
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap = font.cmap()?;
     let (index, _) = crate::test_support::fixture_value(cmap.uvs_subtable(), "fixture value")?;
     assert_eq!(index, 0);

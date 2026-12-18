@@ -80,8 +80,10 @@ use console_core_path_rasterizer::{
 
 use raster::Canvas;
 
+mod opaque_cover;
 mod opaque_frame;
 pub mod painted;
+mod panel;
 pub mod raster;
 pub mod text;
 
@@ -257,7 +259,7 @@ fn paint(
 
   let remaining_shapes = match ground {
     Ground::Cleared => {
-      let Ok(remaining) = clear_ground(&mut canvas, frame, shapes, origin);
+      let remaining = clear_ground(&mut canvas, frame, shapes, origin)?;
       remaining
     }
     Ground::Preserved => shapes,
@@ -321,38 +323,35 @@ fn clear_ground<'a>(
   frame: Frame,
   shapes: &'a [Shape],
   origin: Point<i32>,
-) -> Result<&'a [Shape], Never> {
-  let (fill, remaining) = match shapes.split_first() {
-    Some((
-      Shape::Panel(Panel {
-        at,
-        size,
-        round: Round(0),
-        fill,
-        edge: Edge::None,
-      }),
-      rest,
-    )) => {
-      match FastPath::from(
-        origin == Point::default()
-          && *at == origin
-          && *size == frame.points
-          && size.width != 0
-          && size.height != 0,
-      ) {
-        FastPath::Available => {
-          let Ok(ink) = color(*fill);
-          let Ok(pixel) = raster::buffer_color(ink);
-          (pixel, rest)
+) -> Result<&'a [Shape], Cannot> {
+  match shapes.split_first() {
+    Some((Shape::Picture(picture), rest)) => {
+      let Ok(borrowed) = picture.borrow_pixels();
+      let Ok(fits) = opaque_frame::covers(frame, &borrowed);
+
+      match (fits, origin) {
+        (FastPath::Available, Point { x: 0, y: 0 }) => {
+          replace_picture(canvas, frame, &picture.pixels)?;
+          return Ok(rest);
         }
-        FastPath::Fallback => (Color::TRANSPARENT, shapes),
+        _ => {}
       }
     }
-    Some(_) | None => (Color::TRANSPARENT, shapes),
-  };
-  let Ok(()) = canvas.pixels.fill(fill);
+    Some((Shape::Panel(panel), rest)) => {
+      let Ok(fill) = color(panel.fill);
+      let Ok(painted) = panel::paint_ground(canvas, frame, panel, origin, fill, rest);
 
-  Ok(remaining)
+      match painted {
+        panel::PanelPaint::Painted => return Ok(rest),
+        panel::PanelPaint::Fallback => {}
+      }
+    }
+    Some(_) | None => {}
+  }
+
+  let Ok(()) = canvas.pixels.fill(Color::TRANSPARENT);
+
+  Ok(shapes)
 }
 
 fn ratio(frame: Frame) -> Result<Size<f64>, Never> {
@@ -373,6 +372,13 @@ fn ratio(frame: Frame) -> Result<Size<f64>, Never> {
 
 fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
   let Ok(color) = color(line.color);
+  let Ok(painted) = panel::paint_line(canvas, line, color);
+
+  match painted {
+    panel::PanelPaint::Painted => return Ok(()),
+    panel::PanelPaint::Fallback => {}
+  }
+
   let Ok(width) = narrow_f32(f64::from(line.width));
   let Ok(from_x) = narrow_f32(f64::from(line.from.x));
   let Ok(from_y) = narrow_f32(f64::from(line.from.y));
@@ -399,6 +405,14 @@ fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
       let mut paint = Paint::default();
       let Ok(color_2) = raster::buffer_color(color);
       let ::core::result::Result::Ok(()) = paint.set_color(color_2);
+      let mask = match canvas.clip.as_mut() {
+        Some(clip) => {
+          let Ok(mask) = clip.ensure_mask();
+
+          mask
+        }
+        None => None,
+      };
       let ::core::result::Result::Ok(()) = canvas.pixels.stroke_path(
         &path_2,
         &paint,
@@ -408,11 +422,7 @@ fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
           ..Stroke::default()
         },
         canvas.transform,
-        canvas.clip.as_ref().map(|clip| {
-          let Ok(mask) = clip.mask();
-
-          mask
-        }),
+        mask,
       );
     }
     None => {}
@@ -423,6 +433,13 @@ fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
 
 fn draw_panel(canvas: &mut Canvas<'_>, panel: &Panel) -> Result<(), Cannot> {
   let Ok(fill) = color(panel.fill);
+  let Ok(painted) = panel::paint(canvas, panel, fill);
+
+  match painted {
+    panel::PanelPaint::Painted => return Ok(()),
+    panel::PanelPaint::Fallback => {}
+  }
+
   let Ok(()) = panel_path(canvas, panel, fill, None);
 
   match panel.edge {
@@ -473,20 +490,27 @@ fn panel_path(
   let ::core::result::Result::Ok(()) = paint.set_color(color_2);
 
   let Ok(()) = match stroke {
-    Some(width_2) => canvas.pixels.stroke_path(
-      &path_3,
-      &paint,
-      &Stroke {
-        width: width_2,
-        ..Stroke::default()
-      },
-      canvas.transform,
-      canvas.clip.as_ref().map(|clip| {
-        let Ok(mask) = clip.mask();
+    Some(width_2) => {
+      let mask = match canvas.clip.as_mut() {
+        Some(clip) => {
+          let Ok(mask) = clip.ensure_mask();
 
-        mask
-      }),
-    ),
+          mask
+        }
+        None => None,
+      };
+
+      canvas.pixels.stroke_path(
+        &path_3,
+        &paint,
+        &Stroke {
+          width: width_2,
+          ..Stroke::default()
+        },
+        canvas.transform,
+        mask,
+      )
+    }
     None => canvas.fill_path(&path_3, &paint, FillRule::Winding),
   };
 
@@ -499,22 +523,68 @@ fn draw_text(canvas: &mut Canvas<'_>, words: &Text) -> Result<(), Cannot> {
   text::paint(canvas, words, ink)
 }
 
-fn premultiplied(pixels: &Pixels) -> Result<Pixmap, Cannot> {
+#[doc = "A full first picture replaces transparent black. Preserved content requires blending."]
+fn replace_picture(canvas: &mut Canvas<'_>, frame: Frame, pixels: &Pixels) -> Result<(), Cannot> {
+  let Ok(size) = pixels.size();
+  let Ok(target) = canvas.pixels.data_mut();
+
+  match FastPath::from(size == frame.device) {
+    FastPath::Available => {
+      let rows = picture_rows(pixels)?;
+      let Ok(()) = convert_rows(rows, pixels.width, target);
+      Ok(())
+    }
+    FastPath::Fallback => {
+      let image = premultiplied(pixels)?;
+      let Ok(data) = image.data();
+      console_core_picture_scaling::resize_premultiplied(
+        data.as_chunks::<4>().0,
+        size,
+        target.as_chunks_mut::<4>().0,
+        frame.device,
+      )
+      .map_err(|_| {
+        let Ok(fault) = invalid_picture(pixels);
+        fault
+      })
+    }
+  }
+}
+
+fn invalid_picture(pixels: &Pixels) -> Result<Cannot, Never> {
   let Ok(size) = pixels.size();
   let Ok(bytes) = fitted::<_, u64>(pixels.bytes.len());
-  let fault = || Cannot::Pixels {
+  Ok(Cannot::Pixels {
     size,
     stride: pixels.stride,
     bytes,
-  };
-  let Ok(rows) = pixels.rows();
-  let rows_2 = rows.ok_or_else(fault)?;
-  let Ok(pixmap) = Pixmap::new(pixels.width, pixels.height);
-  let mut image = pixmap.ok_or_else(fault)?;
-  let Ok(width) = index(pixels.width);
-  let Ok(target) = image.data_mut();
+  })
+}
 
-  for (source, target_2) in rows_2.zip(target.as_chunks_mut::<4>().0.chunks_mut(width.max(1))) {
+fn picture_rows(pixels: &Pixels) -> Result<impl Iterator<Item = &[[u8; 4]]>, Cannot> {
+  let Ok(rows) = pixels.rows();
+  let Ok(fault) = invalid_picture(pixels);
+  rows.ok_or(fault)
+}
+
+fn premultiplied(pixels: &Pixels) -> Result<Pixmap, Cannot> {
+  let rows = picture_rows(pixels)?;
+  let Ok(pixmap) = Pixmap::new(pixels.width, pixels.height);
+  let Ok(fault) = invalid_picture(pixels);
+  let mut image = pixmap.ok_or(fault)?;
+  let Ok(target) = image.data_mut();
+  let Ok(()) = convert_rows(rows, pixels.width, target);
+  Ok(image)
+}
+
+fn convert_rows<'a>(
+  rows: impl Iterator<Item = &'a [[u8; 4]]>,
+  width: u32,
+  target: &mut [u8],
+) -> Result<(), Never> {
+  let Ok(columns) = index(width);
+
+  for (source, target_2) in rows.zip(target.as_chunks_mut::<4>().0.chunks_mut(columns.max(1))) {
     for (&[red, green, blue, alpha], target_3) in source.iter().zip(target_2) {
       let Ok(color_u8) = ColorU8::from_rgba(red, green, blue, alpha);
       let Ok(pixel) = raster::buffer_pixel(color_u8);
@@ -523,7 +593,7 @@ fn premultiplied(pixels: &Pixels) -> Result<Pixmap, Cannot> {
     }
   }
 
-  Ok(image)
+  Ok(())
 }
 
 fn draw_picture(canvas: &mut Canvas<'_>, picture: Picture<&Pixels>) -> Result<(), Cannot> {
@@ -631,16 +701,18 @@ fn fill_picture(
 ) -> Result<(), Never> {
   let Ok(path) = match geometry {
     PictureGeometry::Rectangle(_) => {
-      return canvas.pixels.fill_rect(
-        rect,
-        paint,
-        canvas.transform,
-        canvas.clip.as_ref().map(|clip| {
-          let Ok(mask) = clip.mask();
+      let mask = match canvas.clip.as_mut() {
+        Some(clip) => {
+          let Ok(mask) = clip.ensure_mask();
 
           mask
-        }),
-      );
+        }
+        None => None,
+      };
+
+      return canvas
+        .pixels
+        .fill_rect(rect, paint, canvas.transform, mask);
     }
     PictureGeometry::Circle(_) => PathBuilder::from_oval(rect),
     PictureGeometry::Triangle(triangle) => triangle_path(triangle),

@@ -94,7 +94,8 @@ use console_input_bindings::bound::{Binding, Fits, Input};
 use console_input_bindings::moved::Tasks;
 use console_onscreen::PadInput;
 
-use crate::effect::{CompositorAction, Direction, Effect, Output, Payload, WorkspaceTarget};
+use crate::effect::{CompositorAction, RequestedDirection, Effect, Output, Payload, WorkspaceTarget};
+pub use console_compositor::native::{LockBehavior, RepeatMode};
 use crate::mode::Mode;
 use console_compositor::{TileChange, TileColumn, TileEdge};
 
@@ -134,7 +135,7 @@ pub enum Action {
   FocusPopups,
   CloseWindow,
   Fullscreen,
-  Focus(Direction),
+  Focus(RequestedDirection),
   Tile(TileChange),
   Workspace(i32),
   Place(i64),
@@ -188,36 +189,6 @@ impl From<bool> for Availability {
     match selected {
       true => Self::Available,
       false => Self::Unavailable,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepeatMode {
-  WhileHeld,
-  Once,
-}
-
-impl From<bool> for RepeatMode {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::WhileHeld,
-      false => Self::Once,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockBehavior {
-  EvenThen,
-  Unlocked,
-}
-
-impl From<bool> for LockBehavior {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::EvenThen,
-      false => Self::Unlocked,
     }
   }
 }
@@ -583,73 +554,73 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "focus-left",
-    action: Action::Focus(Direction::Left),
+    action: Action::Focus(RequestedDirection::Left),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER, "left"), (KEYS, SUPER, "h")],
   },
   Task {
     slug: "focus-right",
-    action: Action::Focus(Direction::Right),
+    action: Action::Focus(RequestedDirection::Right),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER, "right"), (KEYS, SUPER, "l")],
   },
   Task {
     slug: "focus-up",
-    action: Action::Focus(Direction::Up),
+    action: Action::Focus(RequestedDirection::Up),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER, "up"), (KEYS, SUPER, "k")],
   },
   Task {
     slug: "focus-down",
-    action: Action::Focus(Direction::Down),
+    action: Action::Focus(RequestedDirection::Down),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER, "down"), (KEYS, SUPER, "j")],
   },
   Task {
     slug: "swap-window-left",
-    action: Action::Tile(TileChange::Swap(Direction::Left)),
+    action: Action::Tile(TileChange::Swap(RequestedDirection::Left)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "h")],
   },
   Task {
     slug: "resize-window-left",
-    action: Action::Tile(TileChange::Resize(Direction::Left)),
+    action: Action::Tile(TileChange::Resize(RequestedDirection::Left)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_CONTROL, "h"), (KEYS, SUPER, "minus")],
   },
   Task {
     slug: "swap-window-down",
-    action: Action::Tile(TileChange::Swap(Direction::Down)),
+    action: Action::Tile(TileChange::Swap(RequestedDirection::Down)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "j")],
   },
   Task {
     slug: "resize-window-down",
-    action: Action::Tile(TileChange::Resize(Direction::Down)),
+    action: Action::Tile(TileChange::Resize(RequestedDirection::Down)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_CONTROL, "j")],
   },
   Task {
     slug: "swap-window-up",
-    action: Action::Tile(TileChange::Swap(Direction::Up)),
+    action: Action::Tile(TileChange::Swap(RequestedDirection::Up)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "k")],
   },
   Task {
     slug: "resize-window-up",
-    action: Action::Tile(TileChange::Resize(Direction::Up)),
+    action: Action::Tile(TileChange::Resize(RequestedDirection::Up)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_CONTROL, "k")],
   },
   Task {
     slug: "swap-window-right",
-    action: Action::Tile(TileChange::Swap(Direction::Right)),
+    action: Action::Tile(TileChange::Swap(RequestedDirection::Right)),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "l")],
   },
   Task {
     slug: "resize-window-right",
-    action: Action::Tile(TileChange::Resize(Direction::Right)),
+    action: Action::Tile(TileChange::Resize(RequestedDirection::Right)),
     context: Context::OnTheDesktop,
     bound: &[
       (KEYS, SUPER_CONTROL, "l"),
@@ -988,18 +959,18 @@ impl Action {
       Action::FocusPopups => "focus notification popups",
       Action::CloseWindow => "close the window",
       Action::Fullscreen => "full screen on or off",
-      Action::Focus(Direction::Left) => "switch to the window on the left",
-      Action::Focus(Direction::Right) => "switch to the window on the right",
-      Action::Focus(Direction::Up) => "switch to the window above",
-      Action::Focus(Direction::Down) => "switch to the window below",
-      Action::Tile(TileChange::Swap(Direction::Left)) => "swap with the window on the left",
-      Action::Tile(TileChange::Swap(Direction::Right)) => "swap with the window on the right",
-      Action::Tile(TileChange::Swap(Direction::Up)) => "swap with the window above",
-      Action::Tile(TileChange::Swap(Direction::Down)) => "swap with the window below",
-      Action::Tile(TileChange::Resize(Direction::Left)) => "make the window narrower",
-      Action::Tile(TileChange::Resize(Direction::Right)) => "make the window wider",
-      Action::Tile(TileChange::Resize(Direction::Up)) => "make the window shorter",
-      Action::Tile(TileChange::Resize(Direction::Down)) => "make the window taller",
+      Action::Focus(RequestedDirection::Left) => "switch to the window on the left",
+      Action::Focus(RequestedDirection::Right) => "switch to the window on the right",
+      Action::Focus(RequestedDirection::Up) => "switch to the window above",
+      Action::Focus(RequestedDirection::Down) => "switch to the window below",
+      Action::Tile(TileChange::Swap(RequestedDirection::Left)) => "swap with the window on the left",
+      Action::Tile(TileChange::Swap(RequestedDirection::Right)) => "swap with the window on the right",
+      Action::Tile(TileChange::Swap(RequestedDirection::Up)) => "swap with the window above",
+      Action::Tile(TileChange::Swap(RequestedDirection::Down)) => "swap with the window below",
+      Action::Tile(TileChange::Resize(RequestedDirection::Left)) => "make the window narrower",
+      Action::Tile(TileChange::Resize(RequestedDirection::Right)) => "make the window wider",
+      Action::Tile(TileChange::Resize(RequestedDirection::Up)) => "make the window shorter",
+      Action::Tile(TileChange::Resize(RequestedDirection::Down)) => "make the window taller",
       Action::Tile(TileChange::Place {
         column: TileColumn::Left,
         edge: TileEdge::Above,
@@ -1913,20 +1884,20 @@ mod tests {
       (Action::CloseWindow, CompositorAction::CloseWindow),
       (Action::Fullscreen, CompositorAction::ToggleFullscreen),
       (
-        Action::Focus(Direction::Left),
-        CompositorAction::Focus(Direction::Left),
+        Action::Focus(RequestedDirection::Left),
+        CompositorAction::Focus(RequestedDirection::Left),
       ),
       (
-        Action::Focus(Direction::Right),
-        CompositorAction::Focus(Direction::Right),
+        Action::Focus(RequestedDirection::Right),
+        CompositorAction::Focus(RequestedDirection::Right),
       ),
       (
-        Action::Focus(Direction::Up),
-        CompositorAction::Focus(Direction::Up),
+        Action::Focus(RequestedDirection::Up),
+        CompositorAction::Focus(RequestedDirection::Up),
       ),
       (
-        Action::Focus(Direction::Down),
-        CompositorAction::Focus(Direction::Down),
+        Action::Focus(RequestedDirection::Down),
+        CompositorAction::Focus(RequestedDirection::Down),
       ),
     ] {
       assert_eq!(
@@ -1956,7 +1927,7 @@ mod tests {
     );
     assert_eq!(
       typed(&table, "left", &["super"]),
-      Ok(Some(Action::Focus(Direction::Left)))
+      Ok(Some(Action::Focus(RequestedDirection::Left)))
     );
     assert_eq!(
       typed(&table, "left", &["super", "shift"]),

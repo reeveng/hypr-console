@@ -138,6 +138,50 @@ impl Sleep {
   }
 }
 
+#[doc = "Only consecutive battery samples across a suspend and resume can measure sleep drain."]
+pub fn last_battery_sleep(moments: &[Moment]) -> Result<Option<Sleep>, Never> {
+  for [before, after] in moments.array_windows::<2>().rev() {
+    match (before.power.sample, after.power.sample) {
+      (Sample::BeforeSleep, Sample::AfterSleep) => {}
+      _ => continue,
+    }
+
+    match (
+      before.power.supply,
+      after.power.supply,
+      &before.power.boot,
+      &after.power.boot,
+    ) {
+      (Some(Supply::Battery), Some(Supply::Battery), Some(_), Some(_)) => {}
+      _ => continue,
+    }
+
+    let (start, end) = match (before.energy, after.energy) {
+      (Some(WattHours(initial)), Some(WattHours(final_energy))) => (initial, final_energy),
+      _ => continue,
+    };
+    let Ok(interval) = elapsed(before, after);
+    let duration = match interval {
+      Some(Seconds(seconds)) => seconds,
+      None => continue,
+    };
+    let Ok(asleep) = sleep_duration(before, after, Seconds(duration));
+
+    match (start >= end, asleep.0 > duration / 2.0) {
+      (true, true) => {
+        return Ok(Some(Sleep {
+          woke: after.at,
+          asleep,
+          watthours: WattHours(start - end),
+        }));
+      }
+      (false, _) | (_, false) => continue,
+    }
+  }
+
+  Ok(None)
+}
+
 fn json_string(text: &str) -> Result<String, Never> {
   Ok(serde_json::Value::String(text.to_string()).to_string())
 }
@@ -313,7 +357,9 @@ struct CounterTotals {
 
 fn regular_counts(moments: &[Moment]) -> Result<CounterTotals, Never> {
   let mut totals = CounterTotals::default();
-  let mut regular = moments.iter().filter(|moment| moment.power.sample == Sample::Periodic);
+  let mut regular = moments
+    .iter()
+    .filter(|moment| moment.power.sample == Sample::Periodic);
   let mut previous = match regular.next() {
     Some(first) => first,
     None => return Ok(totals),
@@ -357,6 +403,21 @@ fn regular_counts(moments: &[Moment]) -> Result<CounterTotals, Never> {
   Ok(totals)
 }
 
+fn sleep_duration(
+  before: &Moment,
+  after: &Moment,
+  Seconds(elapsed): Seconds,
+) -> Result<Seconds, Never> {
+  let paired = (before.power.sample, after.power.sample);
+  Ok(Seconds(
+    match (paired, before.power.monotonic_ns, after.power.monotonic_ns) {
+      ((Sample::BeforeSleep, Sample::AfterSleep), None, _)
+      | ((Sample::BeforeSleep, Sample::AfterSleep), _, None) => elapsed,
+      _ => (after.slept.0 - before.slept.0).clamp(NONE, elapsed),
+    },
+  ))
+}
+
 fn account_window(
   used: &mut Used,
   before: &Moment,
@@ -364,12 +425,7 @@ fn account_window(
   Seconds(elapsed): Seconds,
 ) -> Result<(), Never> {
   let Ok(wall) = after.at.saturating_sub(before.at).float();
-  let paired = (before.power.sample, after.power.sample);
-  let asleep = match (paired, before.power.monotonic_ns, after.power.monotonic_ns) {
-    ((Sample::BeforeSleep, Sample::AfterSleep), None, _)
-    | ((Sample::BeforeSleep, Sample::AfterSleep), _, None) => elapsed,
-    _ => (after.slept.0 - before.slept.0).clamp(NONE, elapsed),
-  };
+  let Ok(Seconds(asleep)) = sleep_duration(before, after, Seconds(elapsed));
   let awake = (elapsed - asleep).max(NONE);
 
   used.awake.0 += awake;

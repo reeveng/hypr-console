@@ -1,6 +1,6 @@
 //! Types for collecting the output when drawing a glyph outline.
 
-pub use read_fonts::model::pen::{ControlBoundsPen, NullPen, OutlinePen, PathElement, SvgPen};
+pub use console_core_font_reading::model::pen::{ControlBoundsPen, NullPen, OutlinePen, PathElement, SvgPen};
 
 /// Style for path conversion.
 ///

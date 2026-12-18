@@ -10,7 +10,7 @@ use core::{
   ops::RangeInclusive,
 };
 
-use font_types::Fixed;
+use console_core_font_types::Fixed;
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct RangeSet<T> {
@@ -206,7 +206,7 @@ impl<T> Debug for RangeSet<T>
 where
   T: Debug,
 {
-  fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), std::fmt::Error> {
+  fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), core::fmt::Error> {
     write!(f, "RangeSet {{")?;
 
     for (start, end) in self.ranges.iter() {

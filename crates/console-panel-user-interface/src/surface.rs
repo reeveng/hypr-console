@@ -7545,11 +7545,6 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     (Dirty::No, Dirty::No, None, _) => {}
     (Dirty::No, Dirty::No, Some(RepaintHover), Some(marker)) => {
       let Ok(offset) = index(marker);
-      let before = match panelled.shapes.get(offset..) {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => &[],
-      };
-      let damage = reported.backdrop.marker_area(before);
       panelled.shapes.truncate(offset);
       let Ok(next_hover) = hover.target();
       let Ok(()) = decorate_hover(panelled, surface, (next_hover, wearing));
@@ -7557,7 +7552,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => &[],
       };
-      let drawn = match reported.backdrop.update(surface, damage, indicator) {
+      let drawn = match reported.backdrop.update(surface, indicator) {
         Ok(Visible::Yes) => Ok(()),
         Ok(Visible::NotYet) => redraw_card(
           surface,
@@ -8425,7 +8420,7 @@ mod tests {
       });
     let _partial =
       group.bench_function(BenchmarkId::new("held_feedback_damage", name), |bench| {
-        bench.iter(|| backdrop.paint_damage(black_box(&mut pixels), damage, strokes));
+        bench.iter(|| backdrop.paint_damage(black_box(&mut pixels), Some(damage), strokes));
       });
     let Ok(shared_len) = console_core_number_conversion::fixed_index(bytes);
     benchmark_feedback_memory(
@@ -8514,7 +8509,7 @@ mod tests {
         bench.iter(|| -> io::Result<()> {
           let mut painted = Ok(());
           retained.paint(damage, |output| {
-            painted = backdrop.paint_damage(output, damage, strokes);
+            painted = backdrop.paint_damage(output, Some(damage), strokes);
             Ok(())
           })?;
           painted?;

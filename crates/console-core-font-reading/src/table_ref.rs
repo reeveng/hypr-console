@@ -10,5 +10,5 @@ pub trait MinByteRange<'a> {
 }
 
 pub trait TopLevelTable {
-  const TAG: font_types::Tag;
+  const TAG: console_core_font_types::Tag;
 }

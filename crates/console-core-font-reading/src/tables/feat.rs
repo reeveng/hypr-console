@@ -70,7 +70,7 @@ impl FeatureName {
 
 #[cfg(test)]
 mod tests {
-  use font_test_data::bebuffer::BeBuffer;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
 
   use super::*;
 
@@ -157,7 +157,7 @@ mod tests {
   }
 
   fn build_feat_example() -> ::core::result::Result<BeBuffer, ::console_core_never::Never> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     {
       buf.extend([0x00010000u32]);

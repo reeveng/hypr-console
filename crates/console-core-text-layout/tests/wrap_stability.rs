@@ -1,6 +1,6 @@
 use console_core_text_layout::{
   Align, Attrs, AttrsList, BidiParagraphs, Buffer, Family, FontSize, FontSystem, Hinting,
-  Metrics, ShapeLine, Shaping, Weight, Wrap, fontdb,
+  Metrics, ShapeLine, Shaping, Weight, Wrap, console_core_font_database,
 };
 
 #[test]
@@ -12,7 +12,7 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
   let Ok(weight) = family.weight(Weight::MEDIUM);
   let Ok(attrs) = AttrsList::new(&weight);
   let Ok(mut font_system) = FontSystem::new_with_locale_and_db(String::from("en-US"), {
-    let Ok(adapted) = fontdb::Database::new();
+    let Ok(adapted) = console_core_font_database::Database::new();
     adapted
   });
   let font = match console_core_atomic_writes::LocalFiles::run(

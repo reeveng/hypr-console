@@ -443,6 +443,11 @@ impl AddressSpace {
     Ok(root)
   }
 
+  #[cfg(feature = "native-hibernation")]
+  pub(super) fn task_stack(&mut self) -> Result<&mut console_kernel::hibernation::Stack, Never> {
+    Ok(&mut self.stack.0)
+  }
+
   fn map_user_pages(&mut self) -> Result<(), PagingError> {
     let Ok(pointer_at) = self.directory_pointer.physical();
     let Ok(directory_at) = self.directory.physical();

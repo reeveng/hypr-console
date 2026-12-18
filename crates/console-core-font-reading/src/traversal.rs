@@ -11,11 +11,11 @@
 //! its value turns into. The module is behind `experimental_traverse`, as it was upstream, and
 //! its shape is not promised.
 
-use std::{fmt::Debug, ops::Deref};
+use core::{fmt::Debug, ops::Deref};
 
 use console_core_integer_sets::Emptiness;
 use console_core_never::Never;
-use font_types::{
+use console_core_font_types::{
   BigEndian, F2Dot14, FWord, Fixed, GlyphId16, GlyphId24, Int24, LongDateTime, MajorMinor,
   NameId, Nullable, Offset16, Offset24, Offset32, Scalar, Tag, UfWord, Uint24, Version16Dot16,
 };
@@ -70,7 +70,7 @@ impl OffsetType {
         <::core::primitive::u32 as ::core::convert::From<::core::primitive::u16>>::from(val)
       }
       Self::Offset24(val) => {
-        <::core::primitive::u32 as ::core::convert::From<::font_types::Uint24>>::from(val)
+        <::core::primitive::u32 as ::core::convert::From<::console_core_font_types::Uint24>>::from(val)
       }
       Self::Offset32(val) => val,
     })
@@ -342,7 +342,7 @@ where
   }
 
   fn type_name(&self) -> Result<&str, Never> {
-    let full_name = std::any::type_name::<T>();
+    let full_name = core::any::type_name::<T>();
 
     Ok(match full_name.split("::").last() {
       Some(last) => last,
@@ -520,7 +520,7 @@ struct DebugPrintTable<'a, 'b>(pub &'b (dyn SomeTable<'a> + 'a));
 struct DebugPrintArray<'a, 'b>(pub &'b (dyn SomeArray<'a> + 'a));
 
 impl<'a> Debug for FieldType<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::I8(arg0) => arg0.fmt(f),
       Self::U8(arg0) => arg0.fmt(f),
@@ -594,8 +594,8 @@ impl<'a> Debug for FieldType<'a> {
   }
 }
 
-impl std::fmt::Debug for DebugPrintTable<'_, '_> {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for DebugPrintTable<'_, '_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     let Ok(name) = self.0.type_name();
     let mut debug_struct = f.debug_struct(name);
     let Ok(fields) = self.0.iter();
@@ -609,7 +609,7 @@ impl std::fmt::Debug for DebugPrintTable<'_, '_> {
 }
 
 impl<'a> Debug for dyn SomeTable<'a> + 'a {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     DebugPrintTable(self).fmt(f)
   }
 }
@@ -628,8 +628,8 @@ impl<'a> Debug for dyn SomeString<'a> + 'a {
   }
 }
 
-impl std::fmt::Debug for DebugPrintArray<'_, '_> {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for DebugPrintArray<'_, '_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     let mut debug_list = f.debug_list();
     let Ok(items) = self.0.iter();
 
@@ -642,13 +642,13 @@ impl std::fmt::Debug for DebugPrintArray<'_, '_> {
 }
 
 impl<'a> Debug for dyn SomeArray<'a> + 'a {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     DebugPrintArray(self).fmt(f)
   }
 }
 
-impl std::fmt::Display for OffsetType {
-  fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Display for OffsetType {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
     let Ok(offset) = self.to_u32();
 
     write!(f, "{offset:+}")
@@ -836,7 +836,7 @@ impl From<Offset32> for OffsetType {
 impl<'a> From<Offset16> for FieldType<'a> {
   fn from(src: Offset16) -> FieldType<'a> {
     FieldType::BareOffset(<crate::traversal::OffsetType as ::core::convert::From<
-      ::font_types::Offset16,
+      ::console_core_font_types::Offset16,
     >>::from(src))
   }
 }
@@ -844,7 +844,7 @@ impl<'a> From<Offset16> for FieldType<'a> {
 impl<'a> From<Offset24> for FieldType<'a> {
   fn from(src: Offset24) -> FieldType<'a> {
     FieldType::BareOffset(<crate::traversal::OffsetType as ::core::convert::From<
-      ::font_types::Offset24,
+      ::console_core_font_types::Offset24,
     >>::from(src))
   }
 }
@@ -852,7 +852,7 @@ impl<'a> From<Offset24> for FieldType<'a> {
 impl<'a> From<Offset32> for FieldType<'a> {
   fn from(src: Offset32) -> FieldType<'a> {
     FieldType::BareOffset(<crate::traversal::OffsetType as ::core::convert::From<
-      ::font_types::Offset32,
+      ::console_core_font_types::Offset32,
     >>::from(src))
   }
 }

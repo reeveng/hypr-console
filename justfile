@@ -303,6 +303,10 @@ kernel-storage:
 kernel-storage-recovery:
     @{{ runner }} kernel-storage-recovery
 
+# Continue a ring-3 task in a fresh guest and reject a damaged hibernation image.
+kernel-hibernation:
+    @{{ runner }} kernel-hibernation
+
 # Exercise timer-preempted ring-3 interprocess communication and a document save across service restarts.
 kernel-task-scheduling:
     @{{ runner }} kernel-task-scheduling
@@ -388,6 +392,11 @@ panel-checks name="": (test "e2e-panels" name)
 [positional-arguments]
 bench-ui *arguments:
     @{{ runner }} bench-ui "$@"
+
+# Save or compare release builds under the same compositor workloads and CPU settings.
+[positional-arguments]
+bench-compositor *arguments:
+    @cargo run --locked --quiet --manifest-path tools/cargo-test-executables/Cargo.toml --bin compositor-benchmark -- "$@"
 
 # what those would do to the device
 device-checks:

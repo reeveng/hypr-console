@@ -658,19 +658,21 @@ fn capture_with_cursor(
 }
 
 fn await_capture(client: &mut Client) -> Result<()> {
-  until_handed(
+  benchmark::wait_for_event(
     client,
-    |observed| {
-      observed.roundtrip()?;
-
-      match observed.events.desktop_shell.capture {
-        Capture::Waiting | Capture::Offered(_) => Ok(false),
-        Capture::Ready => Ok(true),
-        Capture::Failed => Err(Failure::from("compositor rejected the capture buffer")),
-      }
+    Duration::from_secs(5),
+    "the capture result",
+    |events| match events.desktop_shell.capture {
+      Capture::Waiting | Capture::Offered(_) => benchmark::Receipt::Pending,
+      Capture::Ready | Capture::Failed => benchmark::Receipt::Received,
     },
-    "workspace capture never completed",
-  )
+  )?;
+
+  match client.events.desktop_shell.capture {
+    Capture::Ready => Ok(()),
+    Capture::Failed => Err(Failure::from("compositor rejected the capture buffer")),
+    Capture::Waiting | Capture::Offered(_) => Err(Failure::from("missing capture result")),
+  }
 }
 
 #[test]
@@ -862,6 +864,7 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
     Ok(())
   })?;
   exercise_lock_surface(&mut locker, &host, &surface)?;
+  super::integration::check_virtual_lock(&mut locker, &mut observer)?;
   observer.roundtrip()?;
   assert!(observer.events.keys.is_empty());
   assert_eq!(observer.events.keyboard_focus, None);
@@ -1339,13 +1342,19 @@ fn expect_secondary_output_image(
   let image = capture_session.create_frame(&handle, ());
   image.attach_buffer(&buffer);
   image.capture();
-  expect_copied_images(right, 1, "could not copy the second output into its own buffer")?;
+  expect_copied_images(
+    right,
+    1,
+    "could not copy the second output into its own buffer",
+  )?;
   let mut pixel = [0; 4];
   file.read_exact_at(&mut pixel, 0)?;
 
   match Equality::from(pixel == color) {
     Equality::Equal => Ok(()),
-    Equality::Unequal => Err(Failure::from(format!("expected the secondary panel color {color:?}, got {pixel:?}"))),
+    Equality::Unequal => Err(Failure::from(format!(
+      "expected the secondary panel color {color:?}, got {pixel:?}"
+    ))),
   }
 }
 
@@ -1375,6 +1384,57 @@ fn expect_output_specific_lock(
 
   match (primary_size, secondary_size, outcome) {
     (Some((800, 480)), Some((320, 200)), Capture::Failed) => Ok(()),
-    unexpected => Err(Failure::from(format!("expected both output sizes and denied capture, got {unexpected:?}"))),
+    unexpected => Err(Failure::from(format!(
+      "expected both output sizes and denied capture, got {unexpected:?}"
+    ))),
   }
+}
+
+#[test]
+fn private_panels_are_hidden_from_regional_captures() -> Result<()> {
+  let mut server = Server::start()?;
+  let mut shell = Client::connect(&server)?;
+  let before = capture_pixel(&mut shell, [20, 10])?;
+
+  for namespace in ["console-clipboard", "console-task-manager"] {
+    let handle = shell.queue.handle();
+    let manager: zwlr_layer_shell_v1::ZwlrLayerShellV1 =
+      shell.globals.bind(&handle, 1..=5, ())?;
+    let Ok(surface) = shell.surface();
+    let panel = manager.get_layer_surface(
+      &surface,
+      None,
+      zwlr_layer_shell_v1::Layer::Top,
+      namespace.to_owned(),
+      &handle,
+      (),
+    );
+    panel.set_anchor(
+      zwlr_layer_surface_v1::Anchor::Top
+        | zwlr_layer_surface_v1::Anchor::Left
+        | zwlr_layer_surface_v1::Anchor::Right,
+    );
+    panel.set_size(0, 40);
+    panel.set_margin(5, 0, 0, 0);
+
+    surface.commit();
+    until_handed(
+      &mut shell,
+      |observed| {
+        observed.roundtrip()?;
+        Ok(observed.events.desktop_shell.layer_size == Some((800, 40)))
+      },
+      "panel never received its initial configure",
+    )?;
+
+    map_panel(&mut shell, &surface)?;
+    let restored = capture_pixel(&mut shell, [20, 10])?;
+    assert_eq!(restored, before);
+    panel.destroy();
+    surface.destroy();
+    shell.events.desktop_shell.layer_size = None;
+    shell.roundtrip()?;
+  }
+
+  server.stop()
 }

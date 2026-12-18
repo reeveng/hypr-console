@@ -11,23 +11,23 @@ pub use console_core_localization::Effect;
 use console_core_localization::{LocalLocale, locale};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
-use fontdb::{FaceInfo, Pitch, Query, Style};
+use console_core_font_database::{FaceInfo, Pitch, Query, Style};
 use std::collections::hash_map::Entry;
 
-pub use fontdb;
-pub use harfrust;
+pub use console_core_font_database;
+pub use console_core_text_shaping;
 
 use super::fallback::{Fallback, Fallbacks, MonospaceFallbackInfo, PlatformFallback};
 
 pub trait FontEnvironment {
-  type Sources: fontdb::FontSources;
+  type Sources: console_core_font_database::FontSources;
 
   fn locale(&mut self) -> Result<String, console_core_never::Never>;
 
   fn sources(&mut self) -> &mut Self::Sources;
 }
 
-pub struct LocalFontEnvironment(fontdb::LocalFontSources);
+pub struct LocalFontEnvironment(console_core_font_database::LocalFontSources);
 
 impl fmt::Debug for LocalFontEnvironment {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -37,12 +37,12 @@ impl fmt::Debug for LocalFontEnvironment {
 
 impl LocalFontEnvironment {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(fontdb::LocalFontSources::default()))
+    effect.run(&mut Self(console_core_font_database::LocalFontSources::default()))
   }
 }
 
 impl FontEnvironment for LocalFontEnvironment {
-  type Sources = fontdb::LocalFontSources;
+  type Sources = console_core_font_database::LocalFontSources;
 
   fn locale(&mut self) -> Result<String, console_core_never::Never> {
     LocalLocale::run(locale())
@@ -68,7 +68,7 @@ pub struct FontMatchKey {
   pub(crate) font_style_diff: u8,
   pub(crate) font_weight: u16,
   pub(crate) font_stretch: u16,
-  pub(crate) id: fontdb::ID,
+  pub(crate) id: console_core_font_database::ID,
   pub(crate) variable_weight_match: bool,
 }
 
@@ -123,7 +123,7 @@ impl FontMatchKey {
 
 fn match_candidates(
   attrs: &Attrs<'_>,
-  db: &fontdb::Database,
+  db: &console_core_font_database::Database,
 ) -> Result<Vec<FontMatchKey>, console_core_never::Never> {
   let Ok(faces) = db.faces();
   let mut candidates: Vec<_> = faces
@@ -236,15 +236,15 @@ fn remember_codepoint<const LIMIT: u32>(
 pub struct FontSystem {
   locale: String,
 
-  db: fontdb::Database,
+  db: console_core_font_database::Database,
 
-  font_cache: HashMap<(fontdb::ID, fontdb::Weight), Option<Arc<Font>>>,
+  font_cache: HashMap<(console_core_font_database::ID, console_core_font_database::Weight), Option<Arc<Font>>>,
 
-  monospace_font_ids: Vec<fontdb::ID>,
+  monospace_font_ids: Vec<console_core_font_database::ID>,
 
-  per_script_monospace_font_ids: HashMap<[u8; 4], Vec<fontdb::ID>>,
+  per_script_monospace_font_ids: HashMap<[u8; 4], Vec<console_core_font_database::ID>>,
 
-  font_codepoint_support_info_cache: HashMap<fontdb::ID, FontCachedCodepointSupportInfo>,
+  font_codepoint_support_info_cache: HashMap<console_core_font_database::ID, FontCachedCodepointSupportInfo>,
 
   font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
@@ -280,13 +280,13 @@ impl FontSystem {
 
   #[must_use]
   pub fn new_with_fonts<Dependency: FontEnvironment>(
-    fonts: impl IntoIterator<Item = fontdb::Source>,
+    fonts: impl IntoIterator<Item = console_core_font_database::Source>,
   ) -> impl Effect<Self, console_core_never::Never, Dependency> {
     move |environment: &mut Dependency| Self::discover_with(fonts, environment)
   }
 
   fn discover_with(
-    fonts: impl IntoIterator<Item = fontdb::Source>,
+    fonts: impl IntoIterator<Item = console_core_font_database::Source>,
     environment: &mut impl FontEnvironment,
   ) -> Result<Self, console_core_never::Never> {
     {
@@ -294,7 +294,7 @@ impl FontSystem {
       console_core_logging::debug!("Locale: {locale}");
 
       let mut db = {
-        let Ok(adapted) = fontdb::Database::new();
+        let Ok(adapted) = console_core_font_database::Database::new();
         adapted
       };
 
@@ -325,15 +325,15 @@ impl FontSystem {
 
   #[cfg(feature = "monospace_fallback")]
   fn scripts_by_monospace_font(
-    db: &fontdb::Database,
-    monospace_font_ids: &[fontdb::ID],
-  ) -> Result<HashMap<[u8; 4], Vec<fontdb::ID>>, console_core_never::Never> {
-    let mut by_script: HashMap<[u8; 4], BTreeSet<fontdb::ID>> = HashMap::default();
+    db: &console_core_font_database::Database,
+    monospace_font_ids: &[console_core_font_database::ID],
+  ) -> Result<HashMap<[u8; 4], Vec<console_core_font_database::ID>>, console_core_never::Never> {
+    let mut by_script: HashMap<[u8; 4], BTreeSet<console_core_font_database::ID>> = HashMap::default();
 
     for &id in monospace_font_ids {
       let face_scripts = {
         let Ok(adapted) = db.with_face_data(id, |font_data, face_index| {
-          let face = skrifa::FontRef::from_index(font_data, face_index)?;
+          let face = console_core_font_metrics::FontRef::from_index(font_data, face_index)?;
 
           super::font_scripts(&face)
         });
@@ -362,7 +362,7 @@ impl FontSystem {
 
   pub fn new_with_locale_and_db_and_fallback(
     locale: String,
-    db: fontdb::Database,
+    db: console_core_font_database::Database,
     impl_fallback: impl Fallback + 'static,
   ) -> Result<Self, console_core_never::Never> {
     {
@@ -405,7 +405,7 @@ impl FontSystem {
 
   pub fn new_with_locale_and_db(
     locale: String,
-    db: fontdb::Database,
+    db: console_core_font_database::Database,
   ) -> Result<Self, console_core_never::Never> {
     {
       Ok(
@@ -420,11 +420,11 @@ impl FontSystem {
     Ok(&self.locale)
   }
 
-  pub const fn db(&self) -> Result<&fontdb::Database, console_core_never::Never> {
+  pub const fn db(&self) -> Result<&console_core_font_database::Database, console_core_never::Never> {
     Ok(&self.db)
   }
 
-  pub fn db_mut(&mut self) -> Result<&mut fontdb::Database, console_core_never::Never> {
+  pub fn db_mut(&mut self) -> Result<&mut console_core_font_database::Database, console_core_never::Never> {
     {
       self.font_matches_cache.clear();
       Ok(&mut self.db)
@@ -433,7 +433,7 @@ impl FontSystem {
 
   pub fn into_locale_and_db(
     self,
-  ) -> Result<(String, fontdb::Database), console_core_never::Never> {
+  ) -> Result<(String, console_core_font_database::Database), console_core_never::Never> {
     Ok((self.locale, self.db))
   }
 
@@ -456,8 +456,8 @@ impl FontSystem {
   )]
   pub fn get_font(
     &mut self,
-    id: fontdb::ID,
-    weight: fontdb::Weight,
+    id: console_core_font_database::ID,
+    weight: console_core_font_database::Weight,
   ) -> Result<Option<Arc<Font>>, console_core_never::Never> {
     let cached = match self.font_cache.entry((id, weight)) {
       Entry::Occupied(held) => held.into_mut(),
@@ -473,7 +473,7 @@ impl FontSystem {
 
   pub fn is_monospace(
     &self,
-    id: fontdb::ID,
+    id: console_core_font_database::ID,
   ) -> Result<crate::Spacing, console_core_never::Never> {
     {
       Ok(match self.monospace_font_ids.binary_search(&id) {
@@ -486,7 +486,7 @@ impl FontSystem {
   pub fn get_monospace_ids_for_scripts(
     &self,
     scripts: impl Iterator<Item = [u8; 4]>,
-  ) -> Result<Vec<fontdb::ID>, console_core_never::Never> {
+  ) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
     {
       let mut ret = scripts
         .filter_map(|script| self.per_script_monospace_font_ids.get(&script))
@@ -500,8 +500,8 @@ impl FontSystem {
 
   pub fn get_font_supported_codepoints_in_word(
     &mut self,
-    id: fontdb::ID,
-    weight: fontdb::Weight,
+    id: console_core_font_database::ID,
+    weight: console_core_font_database::Weight,
     word: &str,
   ) -> Result<Option<u32>, console_core_never::Never> {
     let Ok(font) = self.get_font(id, weight);
@@ -566,9 +566,9 @@ impl FontSystem {
   }
 
   fn load_fonts(
-    db: &mut fontdb::Database,
-    fonts: impl Iterator<Item = fontdb::Source>,
-    sources: &mut impl fontdb::FontSources,
+    db: &mut console_core_font_database::Database,
+    fonts: impl Iterator<Item = console_core_font_database::Source>,
+    sources: &mut impl console_core_font_database::FontSources,
   ) -> Result<(), console_core_never::Never> {
     {
       ({
@@ -578,10 +578,10 @@ impl FontSystem {
 
       for source in fonts {
         match source {
-          fontdb::Source::File(path) => {
+          console_core_font_database::Source::File(path) => {
             let _loaded = db.load_font_file(path).run(sources);
           }
-          fontdb::Source::Binary(_) | fontdb::Source::SharedFile(_, _) => {
+          console_core_font_database::Source::Binary(_) | console_core_font_database::Source::SharedFile(_, _) => {
             let Ok(_loaded) = db.load_font_source(source);
           }
         }
@@ -601,11 +601,11 @@ impl FontSystem {
 }
 
 fn load_shaper(
-  db: &mut fontdb::Database,
-  id: fontdb::ID,
-  weight: fontdb::Weight,
+  db: &mut console_core_font_database::Database,
+  id: console_core_font_database::ID,
+  weight: console_core_font_database::Weight,
 ) -> Result<Option<Font>, console_core_never::Never> {
-  let Ok(backing) = fontdb::LocalFontSources::run(db.make_shared_face_data(id));
+  let Ok(backing) = console_core_font_database::LocalFontSources::run(db.make_shared_face_data(id));
   let candidate = backing.and_then(|_| {
     let Ok(found) = Font::new(db, id, weight);
     found
@@ -664,14 +664,14 @@ mod tests {
       &[]
     }
 
-    fn script_fallback(&self, _script: unicode_script::Script, _locale: &str) -> &[&'static str] {
+    fn script_fallback(&self, _script: console_core_writing_scripts::Script, _locale: &str) -> &[&'static str] {
       &[]
     }
   }
 
   #[test]
   fn complete_run_does_not_load_a_fallback_shaper() -> Result<(), console_core_never::Never> {
-    let Ok(mut db) = fontdb::Database::new();
+    let Ok(mut db) = console_core_font_database::Database::new();
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/Inter-Regular.ttf").to_vec());
     let Ok(()) = db.load_font_data(include_bytes!("../../fonts/NotoSans-Regular.ttf").to_vec());
     let Ok(mut fonts) =

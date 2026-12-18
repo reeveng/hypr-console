@@ -25,6 +25,8 @@ const SHELL_CHANGED_V1: &[u8] = &[1];
 struct ShellState {
   workspaces: Vec<WorkspaceSnapshot>,
   layers: Vec<LayerSnapshot>,
+  outputs: Vec<crate::desktop::output::OutputSnapshot>,
+  properties: u64,
   protection: Protection,
 }
 
@@ -69,14 +71,14 @@ impl<Files: FileSystem> Events<Files> {
     })
   }
 
-  pub fn publish(&mut self, desktop: &Desktop, listeners: &mut impl Listeners) -> io::Result<()> {
+  pub fn publish(&mut self, desktop: &Desktop) -> Result<(), Never> {
     let Ok(updated) = std::mem::take(&mut self.subscribers).publish(desktop);
     self.subscribers = updated;
 
-    self.accept(desktop, listeners)
+    Ok(())
   }
 
-  fn accept(&mut self, desktop: &Desktop, listeners: &mut impl Listeners) -> io::Result<()> {
+  pub fn accept(&mut self, desktop: &Desktop, listeners: &mut impl Listeners) -> io::Result<()> {
     for _slot in 0..ACCEPT_LIMIT {
       let (stream, _peer) = match unix_stream::accept(&self.listener).run(listeners) {
         Ok(peer) => peer,
@@ -192,7 +194,10 @@ impl ShellState {
     let Ok(layers) = desktop.layer_snapshots();
     let Ok(protection) = desktop.session_protection();
 
+    let Ok(outputs) = desktop.output_snapshots();
     Ok(Self {
+      outputs,
+      properties: desktop.property_revision,
       workspaces,
       layers,
       protection,

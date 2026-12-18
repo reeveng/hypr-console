@@ -31,7 +31,6 @@ mod greek;
 mod hiragana;
 #[cfg(feature = "unicode")]
 mod latin;
-/// Re-export the original `[u8; 8]` constants, taken from C-header files.
 pub mod legacy;
 #[cfg(feature = "unicode")]
 mod misc;

@@ -59,7 +59,7 @@ mod tests {
 
   #[test]
   fn sbix_strikes_count_overflow_table() -> ::core::result::Result<(), crate::read::ReadError> {
-    let sbix = font_test_data::be_buffer! { (1u16), (0u16), (u32::MAX) };
+    let sbix = console_core_font_fixtures::be_buffer! { (1u16), (0u16), (u32::MAX) };
 
     let table = Sbix::read(
       <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(

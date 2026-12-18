@@ -17,7 +17,7 @@ use crate::include::dav1d::picture::PicOffset;
 use crate::src::cdef::CdefBottom;
 use crate::src::cdef::CdefEdgeFlags;
 use crate::src::cdef::CdefTop;
-use crate::src::strided::Strided as _;
+use crate::src::strided::Strided;
 use crate::src::tables::dav1d_cdef_directions;
 
 // Re-use constants and shared functions from the main cdef module

@@ -4,7 +4,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use font_types::{BigEndian, FWord, FixedSize, MajorMinor, Tag, UfWord};
+use console_core_font_types::{BigEndian, FWord, FixedSize, MajorMinor, Tag, UfWord};
 
 #[derive(Clone, Copy, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]
@@ -339,8 +339,8 @@ impl<'a> crate::traversal::SomeTable<'a> for Hhea<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Hhea<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Hhea<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn crate::traversal::SomeTable<'a>>(self).fmt(f)
   }
 }

@@ -4,7 +4,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
+use console_core_font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
 
 #[derive(Clone, Copy, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]
@@ -53,7 +53,7 @@ impl<'a> FontRead<'a> for Maxp<'a> {
     let prefix_2 = *prefix;
     let Ok(version) = prefix_2.version.get();
     let Ok(has_limits) = version.compatibility((1u16, 0u16));
-    let has_limits_2 = matches!(has_limits, font_types::Compatibility::Compatible);
+    let has_limits_2 = matches!(has_limits, console_core_font_types::Compatibility::Compatible);
     let profile = Profile::from(has_limits_2);
     let Ok(bytes) = data.as_bytes();
     let minimum = bytes.get(..6).ok_or(ReadError::OutOfBounds)?;
@@ -322,8 +322,8 @@ impl<'a> crate::traversal::SomeTable<'a> for Maxp<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Maxp<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Maxp<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn crate::traversal::SomeTable<'a>>(self).fmt(f)
   }
 }

@@ -1,6 +1,6 @@
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, WouldApply, WouldApplyContext};
-use read_fonts::tables::gsub::{SingleSubstFormat1, SingleSubstFormat2};
+use console_core_font_reading::tables::gsub::{SingleSubstFormat1, SingleSubstFormat2};
 
 impl WouldApply for SingleSubstFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> bool {

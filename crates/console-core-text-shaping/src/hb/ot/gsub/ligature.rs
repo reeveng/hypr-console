@@ -8,8 +8,8 @@ use crate::hb::ot_layout_gsubgpos::{
 };
 use crate::hb::set_digest::hb_set_digest_t;
 use alloc::boxed::Box;
-use read_fonts::tables::gsub::{Ligature, LigatureSet, LigatureSubstFormat1};
-use read_fonts::types::GlyphId;
+use console_core_font_reading::tables::gsub::{Ligature, LigatureSet, LigatureSubstFormat1};
+use console_core_font_reading::types::GlyphId;
 
 const MAX_LIGATURE_CACHE_WORK: usize = 16_384;
 
@@ -406,7 +406,7 @@ fn collect_seconds(lig_subst: &LigatureSubstFormat1) -> hb_set_digest_t {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use read_fonts::{FontData, FontRead};
+  use console_core_font_reading::{FontData, FontRead};
 
   fn assert_full_digest(digest: hb_set_digest_t) {
     assert!(digest.may_have(0));

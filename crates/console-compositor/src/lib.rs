@@ -72,16 +72,17 @@
 //! apart, which is what a literal in two places does when no one has decided
 //! twice.
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 use std::process::Command;
 
 pub use console_core_effect::portable::Effect;
 use console_core_external_programs::Programs;
+#[cfg(test)]
 use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_number_conversion::{Float, toward_zero_u32};
 use console_core_places::Locations;
-use console_core_screen_orientation::Transform;
 use console_core_text_encodings::decode;
 use console_core_words::Words;
 
@@ -106,22 +107,9 @@ pub mod socket;
   feature = "toplevel-mapping"
 ))]
 mod scanner {
-  #[cfg_attr(
-    dylint_lib = "explicit106_no_import_alias",
-    expect(
-      explicit106_no_import_alias,
-      reason = "wayland-scanner generates client code that resolves the name wayland_client"
-    )
-  )]
-  pub(super) use console_wayland::client as wayland_client;
-  #[cfg_attr(
-    dylint_lib = "explicit106_no_import_alias",
-    expect(
-      explicit106_no_import_alias,
-      reason = "wayland-scanner generates interface constants that resolve the name wayland_backend"
-    )
-  )]
-  pub(super) use console_wayland::client::backend as wayland_backend;
+  pub(super) mod wayland_backend {
+    pub use console_wayland::client::backend::*;
+  }
 }
 
 pub mod theme_borders;
@@ -286,7 +274,13 @@ pub trait Question: Copy {
 
   fn said(value: serde_json::Value) -> Result<Self::Reply, HyprctlError>;
 
-  fn console(_at: &std::path::Path) -> Result<(Self::Reply, String), native::Error> {
+  fn console(at: &std::path::Path) -> Result<(Self::Reply, String), native::Error> {
+    let (shell, text) = native::snapshot(at)?;
+    let value = Self::from_shell(&shell)?;
+    Ok((value, text))
+  }
+
+  fn from_shell(_shell: &native::Shell) -> Result<Self::Reply, native::Error> {
     Err(native::Error::Unsupported)
   }
 }
@@ -314,8 +308,8 @@ macro_rules! questions {
                 }
 
                 $(
-                    fn console(at: &std::path::Path) -> Result<($said, String), native::Error> {
-                        native::$console(at)
+                    fn from_shell(shell: &native::Shell) -> Result<$said, native::Error> {
+                        shell.$console()
                     }
                 )?
             }
@@ -326,13 +320,13 @@ macro_rules! questions {
 questions! {
     Layers => Vec<Layer>, parse_layers, layers;
     ActiveWorkspace => Option<Workspace>, parse_active_workspace, active_workspace;
-    ActiveWindow => Option<Window>, parse_active_window;
+    ActiveWindow => Option<Window>, parse_active_window, active_window;
     Workspaces => Vec<Workspace>, parse_workspaces, workspaces;
     Monitors => Vec<Monitor>, parse_monitors, outputs;
     EveryMonitor => Vec<Monitor>, parse_monitors, outputs;
-    Clients => Vec<Window>, parse_clients;
-    Devices => Vec<Keyboard>, parse_devices;
-    Binds => Vec<BoundKey>, parse_binds;
+    Clients => Vec<Window>, parse_clients, clients;
+    Devices => Vec<Keyboard>, parse_devices, devices;
+    Binds => Vec<BoundKey>, parse_binds, binds;
 }
 
 #[must_use]
@@ -895,6 +889,15 @@ pub fn switch_layout<CompositorConnection: socket::Connection>(
   which: u32,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(&at, &[native::Step::SwitchLayout(which)]));
+      }
+      None => {}
+    }
+
     dispatch(&format!("/{SWITCH} {name} {which}"), connection)
   }
 }
@@ -990,6 +993,18 @@ pub fn set_default_layout<CompositorConnection: socket::Connection>(
   overrides: &[&str],
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Layouts(layout.to_owned())],
+        ));
+      }
+      None => {}
+    }
+
     let Ok(layout_2) = quote(layout);
     let mut script = format!(
       "hl.config({{ input = {{ {KB_LAYOUT} = {layout} }} }})",
@@ -1015,6 +1030,18 @@ pub fn set_layouts<CompositorConnection: socket::Connection>(
   layouts: Layouts<'_>,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Layouts(layouts.0.to_owned())],
+        ));
+      }
+      None => {}
+    }
+
     let Ok(lua) = device_layouts(name, layouts);
 
     request(Request::Script, &lua).run(connection)
@@ -1089,7 +1116,20 @@ impl DisplayPower {
 #[must_use]
 pub fn exit<CompositorConnection: socket::Connection>()
 -> impl Effect<DispatchResult, Never, CompositorConnection> {
-  request(Request::Dispatch, lua::EXIT)
+  move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(at) => match native::stop_when_unlocked(&at) {
+        Ok(native::Protection::Unlocked) => Ok(DispatchResult::Success),
+        Ok(native::Protection::Securing | native::Protection::Locked) => Ok(
+          DispatchResult::Failure("unlock before logging out".to_owned()),
+        ),
+        Err(fault) => Ok(DispatchResult::Failure(fault.to_string())),
+      },
+      None => request(Request::Dispatch, lua::EXIT).run(connection),
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1106,6 +1146,18 @@ impl WindowAction {
     address: &str,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
     move |connection: &mut CompositorConnection| {
+      let Ok(endpoint) = connection.native_control();
+
+      match endpoint {
+        Some(at) => {
+          return native::result(native::run_steps(
+            &at,
+            &[native::Step::Window(address.to_owned(), self)],
+          ));
+        }
+        None => {}
+      }
+
       let Ok(dispatcher) = self.dispatcher(address);
 
       request(Request::Dispatch, &dispatcher).run(connection)
@@ -1129,6 +1181,21 @@ pub fn reveal_window<CompositorConnection: socket::Connection>(
   address: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Window(
+            address.to_owned(),
+            WindowAction::Focus,
+          )],
+        ));
+      }
+      None => {}
+    }
+
     let Ok(selector) = lua::window(address);
     let script = format!(
       r#"
@@ -1163,6 +1230,18 @@ pub fn focus_application<CompositorConnection: socket::Connection>(
   app_id: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Application(app_id.to_owned())],
+        ));
+      }
+      None => {}
+    }
+
     let Ok(dispatcher) = focus_window(app_id);
 
     request(Request::Dispatch, &dispatcher).run(connection)
@@ -1174,6 +1253,18 @@ pub fn paste_into<CompositorConnection: socket::Connection>(
   address: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => {
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Paste(address.to_owned())],
+        ));
+      }
+      None => {}
+    }
+
     let Ok(window) = lua::window(address);
     let lua = format!(
       "hl.dispatch(hl.dsp.send_key_state({{ window = {window}, mods = 'CTRL', key = 'v', state = 'down' }}))\n\
@@ -1196,24 +1287,8 @@ pub enum WorkspaceTarget {
   Number(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-  Left,
-  Right,
-  Up,
-  Down,
-}
-
-impl Direction {
-  fn name(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Self::Left => "left",
-      Self::Right => "right",
-      Self::Up => "up",
-      Self::Down => "down",
-    })
-  }
-}
+pub use console_compositor_commands::RequestedDirection;
+pub type Direction = RequestedDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileColumn {
@@ -1229,8 +1304,8 @@ pub enum TileEdge {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileChange {
-  Swap(Direction),
-  Resize(Direction),
+  Swap(RequestedDirection),
+  Resize(RequestedDirection),
   Place { column: TileColumn, edge: TileEdge },
   MoveToRoot,
   ToggleSplit,
@@ -1245,10 +1320,10 @@ impl TileChange {
       }
       Self::Resize(direction) => {
         let (x, y) = match direction {
-          Direction::Left => (-32_i32, 0_i32),
-          Direction::Right => (32, 0),
-          Direction::Up => (0, -32),
-          Direction::Down => (0, 32),
+          RequestedDirection::Left => (-32_i32, 0_i32),
+          RequestedDirection::Right => (32, 0),
+          RequestedDirection::Up => (0, -32),
+          RequestedDirection::Down => (0, 32),
         };
         format!("hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})")
       }
@@ -1268,7 +1343,7 @@ pub enum Action {
     target: WorkspaceTarget,
     carrying: Carrying,
   },
-  Focus(Direction),
+  Focus(RequestedDirection),
   Tile(TileChange),
   CloseWindow,
   ToggleFullscreen,
@@ -1364,7 +1439,14 @@ pub fn request<CompositorConnection: socket::Connection>(
 #[must_use]
 pub fn reload_configuration<CompositorConnection: socket::Connection>()
 -> impl Effect<DispatchResult, Never, CompositorConnection> {
-  |connection: &mut CompositorConnection| dispatch("/reload", connection)
+  |connection: &mut CompositorConnection| {
+    let Ok(endpoint) = connection.native_control();
+
+    match endpoint {
+      Some(at) => native::result(native::run_steps(&at, &[native::Step::Reload])),
+      None => dispatch("/reload", connection),
+    }
+  }
 }
 
 impl Request {
@@ -1473,53 +1555,7 @@ impl Layer {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the versioned event client limits the complete snapshot frame before deserializing this record"
-)]
-pub struct Monitor {
-  pub named: String,
-  pub size: Option<(i64, i64)>,
-  pub scale: Option<f64>,
-  pub refresh: Option<f64>,
-  pub transform: Option<i64>,
-}
-
-impl Monitor {
-  pub fn logical(&self) -> Result<Option<Size<u32>>, Never> {
-    let ((wide, tall), scale) = match self.size.zip(self.scale) {
-      Some(both) => both,
-      None => return Ok(None),
-    };
-
-    let turned = match self.transform.map(Transform::of) {
-      Some(Ok(transform)) => transform,
-      Some(Err(_flipped_which_this_desktop_draws_none_of)) => return Ok(None),
-      None => Transform::Normal,
-    };
-    let Ok(picture) = turned.picture_size(Size {
-      width: wide,
-      height: tall,
-    });
-
-    let Ok(wide_2) = picture.width.float();
-    let Ok(tall_2) = picture.height.float();
-
-    let Ok(across) = toward_zero_u32(wide_2 / scale.max(f64::EPSILON));
-    let Ok(down) = toward_zero_u32(tall_2 / scale.max(f64::EPSILON));
-
-    Ok(Some(Size {
-      width: across,
-      height: down,
-    }))
-  }
-}
+pub use console_monitor::Monitor;
 
 pub fn monitors(monitors: &serde_json::Value) -> Result<Vec<Monitor>, Never> {
   Ok(
@@ -1705,6 +1741,18 @@ pub fn windows_open(clients: &serde_json::Value) -> Result<Vec<Window>, Never> {
 pub fn instance<LocationService: Locations>()
 -> impl Effect<Option<String>, Never, LocationService> {
   |locations: &mut LocationService| {
+    let Ok(control) = locations.variable(native::CONTROL_ENV);
+
+    match control {
+      Some(endpoint) => {
+        use std::hash::{Hash, Hasher};
+        let mut identity = std::collections::hash_map::DefaultHasher::new();
+        endpoint.hash(&mut identity);
+        return Ok(Some(format!("console-{:016x}", identity.finish())));
+      }
+      None => {}
+    }
+
     let Ok(value) = locations.variable(session::SIGNATURE);
 
     Ok(match value {
@@ -2483,7 +2531,7 @@ mod tests {
         r#"hl.dsp.window.move({workspace = "10"})"#,
       ),
       (
-        Action::Focus(Direction::Down),
+        Action::Focus(RequestedDirection::Down),
         r#"hl.dsp.focus({direction = "down"})"#,
       ),
       (Action::CloseWindow, "hl.dsp.window.close()"),

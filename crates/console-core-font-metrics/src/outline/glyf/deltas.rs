@@ -1,7 +1,7 @@
 use core::ops::RangeInclusive;
 
-use raw::tables::glyf::PointCoord;
-use read_fonts::{
+use console_core_font_reading::tables::glyf::PointCoord;
+use console_core_font_reading::{
   ReadError,
   tables::glyf::{PointFlags, PointMarker},
   tables::gvar::{GlyphDelta, Gvar},
@@ -168,7 +168,7 @@ where
     while point_ix <= end_point_ix
       && matches!(
         flags.get(point_ix)?.marker_presence(PointMarker::HAS_DELTA),
-        read_fonts::Presence::Absent
+        console_core_font_reading::Presence::Absent
       )
     {
       point_ix += 1;
@@ -186,14 +186,14 @@ where
 
     while point_ix <= end_point_ix {
       match flags.get(point_ix)?.marker_presence(PointMarker::HAS_DELTA) {
-        read_fonts::Presence::Present => {
+        console_core_font_reading::Presence::Present => {
           jiggler.interpolate(
             cur_delta_ix + 1..=point_ix - 1,
             RefPoints(cur_delta_ix, point_ix),
           )?;
           cur_delta_ix = point_ix;
         }
-        read_fonts::Presence::Absent => {}
+        console_core_font_reading::Presence::Absent => {}
       }
       point_ix += 1;
     }

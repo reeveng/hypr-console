@@ -96,7 +96,7 @@ where
   Ok((stop.saying, run))
 }
 
-async fn ready_before(
+pub(crate) async fn ready_before(
   socket: &UnixStream,
   readiness: &Readiness,
   clock: &AsyncClock,

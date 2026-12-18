@@ -482,7 +482,7 @@ mod test {
 
   fn check_iter_ranges(
     ranges: Vec<RangeInclusive<u32>>,
-  ) -> std::result::Result<(), console_core_never::Never> {
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(mut set) = U32Set::empty();
 
     for range in ranges.iter() {
@@ -835,7 +835,7 @@ mod test {
     b: B,
     expected: C,
     op: Op,
-  ) -> std::result::Result<(), console_core_never::Never>
+  ) -> core::result::Result<(), console_core_never::Never>
   where
     A: IntoIterator<Item = u32>,
     B: IntoIterator<Item = u32>,
@@ -900,7 +900,7 @@ mod test {
 
   fn set_for_range(
     range: RangeInclusive<u32>,
-  ) -> std::result::Result<U32Set, console_core_never::Never> {
+  ) -> core::result::Result<U32Set, console_core_never::Never> {
     let Ok(mut set) = U32Set::empty();
 
     for i in range {

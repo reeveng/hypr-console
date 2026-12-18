@@ -1,6 +1,6 @@
 //! Hinting parameters.
 
-use font_types::Fixed;
+use console_core_font_types::Fixed;
 
 pub const MAX_BLUE_VALUES:
   ::console_core_application_programming_interface_compatibility::NativeSize = 7;

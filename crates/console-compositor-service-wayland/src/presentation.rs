@@ -29,6 +29,10 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 #[cfg(feature = "vulkan")]
 pub(crate) mod accelerated;
 mod cursor_background;
+#[cfg(feature = "kms")]
+mod mirror;
+#[cfg(feature = "kms")]
+pub use mirror::mirror;
 mod nested_scene;
 #[cfg(feature = "kms")]
 pub mod retained;
@@ -61,6 +65,12 @@ pub enum LockPresentation {
   Retry,
 }
 
+#[derive(Clone, Copy)]
+pub enum InputDelivery {
+  None,
+  Delivered,
+}
+
 impl Nested {
   #[must_use]
   pub fn open<Dependency: Connections>()
@@ -85,16 +95,26 @@ impl Nested {
     })
   }
 
-  pub fn wait(&mut self, sources: &[BorrowedFd<'_>]) -> Result<Closed, SurfaceError> {
-    self.surface.perform(Surface::wait(sources, None))?;
+  pub fn wait(
+    &mut self,
+    sources: &[BorrowedFd<'_>],
+  ) -> Result<(Closed, console_wayland::waiting::Activity), SurfaceError> {
+    let source = self
+      .surface
+      .perform(Surface::wait_with_activity(sources, None))?;
     let Ok(closed) = self.surface.closed();
 
-    Ok(closed)
+    Ok((closed, source))
   }
 
-  pub fn publish_input(&mut self, desktop: &mut Desktop, now: u32) -> Result<(), Never> {
+  pub fn publish_input(
+    &mut self,
+    desktop: &mut Desktop,
+    now: u32,
+  ) -> Result<InputDelivery, Never> {
     let Ok(host) = self.surface.logical();
     let Ok(events) = self.surface.seat_events();
+    let mut delivery = InputDelivery::None;
 
     let logical = match host {
       Some(configured) => configured,
@@ -102,10 +122,11 @@ impl Nested {
     };
 
     for event in events {
+      delivery = InputDelivery::Delivered;
       let Ok(()) = deliver(event, logical, desktop, now);
     }
 
-    Ok(())
+    Ok(delivery)
   }
 
   pub fn presentation_feedback(&self) -> Result<PresentationFeedback, Never> {
@@ -141,7 +162,7 @@ impl Nested {
 
   pub fn draw(
     &mut self,
-    desktop: &Desktop,
+    desktop: &mut Desktop,
     paint: crate::desktop::Paint,
   ) -> Result<Visible, SurfaceError> {
     let Ok(capture) = desktop.pointer_capture();
@@ -156,6 +177,7 @@ impl Nested {
 
     match lock_frame {
       Some(lock) => {
+        let Ok(()) = desktop.resolve_buffers();
         self.draw_lock(desktop, lock)?;
         return Ok(Visible::Yes);
       }
@@ -292,6 +314,58 @@ pub fn paint_scene(
   }
 }
 
+#[doc = "A packed, untransformed image can supply an XRGB capture directly. Use"]
+#[doc = "the capture command stream so private layers are removed before occlusion."]
+pub fn capture_source(
+  desktop: &Desktop,
+  display: Display,
+  cursor: Cursor,
+) -> Result<Option<&Frame>, Never> {
+  match cursor {
+    Cursor::Hidden => {}
+    Cursor::Visible => {
+      let Ok(image) = desktop.cursor_image_on(display);
+
+      match image {
+        CursorImage::Hidden => {}
+        CursorImage::Default(_) | CursorImage::Surface(_) => return Ok(None),
+      }
+    }
+  }
+
+  packed_output(desktop, display, Audience::Capture)
+}
+
+fn packed_output(
+  desktop: &Desktop,
+  display: Display,
+  audience: Audience,
+) -> Result<Option<&Frame>, Never> {
+  let Ok(mut commands) = desktop.commands_for(display, audience);
+
+  match (commands.next(), commands.next(), commands.next()) {
+    (Some(Draw::Clear(_)), Some(Draw::Image(image)), None) => {
+      let Ok(frame) = full_frame(&image, display.geometry.logical);
+      Ok(frame.filter(|source| source.format == PixelFormat::Opaque))
+    }
+    _ => Ok(None),
+  }
+}
+
+fn full_frame<'a>(
+  image: &Image<&'a Frame>,
+  logical: Size<u32>,
+) -> Result<Option<&'a Frame>, Never> {
+  let Ok(width) = fitted(logical.width);
+  let Ok(height) = fitted(logical.height);
+  let full = image.area.origin == Point::default()
+    && image.area.size == Size { width, height }
+    && image.crop.is_none()
+    && image.transform == PictureTransform::NORMAL;
+
+  Ok(full.then_some(image.resource))
+}
+
 pub fn paint_region(
   desktop: &Desktop,
   display: Display,
@@ -304,7 +378,7 @@ pub fn paint_region(
     pitch: region.size.width.saturating_mul(PIXEL_BYTES),
   };
   let Ok(projection) = Projection::region(layout, display.geometry, region.origin);
-  let Ok(()) = paint_projected_scene(desktop, display, output, projection, None);
+  let Ok(()) = paint_projected_scene(desktop, display, output, projection, Audience::Capture);
 
   match cursor_mode {
     Cursor::Visible => {
@@ -331,7 +405,59 @@ fn paint_scene_clipped(
     None => full,
   };
 
-  paint_projected_scene(desktop, display, output, projection, clip)
+  let Ok(()) = paint_projected_scene(desktop, display, output, projection, Audience::Display);
+  apply_gains_to_damage(output, layout, clip, desktop.gains)
+}
+
+fn apply_gains_to_damage(
+  output: &mut [u8],
+  layout: FrameLayout,
+  clip: Option<Bounds<u32>>,
+  [red, green, blue]: [u16; 3],
+) -> Result<(), Never> {
+  match (red, green, blue, layout.pitch) {
+    (256, 256, 256, _) | (_, _, _, 0) => return Ok(()),
+    _ => {}
+  }
+
+  let bounds = match clip {
+    Some(damage) => damage,
+    None => Bounds { x0: 0, y0: 0, x1: layout.extent.width, y1: layout.extent.height },
+  };
+  let Ok(pitch) = index(layout.pitch);
+  let Ok(first) = index(bounds.y0);
+  let Ok(rows) = index(bounds.y1.saturating_sub(bounds.y0));
+  let Ok(left) = index(bounds.x0.saturating_mul(PIXEL_BYTES));
+  let Ok(right) = index(
+    bounds
+      .x1
+      .min(layout.extent.width)
+      .saturating_mul(PIXEL_BYTES),
+  );
+
+  for row in output.chunks_mut(pitch.max(1)).skip(first).take(rows) {
+    let pixels = match row.get_mut(left..right) {
+      Some(bytes) => bytes,
+      None => continue,
+    };
+
+    for [b, g, r, _] in pixels.as_chunks_mut::<4>().0 {
+      for (channel, gain) in [(b, blue), (g, green), (r, red)] {
+        let product = u32::from(*channel)
+          .saturating_mul(u32::from(gain))
+          .saturating_add(128);
+        let Ok(value) = fitted(product.wrapping_shr(8));
+        *channel = value;
+      }
+    }
+  }
+
+  Ok(())
+}
+
+pub enum Audience {
+  Display,
+  Capture,
 }
 
 fn paint_projected_scene(
@@ -339,15 +465,15 @@ fn paint_projected_scene(
   display: Display,
   output: &mut [u8],
   projection: Projection,
-  clip: Option<Bounds<u32>>,
+  audience: Audience,
 ) -> Result<(), Never> {
-  let Ok(mut commands) = desktop.render_commands(display);
+  let Ok(mut commands) = desktop.commands_for(display, audience);
   let mut renderer = SoftwareRenderer {
     bytes: output,
     pitch: projection.layout.pitch,
   };
 
-  match renderer.render_projected(projection, clip, &mut commands) {
+  match renderer.render_projected(projection, &mut commands) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("compositor: could not repaint the damaged rows: {fault:?}")
@@ -366,24 +492,47 @@ impl SoftwareRenderer<'_> {
   fn render_projected(
     &mut self,
     projection: Projection,
-    clip: Option<Bounds<u32>>,
     commands: &mut dyn Iterator<Item = Draw<&Frame>>,
   ) -> Result<(), RowLayoutError> {
+    let mut background = None;
+
     for command in commands {
-      self.draw(projection, clip, command)?;
+      match command {
+        Draw::Clear(color) => {
+          background = Some(color);
+          continue;
+        }
+        Draw::Image(_) | Draw::Border(_) => {}
+      }
+
+      match background.take() {
+        Some(color) => {
+          let Ok(coverage) = projection.coverage(&command);
+
+          match coverage {
+            Coverage::Opaque => {}
+            Coverage::NeedsBackground => self.clear(projection, color)?,
+          }
+        }
+        None => {}
+      }
+
+      self.draw(projection, command)?;
     }
 
-    Ok(())
+    match background {
+      Some(color) => self.clear(projection, color),
+      None => Ok(()),
+    }
   }
 
   fn draw(
     &mut self,
     projection: Projection,
-    clip: Option<Bounds<u32>>,
     command: Draw<&Frame>,
   ) -> Result<(), RowLayoutError> {
     match command {
-      Draw::Clear(color) => self.clear(projection.layout, clip, color),
+      Draw::Clear(color) => self.clear(projection, color),
       Draw::Image(Image {
         resource,
         area,
@@ -404,24 +553,17 @@ impl SoftwareRenderer<'_> {
 
   fn clear(
     &mut self,
-    layout: FrameLayout,
-    clip: Option<Bounds<u32>>,
+    projection: Projection,
     [red, green, blue]: [u8; 3],
   ) -> Result<(), RowLayoutError> {
     let fill = [blue, green, red, 0xff];
+    let Ok(origin) = projection.clip.top_left();
+    let Ok(size) = projection.clip.size();
+    let rows =
+      cursor_background::picture_rows(self.bytes, projection.layout, Rectangle { origin, size })?;
 
-    match clip {
-      Some(bounds) => {
-        let Ok(origin) = bounds.top_left();
-        let Ok(size) = bounds.size();
-        let rows =
-          cursor_background::picture_rows(self.bytes, layout, Rectangle { origin, size })?;
-
-        for row in rows {
-          row.as_chunks_mut::<4>().0.fill(fill);
-        }
-      }
-      None => self.bytes.as_chunks_mut::<4>().0.fill(fill),
+    for row in rows {
+      row.as_chunks_mut::<4>().0.fill(fill);
     }
 
     Ok(())
@@ -447,7 +589,7 @@ impl<'image> Renderer<&'image Frame> for SoftwareRenderer<'_> {
       None => full,
     };
 
-    self.render_projected(projection, target.clip, commands)
+    self.render_projected(projection, commands)
   }
 }
 
@@ -723,6 +865,11 @@ fn cursor(
   Ok(())
 }
 
+enum Coverage {
+  Opaque,
+  NeedsBackground,
+}
+
 #[derive(Clone, Copy)]
 struct Projection {
   layout: FrameLayout,
@@ -732,6 +879,26 @@ struct Projection {
 }
 
 impl Projection {
+  fn coverage(self, command: &Draw<&Frame>) -> Result<Coverage, Never> {
+    let image = match command {
+      Draw::Image(image) => image,
+      Draw::Border(_) | Draw::Clear(_) => return Ok(Coverage::NeedsBackground),
+    };
+    let Ok(end) = image.area.end();
+    let start = image.area.origin;
+    let Ok(bounds) = self.pixel_edges(start.x..end.x, start.y..end.y);
+    let covered = image.resource.format == PixelFormat::Opaque
+      && bounds.x0 <= i64::from(self.clip.x0)
+      && bounds.y0 <= i64::from(self.clip.y0)
+      && bounds.x1 >= i64::from(self.clip.x1)
+      && bounds.y1 >= i64::from(self.clip.y1);
+
+    Ok(match Equality::from(covered) {
+      Equality::Equal => Coverage::Opaque,
+      Equality::Unequal => Coverage::NeedsBackground,
+    })
+  }
+
   fn full(layout: FrameLayout, logical: Size<u32>) -> Result<Self, Never> {
     Self::region(
       layout,
@@ -830,25 +997,14 @@ fn paint_window(
   transform: PictureTransform,
   crop: Option<Rectangle<f64>>,
 ) -> Result<(), Never> {
-  let Ok(end) = tile.end();
-  let Ok(placement) = projection.pixel_edges(tile.origin.x..end.x, tile.origin.y..end.y);
-  let source = CompositeSource {
-    pixels: &frame.pixels,
-    size: frame.size,
+  let image = Image {
+    resource: frame,
+    area: tile,
     transform,
     crop,
-    alpha: match frame.format {
-      PixelFormat::Opaque => SourceAlpha::Opaque,
-      PixelFormat::Premultiplied => SourceAlpha::Premultiplied,
-    },
-  };
-  let target = PixelTarget {
-    bytes: output,
-    size: projection.layout.extent,
-    stride: projection.layout.pitch,
   };
 
-  match composite_nearest(source, target, placement, projection.clip) {
+  match composite_window(output, projection, &image, None) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("compositor: could not paint window pixels: {fault:?}")
@@ -858,10 +1014,101 @@ fn paint_window(
   Ok(())
 }
 
+fn composite_window(
+  output: &mut [u8],
+  projection: Projection,
+  image: &Image<&Frame>,
+  background: Option<[u8; 3]>,
+) -> Result<(), RowLayoutError> {
+  let tile = image.area;
+  let Ok(end) = tile.end();
+  let Ok(placement) = projection.pixel_edges(tile.origin.x..end.x, tile.origin.y..end.y);
+  let frame = image.resource;
+  let source = CompositeSource {
+    pixels: &frame.pixels,
+    size: frame.size,
+    transform: image.transform,
+    crop: image.crop,
+    alpha: match (frame.format, background) {
+      (PixelFormat::Opaque, _) => SourceAlpha::Opaque,
+      (PixelFormat::Premultiplied, None) => SourceAlpha::Premultiplied,
+      (PixelFormat::Premultiplied, Some([red, green, blue])) => {
+        SourceAlpha::PremultipliedOn([blue, green, red])
+      }
+    },
+  };
+  let target = PixelTarget {
+    bytes: output,
+    size: projection.layout.extent,
+    stride: projection.layout.pitch,
+  };
+
+  composite_nearest(source, target, placement, projection.clip)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_core_geometry::Point;
+
+  #[test]
+  #[ignore = "opt-in Criterion software composition benchmark"]
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion reuses a single output allocation across timed repaints"
+    )
+  )]
+  fn benchmark_window_composition() -> io::Result<()> {
+    use crate::buffers::frame_pixels;
+    use criterion::Criterion;
+    use std::hint::black_box;
+
+    let nested = Size { width: 800, height: 480 };
+    let panel = Size { width: 1600, height: 2560 };
+    let icon = Size { width: 64, height: 64 };
+    let mut runner = Criterion::default()
+      .without_plots()
+      .sample_size(30)
+      .warm_up_time(console_core_time::Duration::from_millis(500))
+      .measurement_time(console_core_time::Duration::from_secs(2));
+    let mut group = runner.benchmark_group("composition");
+
+    for (name, size, extent, format) in [
+      ("opaque", nested, nested, PixelFormat::Opaque),
+      ("enlarged", icon, nested, PixelFormat::Opaque),
+      ("panel", panel, panel, PixelFormat::Opaque),
+      ("translucent", nested, nested, PixelFormat::Premultiplied),
+    ] {
+      let mut pixels = frame_pixels(size)?;
+      pixels.as_chunks_mut::<4>().0.fill([0x50, 0x14, 0x25, 0x80]);
+      let frame = Frame { pixels, size, format };
+      let layout = FrameLayout { extent, pitch: extent.width.saturating_mul(PIXEL_BYTES) };
+      let Ok(projection) = Projection::full(layout, extent);
+      let Ok(width) = fitted(extent.width);
+      let Ok(height) = fitted(extent.height);
+      let tile = Rectangle { origin: Point::default(), size: Size { width, height } };
+      let mut target = frame_pixels(extent)?;
+
+      let _measured = group.bench_function(name, |bench| {
+        bench.iter(|| {
+          let Ok(()) = paint_window(
+            black_box(&mut target),
+            projection,
+            tile,
+            black_box(&frame),
+            PictureTransform::NORMAL,
+            None,
+          );
+        });
+      });
+    }
+
+    group.finish();
+
+    Ok(())
+  }
 
   #[test]
   #[ignore = "opt-in software scanout rotation benchmark"]
@@ -1052,6 +1299,77 @@ mod tests {
     );
 
     assert_eq!(pixels, [0, 40, 120, 255, 0, 80, 0, 255]);
+  }
+
+  #[test]
+  fn clearing_a_full_frame_preserves_row_padding_and_trailing_storage()
+  -> Result<(), RowLayoutError> {
+    let extent = Size {
+      width: 1,
+      height: 2,
+    };
+    let target = Target {
+      pixels: extent,
+      logical: extent,
+      clip: None,
+    };
+    let mut pixels = [0xa5; 16];
+    let mut renderer = SoftwareRenderer {
+      bytes: &mut pixels,
+      pitch: 5,
+    };
+    renderer.render(target, &mut [Draw::Clear([1, 2, 3])].into_iter())?;
+    assert_eq!(
+      pixels,
+      [
+        3, 2, 1, 255, 0xa5, 3, 2, 1, 255, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5
+      ]
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn clear_survives_partial_transparent_and_empty_scenes() -> Result<(), RowLayoutError> {
+    let extent = Size { width: 2, height: 1 };
+    let target = Target { pixels: extent, logical: extent, clip: None };
+    let background = [3, 2, 1, 255];
+    let image = [0, 0, 0, 255];
+    let mut pixels = [0xa5; 8];
+
+    for (format, width, expected) in [
+      (PixelFormat::Opaque, 2, [image, image]),
+      (PixelFormat::Opaque, 1, [image, background]),
+      (PixelFormat::Premultiplied, 2, [background, background]),
+    ] {
+      pixels.fill(0xa5);
+      let frame = Frame {
+        size: Size { width: 1, height: 1 },
+        pixels: vec![0; 4],
+        format,
+      };
+      let area = Rectangle {
+        origin: Point::default(),
+        size: Size { width, height: 1 },
+      };
+      let mut commands = [
+        Draw::Clear([1, 2, 3]),
+        Draw::Image(Image {
+          resource: &frame,
+          area,
+          transform: PictureTransform::NORMAL,
+          crop: None,
+        }),
+      ].into_iter();
+      let mut renderer = SoftwareRenderer { bytes: &mut pixels, pitch: 8 };
+      renderer.render(target, &mut commands)?;
+      assert_eq!(pixels, expected.as_flattened());
+    }
+
+    pixels.fill(0xa5);
+    let mut renderer = SoftwareRenderer { bytes: &mut pixels, pitch: 8 };
+    renderer.render(target, &mut [Draw::Clear([1, 2, 3])].into_iter())?;
+    assert_eq!(pixels, [background, background].as_flattened());
+    Ok(())
   }
 
   #[test]
@@ -1284,5 +1602,32 @@ mod tests {
     }
 
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod night_light {
+  use super::*;
+
+  #[test]
+  fn adjusts_only_new_pixels_and_preserves_alpha_and_padding() {
+    let mut buffer = [200; 24];
+    let layout = FrameLayout {
+      extent: Size {
+        width: 2,
+        height: 2,
+      },
+      pitch: 12,
+    };
+    let clip = Bounds {
+      x0: 1,
+      y0: 1,
+      x1: 2,
+      y1: 2,
+    };
+    let Ok(()) = apply_gains_to_damage(&mut buffer, layout, Some(clip), [512, 256, 128]);
+    assert_eq!(buffer.get(16..20), Some([100, 200, 255, 200].as_slice()));
+    assert_eq!(buffer.get(..16), Some([200; 16].as_slice()));
+    assert_eq!(buffer.get(20..), Some([200; 4].as_slice()));
   }
 }

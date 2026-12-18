@@ -34,7 +34,10 @@ mod constant;
 
 use console_core_never::Never;
 use core::fmt;
+use core::future::Future;
 use core::ops::ControlFlow;
+use core::pin::{Pin, pin};
+use core::task::{Context, Poll};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step<State, Exit> {
@@ -82,6 +85,48 @@ pub fn iterate<State, Exit>(
   }
 }
 
+#[doc = "Advance one asynchronous step per poll. A step ends the iteration with Halt or a failure, and dropping the future stops it."]
+pub async fn iterate_async<State, Exit, Failure, Next>(
+  state: State,
+  step: impl Fn(State) -> Next,
+) -> Result<Exit, Failure>
+where
+  Next: Future<Output = Result<Step<State, Exit>, Failure>>,
+{
+  let pending = pin!(step(state));
+
+  AsyncIteration { pending, step: &step }.await
+}
+
+struct AsyncIteration<'step, Next, Advance> {
+  pending: Pin<&'step mut Next>,
+  step: &'step Advance,
+}
+
+impl<State, Exit, Failure, Next, Advance> Future for AsyncIteration<'_, Next, Advance>
+where
+  Next: Future<Output = Result<Step<State, Exit>, Failure>>,
+  Advance: Fn(State) -> Next,
+{
+  type Output = Result<Exit, Failure>;
+
+  fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+    let iteration = self.get_mut();
+
+    match iteration.pending.as_mut().poll(context) {
+      Poll::Pending => Poll::Pending,
+      Poll::Ready(Err(fault)) => Poll::Ready(Err(fault)),
+      Poll::Ready(Ok(Step::Halt(exit))) => Poll::Ready(Ok(exit)),
+      Poll::Ready(Ok(Step::Again(next))) => {
+        iteration.pending.set((iteration.step)(next));
+        context.waker().wake_by_ref();
+
+        Poll::Pending
+      }
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -108,5 +153,23 @@ mod tests {
     });
 
     assert_eq!(ended, Ok(1));
+  }
+
+  #[test]
+  fn an_asynchronous_step_yields_before_starting_the_next() {
+    use core::future::ready;
+    use core::task::Waker;
+
+    let mut work = pin!(iterate_async(2u32, |remaining| {
+      ready(Ok::<_, Never>(match remaining {
+        0 => Step::Halt("done"),
+        1.. => Step::Again(remaining.saturating_sub(1)),
+      }))
+    }));
+    let mut context = Context::from_waker(Waker::noop());
+
+    assert_eq!(work.as_mut().poll(&mut context), Poll::Pending);
+    assert_eq!(work.as_mut().poll(&mut context), Poll::Pending);
+    assert_eq!(work.as_mut().poll(&mut context), Poll::Ready(Ok("done")));
   }
 }

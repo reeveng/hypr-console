@@ -9,7 +9,7 @@ use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::unicode::CharExt;
 use super::*;
-use super::{Tag, hb_font_t};
+use super::{Tag, Shaper};
 use crate::BufferFlags;
 use crate::hb::aat;
 use crate::hb::algs::{rb_flag, rb_flag_unsafe};
@@ -24,7 +24,7 @@ use crate::{Direction, Feature, Language, Script};
 use core::ptr;
 
 pub struct hb_ot_shape_planner_t<'a> {
-  pub face: &'a hb_font_t<'a>,
+  pub face: &'a Shaper<'a>,
   pub direction: Direction,
   pub script: Option<Script>,
   pub language: Option<Language>,
@@ -38,7 +38,7 @@ pub struct hb_ot_shape_planner_t<'a> {
 
 impl<'a> hb_ot_shape_planner_t<'a> {
   pub fn new(
-    face: &'a hb_font_t<'a>,
+    face: &'a Shaper<'a>,
     direction: Direction,
     script: Option<Script>,
     language: Option<&Language>,
@@ -530,7 +530,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
 
 pub(crate) struct OtShapeContext<'a, 'u> {
   pub plan: &'a ShapePlan,
-  pub face: &'a hb_font_t<'a>,
+  pub face: &'a Shaper<'a>,
   pub buffer: &'a mut hb_buffer_t,
   pub features: &'a [Feature],
 

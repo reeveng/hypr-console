@@ -147,9 +147,11 @@ fn capture_with(
   let listing = globals
     .bind::<ExtForeignToplevelListV1, _, _>(&hand, 1..=1, ())
     .map_err(|_| Unpictured::Global("ext_foreign_toplevel_list_v1"))?;
-  let addresses = globals
-    .bind::<HyprlandToplevelMappingManagerV1, _, _>(&hand, 1..=1, ())
-    .map_err(|_| Unpictured::Global("hyprland_toplevel_mapping_manager_v1"))?;
+  let addresses = match globals.bind::<HyprlandToplevelMappingManagerV1, _, _>(&hand, 1..=1, ()) {
+    Ok(manager) => Some(manager),
+    Err(client::globals::BindError::NotPresent) => None,
+    Err(_version) => return Err(Unpictured::Global("hyprland_toplevel_mapping_manager_v1")),
+  };
 
   let mut taking = Taking {
     listed: Vec::new(),
@@ -161,11 +163,17 @@ fn capture_with(
 
   queue.roundtrip(&mut taking).map_err(Unpictured::Protocol)?;
 
-  for listed in &taking.listed {
-    let _asked = addresses.get_window_for_toplevel(&listed.handle, &hand, listed.handle.clone());
-  }
+  match &addresses {
+    Some(manager) => {
+      for listed in &taking.listed {
+        let _asked =
+          manager.get_window_for_toplevel(&listed.handle, &hand, listed.handle.clone());
+      }
 
-  queue.roundtrip(&mut taking).map_err(Unpictured::Protocol)?;
+      queue.roundtrip(&mut taking).map_err(Unpictured::Protocol)?;
+    }
+    None => {}
+  }
 
   let wanted: Vec<(ExtForeignToplevelHandleV1, String)> = taking
     .listed
@@ -194,7 +202,11 @@ fn capture_with(
   }
 
   listing.stop();
-  addresses.destroy();
+
+  match addresses {
+    Some(manager) => manager.destroy(),
+    None => {}
+  }
 
   Ok(taken)
 }
@@ -501,6 +513,15 @@ impl Dispatch<ExtForeignToplevelHandleV1, ()> for Taking {
     _hand: &QueueHandle<Self>,
   ) {
     match event {
+      ext_foreign_toplevel_handle_v1::Event::Identifier { identifier } => {
+        for entry in taking
+          .listed
+          .iter_mut()
+          .filter(|entry| entry.handle == *window)
+        {
+          entry.address = Some(identifier.clone());
+        }
+      }
       ext_foreign_toplevel_handle_v1::Event::Closed => {
         taking.listed.retain(|listed| listed.handle != *window)
       }

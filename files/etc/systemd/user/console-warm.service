@@ -6,6 +6,7 @@ PartOf=console.target
 Type=notify
 ExecCondition=/usr/local/bin/console-warm switched-on
 ExecStart=/usr/local/bin/console-warm daemon
+ExecStopPost=-/usr/local/bin/console-warm reset-display
 ExecStopPost=-/usr/local/bin/console-report-crash %n
 Restart=on-failure
 RestartSec=5

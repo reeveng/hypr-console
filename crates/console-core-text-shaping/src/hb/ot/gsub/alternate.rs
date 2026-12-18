@@ -1,6 +1,6 @@
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, WouldApply, WouldApplyContext};
-use read_fonts::tables::gsub::{AlternateSet, AlternateSubstFormat1};
+use console_core_font_reading::tables::gsub::{AlternateSet, AlternateSubstFormat1};
 
 impl Apply for AlternateSet<'_> {
   fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {

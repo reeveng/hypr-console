@@ -109,7 +109,7 @@ mod tests {
 
   #[test]
   fn check_formats() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(pure_cff) = match match FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET) {
+    let Ok(pure_cff) = match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -128,11 +128,11 @@ mod tests {
 
     #[rustfmt::skip]
         let pairs = [
-            (font_test_data::CANTARELL_VF_TRIMMED, Sfnt(1)),
-            (font_test_data::TINOS_SUBSET, Sfnt(1)),
+            (console_core_font_fixtures::CANTARELL_VF_TRIMMED, Sfnt(1)),
+            (console_core_font_fixtures::TINOS_SUBSET, Sfnt(1)),
             (pure_cff, Cff(1)),
-            (font_test_data::ttc::TTC, Sfnt(2)),
-            (font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA, Type1),
+            (console_core_font_fixtures::ttc::TTC, Sfnt(2)),
+            (console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA, Type1),
         ];
     for (data, expected_format) in pairs {
       let fixture_value =

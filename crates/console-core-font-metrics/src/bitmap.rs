@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use super::{MetadataProvider, instance::Size, metrics::GlyphMetrics};
 use crate::prelude::LocationRef;
-use raw::{
+use console_core_font_reading::{
   FontData, FontRef, TableProvider,
   tables::{bitmap, cbdt, cblc, ebdt, eblc, sbix},
   types::{GlyphId, Tag},
@@ -662,11 +662,11 @@ mod tests {
   use crate::bitmap::{BitmapData, MaskData, MaskDataDecodeError, StrikesKind};
   use crate::prelude::Size;
   use crate::{GlyphId, MetadataProvider};
-  use raw::FontRef;
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn cbdt_metadata() {
-    let font = FontRef::new(font_test_data::CBDT).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CBDT).unwrap();
     let strikes = font.bitmap_strikes();
 
     assert!(matches!(strikes.0, StrikesKind::Cbdt(_)));
@@ -679,7 +679,7 @@ mod tests {
 
   #[test]
   fn cbdt_glyph_metrics() {
-    let font = FontRef::new(font_test_data::CBDT).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CBDT).unwrap();
     let strike_0 = font.bitmap_strikes().get(0).unwrap();
 
     let zero = strike_0
@@ -719,7 +719,7 @@ mod tests {
 
   #[test]
   fn cbdt_glyph_selection() {
-    let font = FontRef::new(font_test_data::CBDT).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CBDT).unwrap();
     let strikes = font.bitmap_strikes();
 
     let g1 = strikes
@@ -769,7 +769,7 @@ mod tests {
 
   #[test]
   fn sbix_metadata() {
-    let font = FontRef::new(font_test_data::NOTO_HANDWRITING_SBIX).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTO_HANDWRITING_SBIX).unwrap();
     let strikes = font.bitmap_strikes();
 
     assert!(matches!(strikes.0, StrikesKind::Sbix(_, _)));
@@ -780,7 +780,7 @@ mod tests {
 
   #[test]
   fn sbix_glyph_metrics() {
-    let font = FontRef::new(font_test_data::NOTO_HANDWRITING_SBIX).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTO_HANDWRITING_SBIX).unwrap();
     let strike_0 = font.bitmap_strikes().get(0).unwrap();
 
     let g0 = strike_0

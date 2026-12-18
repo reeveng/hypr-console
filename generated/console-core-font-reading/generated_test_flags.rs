@@ -116,7 +116,7 @@ impl ValueFormat {
     }
 }
 
-impl std::ops::BitOr for ValueFormat {
+impl core::ops::BitOr for ValueFormat {
     type Output = Self;
 
     #[inline]
@@ -127,14 +127,14 @@ impl std::ops::BitOr for ValueFormat {
     }
 }
 
-impl std::ops::BitOrAssign for ValueFormat {
+impl core::ops::BitOrAssign for ValueFormat {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for ValueFormat {
+impl core::ops::BitXor for ValueFormat {
     type Output = Self;
 
     #[inline]
@@ -145,14 +145,14 @@ impl std::ops::BitXor for ValueFormat {
     }
 }
 
-impl std::ops::BitXorAssign for ValueFormat {
+impl core::ops::BitXorAssign for ValueFormat {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for ValueFormat {
+impl core::ops::BitAnd for ValueFormat {
     type Output = Self;
 
     #[inline]
@@ -163,14 +163,14 @@ impl std::ops::BitAnd for ValueFormat {
     }
 }
 
-impl std::ops::BitAndAssign for ValueFormat {
+impl core::ops::BitAndAssign for ValueFormat {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for ValueFormat {
+impl core::ops::Sub for ValueFormat {
     type Output = Self;
 
     #[inline]
@@ -181,14 +181,14 @@ impl std::ops::Sub for ValueFormat {
     }
 }
 
-impl std::ops::SubAssign for ValueFormat {
+impl core::ops::SubAssign for ValueFormat {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for ValueFormat {
+impl core::ops::Not for ValueFormat {
     type Output = Self;
 
     #[inline]
@@ -197,8 +197,8 @@ impl std::ops::Not for ValueFormat {
     }
 }
 
-impl std::fmt::Debug for ValueFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for ValueFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("X_PLACEMENT", Self::X_PLACEMENT),
             ("Y_PLACEMENT", Self::Y_PLACEMENT),
@@ -225,38 +225,38 @@ impl std::fmt::Debug for ValueFormat {
     }
 }
 
-impl std::fmt::Binary for ValueFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for ValueFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for ValueFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for ValueFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for ValueFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for ValueFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for ValueFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for ValueFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for ValueFormat {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for ValueFormat {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)

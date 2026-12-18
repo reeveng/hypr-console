@@ -5,6 +5,8 @@
 pub(crate) mod benchmark;
 mod channel;
 mod context;
+#[cfg(feature = "native-hibernation")]
+pub(crate) mod hibernation;
 mod programs;
 
 use console_core_computer_concepts::Equality;

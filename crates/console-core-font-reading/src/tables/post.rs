@@ -127,7 +127,7 @@ impl<'a> PString<'a> {
   }
 }
 
-impl std::ops::Deref for PString<'_> {
+impl core::ops::Deref for PString<'_> {
   type Target = str;
 
   fn deref(&self) -> &Self::Target {
@@ -154,7 +154,7 @@ impl<'a> FontRead<'a> for PString<'a> {
 
     pstring.is_ascii().then_some(()).ok_or_else(invalid_ascii)?;
 
-    std::str::from_utf8(pstring)
+    core::str::from_utf8(pstring)
       .map(PString)
       .map_err(|_invalid| invalid_ascii())
   }
@@ -200,7 +200,7 @@ pub static DEFAULT_GLYPH_NAMES: [&str; 258] = [
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::bebuffer::BeBuffer;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
 
   #[test]
   fn a_glyph_name_requires_its_declared_ascii_bytes() -> Result<(), ReadError> {
@@ -223,7 +223,7 @@ mod tests {
   fn test_post() -> ::core::result::Result<(), crate::read::ReadError> {
     let table = Post::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
-    >>::from(font_test_data::post::SIMPLE))?;
+    >>::from(console_core_font_fixtures::post::SIMPLE))?;
     assert_eq!(table.version(), Ok(Version16Dot16::VERSION_2_0));
     assert_eq!(
       table.underline_position(),
@@ -274,7 +274,7 @@ mod tests {
     version: Version16Dot16,
     glyph_count: crate::Presence,
   ) -> ::core::result::Result<BeBuffer, ::console_core_never::Never> {
-    let mut buf = font_test_data::be_buffer! { (version), ({ let Ok(value) = Fixed::from_i32(5); value }), (..([{ let Ok(value) = FWord::new(6); value }, { let Ok(value) = FWord::new(7); value }])), (0u32), (..([7u32, 8, 9, 10])) };
+    let mut buf = console_core_font_fixtures::be_buffer! { (version), ({ let Ok(value) = Fixed::from_i32(5); value }), (..([{ let Ok(value) = FWord::new(6); value }, { let Ok(value) = FWord::new(7); value }])), (0u32), (..([7u32, 8, 9, 10])) };
 
     match glyph_count {
       crate::Presence::Present => {
@@ -344,7 +344,7 @@ mod tests {
   #[test]
   fn glyph_name_missing_string_data_returns_none()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (Version16Dot16::VERSION_2_0), ({ let Ok(value) = Fixed::from_i32(5); value }), (..([{ let Ok(value) = FWord::new(6); value }, { let Ok(value) = FWord::new(7); value }])), (0u32), (..([7u32, 8, 9, 10])), (1u16), (258u16) };
+    let buf = console_core_font_fixtures::be_buffer! { (Version16Dot16::VERSION_2_0), ({ let Ok(value) = Fixed::from_i32(5); value }), (..([{ let Ok(value) = FWord::new(6); value }, { let Ok(value) = FWord::new(7); value }])), (0u32), (..([7u32, 8, 9, 10])), (1u16), (258u16) };
     let post = Post::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
     >>::from(&*buf))?;

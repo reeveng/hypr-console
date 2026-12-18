@@ -79,7 +79,7 @@ enum Revision {
 impl Sessions {
   pub fn fulfill(
     &mut self,
-    desktop: &Desktop,
+    desktop: &mut Desktop,
     clock: &impl MonotonicClock<Instant = Duration>,
   ) -> Result<(), Never> {
     let Ok(status) = desktop.lock_status();
@@ -87,6 +87,13 @@ impl Sessions {
     match status {
       LockStatus::Unlocked => {}
       LockStatus::Locked => return self.stop(),
+    }
+
+    match Equality::from(self.0.iter().any(|session| session.frame.is_some())) {
+      Equality::Equal => {
+        let Ok(()) = desktop.resolve_buffers();
+      }
+      Equality::Unequal => {}
     }
 
     self.0.retain_mut(|session| {

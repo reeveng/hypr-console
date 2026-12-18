@@ -24,6 +24,13 @@ impl From<bool> for Coordinates {
 
 impl View {
   #[must_use]
+  pub(super) fn is_identity(self) -> core::result::Result<Equality, console_core_never::Never> {
+    Ok(Equality::from(
+      self.source.is_none() && self.destination.is_none(),
+    ))
+  }
+
+  #[must_use]
   pub(super) fn pixels(
     self,
     scale: u32,

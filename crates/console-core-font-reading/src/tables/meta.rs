@@ -100,7 +100,7 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
   fn read(data: FontData<'a>) -> Result<Self, ReadError> {
     let Ok(value_3) = data.as_bytes();
 
-    std::str::from_utf8(value_3)
+    core::str::from_utf8(value_3)
       .map_err(|_| ReadError::MalformedData("LangScriptTag must be utf8"))
       .map(|s| ScriptLangTag(s.trim_matches(|c| c == ' ' || c == ',')))
   }
@@ -135,7 +135,7 @@ mod tests {
   fn parse_simple() -> ::core::result::Result<(), crate::read::ReadError> {
     let table = MetadataTable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
-    >>::from(font_test_data::meta::SIMPLE_META_TABLE))?;
+    >>::from(console_core_font_fixtures::meta::SIMPLE_META_TABLE))?;
     let Ok(data_maps) = table.data_maps();
     let rec1 = *match <[_]>::get(&*data_maps, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,

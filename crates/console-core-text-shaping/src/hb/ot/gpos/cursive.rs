@@ -4,7 +4,7 @@ use crate::hb::ot_layout_gpos_table::attach_type;
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, skipping_iterator_t};
 use crate::{Direction, GlyphPosition};
-use read_fonts::tables::gpos::CursivePosFormat1;
+use console_core_font_reading::tables::gpos::CursivePosFormat1;
 
 impl Apply for CursivePosFormat1<'_> {
   fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {

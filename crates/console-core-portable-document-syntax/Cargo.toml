@@ -44,6 +44,7 @@ std = [
     "console-core-logging?/std",
     "console-core-joint-photographic-experts-group-2000-files?/std",
     "dep:console-core-perfect-hash",
+    "dep:console-core-synchronization",
     "console-core-joint-photographic-experts-group-files?/std",
 ]
 unsafe = [
@@ -59,6 +60,7 @@ path = "src/lib.rs"
 
 [dependencies]
 console-core-geometry.workspace = true
+console-core-synchronization = { workspace = true, optional = true }
 
 [dependencies.console-core-bytes]
 workspace = true

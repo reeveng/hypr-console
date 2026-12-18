@@ -40,11 +40,11 @@ impl Hvar<'_> {
 #[cfg(test)]
 mod tests {
   use crate::{FontRef, TableProvider, tables::variations::DeltaSetIndexMap};
-  use font_types::{F2Dot14, Fixed, GlyphId};
+  use console_core_font_types::{F2Dot14, Fixed, GlyphId};
 
   #[test]
   fn advance_deltas() -> Result<(), crate::ReadError> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let hvar = font.hvar()?;
     let Ok(glyph) = GlyphId::new(1);
 
@@ -69,7 +69,7 @@ mod tests {
   fn advance_deltas_from_hvar_with_truncated_adv_index_map()
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP),
+      FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP),
       "fixture value",
     )?;
     let maxp = crate::test_support::fixture_value(font.maxp(), "fixture value")?;

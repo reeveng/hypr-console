@@ -3,14 +3,14 @@
 
 use console_core_atomic_writes::{filesystem, run_shared};
 use console_core_computer_concepts::Equality;
-use console_core_geometry::{Point, Size};
+use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{index, indices};
 use console_core_pixel_buffers::RowLayout;
 use console_wayland::server::{WEnum, protocol::wl_shm};
 use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -43,7 +43,7 @@ pub enum CaptureConstraint {
   Stride,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PixelFormat {
   Opaque,
   Premultiplied,
@@ -62,6 +62,23 @@ pub enum BufferError {
   Format,
   Bounds,
   File(io::Error),
+}
+
+impl Frame {
+  #[doc = "An XRGB source with all padding bytes set is also valid opaque ARGB."]
+  pub fn opaque_pixels(&self) -> Result<Option<&[u8]>, Never> {
+    let opaque = self.pixels.chunks(4096).all(|block| {
+      let mask = block
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .fold(u32::MAX, |mask, pixel| mask & u32::from_le_bytes(*pixel));
+
+      mask & 0xff00_0000 == 0xff00_0000
+    });
+
+    Ok(opaque.then_some(self.pixels.as_slice()))
+  }
 }
 
 impl Pool {
@@ -123,6 +140,15 @@ impl Buffer {
     Ok(self.size)
   }
 
+  pub fn packed_opaque(&self, extent: Size<u32>) -> Result<Option<(BorrowedFd<'_>, u64)>, Never> {
+    Ok(match self.check_packed_capture(extent) {
+      Ok(()) => Some((self.file.as_fd(), self.offset)),
+      Err(CaptureConstraint::Format | CaptureConstraint::Size | CaptureConstraint::Stride) => {
+        None
+      }
+    })
+  }
+
   pub fn check_capture(&self, size: Size<u32>) -> Result<(), CaptureConstraint> {
     match self.format {
       PixelFormat::Opaque => {}
@@ -140,6 +166,122 @@ impl Buffer {
     (self.stride == size.width.saturating_mul(PIXEL_BYTES))
       .then_some(())
       .ok_or(CaptureConstraint::Stride)
+  }
+
+  #[doc = "Normalize unused X bytes before sharing pixels with another client."]
+  #[doc = "Stream packed output in bounded blocks, even for a 64 MiB image."]
+  pub fn write_opaque_frame(&self, frame: &Frame) -> io::Result<()> {
+    let pitch = self.size.width.saturating_mul(PIXEL_BYTES);
+    let Ok(length) = index(u64::from(pitch).saturating_mul(u64::from(self.size.height)));
+
+    match Equality::from(
+      self.size == frame.size
+        && frame.format == PixelFormat::Opaque
+        && frame.pixels.len() == length,
+    ) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(io::Error::other(CAPTURE_BOUNDS)),
+    }
+
+    let Ok(normalized) = frame.opaque_pixels();
+
+    match normalized {
+      Some(pixels) => return self.write_capture(pixels, pitch, Point::default()),
+      None => {}
+    }
+
+    let mut block = [[0_u8; 4]; 8192];
+    let (pixels, _) = frame.pixels.as_chunks::<4>();
+    let Ok(capacity) = console_core_number_conversion::fixed_index(block.len());
+    let (columns, step) = match Equality::from(pitch == self.stride) {
+      Equality::Equal => (capacity, capacity.saturating_mul(u64::from(PIXEL_BYTES))),
+      Equality::Unequal => (u64::from(self.size.width), u64::from(self.stride)),
+    };
+    let Ok(span) = index(columns);
+    let mut offset = self.offset;
+
+    for source in pixels.chunks(span.max(1)) {
+      let target = block
+        .get_mut(..source.len())
+        .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
+
+      for (pixel, sample) in target.iter_mut().zip(source) {
+        *pixel = (u32::from_le_bytes(*sample) | 0xff00_0000).to_le_bytes();
+      }
+
+      self.file.write_all_at(target.as_flattened(), offset)?;
+      offset = offset.saturating_add(step);
+    }
+
+    Ok(())
+  }
+
+  #[doc = "Scale into cache-sized bands with a common sampling origin. Every"]
+  #[doc = "write starts at a complete row, including the final short band."]
+  pub fn write_scaled_frame(&self, frame: &Frame) -> io::Result<()> {
+    use console_core_geometry::Bounds;
+    use console_core_picture_scaling::{CompositeSource, SourceAlpha, composite_nearest};
+    use console_core_pixel_buffers::PixelTarget;
+    use console_core_screen_orientation::PictureTransform;
+
+    let Size { width, height } = self.size;
+    let stride = width.saturating_mul(PIXEL_BYTES);
+    let valid = self.stride == stride && frame.format == PixelFormat::Opaque && stride > 0;
+
+    match Equality::from(valid) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(io::Error::other(CAPTURE_BOUNDS)),
+    }
+
+    let rows = 131_072_u32.wrapping_div(stride.max(1)).max(1).min(height);
+    let mut scratch = frame_pixels(Size {
+      width,
+      height: rows,
+    })?;
+    let image = CompositeSource {
+      pixels: &frame.pixels,
+      size: frame.size,
+      transform: PictureTransform::NORMAL,
+      crop: None,
+      alpha: SourceAlpha::Opaque,
+    };
+    let Ok(step) = index(rows);
+
+    for top in (0..height).step_by(step.max(1)) {
+      let count = rows.min(height.saturating_sub(top));
+      let Ok(length) = index(stride.saturating_mul(count));
+      let band = scratch
+        .get_mut(..length)
+        .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
+      let destination = PixelTarget {
+        bytes: band,
+        size: Size {
+          width,
+          height: count,
+        },
+        stride,
+      };
+      let placement = Bounds {
+        x0: 0,
+        y0: i64::from(top).saturating_neg(),
+        x1: i64::from(width),
+        y1: i64::from(height.saturating_sub(top)),
+      };
+      let clip = Bounds {
+        x0: 0,
+        y0: 0,
+        x1: width,
+        y1: count,
+      };
+      composite_nearest(image, destination, placement, clip)
+        .map_err(|_| io::Error::other(CAPTURE_BOUNDS))?;
+      let offset = self
+        .offset
+        .saturating_add(u64::from(stride).saturating_mul(u64::from(top)));
+      self.file.write_all_at(band, offset)?;
+    }
+
+    Ok(())
   }
 
   pub fn write_capture(&self, pixels: &[u8], pitch: u32, at: Point<u32>) -> io::Result<()> {
@@ -189,11 +331,71 @@ impl Buffer {
   }
 
   pub fn read(&self) -> Result<Frame, io::Error> {
-    let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
     let mut pixels = frame_pixels(self.size)?;
+    self.read_full_into(&mut pixels)?;
+
+    Ok(Frame {
+      size: self.size,
+      pixels,
+      format: self.format,
+    })
+  }
+
+  pub fn read_into(
+    &self,
+    slot: &mut Option<Frame>,
+    damage: Option<Rectangle<u32>>,
+  ) -> Result<Option<Rectangle<u32>>, io::Error> {
+    let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
+    let expected = u64::from(row_bytes).saturating_mul(u64::from(self.size.height));
+    let Ok(expected_len) = index(expected);
+    let reusable = match slot.as_ref() {
+      Some(existing) => {
+        Equality::from(existing.size == self.size && existing.pixels.len() == expected_len)
+      }
+      None => Equality::Unequal,
+    };
+
+    match reusable {
+      Equality::Unequal => {
+        let frame = self.read()?;
+        *slot = Some(frame);
+
+        Ok(None)
+      }
+      Equality::Equal => {
+        let target = match slot.as_mut() {
+          Some(existing) => existing,
+          None => return Err(io::Error::other(CAPTURE_BOUNDS)),
+        };
+        let Ok(clipped) = damage
+          .filter(|_| target.format == self.format)
+          .map(|rect| clip_damage(rect, self.size))
+          .transpose()
+          .map(Option::flatten);
+
+        match clipped {
+          Some(rect) => {
+            self.read_region_into(&mut target.pixels, rect)?;
+
+            Ok(Some(rect))
+          }
+          None => {
+            self.read_full_into(&mut target.pixels)?;
+            target.format = self.format;
+
+            Ok(None)
+          }
+        }
+      }
+    }
+  }
+
+  fn read_full_into(&self, pixels: &mut [u8]) -> Result<(), io::Error> {
+    let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
 
     match Equality::from(self.stride == row_bytes) {
-      Equality::Equal => self.file.read_exact_at(&mut pixels, self.offset)?,
+      Equality::Equal => self.file.read_exact_at(pixels, self.offset)?,
       Equality::Unequal => {
         let Ok(row_length) = index(row_bytes);
         let mut offset = self.offset;
@@ -205,11 +407,82 @@ impl Buffer {
       }
     }
 
-    Ok(Frame {
-      size: self.size,
-      pixels,
-      format: self.format,
-    })
+    Ok(())
+  }
+
+  fn read_region_into(
+    &self,
+    pixels: &mut [u8],
+    rect: Rectangle<u32>,
+  ) -> Result<(), io::Error> {
+    let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
+    let span_bytes = rect.size.width.saturating_mul(PIXEL_BYTES);
+    let wide_contiguous = Equality::from(
+      self.stride == row_bytes && span_bytes.saturating_mul(4) >= row_bytes,
+    );
+
+    match wide_contiguous {
+      Equality::Equal => {
+        let band_start = u64::from(rect.origin.y).saturating_mul(u64::from(row_bytes));
+        let band_len = u64::from(rect.size.height).saturating_mul(u64::from(row_bytes));
+        let band_end = band_start.saturating_add(band_len);
+        let Ok(start) = index(band_start);
+        let Ok(end) = index(band_end);
+        let slice = pixels
+          .get_mut(start..end)
+          .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
+        let file_offset = self.offset.saturating_add(band_start);
+        self.file.read_exact_at(slice, file_offset)?;
+
+        Ok(())
+      }
+      Equality::Unequal => {
+        let x_bytes = u64::from(rect.origin.x).saturating_mul(u64::from(PIXEL_BYTES));
+        let span_u64 = u64::from(span_bytes);
+        let row_u64 = u64::from(row_bytes);
+        let stride_u64 = u64::from(self.stride);
+        let mut dst_row = u64::from(rect.origin.y).saturating_mul(row_u64);
+        let mut src_row = self
+          .offset
+          .saturating_add(u64::from(rect.origin.y).saturating_mul(stride_u64));
+
+        for _ in 0..rect.size.height {
+          let dst_start = dst_row.saturating_add(x_bytes);
+          let dst_end = dst_start.saturating_add(span_u64);
+          let Ok(start) = index(dst_start);
+          let Ok(end) = index(dst_end);
+          let slice = pixels
+            .get_mut(start..end)
+            .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
+          let src_offset = src_row.saturating_add(x_bytes);
+          self.file.read_exact_at(slice, src_offset)?;
+          dst_row = dst_row.saturating_add(row_u64);
+          src_row = src_row.saturating_add(stride_u64);
+        }
+
+        Ok(())
+      }
+    }
+  }
+}
+
+fn clip_damage(
+  rect: Rectangle<u32>,
+  size: Size<u32>,
+) -> Result<Option<Rectangle<u32>>, Never> {
+  let left = rect.origin.x.min(size.width);
+  let top = rect.origin.y.min(size.height);
+  let right = rect.origin.x.saturating_add(rect.size.width).min(size.width);
+  let bottom = rect.origin.y.saturating_add(rect.size.height).min(size.height);
+  let width = right.saturating_sub(left);
+  let height = bottom.saturating_sub(top);
+
+  match Equality::from(width > 0 && height > 0) {
+    Equality::Equal => Ok(Some(Rectangle {
+      origin: Point { x: left, y: top },
+      size: Size { width, height },
+    })),
+    Equality::Unequal => Ok(None),
   }
 }
 
@@ -266,6 +539,128 @@ fn checked_length(file: &File, raw_size: i32) -> Result<u64, BufferError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn scaling_across_bands_preserves_the_sample_origin_and_file_offset() -> io::Result<()> {
+    let descriptor = rustix::fs::memfd_create("scaled-capture", rustix::fs::MemfdFlags::CLOEXEC)?;
+    let buffer = Buffer {
+      file: File::from(descriptor),
+      offset: 7,
+      stride: 2048,
+      size: Size {
+        width: 512,
+        height: 131,
+      },
+      format: PixelFormat::Opaque,
+    };
+    let frame = Frame {
+      size: Size {
+        width: 3,
+        height: 7,
+      },
+      format: PixelFormat::Opaque,
+      pixels: (0_u8..21).flat_map(|sample| [sample, 2, 3, 0]).collect(),
+    };
+    buffer.write_scaled_frame(&frame)?;
+    let actual = buffer.read()?;
+
+    for (y, row) in (0_u32..).zip(actual.pixels.chunks_exact(2048)) {
+      for (x, &[blue, green, red, alpha]) in (0_u32..).zip(row.as_chunks::<4>().0) {
+        let expected = y
+          .saturating_mul(7)
+          .wrapping_div(131)
+          .saturating_mul(3)
+          .saturating_add(x.saturating_mul(3).wrapping_div(512));
+        assert_eq!(u32::from(blue), expected);
+        assert_eq!([green, red, alpha], [2, 3, 255]);
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn opaque_capture_normalizes_padding_and_preserves_the_destination_stride() -> io::Result<()> {
+    for (stride, padding) in [(12, 255), (15, 255), (12, 0), (15, 0x55)] {
+      let descriptor =
+        rustix::fs::memfd_create("opaque-capture", rustix::fs::MemfdFlags::CLOEXEC)?;
+      let buffer = Buffer {
+        file: File::from(descriptor),
+        offset: 2,
+        stride,
+        size: Size {
+          width: 3,
+          height: 2731,
+        },
+        format: PixelFormat::Opaque,
+      };
+      let mut expected = vec![0x76; 41_000];
+      buffer.file.write_all_at(&expected, 0)?;
+      let mut frame = Frame {
+        size: buffer.size,
+        format: PixelFormat::Opaque,
+        pixels: [1, 2, 3, 255].repeat(8193),
+      };
+      let last = frame
+        .pixels
+        .last_mut()
+        .ok_or_else(|| io::Error::other("no pixels"))?;
+      *last = padding;
+      let Ok(normalized) = frame.opaque_pixels();
+      assert_eq!(normalized.is_some(), padding == 255);
+      let Ok(pitch) = index(stride);
+      let rows = expected
+        .get_mut(2..)
+        .ok_or_else(|| io::Error::other("no rows"))?;
+
+      for row in rows.chunks_mut(pitch.max(1)).take(2731) {
+        for pixel in row.as_chunks_mut::<4>().0.iter_mut().take(3) {
+          *pixel = [1, 2, 3, 255];
+        }
+      }
+
+      buffer.write_opaque_frame(&frame)?;
+      let mut actual = vec![0; 41_000];
+      buffer.file.read_exact_at(&mut actual, 0)?;
+      assert_eq!(actual, expected);
+      let _last = frame.pixels.pop();
+      assert!(matches!(buffer.write_opaque_frame(&frame), Err(_short)));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn changing_pixel_format_refreshes_pixels_outside_partial_damage() -> io::Result<()> {
+    let descriptor =
+      rustix::fs::memfd_create("console-format-change", rustix::fs::MemfdFlags::CLOEXEC)?;
+    let buffer = Buffer {
+      file: File::from(descriptor),
+      offset: 0,
+      stride: 8,
+      size: Size { width: 2, height: 2 },
+      format: PixelFormat::Premultiplied,
+    };
+    let pixels = [0x33, 0x66, 0xaa, 0xff].repeat(4);
+    buffer.file.write_all_at(&pixels, 0)?;
+    let mut slot = Some(Frame {
+      size: buffer.size,
+      pixels: [0x33, 0x66, 0xaa, 0x00].repeat(4),
+      format: PixelFormat::Opaque,
+    });
+    let damage = Rectangle {
+      origin: Point { x: 0, y: 0 },
+      size: Size { width: 1, height: 1 },
+    };
+
+    let refreshed_damage = buffer.read_into(&mut slot, Some(damage))?;
+    assert_eq!(refreshed_damage, None);
+    let frame = slot.ok_or_else(|| io::Error::other("missing refreshed frame"))?;
+    assert!(matches!(frame.format, PixelFormat::Premultiplied));
+    assert_eq!(frame.pixels, pixels);
+
+    Ok(())
+  }
 
   #[test]
   fn capture_requires_all_source_rows_before_writing() -> io::Result<()> {

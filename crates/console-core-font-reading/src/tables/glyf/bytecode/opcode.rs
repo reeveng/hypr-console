@@ -869,7 +869,7 @@ impl Ord for Opcode {
   }
 }
 
-impl std::fmt::Display for Opcode {
+impl core::fmt::Display for Opcode {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(f, "{}", self.name())
   }

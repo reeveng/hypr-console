@@ -1,7 +1,7 @@
 //! Cursor surfaces belong to the client with pointer focus.
 
 use super::{
-  Desktop, Paint, Picture, PictureRevision, PictureRoot, Presence, Rejected, Role,
+  Desktop, Picture, PictureRevision, PictureRoot, Presence, Rejected, Role, SceneChange,
   output::Display,
 };
 use crate::desktop::session_lock::LockStatus;
@@ -38,6 +38,8 @@ impl CursorImage<'_> {
         transform: picture.transform,
         source: picture.source,
         border: None,
+        buffer_size: picture.frame.size,
+        damage: None,
       }),
     })
   }
@@ -96,10 +98,28 @@ impl Desktop {
     match &mut self.seat {
       Some(seat) => {
         let Ok(()) = seat.update_cursor(cursor);
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
       ::core::option::Option::None => {}
     }
+
+    Ok(())
+  }
+
+  pub(super) fn cursor_moved(&mut self) -> Result<(), Never> {
+    let Ok(icon) = self.clipboard.drag_icon();
+    let Ok(cursor) = self
+      .seat
+      .as_ref()
+      .map(|seat| seat.pointer_cursor())
+      .transpose();
+    let change = match (icon, cursor) {
+      (Some(_), _) | (_, Some(CursorSelection::Surface(_))) => SceneChange::Visibility,
+      (None, None | Some(CursorSelection::Default | CursorSelection::Hidden)) => {
+        SceneChange::Pixels
+      }
+    };
+    self.change = self.change.max(change);
 
     Ok(())
   }

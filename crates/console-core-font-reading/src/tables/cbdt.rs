@@ -23,7 +23,7 @@ mod tests {
   #[test]
   fn read_cblc_1_cbdt_17() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::EMBEDDED_BITMAPS),
+      FontRef::new(console_core_font_fixtures::EMBEDDED_BITMAPS),
       "fixture value",
     )?;
     let cblc = crate::test_support::fixture_value(font.cblc(), "fixture value")?;
@@ -60,10 +60,10 @@ mod tests {
       SmallGlyphMetrics {
         height: 128,
         width: 136,
-        bearing_x: <::font_types::BigEndian<::core::primitive::i8> as ::core::convert::From<
+        bearing_x: <::console_core_font_types::BigEndian<::core::primitive::i8> as ::core::convert::From<
           ::core::primitive::i8,
         >>::from(0),
-        bearing_y: <::font_types::BigEndian<::core::primitive::i8> as ::core::convert::From<
+        bearing_y: <::console_core_font_types::BigEndian<::core::primitive::i8> as ::core::convert::From<
           ::core::primitive::i8,
         >>::from(101),
         advance: 136,
@@ -96,7 +96,7 @@ mod tests {
   #[test]
   fn sparse_glyph_ids() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font =
-      crate::test_support::fixture_value(FontRef::new(font_test_data::CBDT), "fixture value")?;
+      crate::test_support::fixture_value(FontRef::new(console_core_font_fixtures::CBDT), "fixture value")?;
     let cblc = crate::test_support::fixture_value(font.cblc(), "fixture value")?;
     let cbdt = crate::test_support::fixture_value(font.cbdt(), "fixture value")?;
     let Ok(bitmap_sizes) = cblc.bitmap_sizes();

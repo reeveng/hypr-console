@@ -22,7 +22,7 @@
 //!   as an argument for this parameter.
 //!
 
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{
     glyf::Glyf, gvar::Gvar, hmtx::LongMetric, hvar::Hvar, loca::Loca, os2::SelectionFlags,
@@ -38,7 +38,7 @@ use crate::{
 use super::instance::{LocationRef, NormalizedCoord, Size};
 
 /// Type for a bounding box with single precision floating point coordinates.
-pub type BoundingBox = read_fonts::types::BoundingBox<f32>;
+pub type BoundingBox = console_core_font_reading::types::BoundingBox<f32>;
 
 /// Metrics for a text decoration.
 ///
@@ -217,7 +217,7 @@ impl Metrics {
         let Ok(fs_selection) = os2.fs_selection();
         let Ok(contains) = fs_selection.contains(SelectionFlags::USE_TYPO_METRICS);
 
-        match (contains == read_fonts::Presence::Present) {
+        match (contains == console_core_font_reading::Presence::Present) {
           true => {
             let Ok(s_typo_ascender) = os2.s_typo_ascender();
             metrics.ascent = f32::from(s_typo_ascender) * scale;
@@ -321,7 +321,7 @@ impl Metrics {
       false => {}
     }
     if let (Ok(mvar), true) = (font.mvar(), !coords.is_empty()) {
-      use read_fonts::tables::mvar::tags::*;
+      use console_core_font_reading::tables::mvar::tags::*;
       let metric_delta = |tag| {
         ({
           let Ok(value) = mvar.metric_delta(tag, coords).unwrap_or_default().to_f64();
@@ -709,8 +709,8 @@ impl FixedScaleFactor {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::{NOTO_SANS_JP_CFF, SIMPLE_GLYF, VAZIRMATN_VAR};
-  use read_fonts::FontRef;
+  use console_core_font_fixtures::{NOTO_SANS_JP_CFF, SIMPLE_GLYF, VAZIRMATN_VAR};
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn metrics() {

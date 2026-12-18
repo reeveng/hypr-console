@@ -3083,7 +3083,7 @@ mod tests {
 
   #[test]
   fn read_pfb_raw_dicts() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFB);
+    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3102,7 +3102,7 @@ mod tests {
 
   #[test]
   fn read_pfa_raw_dicts() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3295,7 +3295,7 @@ mod tests {
 
   #[test]
   fn parse_base_dict_prefix() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3434,7 +3434,7 @@ mod tests {
 
   #[test]
   fn parse_subrs() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(raw_dicts) = RawDicts::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = crate::test_support::fixture_value(raw_dicts, "fixture value")?;
     let Ok(mut parser) = Parser::new(&dicts.private);
     let mut subrs = None;
@@ -3566,7 +3566,7 @@ mod tests {
 
   #[test]
   fn parse_charstrings() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(raw_dicts) = RawDicts::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = crate::test_support::fixture_value(raw_dicts, "fixture value")?;
     let Ok(mut parser) = Parser::new(&dicts.private);
     let mut charstrings = None;
@@ -3820,7 +3820,7 @@ mod tests {
   #[test]
   fn parse_type1_font_pfb() -> ::core::result::Result<(), crate::ps::error::Error> {
     let Ok(()) = check_type1_font(&match Type1Font::new(
-      font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFB,
+      console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB,
     ) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
@@ -3833,7 +3833,7 @@ mod tests {
   #[test]
   fn parse_type1_font_pfa() -> ::core::result::Result<(), crate::ps::error::Error> {
     let Ok(()) = check_type1_font(&match Type1Font::new(
-      font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA,
+      console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA,
     ) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
@@ -3897,7 +3897,7 @@ mod tests {
   #[test]
   fn parse_encoding() -> ::core::result::Result<(), crate::test_support::Failure> {
     let fixture_value = crate::test_support::fixture_value(
-      Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
+      Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
       "fixture value",
     )?;
     assert!(matches!(
@@ -4017,7 +4017,7 @@ mod tests {
   #[test]
   fn eval_charstrings() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
+      Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
       "fixture value",
     )?;
     let expected_eval_prefix = [
@@ -4052,7 +4052,7 @@ mod tests {
       commands.0.clear();
       crate::test_support::fixture_value(
         font.evaluate_charstring(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(gid),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(gid),
           &mut commands,
         ),
         "fixture value",
@@ -4066,7 +4066,7 @@ mod tests {
 
   #[test]
   fn eval_charstring_widths() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let font = Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA)?;
+    let font = Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA)?;
     let expected_widths = [
       600.0, 793.0, 369.0, 320.0, 578.0, 708.0, 1002.0, 663.0, 680.0,
     ];
@@ -4090,7 +4090,7 @@ mod tests {
 
   #[test]
   fn csctx_seac_components() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA)?;
+    let font = Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA)?;
 
     let x_code = 120;
     let i_code = 105;
@@ -4115,7 +4115,7 @@ mod tests {
   #[test]
   fn csctx_subrs() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
+      Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
       "fixture value",
     )?;
     assert!(!font.subrs.index.is_empty());
@@ -4146,7 +4146,7 @@ mod tests {
   #[test]
   fn encoding_mapping() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
+      Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
       "fixture value",
     )?;
     let encoding = crate::test_support::fixture_value(font.encoding(), "fixture value")?;

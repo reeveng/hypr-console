@@ -831,8 +831,8 @@ mod tests {
     for (left, right, value) in EXPECTED.iter().copied() {
       assert_eq!(
         format0.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
         ),
         Some(value),
         "left = {left}, right = {right}"
@@ -943,8 +943,8 @@ mod tests {
     for (left, right, value) in expected.iter().copied() {
       assert_eq!(
         format2.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
         ),
         Some(value),
         "left = {left}, right = {right}"
@@ -1033,7 +1033,7 @@ mod tests {
 
   #[test]
   fn format_3() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend([5u16]);
     buf.extend([4u8]);
     buf.extend([3u8]);
@@ -1081,8 +1081,8 @@ mod tests {
     for (left, right, value) in EXPECTED {
       assert_eq!(
         format3.kerning(
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
         ),
         Some(value),
         "left = {left}, right = {right}"

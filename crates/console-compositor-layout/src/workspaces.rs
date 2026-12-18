@@ -1,6 +1,8 @@
 //! Workspace membership, focus history, and per-workspace fullscreen state.
 //! Window IDs and the output rectangle are supplied by the compositor.
+//! Moving a visible workspace to another output exchanges the two views.
 
+use crate::workspace::Beside;
 use crate::{BranchChange, LayoutError, Tile, Workspace};
 use alloc::{
   collections::{BTreeMap, btree_map::Entry},
@@ -13,9 +15,11 @@ use console_core_never::Never;
 use core::cmp::Ordering;
 
 mod identity;
+mod pinning;
 pub use identity::{
   InvalidWorkspaceName, SpecialWorkspace, WorkspaceId, WorkspaceName, WorkspaceOffsetError,
 };
+pub use pinning::{PinError, Pinning};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Visit {
@@ -50,6 +54,16 @@ pub enum WindowPlacement {
 }
 
 pub enum Request {
+  ToOutput {
+    workspace: WorkspaceId,
+    output: OutputId,
+  },
+  ToRoot(u64),
+  Beside {
+    window: u64,
+    anchor: u64,
+    side: Direction,
+  },
   SelectOutput(OutputId),
   Add {
     window: u64,
@@ -137,6 +151,7 @@ struct Group {
 }
 
 struct FloatingWindow {
+  pinning: Pinning,
   window: u64,
   area: Rectangle<i32>,
 }
@@ -177,7 +192,11 @@ impl Group {
     match placement {
       WindowPlacement::Tiled => self.tree.insert(window, self.focus_history.last().copied()),
       WindowPlacement::Floating(area) => {
-        self.floating.push(FloatingWindow { window, area });
+        self.floating.push(FloatingWindow {
+          window,
+          area,
+          pinning: Pinning::Free,
+        });
         Ok(())
       }
     }
@@ -219,7 +238,11 @@ impl Group {
           Some(entry) => entry.area = area,
           None => {
             let Ok(()) = self.tree.remove(window);
-            self.floating.push(FloatingWindow { window, area });
+            self.floating.push(FloatingWindow {
+              window,
+              area,
+              pinning: Pinning::Free,
+            });
           }
         }
 
@@ -586,8 +609,66 @@ impl Workspaces {
     Ok(self.groups.keys())
   }
 
+  pub fn preselect(&mut self, direction: Option<Direction>) -> Result<(), Never> {
+    let Ok(foreground) = self.foreground();
+    let workspace = foreground.clone();
+    let Ok(group) = open_group(&mut self.groups, workspace);
+
+    group.tree.preselect(direction)
+  }
+
   pub fn request(&mut self, request: Request) -> Result<Effect, Rejected> {
     match request {
+      Request::ToOutput { workspace, output } => self.to_output(workspace, output),
+      Request::ToRoot(window) => {
+        let workspace = self
+          .membership
+          .get(&window)
+          .ok_or(Rejected::UnknownWindow)?;
+        let group = self
+          .groups
+          .get_mut(workspace)
+          .ok_or(Rejected::UnknownWindow)?;
+        let Ok(()) = group.set_placement(window, WindowPlacement::Tiled);
+        let Ok(()) = group.tree.raise_to_root(window);
+        Ok(Effect::Arrange)
+      }
+      Request::Beside {
+        window,
+        anchor,
+        side,
+      } => {
+        let workspace = self
+          .membership
+          .get(&anchor)
+          .cloned()
+          .ok_or(Rejected::UnknownWindow)?;
+
+        match window.cmp(&anchor) {
+          Ordering::Equal => return Ok(Effect::Unchanged),
+          Ordering::Less | Ordering::Greater => {}
+        }
+
+        let Ok(floating) = self.floating(anchor);
+        let placement = floating.map_or(WindowPlacement::Tiled, WindowPlacement::Floating);
+
+        match placement {
+          WindowPlacement::Floating(_) => return Err(Rejected::FloatingWindow),
+          WindowPlacement::Tiled => {}
+        }
+
+        let _moved = self.move_window(window, workspace.clone(), Visit::Stay)?;
+        let group = self
+          .groups
+          .get_mut(&workspace)
+          .ok_or(Rejected::UnknownWindow)?;
+        let Ok(()) = group.set_placement(window, WindowPlacement::Tiled);
+        let Ok(()) = group.tree.beside(Beside { window, anchor, side });
+        let Ok(()) = group.remember(window);
+        Ok(Effect::Visibility {
+          moved: Some(window),
+        })
+      }
       Request::SelectOutput(id) => self.select_output(id),
       Request::Add { window, mode } => {
         let Ok(current) = self.foreground();
@@ -736,7 +817,14 @@ impl Workspaces {
     };
 
     let Ok(_active) = open_group(&mut self.groups, workspace.clone());
+    let Ok(pins) = Self::take_pins(&mut self.groups, &self.current.active);
     let previous = core::mem::replace(&mut self.current.active, workspace);
+    let Ok(()) = Self::place_pins(
+      &mut self.groups,
+      &mut self.membership,
+      &self.current.active,
+      pins,
+    );
     let Ok(()) = self.prune(&previous);
     self.current.previous = Some(previous);
 
@@ -969,6 +1057,53 @@ impl Workspaces {
     }
 
     Ok(positions)
+  }
+
+  fn to_output(&mut self, workspace: WorkspaceId, output: OutputId) -> Result<Effect, Rejected> {
+    let Ok(previous) = self.selected_output();
+    let Ok(owner) = self.workspace_output(&workspace);
+    let _selected = self.select_output(output)?;
+
+    match (owner, owner.cmp(&Some(output))) {
+      (Some(id), Ordering::Less | Ordering::Greater) => {
+        let other = self
+          .other_outputs
+          .get_mut(&id)
+          .ok_or(Rejected::UnknownOutput)?;
+
+        match workspace {
+          WorkspaceId::Special(_) => {
+            core::mem::swap(&mut other.special, &mut self.current.special)
+          }
+          WorkspaceId::Number(_) | WorkspaceId::Named(_) => {
+            let Ok(here) = Self::take_pins(&mut self.groups, &self.current.active);
+            let Ok(there) = Self::take_pins(&mut self.groups, &other.active);
+            core::mem::swap(&mut other.active, &mut self.current.active);
+            let Ok(()) = Self::place_pins(
+              &mut self.groups,
+              &mut self.membership,
+              &self.current.active,
+              here,
+            );
+            let Ok(()) =
+              Self::place_pins(&mut self.groups, &mut self.membership, &other.active, there);
+          }
+        }
+      }
+      (Some(_), Ordering::Equal) => {}
+      (None, _) => {
+        let Ok(_changed) = self.show(workspace);
+      }
+    }
+
+    match previous {
+      Some(id) => {
+        let _restored = self.select_output(id)?;
+      }
+      None => {}
+    }
+
+    Ok(Effect::Visibility { moved: None })
   }
 
   fn select_output(&mut self, id: OutputId) -> Result<Effect, Rejected> {

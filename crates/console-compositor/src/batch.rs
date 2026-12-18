@@ -42,6 +42,21 @@ pub fn ask_together<
 {
   use crate::Effect;
   move |connection: &mut CompositorConnection| {
+    let Ok(native) = connection.native_control();
+
+    match native {
+      Some(endpoint) => {
+        let (shell, _) = crate::native::snapshot(&endpoint)
+          .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
+        let a = FirstQuestion::from_shell(&shell)
+          .map_err(|why| Error::Question(HyprctlError::Console(FirstQuestion::ASKED, why)))?;
+        let b = SecondQuestion::from_shell(&shell)
+          .map_err(|why| Error::Question(HyprctlError::Console(SecondQuestion::ASKED, why)))?;
+        return Ok((a, b));
+      }
+      None => {}
+    }
+
     let at = socket::socket(socket::Socket::Requests)
       .run(connection)
       .map_err(|fault| Error::Socket(socket::SocketError::Unplaced(fault)))?;

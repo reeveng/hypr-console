@@ -34,7 +34,7 @@ use console_core_effect::portable;
 use console_core_finite_numbers::FiniteF32;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, fixed_index, toward_zero_i32};
+use console_core_number_conversion::{fitted, fixed_index, index, toward_zero_i32};
 use console_core_screen_orientation::PictureTransform;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::{Duration, MonotonicClock};
@@ -50,7 +50,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod cursor;
 pub use cursor::CursorImage;
 use cursor::CursorRevision;
+pub(crate) mod color;
 mod data_transfer;
+#[cfg(feature = "kms")]
+pub(crate) mod explicit_sync;
 mod floating_input;
 pub mod foreign_toplevels;
 pub mod frame_feedback;
@@ -118,6 +121,9 @@ enum BufferHistory {
 }
 
 struct Surface {
+  color: color::Color,
+  #[cfg(feature = "kms")]
+  explicit_sync: Option<explicit_sync::Synchronization>,
   wire: wl_surface::WlSurface,
   role: Role,
   children: Stack,
@@ -141,6 +147,23 @@ struct Surface {
   revision: u64,
   pending_origin: Option<Point<i32>>,
   window_origin: Option<Point<i32>>,
+  pending_buffer_damage: PendingDamage,
+  pending_surface_damage: PendingDamage,
+  damage: Option<Rectangle<u32>>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum PendingDamage {
+  #[default]
+  Empty,
+  Region(Rectangle<u32>),
+  Full,
+}
+
+#[derive(Clone, Copy)]
+enum BufferUpdate {
+  Unchanged,
+  Updated(Option<Rectangle<u32>>),
 }
 
 #[derive(Clone, Copy)]
@@ -175,6 +198,7 @@ enum Content {
   #[default]
   Unchanged,
   Pixels(Frame),
+  Updated(Option<Rectangle<u32>>),
   Unmap,
 }
 
@@ -206,7 +230,7 @@ impl<'desktop> PictureRoot<'desktop> {
 
   fn visibility(self, desktop: &Desktop) -> Result<Visibility, Never> {
     match self {
-      Self::Window(window) => desktop.window_visibility(window.id),
+      Self::Window(window) => desktop.window_visibility(window.managed.id),
       Self::Surface(_) => Ok(Visibility::Interactive),
     }
   }
@@ -237,21 +261,12 @@ impl Default for TilingAppearance {
   }
 }
 
-struct Window {
-  id: u64,
-  surface: wl_surface::WlSurface,
-  shell: xdg_surface::XdgSurface,
-  toplevel: xdg_toplevel::XdgToplevel,
-  phase: Phase,
-  area: Rectangle<i32>,
-  mode: WindowMode,
-  activation: Activation,
-  app_id: String,
-  title: String,
-  frame: Option<Frame>,
-  revision: u64,
-}
+mod rules;
+mod window;
+pub(crate) mod xwayland;
+use window::Window;
 
+#[derive(Clone, Copy)]
 enum MappingChange {
   Mapped,
   Unmapped,
@@ -260,6 +275,7 @@ enum MappingChange {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct SceneRevision {
+  gains: [u16; 3],
   geometry: OutputGeometry,
   origin: Point<i32>,
   protection: LockStatus,
@@ -278,7 +294,8 @@ impl SceneRevision {
 
   fn same_output(&self, before: &Self) -> Result<Equality, Never> {
     Ok(Equality::from(
-      self.geometry == before.geometry
+      self.gains == before.gains
+        && self.geometry == before.geometry
         && self.origin == before.origin
         && self.protection == before.protection,
     ))
@@ -307,6 +324,29 @@ struct PictureRevision {
   transform: PictureTransform,
   source: Option<Rectangle<f64>>,
   border: Option<Border>,
+  buffer_size: Size<u32>,
+  damage: Option<Rectangle<u32>>,
+}
+
+fn serialize_pinning<S: serde::Serializer>(
+  pin: &workspaces::Pinning,
+  serializer: S,
+) -> Result<S::Ok, S::Error> {
+  serializer.serialize_bool(*pin == workspaces::Pinning::Pinned)
+}
+
+#[derive(Serialize)]
+pub struct ShellWindow<'window> {
+  #[serde(flatten)]
+  snapshot: WindowSnapshot<'window>,
+  #[serde(serialize_with = "serialize_pinning")]
+  pinned: workspaces::Pinning,
+  first_title: &'window str,
+  first_app_id: &'window str,
+  pid: Option<i32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  tag: Option<&'window str>,
+  output: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -341,6 +381,20 @@ impl From<SnapshotPlacement> for bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
+  Pending,
+  Current,
+}
+
+#[doc = "Pending work in increasing order. New pixel damage must preserve an outstanding output membership check."]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SceneChange {
+  Current,
+  Pixels,
+  Visibility,
+}
+
+#[derive(Clone, Copy)]
+enum FocusRefresh {
   Pending,
   Current,
 }
@@ -385,11 +439,20 @@ pub struct Desktop {
   touchscreens: BTreeMap<String, touch::TouchscreenRoute>,
   output_events: output::Announcements,
   feedback: frame_feedback::Feedbacks,
+  pub(crate) colors: color::Outputs,
+  pixel_conversion: color::Conversion,
+  #[cfg(feature = "kms")]
+  timelines: Option<console_operating_system_linux::kms::Timelines>,
   pub(crate) graphics_buffer_importer: Option<Box<dyn crate::graphics_buffers::Importer>>,
   pub(crate) graphics_buffer_parameters: crate::graphics_buffers::Parameters,
-  surfaces: Vec<(ObjectId, Surface)>,
+  surfaces: Surfaces,
   pub(crate) regions: Regions,
+  read_timing: window::ReadTiming,
   windows: Vec<Window>,
+  x11_surfaces: HashMap<ObjectId, xwayland::Association>,
+  rules: rules::Rules,
+  pub gains: [u16; 3],
+  pub property_revision: u64,
   foreign_toplevels: foreign_toplevels::Announcements,
   popups: Vec<Popup>,
   pub(crate) positioners: crate::popup::Positioners,
@@ -404,14 +467,17 @@ pub struct Desktop {
   pointer: Presence,
   constraints: pointer_constraints::Constraints,
   focus_policy: FocusPolicy,
+  focus_refresh: FocusRefresh,
   workspaces: Workspaces,
   shortcuts: Shortcuts<u16, Binding>,
+  configured: Bindings,
+  pub controller: crate::control::Controller,
   pending_scripts: Vec<ScriptId>,
   floating_drag: Drag<u16>,
   arrangement: Arrangement,
   serial: u32,
   next_window: u64,
-  paint: Paint,
+  change: SceneChange,
   pub seat: Option<Seat>,
   pub clipboard: Clipboard,
   pub captures: crate::screencopy::Captures,
@@ -436,7 +502,7 @@ impl Desktop {
   pub fn new(output: OutputMode) -> Result<Self, Never> {
     let Ok(workspaces) = Workspaces::new();
     let Ok(bindings) = default_bindings();
-    let Ok(shortcuts) = Shortcuts::new(bindings);
+    let Ok(shortcuts) = Shortcuts::new(bindings.clone());
     let Ok(primary) = output::Display::new(
       output::OutputSpec {
         id: OutputId::PRIMARY,
@@ -456,11 +522,20 @@ impl Desktop {
       touchscreens: BTreeMap::new(),
       output_events: output::Announcements::default(),
       feedback: frame_feedback::Feedbacks::default(),
+      colors: color::Outputs::default(),
+      pixel_conversion: color::Conversion::default(),
+      #[cfg(feature = "kms")]
+      timelines: None,
       graphics_buffer_importer: None,
       graphics_buffer_parameters: crate::graphics_buffers::Parameters::default(),
-      surfaces: Vec::new(),
+      surfaces: Surfaces::default(),
       regions: Regions::default(),
+      read_timing: window::ReadTiming::OnCommit,
       windows: Vec::new(),
+      x11_surfaces: HashMap::new(),
+      rules: rules::Rules::default(),
+      gains: [256; 3],
+      property_revision: 0,
       foreign_toplevels: foreign_toplevels::Announcements::default(),
       popups: Vec::new(),
       positioners: crate::popup::Positioners::default(),
@@ -475,14 +550,17 @@ impl Desktop {
       pointer: Presence::Present,
       constraints: pointer_constraints::Constraints::default(),
       focus_policy: FocusPolicy::default(),
+      focus_refresh: FocusRefresh::Pending,
       workspaces,
       shortcuts,
+      configured: bindings,
+      controller: crate::control::Controller::default(),
       pending_scripts: Vec::new(),
       floating_drag: Drag::Idle,
       arrangement: Arrangement::Current,
       serial: 0,
       next_window: 0,
-      paint: Paint::Pending,
+      change: SceneChange::Visibility,
       seat: None,
       clipboard: Clipboard::default(),
       captures: crate::screencopy::Captures::default(),
@@ -498,7 +576,7 @@ impl Desktop {
       Equality::Unequal => {
         self.tiling_appearance = appearance;
         self.arrangement = Arrangement::Pending;
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
     }
 
@@ -512,13 +590,16 @@ impl Desktop {
   }
 
   pub fn add_surface(&mut self, surface: &wl_surface::WlSurface) -> Result<(), Never> {
-    self.surfaces.push((
+    self.surfaces.entries.push((
       surface.id(),
       Surface {
         wire: surface.clone(),
         role: Role::Unassigned,
         children: Stack::default(),
         pending: Attachment::Unchanged,
+        #[cfg(feature = "kms")]
+        explicit_sync: None,
+        color: color::Color::default(),
         pending_offset: Point::default(),
         buffer_history: BufferHistory::NeverAttached,
         pending_scale: 1,
@@ -538,6 +619,9 @@ impl Desktop {
         revision: 0,
         pending_origin: None,
         window_origin: None,
+        pending_buffer_damage: PendingDamage::Empty,
+        pending_surface_damage: PendingDamage::Empty,
+        damage: None,
       },
     ));
 
@@ -545,7 +629,7 @@ impl Desktop {
   }
 
   pub fn room_for_surface(&self) -> Result<(), Rejected> {
-    let Ok(count) = fixed_index(self.surfaces.len());
+    let Ok(count) = fixed_index(self.surfaces.entries.len());
     (count < MAX_SURFACES)
       .then_some(())
       .ok_or(Rejected::SurfaceLimit)
@@ -577,27 +661,26 @@ impl Desktop {
     slot.role = Role::Toplevel;
     self.next_window = self.next_window.saturating_add(1);
     let Ok(initial) = Toplevel::initialize(&(), None);
+    let Ok(managed) = console_compositor_core::window::ManagedWindow::new(self.next_window);
     let mut window = Window {
-      id: self.next_window,
+      pending_buffer: None,
+      managed,
+      #[cfg(feature = "kms")]
+      scanout: None,
       surface,
-      shell,
-      toplevel,
+      protocol: window::Protocol::Xdg { shell, toplevel },
       phase: initial.state,
-      area: Rectangle::default(),
-      mode: WindowMode::Tiled,
-      activation: Activation::Inactive,
-      app_id: String::new(),
-      title: String::new(),
       frame: None,
       revision: 0,
     };
-    let Ok(()) = window.perform(initial.effect, None);
+    let Ok(_) = window.perform(initial.effect, None);
     self.windows.push(window);
 
     Ok(())
   }
 
   pub fn forget_surface(&mut self, id: ObjectId) -> Result<(), Never> {
+    let _association = self.x11_surfaces.remove(&id);
     let Ok(()) = self.feedback.forget(&id);
     let Ok(()) = self.remove_surface_constraint(&id);
     let Ok(()) = self.cancel_touch(Cancel::Surface(&id));
@@ -609,11 +692,11 @@ impl Desktop {
     let Ok(()) = self.forget_lock_surface(&id);
     let Ok(()) = self.idle.forget_surface(&id);
 
-    for (_, slot) in &mut self.surfaces {
+    for (_, slot) in &mut self.surfaces.entries {
       let Ok(()) = slot.children.remove(&id);
     }
 
-    self.surfaces.retain(|(key, _)| *key != id);
+    self.surfaces.entries.retain(|(key, _)| *key != id);
 
     let removed = self
       .windows
@@ -622,23 +705,23 @@ impl Desktop {
 
     match removed {
       Some(window) => {
-        let Ok(()) = self.end_window_mapping(window.id);
-        let _removed = self.workspace_request(workspaces::Request::Remove { window: window.id });
+        let Ok(()) = self.end_window_mapping(window.managed.id);
+        let _removed = self.workspace_request(workspaces::Request::Remove {
+          window: window.managed.id,
+        });
       }
       ::core::option::Option::None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(())
   }
 
   pub fn forget_window(&mut self, id: ObjectId) -> Result<(), Never> {
-    match self
-      .windows
-      .iter()
-      .find(|window| window.toplevel.id() == id)
-    {
+    match self.windows.iter().find(
+      |window| matches!(&window.protocol,window::Protocol::Xdg{toplevel,..} if toplevel.id()==id),
+    ) {
       Some(window) => {
         let surface = window.surface.id();
         let Ok(()) = self.cancel_touch(Cancel::Surface(&surface));
@@ -650,18 +733,20 @@ impl Desktop {
 
     let removed = self
       .windows
-      .extract_if(.., |window| window.toplevel.id() == id)
+      .extract_if(.., |window| matches!(&window.protocol,window::Protocol::Xdg{toplevel,..} if toplevel.id()==id))
       .next();
 
     match removed {
       Some(window) => {
-        let Ok(()) = self.end_window_mapping(window.id);
-        let _removed = self.workspace_request(workspaces::Request::Remove { window: window.id });
+        let Ok(()) = self.end_window_mapping(window.managed.id);
+        let _removed = self.workspace_request(workspaces::Request::Remove {
+          window: window.managed.id,
+        });
       }
       ::core::option::Option::None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(())
   }
@@ -777,7 +862,7 @@ impl Desktop {
       None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(())
   }
@@ -876,18 +961,18 @@ impl Desktop {
     &self,
     child: &ObjectId,
   ) -> core::result::Result<Synchronization, console_core_never::Never> {
-    let mut current = Some(child.clone());
+    let mut current = Some(child);
 
     for _ in 0..MAX_SURFACES {
       let candidate = match current {
         Some(candidate) => candidate,
         None => return Ok(Synchronization::Independent),
       };
-      let Ok(surface_ref) = self.surface_ref(&candidate);
+      let Ok(surface_ref) = self.surface_ref(candidate);
       current = match surface_ref.map(|surface| &surface.role) {
         Some(Role::Subsurface(Some(link))) => match link.synchronization {
           Synchronization::Synchronized => return Ok(Synchronization::Synchronized),
-          Synchronization::Independent => Some(link.parent.clone()),
+          Synchronization::Independent => Some(&link.parent),
         },
         Some(
           Role::Unassigned
@@ -918,6 +1003,44 @@ impl Desktop {
       None => Attachment::Detach,
     };
     slot.pending_offset = offset;
+
+    Ok(())
+  }
+
+  pub fn damage_buffer(
+    &mut self,
+    surface: &wl_surface::WlSurface,
+    area: Rectangle<i32>,
+  ) -> Result<(), Rejected> {
+    let slot = self.surface(surface.id())?;
+    let Ok(clipped) = clip_signed_damage(area);
+
+    match clipped {
+      Some(rect) => {
+        let Ok(merged) = merge_damage(slot.pending_buffer_damage, rect);
+        slot.pending_buffer_damage = merged;
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  pub fn damage_surface(
+    &mut self,
+    surface: &wl_surface::WlSurface,
+    area: Rectangle<i32>,
+  ) -> Result<(), Rejected> {
+    let slot = self.surface(surface.id())?;
+    let Ok(clipped) = clip_signed_damage(area);
+
+    match clipped {
+      Some(rect) => {
+        let Ok(merged) = merge_damage(slot.pending_surface_damage, rect);
+        slot.pending_surface_damage = merged;
+      }
+      None => {}
+    }
 
     Ok(())
   }
@@ -979,15 +1102,37 @@ impl Desktop {
     display: &DisplayHandle,
   ) -> Result<(), Rejected> {
     let id = surface.id();
-    let old_buffer = self
-      .windows
-      .iter()
-      .find(|window| window.surface == *surface)
-      .and_then(|window| window.frame.as_ref())
-      .map(|frame| frame.size);
-    let slot = self.surface(id.clone())?;
+    let old_buffer = || {
+      self
+        .windows
+        .iter()
+        .find(|window| window.surface == *surface)
+        .and_then(|window| window.frame.as_ref())
+        .map(|frame| frame.size)
+    };
+    let Ok(found) = self.surfaces.get_mut(&id);
+    let slot = found.ok_or(Rejected::UnknownSurface)?;
     let pending = core::mem::take(&mut slot.pending);
     let pending_offset = core::mem::take(&mut slot.pending_offset);
+    let Ok(()) = slot.color.commit(surface);
+    #[cfg(feature = "kms")]
+    let mut release_point = match &mut slot.explicit_sync {
+      None => None,
+      Some(points) => match points.acquire(&pending) {
+        Ok(release) => release,
+        Err(fault) => {
+          match fault {
+            explicit_sync::Fault::Protocol => {}
+            explicit_sync::Fault::Wait(error) => {
+              console_core_logging::warn!("could not wait for DMA buffer: {error}")
+            }
+          }
+
+          let Ok(()) = release(pending);
+          return Ok(());
+        }
+      },
+    };
     let dimensions = match &pending {
       Attachment::Buffer(buffer) => {
         let Ok(graphics_size) = crate::graphics_buffers::size(buffer);
@@ -1004,7 +1149,11 @@ impl Desktop {
       Attachment::Unchanged => match &slot.cached {
         Content::Pixels(frame) => Some(frame.size),
         Content::Unmap => None,
-        Content::Unchanged => slot.frame.as_ref().map(|frame| frame.size).or(old_buffer),
+        Content::Updated(_) | Content::Unchanged => slot
+          .frame
+          .as_ref()
+          .map(|frame| frame.size)
+          .or_else(old_buffer),
       },
     };
 
@@ -1025,6 +1174,16 @@ impl Desktop {
       },
       None => {}
     }
+
+    let pending_buffer_damage = core::mem::take(&mut slot.pending_buffer_damage);
+    let pending_surface_damage = core::mem::take(&mut slot.pending_surface_damage);
+    let Ok(damage) = resolve_pending_damage(
+      pending_buffer_damage,
+      pending_surface_damage,
+      slot.pending_scale,
+      slot.pending_transform,
+      slot.pending_view,
+    );
 
     slot.cached_view = Some(ViewportCommit {
       view: slot.pending_view,
@@ -1073,12 +1232,14 @@ impl Desktop {
       ) => {}
     }
 
+    let subsurface = Presence::from(matches!(slot.role, Role::Subsurface(Some(_))));
+
     match &slot.role {
       Role::Unassigned | Role::Subsurface(Some(_)) | Role::Cursor(_) | Role::DragIcon(_) => {
         let copied = match &pending {
           Attachment::Unchanged => Content::Unchanged,
           Attachment::Buffer(buffer) => {
-            let Ok(frame) = copy_surface_buffer(surface, buffer);
+            let Ok(frame) = copy_surface_buffer(surface, buffer, &self.pixel_conversion);
 
             match frame {
               Some(frame_2) => Content::Pixels(frame_2),
@@ -1090,19 +1251,42 @@ impl Desktop {
 
         match copied {
           Content::Unchanged => {}
-          content @ (Content::Pixels(_) | Content::Unmap) => slot.cached = content,
+          content @ (Content::Pixels(_) | Content::Updated(_) | Content::Unmap) => {
+            slot.cached = content
+          }
         }
 
         let Ok(()) = release(pending);
       }
       Role::Toplevel => {
-        let Ok(()) = self.commit_window(surface, pending, display);
+        #[cfg(feature = "kms")]
+        let supplied = matches!(pending, Attachment::Buffer(_));
+        let Ok(()) = self.commit_window(surface, pending, dimensions, damage, display);
+
+        #[cfg(feature = "kms")]
+        {
+          let lease = match Equality::from(supplied && release_point.is_some()) {
+            Equality::Equal => self
+              .windows
+              .iter_mut()
+              .find(|window| window.surface == *surface)
+              .and_then(|window| window.scanout.as_mut()),
+            Equality::Unequal => None,
+          };
+
+          match (lease, release_point.take()) {
+            (Some(buffer), Some(point)) => {
+              let Ok(()) = buffer.hold(point);
+            }
+            _ => {}
+          }
+        }
       }
       Role::Popup => {
-        let Ok(()) = self.commit_popup(surface, pending);
+        let Ok(()) = self.commit_popup(surface, pending, damage);
       }
       Role::Layer => {
-        let Ok(()) = self.commit_layer(surface, pending);
+        let Ok(()) = self.commit_layer(surface, pending, damage);
       }
       Role::Lock => {
         let Ok(()) = self.commit_lock_surface(surface, pending);
@@ -1112,9 +1296,13 @@ impl Desktop {
       }
     }
 
+    let Ok(()) = self.commit_x11_serial(&id, surface);
     let Ok(()) = self.feedback.committed(&id);
     let Ok(()) = self.constraints.commit(&id);
-    let Ok(synchronization) = self.synchronization(&id);
+    let Ok(synchronization) = match subsurface {
+      Presence::Present => self.synchronization(&id),
+      Presence::Absent => Ok(Synchronization::Independent),
+    };
 
     match synchronization {
       Synchronization::Independent => {
@@ -1130,6 +1318,8 @@ impl Desktop {
     &mut self,
     surface: &wl_surface::WlSurface,
     pending: Attachment,
+    dimensions: Option<Size<u32>>,
+    damage: Option<Rectangle<u32>>,
     display: &DisplayHandle,
   ) -> Result<(), Never> {
     let window = match self
@@ -1142,21 +1332,44 @@ impl Desktop {
     };
 
     let previous = window.phase;
-    let Ok(mapping) = window.commit(pending);
-    let id = window.id;
+    let Ok(timing) = self
+      .read_timing
+      .for_update(window.frame.as_ref(), dimensions, damage);
+    let Ok((mapping, update)) = window.commit(timing, pending, damage, &self.pixel_conversion);
+    let id = window.managed.id;
+    let current_phase = window.phase;
+    let current_mode = window.managed.desired.mode;
 
     match mapping {
       MappingChange::Mapped => {
+        self.change = SceneChange::Visibility;
+        let Ok(()) = window.managed.mapped();
         let Ok(()) = self.foreign_toplevels.mapped(display, window);
       }
       MappingChange::Unmapped | MappingChange::Unchanged => {}
     }
 
-    match (previous, window.phase) {
+    let surface_id = surface.id();
+    let Ok(slot) = self.surface_mut(&surface_id);
+
+    match (slot, mapping, update) {
+      (Some(surface_slot), MappingChange::Unmapped, _) => {
+        surface_slot.damage = None;
+      }
+      (Some(surface_slot), _, BufferUpdate::Updated(region)) => {
+        surface_slot.damage = region;
+      }
+      (Some(_), MappingChange::Mapped | MappingChange::Unchanged, BufferUpdate::Unchanged)
+      | (None, _, _) => {}
+    }
+
+    match (previous, current_phase) {
       (Phase::WaitingForCommit, Phase::WaitingForCommit) => {}
       (Phase::WaitingForCommit, _) => {
-        let mode = window.mode;
-        let _added = self.workspace_request(workspaces::Request::Add { window: id, mode });
+        let _added = self.workspace_request(workspaces::Request::Add {
+          window: id,
+          mode: current_mode,
+        });
       }
       (_, Phase::WaitingForCommit) => {
         let _removed = self.workspace_request(workspaces::Request::Remove { window: id });
@@ -1166,6 +1379,7 @@ impl Desktop {
 
     match mapping {
       MappingChange::Unmapped => {
+        self.change = SceneChange::Visibility;
         let Ok(()) = self.end_window_mapping(id);
         let detached = surface.id();
         let Ok(()) = self.cancel_touch(Cancel::Surface(&detached));
@@ -1173,6 +1387,7 @@ impl Desktop {
         let Ok(()) = self.dismiss_popup_children(&detached);
       }
       MappingChange::Mapped => {
+        let Ok(()) = self.apply_rules(id);
         let Ok(visibility) = self.window_visibility(id);
 
         match visibility {
@@ -1210,6 +1425,12 @@ impl Desktop {
     synchronization: Synchronization,
   ) -> Result<(), Never> {
     let Ok(children) = self.apply_surface_state(id);
+
+    match children.as_slice() {
+      [] => return Ok(()),
+      [_, ..] => {}
+    }
+
     let mut pending: Vec<_> = children
       .into_iter()
       .rev()
@@ -1258,23 +1479,36 @@ impl Desktop {
     let Ok(()) = self.feedback.applied(id);
     let Ok(()) = self.constraints.apply(id);
     let Ok(found) = self.surface_mut(id);
-    let (children, lost_buffer) = match found {
+    let (children, lost_buffer, change) = match found {
       Some(slot) => {
         let lost_buffer = match core::mem::take(&mut slot.cached) {
           Content::Pixels(frame) => {
             slot.frame = Some(frame);
+            slot.damage = None;
             slot.revision = slot.revision.wrapping_add(1);
 
             Presence::Absent
           }
-          Content::Unmap => Presence::from(slot.frame.take().is_some()),
+          Content::Updated(damage) => {
+            slot.damage = damage;
+            slot.revision = slot.revision.wrapping_add(1);
+
+            Presence::Absent
+          }
+          Content::Unmap => {
+            slot.damage = None;
+            Presence::from(slot.frame.take().is_some())
+          }
           Content::Unchanged => Presence::Absent,
         };
 
-        match core::mem::take(&mut slot.cached_input) {
-          RegionUpdate::Set(region) => slot.input_region = region,
-          RegionUpdate::Unchanged => {}
-        }
+        let cursor_change = match core::mem::take(&mut slot.cached_input) {
+          RegionUpdate::Set(region) => {
+            slot.input_region = region;
+            SceneChange::Visibility
+          }
+          RegionUpdate::Unchanged => SceneChange::Pixels,
+        };
 
         match slot.cached_view.take() {
           Some(view) => {
@@ -1293,11 +1527,17 @@ impl Desktop {
           .map(|entry| entry.surface.clone())
           .collect();
 
-        (children, lost_buffer)
+        let change = match (&slot.role, slot.window_origin, placed) {
+          (Role::Toplevel, None, []) => cursor_change,
+          _ => SceneChange::Visibility,
+        };
+
+        (children, lost_buffer, change)
       }
       None => return Ok(Vec::new()),
     };
-    self.paint = Paint::Pending;
+
+    self.change = self.change.max(change);
 
     match lost_buffer {
       Presence::Present => {
@@ -1321,23 +1561,22 @@ impl Desktop {
           &id,
           popup::Request::Acknowledge(serial),
           &Attachment::Unchanged,
+          None,
         );
         return Ok(());
       }
       ::core::option::Option::None => {}
     }
 
-    match self
-      .windows
-      .iter_mut()
-      .find(|window| window.shell == *shell)
-    {
+    match self.windows.iter_mut().find(
+      |window| matches!(&window.protocol,window::Protocol::Xdg{shell:wire,..} if wire==shell),
+    ) {
       Some(window) => {
         let Ok(()) = window.acknowledge(serial);
         let state = WindowState {
-          area: window.area,
-          mode: window.mode,
-          activation: window.activation,
+          area: window.managed.desired.area,
+          mode: window.managed.desired.mode,
+          activation: window.managed.desired.activation,
         };
         let Ok(()) = window.configure(state, &mut self.serial);
       }
@@ -1358,18 +1597,19 @@ impl Desktop {
     match self
       .windows
       .iter_mut()
-      .find(|window| window.toplevel == *toplevel)
+      .find(|window| matches!(&window.protocol,window::Protocol::Xdg{toplevel:wire,..} if wire==toplevel))
     {
       Some(window) => {
         let shortened: String = app_id.chars().take(128).collect();
 
-        match Equality::from(window.app_id == shortened) {
+        match Equality::from(window.managed.identity.app_id == shortened) {
           Equality::Equal => {}
           Equality::Unequal => {
-            window.app_id = shortened;
+            self.property_revision = self.property_revision.wrapping_add(1);
+            window.managed.identity.app_id = shortened;
             let Ok(()) = self.foreign_toplevels.property_changed(
-              window.id,
-              foreign_toplevels::Property::AppId(&window.app_id),
+              window.managed.id,
+              foreign_toplevels::Property::AppId(&window.managed.identity.app_id),
             );
           }
         }
@@ -1388,18 +1628,19 @@ impl Desktop {
     match self
       .windows
       .iter_mut()
-      .find(|window| window.toplevel == *toplevel)
+      .find(|window| matches!(&window.protocol,window::Protocol::Xdg{toplevel:wire,..} if wire==toplevel))
     {
       Some(window) => {
         let shortened: String = title.chars().take(512).collect();
 
-        match Equality::from(window.title == shortened) {
+        match Equality::from(window.managed.identity.title == shortened) {
           Equality::Equal => {}
           Equality::Unequal => {
-            window.title = shortened;
+            self.property_revision = self.property_revision.wrapping_add(1);
+            window.managed.identity.title = shortened;
             let Ok(()) = self
               .foreign_toplevels
-              .property_changed(window.id, foreign_toplevels::Property::Title(&window.title));
+              .property_changed(window.managed.id, foreign_toplevels::Property::Title(&window.managed.identity.title));
           }
         }
       }
@@ -1439,6 +1680,7 @@ impl Desktop {
       (Presence::Present, LockStatus::Locked) | (Presence::Absent, _) => None,
     };
 
+    self.change = SceneChange::Visibility;
     let positions = self.workspaces.arrange_outputs(|workspace| {
       let Ok(display) = self.workspace_display(workspace);
       let Ok(bounds) = display.area();
@@ -1462,6 +1704,8 @@ impl Desktop {
 
     match positions {
       Ok(tiles) => {
+        self.property_revision = self.property_revision.wrapping_add(1);
+
         for tile in tiles {
           let Ok(()) = self.configure_placed_window(tile, active);
         }
@@ -1496,7 +1740,7 @@ impl Desktop {
     };
     let window = match self
       .windows
-      .binary_search_by_key(&tile.window, |window| window.id)
+      .binary_search_by_key(&tile.window, |window| window.managed.id)
     {
       Ok(index) => self.windows.get_mut(index),
       Err(_insertion_index) => None,
@@ -1547,6 +1791,10 @@ impl Desktop {
     self.adjust_branch(BranchChange::Resize(RatioChange::To(ratio)))
   }
 
+  pub fn swap_split(&mut self) -> Result<(), Never> {
+    self.adjust_branch(BranchChange::Swap)
+  }
+
   pub fn toggle_split(&mut self) -> Result<(), Never> {
     self.adjust_branch(BranchChange::Toggle)
   }
@@ -1559,9 +1807,9 @@ impl Desktop {
     let window = self
       .windows
       .iter()
-      .find(|window| window.toplevel == *resource)
+      .find(|window| matches!(&window.protocol,window::Protocol::Xdg{toplevel:wire,..} if wire==resource))
       .ok_or(Rejected::UnknownWindow)?;
-    self.window_mode(window.id, mode)
+    self.window_mode(window.managed.id, mode)
   }
 
   pub fn window_mode(&mut self, id: u64, mode: WindowMode) -> Result<(), Rejected> {
@@ -1575,9 +1823,9 @@ impl Desktop {
         let window = self
           .windows
           .iter_mut()
-          .find(|window| window.id == id)
+          .find(|window| window.managed.id == id)
           .ok_or(Rejected::UnknownWindow)?;
-        let Ok(()) = window.remember_mode(mode);
+        let Ok(()) = window.managed.remember_mode(mode);
 
         Ok(())
       }
@@ -1629,25 +1877,50 @@ impl Desktop {
     }
 
     self.arrangement = Arrangement::Pending;
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     self.arranged()
   }
 
-  fn focused_window(&self) -> Result<Option<u64>, Never> {
+  pub fn paste_into(&mut self, id: u64) -> Result<(), ()> {
+    let Ok(down) = self.next_serial();
+    let Ok(up) = self.next_serial();
+    let Ok(foreground) = self.workspaces.foreground();
+    let Ok(focused) = self.workspace_focus(foreground);
+    let Ok(lock) = self.lock_status();
+
+    match (
+      lock,
+      &self.seat,
+      focused.filter(|window| window.managed.id == id),
+    ) {
+      (LockStatus::Unlocked, Some(seat), Some(window)) => seat.paste(&window.surface, [down, up]),
+      _ => Err(()),
+    }
+  }
+
+  pub fn focused_window(&self) -> Result<Option<u64>, Never> {
     let Ok(foreground) = self.workspaces.foreground();
     let Ok(window) = self.workspace_focus(foreground);
 
-    Ok(window.map(|window_2| window_2.id))
+    Ok(window.map(|window_2| window_2.managed.id))
   }
 
   pub fn refresh_clipboard(
     &mut self,
     display: &console_wayland::server::DisplayHandle,
   ) -> Result<(), Never> {
-    let Ok(focus) = self.clipboard_client();
+    let Ok(lock) = self.lock_status();
+    let Ok(()) = self.clipboard.refresh_watchers(display, lock);
+    let Ok(recipients) = self.clipboard.recipients();
 
-    self.clipboard.refresh(display, focus)
+    match recipients {
+      0 => Ok(()),
+      1.. => {
+        let Ok(focus) = self.clipboard_client();
+        self.clipboard.refresh(display, focus)
+      }
+    }
   }
 
   pub fn clipboard_client(&self) -> Result<Option<ClientId>, Never> {
@@ -1658,48 +1931,67 @@ impl Desktop {
       Ok(LockStatus::Unlocked) => {}
     }
 
-    let Ok(foreground) = self.workspaces.foreground();
-    let Ok(focused) = self.workspace_focus(foreground);
     let surface = match &self.seat {
       Some(seat) => {
         let Ok(keyboard_focus) = seat.keyboard_focus();
 
         keyboard_focus
       }
-      None => focused.map(|window| &window.surface),
+      None => {
+        let Ok(foreground) = self.workspaces.foreground();
+        let Ok(focused) = self.workspace_focus(foreground);
+
+        focused.map(|window| &window.surface)
+      }
     };
 
     Ok(surface.and_then(Resource::client).map(|client| client.id()))
   }
 
   pub fn snapshots(&self) -> Result<Vec<WindowSnapshot<'_>>, Never> {
+    let Ok(windows) = self.shell_windows();
+    Ok(windows.into_iter().map(|window| window.snapshot).collect())
+  }
+
+  pub fn shell_windows(&self) -> Result<Vec<ShellWindow<'_>>, Never> {
     Ok(
       self
         .windows
         .iter()
         .filter_map(|window| {
           window.frame.as_ref()?;
-          let Ok(location) = self.workspaces.workspace_of(window.id);
+          let Ok(location) = self.workspaces.workspace_of(window.managed.id);
           let workspace = location?;
-          let Ok(floating) = self.workspaces.floating(window.id);
-          let Ok(mapping) = self.foreign_toplevels.mapping(window.id);
-          Some(WindowSnapshot {
-            id: window.id,
-            app_id: &window.app_id,
-            title: &window.title,
-            identifier: mapping.map(|mapping_2| {
-              let Ok(identifier) = mapping_2.identifier();
-              identifier
-            }),
-            workspace: WorkspaceReference(workspace),
-            floating: match floating {
-              Some(_placement) => SnapshotPlacement::Floating,
-              None => SnapshotPlacement::Tiled,
+          let Ok(floating) = self.workspaces.floating(window.managed.id);
+          let Ok(pinning) = self.workspaces.pinning(window.managed.id);
+          let Ok(mapping) = self.foreign_toplevels.mapping(window.managed.id);
+          let Ok(output) = self.window_display(window.managed.id);
+          let Ok(pid) = window.process();
+          Some(ShellWindow {
+            pinned: pinning,
+            first_title: &window.managed.initial.title,
+            first_app_id: &window.managed.initial.app_id,
+            pid,
+            tag: window.managed.tag.as_deref(),
+            output: output.id.0,
+            snapshot: WindowSnapshot {
+              id: window.managed.id,
+              app_id: &window.managed.identity.app_id,
+              title: &window.managed.identity.title,
+              identifier: mapping.map(|mapping_2| {
+                let Ok(identifier) = mapping_2.identifier();
+                identifier
+              }),
+              workspace: WorkspaceReference(workspace),
+              floating: match floating {
+                Some(_placement) => SnapshotPlacement::Floating,
+                None => SnapshotPlacement::Tiled,
+              },
+              x: window.managed.desired.area.origin.x,
+              y: window.managed.desired.area.origin.y,
+              width: window.managed.desired.area.size.width,
+              height: window.managed.desired.area.size.height,
             },
-            x: window.area.origin.x,
-            y: window.area.origin.y,
-            width: window.area.size.width,
-            height: window.area.size.height,
           })
         })
         .collect(),
@@ -1796,16 +2088,60 @@ impl Desktop {
     Ok(scene)
   }
 
+  #[cfg(feature = "vulkan")]
   pub fn render_commands(
     &self,
     display: output::Display,
+  ) -> Result<impl Iterator<Item = Draw<&Frame>> + '_, Never> {
+    self.commands_for(display, crate::presentation::Audience::Display)
+  }
+
+  pub fn commands_for(
+    &self,
+    display: output::Display,
+    audience: crate::presentation::Audience,
   ) -> Result<impl Iterator<Item = Draw<&Frame>> + '_, Never> {
     let background = match self.lock_status() {
       Ok(LockStatus::Locked) => [0, 0, 0],
       Ok(LockStatus::Unlocked) => [0x11, 0x0b, 0x12],
     };
-    let Ok(windows) = self.pictures_on(display.id);
-    let commands = windows.into_iter().flat_map(move |picture| {
+    let Ok(mut windows) = self.pictures_on(display.id);
+
+    match audience {
+      crate::presentation::Audience::Display => {}
+      crate::presentation::Audience::Capture => {
+        let private: std::collections::HashSet<_> = self
+          .layers
+          .iter()
+          .filter(|layer| {
+            matches!(
+              layer.namespace.as_str(),
+              "console-clipboard" | "console-task-manager"
+            )
+          })
+          .map(|layer| layer.surface.id())
+          .collect();
+        windows.retain(|picture| {
+          let Ok(root) = picture.root.surface();
+          !private.contains(&root.id())
+        });
+      }
+    }
+
+    let Ok(output_area) = display.area();
+    let covering = windows
+      .iter()
+      .rposition(|picture| {
+        picture.frame.format == crate::buffers::PixelFormat::Opaque && picture.area == output_area
+      })
+      .map(fixed_index);
+    let Ok(hidden) = match covering {
+      Some(count) => count,
+      None => Ok(0),
+    };
+    let Ok(skip) = console_core_number_conversion::index(hidden);
+    let visible = windows.into_iter().skip(skip);
+    let commands = visible.flat_map(move |picture| {
       let Ok(origin) = display.local(picture.area.origin);
       let image = Draw::Image(Image {
         resource: picture.frame,
@@ -1842,12 +2178,13 @@ impl Desktop {
   ) -> Result<(), Never> {
     let Ok(fullscreen) = self.workspace_fullscreen(workspace);
     let visible = |window: &Window| {
-      let Ok(location) = self.workspaces.workspace_of(window.id);
+      let Ok(location) = self.workspaces.workspace_of(window.managed.id);
 
-      location == Some(workspace) && fullscreen.is_none_or(|active| active.id == window.id)
+      location == Some(workspace)
+        && fullscreen.is_none_or(|active| active.managed.id == window.managed.id)
     };
     let tiled = self.windows.iter().filter(|window| {
-      let Ok(floating) = self.workspaces.floating(window.id);
+      let Ok(floating) = self.workspaces.floating(window.managed.id);
       floating.is_none()
     });
     let Ok(stack) = self.workspaces.floating_stack(workspace);
@@ -1885,7 +2222,10 @@ impl Desktop {
 
   fn window_by_id(&self, id: u64) -> Result<Option<&Window>, Never> {
     Ok(
-      match self.windows.binary_search_by_key(&id, |window| window.id) {
+      match self
+        .windows
+        .binary_search_by_key(&id, |window| window.managed.id)
+      {
         Ok(index) => self.windows.get(index),
         Err(_insertion_index) => None,
       },
@@ -1905,23 +2245,26 @@ impl Desktop {
     let geometry = surface.and_then(|slot| slot.window_origin.map(|origin| (slot, origin)));
     let area = match geometry {
       Some((slot, origin)) => {
-        let Ok(at) = subtract(window.area.origin, origin);
+        let Ok(at) = subtract(window.managed.desired.area.origin, origin);
         let Ok(size) = slot.view.size(frame);
 
         Rectangle { origin: at, size }
       }
-      None => window.area,
+      None => window.managed.desired.area,
     };
     let style = self.tiling_appearance;
-    let border = match (window.mode, style.border_width.min(style.inset)) {
+    let border = match (
+      window.managed.desired.mode,
+      style.border_width.min(style.inset),
+    ) {
       (WindowMode::Tiled, width @ 1..=u8::MAX) => {
-        let Ok(floating) = self.workspaces.floating(window.id);
-        let color = match window.activation {
+        let Ok(floating) = self.workspaces.floating(window.managed.id);
+        let color = match window.managed.desired.activation {
           Activation::Active => style.active_border,
           Activation::Inactive => style.inactive_border,
         };
         floating.is_none().then_some(Border {
-          area: window.area,
+          area: window.managed.desired.area,
           width,
           color,
         })
@@ -2041,12 +2384,14 @@ impl Desktop {
   }
 
   pub const fn paint(&self) -> Result<Paint, Never> {
-    Ok(self.paint)
+    Ok(match self.change {
+      SceneChange::Current => Paint::Current,
+      SceneChange::Pixels | SceneChange::Visibility => Paint::Pending,
+    })
   }
 
-  #[cfg(feature = "kms")]
   pub fn request_repaint(&mut self) -> Result<(), Never> {
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
 
     Ok(())
   }
@@ -2054,6 +2399,29 @@ impl Desktop {
   pub fn next_serial(&mut self) -> Result<u32, Never> {
     self.serial = self.serial.wrapping_add(1);
     Ok(self.serial)
+  }
+
+  pub fn pace_buffers_with_host(&mut self) -> Result<(), Never> {
+    self.read_timing = window::ReadTiming::OnDraw;
+    Ok(())
+  }
+
+  #[doc = "Only complete, same-size replacements can be deferred until drawing."]
+  pub fn pending_full_frame(&self, extent: Size<u32>) -> Result<Option<Size<u32>>, Never> {
+    Ok(self.windows.iter().find_map(|window| {
+      let _pending = window.pending_buffer.as_ref()?;
+      let frame = window.frame.as_ref()?;
+
+      (frame.size == extent).then_some(frame.size)
+    }))
+  }
+
+  pub fn resolve_buffers(&mut self) -> Result<(), Never> {
+    for window in &mut self.windows {
+      let Ok(()) = window.resolve_buffers(&self.pixel_conversion);
+    }
+
+    Ok(())
   }
 
   pub fn use_host_seat(&mut self) -> Result<(), Never> {
@@ -2083,7 +2451,7 @@ impl Desktop {
     let Ok(()) = self.clipboard.cancel_drag();
     let Ok(_release) = self.floating_drag.handle(floating::Request::Cancel);
     self.pointer = Presence::Absent;
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
     self.dismissed_buttons.clear();
     let Ok(serial) = self.next_serial();
 
@@ -2101,6 +2469,7 @@ impl Desktop {
     self.keyboard = Presence::Absent;
     self.arrangement = Arrangement::Pending;
     let Ok(()) = self.shortcuts.reset();
+    let Ok(()) = self.controller.reset();
     let Ok(()) = self.dismiss_grabs();
     let Ok(serial) = self.next_serial();
 
@@ -2205,7 +2574,7 @@ impl Desktop {
     let update = match Equality::from(cursor == Some(position_2)) {
       Equality::Equal => PointerUpdate::Refresh,
       Equality::Unequal => {
-        self.paint = Paint::Pending;
+        let Ok(()) = self.cursor_moved();
         PointerUpdate::Motion
       }
     };
@@ -2305,7 +2674,7 @@ impl Desktop {
       .iter()
       .find(|window| root == Some(&window.surface))
     {
-      Some(window) => window.id,
+      Some(window) => window.managed.id,
       None => return Ok(PointerFocus::OutsideWindow),
     };
     let Ok(focused) = self.focused_window();
@@ -2439,7 +2808,34 @@ impl Desktop {
     self.activate_constraint()
   }
 
+  #[doc = "Motion has already hit-tested its new position. A sync or a pixel-only"]
+  #[doc = "commit cannot move a window under a stationary pointer. Keep explicit"]
+  #[doc = "focus requests and interactions with grabs on the unconditional path."]
+  pub fn refresh_after_dispatch(&mut self, time: u32) -> Result<(), Never> {
+    let Ok(lock) = self.lock_status();
+    let Ok(drag) = self.clipboard.dragging();
+    let Ok(constraints) = self.constraints.focus_refresh();
+    let stable = (self.change != SceneChange::Visibility)
+      & matches!(lock, LockStatus::Unlocked)
+      & self.popups.is_empty()
+      & self.layers.is_empty()
+      & matches!(self.floating_drag, Drag::Idle)
+      & drag.is_none()
+      & matches!(constraints, FocusRefresh::Current);
+
+    match (Presence::from(stable), self.focus_refresh) {
+      (Presence::Present, FocusRefresh::Current) => Ok(()),
+      (Presence::Present, FocusRefresh::Pending) => {
+        let Ok(()) = self.refresh_focus(time);
+        self.focus_refresh = FocusRefresh::Current;
+        Ok(())
+      }
+      (Presence::Absent, _) => self.refresh_focus(time),
+    }
+  }
+
   pub fn refresh_focus(&mut self, time: u32) -> Result<(), Never> {
+    self.focus_refresh = FocusRefresh::Pending;
     let Ok(()) = self.restore_cursor_hint(time);
     let Ok(()) = self.reconcile_grabs();
     let Ok(position) = self.pointer_position_after_grab_validation();
@@ -2508,7 +2904,7 @@ impl Desktop {
       .iter()
       .find(|window| window.surface.id() == *root)
     {
-      Some(window) => self.window_visibility(window.id),
+      Some(window) => self.window_visibility(window.managed.id),
       None => self.layer_visibility(root),
     }
   }
@@ -2577,6 +2973,7 @@ impl Desktop {
   }
 
   fn pointer_button(&mut self, code: u16, press: Press, time: u32) -> Result<(), Never> {
+    self.focus_refresh = FocusRefresh::Pending;
     let Ok(dragging) = self.clipboard.dragging();
 
     match Presence::from(dragging.is_some()) {
@@ -2724,7 +3121,7 @@ impl Desktop {
       .windows
       .iter()
       .find(|window| window.surface == *clicked)
-      .map(|window| window.id);
+      .map(|window| window.managed.id);
     let Ok(layer) = self.on_demand_layer(&clicked.id());
 
     match (window, layer.as_ref()) {
@@ -2749,6 +3146,13 @@ impl Desktop {
   }
 
   fn key(&mut self, code: u16, press: Press, action: KeyUse, time: u32) -> Result<(), Never> {
+    match press {
+      Press::Up => {
+        let Ok(()) = self.controller.release(code);
+      }
+      Press::Down => {}
+    }
+
     match (action, press) {
       (KeyUse::DismissPopup, Press::Down) => {
         let Ok(dismissal) = self.dismiss_interaction(time);
@@ -2763,11 +3167,10 @@ impl Desktop {
 
     match self.seat.as_ref().filter(|_| {
       self.keyboard == Presence::Present
-        && matches!(self.lock_status(), Ok(LockStatus::Unlocked))
-        && {
+        && (matches!(self.lock_status(), Ok(LockStatus::Locked)) || {
           let Ok(exclusive) = self.exclusive_layer();
           exclusive.is_none()
-        }
+        })
     }) {
       Some(seat) => {
         let Ok(modifiers) = seat.shortcut_modifiers();
@@ -2785,6 +3188,10 @@ impl Desktop {
           ShortcutEffect::Dispatch(Binding::Desktop(command)) => {
             let _handled = self.act(command);
             return self.refresh_focus(time);
+          }
+          ShortcutEffect::Dispatch(Binding::Shortcut(index)) => {
+            let Ok(info) = seat.repeat_info();
+            return self.controller.begin(index, info);
           }
           ShortcutEffect::Dispatch(Binding::Script(script)) => return self.queue_script(script),
         }
@@ -2806,7 +3213,7 @@ impl Desktop {
     match Presence::from(dragging.is_some()) {
       Presence::Present => {
         let Ok(()) = self.clipboard.cancel_drag();
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
         let Ok(()) = self.refresh_focus(time);
         return Ok(Dismissal::Handled);
       }
@@ -2857,7 +3264,18 @@ impl Desktop {
   }
 
   pub fn replace_bindings(&mut self, bindings: Bindings) -> Result<(), Never> {
-    self.shortcuts.replace(bindings)
+    self.configured = bindings;
+    self.refresh_bindings()
+  }
+
+  pub fn refresh_bindings(&mut self) -> Result<(), Never> {
+    let Ok(status) = self.lock_status();
+    let mut active = match status {
+      LockStatus::Unlocked => self.configured.clone(),
+      LockStatus::Locked => Bindings::new(),
+    };
+    let Ok(()) = self.controller.overlay(&mut active, status);
+    self.shortcuts.replace(active)
   }
 
   pub fn queue_script(&mut self, script: ScriptId) -> Result<(), Never> {
@@ -2917,9 +3335,24 @@ impl Desktop {
   }
 
   pub fn presented(&mut self) -> Result<Vec<wl_callback::WlCallback>, Never> {
-    self.paint = Paint::Current;
+    let Ok(()) = self.begin_paint();
+    self.presented_on(None)
+  }
 
-    for &display in &self.outputs {
+  pub fn begin_paint(&mut self) -> Result<(), Never> {
+    self.change = SceneChange::Current;
+    Ok(())
+  }
+
+  pub fn presented_on(
+    &mut self,
+    output: Option<OutputId>,
+  ) -> Result<Vec<wl_callback::WlCallback>, Never> {
+    for &display in self
+      .outputs
+      .iter()
+      .filter(|display| output.is_none_or(|id| id == display.id))
+    {
       let Ok(cursor) = self.cursor_image_on(display);
       let Ok(captured) = self.scene_revision(display, cursor);
 
@@ -2943,6 +3376,7 @@ impl Desktop {
 
     let callbacks_ready = self
       .surfaces
+      .entries
       .iter()
       .any(|(_, slot)| !slot.ready_callbacks.is_empty());
 
@@ -2953,8 +3387,9 @@ impl Desktop {
 
     let visible: HashSet<_> = self
       .captured_scenes
-      .values()
-      .flat_map(|scene| {
+      .iter()
+      .filter(|(id, _)| output.is_none_or(|selected| selected == **id))
+      .flat_map(|(_, scene)| {
         let Ok(cursor) = scene.cursor.surface();
 
         scene
@@ -2969,6 +3404,7 @@ impl Desktop {
     Ok(
       self
         .surfaces
+        .entries
         .iter_mut()
         .filter(|(surface, _)| visible.contains(surface))
         .flat_map(|(_, slot)| slot.ready_callbacks.drain(..))
@@ -2976,11 +3412,28 @@ impl Desktop {
     )
   }
 
+  #[cfg(feature = "kms")]
+  pub fn feedback_on(&mut self, id: OutputId) -> Result<frame_feedback::Submitted, Never> {
+    self
+      .feedback
+      .submit(&self.output_events, std::iter::once(id))
+  }
+
   pub fn submit_presentation_feedback(&mut self) -> Result<frame_feedback::Submitted, Never> {
-    self.feedback.submit(
+    let Ok(submitted) = self.feedback.submit(
       &self.output_events,
       self.outputs.iter().map(|display| display.id),
-    )
+    );
+    let Ok(()) = self.feedback.discard_unsubmitted();
+    Ok(submitted)
+  }
+
+  #[cfg(feature = "kms")]
+  pub fn discard_hidden_feedback(
+    &mut self,
+    waiting: impl Iterator<Item = OutputId>,
+  ) -> Result<(), Never> {
+    self.feedback.discard_hidden(&self.output_events, waiting)
   }
 
   #[cfg(feature = "kms")]
@@ -2998,18 +3451,27 @@ impl Desktop {
     let Ok(cursor_revision) = cursor.revision();
 
     Ok(SceneRevision {
+      gains: self.gains,
       geometry: display.geometry,
       origin: display.origin,
       protection,
       pictures: scene
         .into_iter()
-        .map(|picture| PictureRevision {
-          surface: picture.surface.id(),
-          revision: picture.revision,
-          area: picture.area,
-          transform: picture.transform,
-          source: picture.source,
-          border: picture.border,
+        .map(|picture| {
+          let surface_id = picture.surface.id();
+          let Ok(slot) = self.surface_ref(&surface_id);
+          let damage = slot.and_then(|surface| surface.damage);
+
+          PictureRevision {
+            surface: surface_id,
+            revision: picture.revision,
+            area: picture.area,
+            transform: picture.transform,
+            source: picture.source,
+            border: picture.border,
+            buffer_size: picture.frame.size,
+            damage,
+          }
         })
         .collect(),
       cursor: cursor_revision,
@@ -3023,13 +3485,7 @@ impl Desktop {
   }
 
   fn surface_mut(&mut self, id: &ObjectId) -> Result<Option<&mut Surface>, Never> {
-    Ok(
-      self
-        .surfaces
-        .iter_mut()
-        .find(|(key, _)| key == id)
-        .map(|(_, slot)| slot),
-    )
+    self.surfaces.get_mut(id)
   }
 
   #[must_use]
@@ -3037,170 +3493,260 @@ impl Desktop {
     &self,
     id: &ObjectId,
   ) -> core::result::Result<Option<&Surface>, console_core_never::Never> {
-    Ok(
-      self
-        .surfaces
-        .iter()
-        .find(|(key, _)| key == id)
-        .map(|(_, slot)| slot),
-    )
+    self.surfaces.get(id)
   }
 }
 
-impl Window {
-  fn remember_mode(&mut self, mode: WindowMode) -> Result<(), Never> {
-    self.mode = mode;
+#[derive(Default)]
+struct Surfaces {
+  entries: Vec<(ObjectId, Surface)>,
+  recent: u64,
+}
 
-    Ok(())
-  }
+impl Surfaces {
+  #[doc = "Attach, damage and commit often address the same surface. Check the complete object identity on every hit because removal can shift entries and a client can reuse a protocol ID."]
+  fn position(&self, id: &ObjectId) -> Result<Option<u64>, Never> {
+    let Ok(last) = index(self.recent);
+    let recent = self.entries.get(last).is_some_and(|(key, _)| key == id);
 
-  fn request_close(&mut self) -> Result<(), Never> {
-    let Ok(result) = Toplevel::handle(self.phase, Request::Close);
-    self.phase = result.state;
-
-    self.perform(result.effect, None)
-  }
-
-  fn commit(&mut self, pending: Attachment) -> Result<MappingChange, Never> {
-    let before = Presence::from(self.frame.is_some());
-    let request = match &pending {
-      Attachment::Unchanged => Request::Commit,
-      Attachment::Detach => Request::Detach,
-      Attachment::Buffer(_) => Request::Attach,
-    };
-    let Ok(result) = Toplevel::handle(self.phase, request);
-    self.phase = result.state;
-    let buffer = match &pending {
-      Attachment::Buffer(attached) => Some(attached),
-      Attachment::Detach | Attachment::Unchanged => None,
-    };
-    let Ok(()) = self.perform(result.effect, buffer);
-
-    let Ok(()) = release(pending);
-    let after = Presence::from(self.frame.is_some());
-
-    Ok(match (before, after) {
-      (Presence::Absent, Presence::Present) => MappingChange::Mapped,
-      (Presence::Present, Presence::Absent) => MappingChange::Unmapped,
-      (Presence::Absent, Presence::Absent) | (Presence::Present, Presence::Present) => {
-        MappingChange::Unchanged
-      }
-    })
-  }
-
-  fn copy(&mut self, buffer: &wl_buffer::WlBuffer) -> Result<(), Never> {
-    let Ok(frame) = copy_surface_buffer(&self.surface, buffer);
-
-    match frame {
-      Some(pixels) => {
-        self.frame = Some(pixels);
-        self.revision = self.revision.wrapping_add(1);
-      }
-      ::core::option::Option::None => {}
+    match Equality::from(recent) {
+      Equality::Equal => Ok(Some(self.recent)),
+      Equality::Unequal => self
+        .entries
+        .iter()
+        .position(|(key, _)| key == id)
+        .map(fixed_index)
+        .transpose(),
     }
-
-    Ok(())
   }
 
-  fn acknowledge(&mut self, serial: u32) -> Result<(), Never> {
-    let Ok(result) = Toplevel::handle(self.phase, Request::Acknowledge(serial));
-    self.phase = result.state;
-
-    self.perform(result.effect, None)
+  fn get(&self, id: &ObjectId) -> Result<Option<&Surface>, Never> {
+    let Ok(position) = self.position(id);
+    Ok(position.and_then(|at| {
+      let Ok(found) = index(at);
+      self.entries.get(found).map(|(_, slot)| slot)
+    }))
   }
 
-  fn configure(&mut self, state: WindowState, serial: &mut u32) -> Result<(), Never> {
-    self.area = state.area;
-    self.mode = state.mode;
-    self.activation = state.activation;
-    let configure = Configure {
-      serial: serial.wrapping_add(1),
-      window: state,
+  fn get_mut(&mut self, id: &ObjectId) -> Result<Option<&mut Surface>, Never> {
+    let Ok(position) = self.position(id);
+    let at = match position {
+      Some(at) => at,
+      None => return Ok(None),
     };
-    let Ok(result) = Toplevel::handle(self.phase, Request::OfferConfigure(configure));
-    self.phase = result.state;
+    self.recent = at;
+    let Ok(found) = index(at);
 
-    match result.effect {
-      Some(Effect::Configure(issued)) => *serial = issued.serial,
-      Some(
-        Effect::ReadBuffer
-        | Effect::Unmap
-        | Effect::UnconfiguredBuffer
-        | Effect::InvalidSerial
-        | Effect::Close,
-      )
-      | None => {}
+    Ok(self.entries.get_mut(found).map(|(_, slot)| slot))
+  }
+}
+
+fn copy_surface_buffer_into(
+  surface: &wl_surface::WlSurface,
+  buffer: &wl_buffer::WlBuffer,
+  slot: &mut Option<Frame>,
+  damage: Option<Rectangle<u32>>,
+  conversion: &color::Conversion,
+) -> Result<BufferUpdate, Never> {
+  let Ok(encoding) = color::Encoding::committed(surface);
+  copy_encoded_buffer(surface, buffer, encoding, slot, damage, conversion)
+}
+
+fn copy_encoded_buffer(
+  surface: &wl_surface::WlSurface,
+  buffer: &wl_buffer::WlBuffer,
+  encoding: color::Encoding,
+  slot: &mut Option<Frame>,
+  damage: Option<Rectangle<u32>>,
+  conversion: &color::Conversion,
+) -> Result<BufferUpdate, Never> {
+  let Ok(graphics) = crate::graphics_buffers::snapshot(buffer, encoding, conversion);
+
+  match graphics {
+    crate::graphics_buffers::Snapshot::Frame(frame) => {
+      *slot = Some(frame);
+
+      return Ok(BufferUpdate::Updated(None));
     }
-
-    self.perform(result.effect, None)
+    crate::graphics_buffers::Snapshot::Unavailable => return Ok(BufferUpdate::Unchanged),
+    crate::graphics_buffers::Snapshot::OtherBuffer => {}
   }
 
-  fn perform(
-    &mut self,
-    effect: Option<Effect>,
-    buffer: Option<&wl_buffer::WlBuffer>,
-  ) -> Result<(), Never> {
-    match effect {
-      Some(Effect::Configure(configure)) => {
-        let fullscreen = match configure.window.mode {
-          WindowMode::Tiled => None,
-          WindowMode::Fullscreen => Some(xdg_toplevel::State::Fullscreen),
-        };
-        let active = match configure.window.activation {
-          Activation::Active => Some(xdg_toplevel::State::Activated),
-          Activation::Inactive => None,
-        };
-        let states = fullscreen
-          .into_iter()
-          .chain(active)
-          .flat_map(|state| {
-            let word = u32::from(state);
-
-            match WAYLAND_ORDER {
-              ByteOrder::Little => word.to_le_bytes(),
-              ByteOrder::Big => word.to_be_bytes(),
-            }
-          })
-          .collect();
-
-        self.toplevel.configure(
-          configure.window.area.size.width,
-          configure.window.area.size.height,
-          states,
-        );
-        self.shell.configure(configure.serial);
-      }
-      Some(Effect::ReadBuffer) => match buffer {
-        Some(attached) => return self.copy(attached),
-        None => {
-          console_core_logging::warn!("compositor: buffer read requested without an attachment")
+  match encoding {
+    color::Encoding::Pq => {
+      let Ok(converted) = read_shared_buffer(surface, buffer, encoding, conversion);
+      return Ok(match converted {
+        Some(frame) => {
+          *slot = Some(frame);
+          BufferUpdate::Updated(None)
         }
-      },
-      Some(Effect::Unmap) => {
-        self.frame = None;
-        self.mode = WindowMode::Tiled;
-      }
-      Some(Effect::UnconfiguredBuffer) => self.shell.post_error(
-        xdg_surface::Error::UnconfiguredBuffer,
-        "acknowledge the initial configure before attaching a buffer",
-      ),
-      Some(Effect::InvalidSerial) => self.shell.post_error(
-        xdg_surface::Error::InvalidSerial,
-        "configure serial is not outstanding",
-      ),
-      Some(Effect::Close) => self.toplevel.close(),
-      None => {}
+        None => BufferUpdate::Unchanged,
+      });
     }
+    color::Encoding::Srgb => {}
+  }
 
-    Ok(())
+  let supplied = buffer.data::<Buffer>();
+  let supplied_result = match supplied {
+    Some(attached) => Some(attached.read_into(slot, damage)),
+    None => None,
+  };
+
+  match supplied_result {
+    Some(Ok(applied)) => return Ok(BufferUpdate::Updated(applied)),
+    Some(Err(fault)) => {
+      console_core_logging::warn!("compositor: could not read surface buffer: {fault}");
+      surface.post_error(
+        wl_surface::Error::InvalidSize,
+        "could not read shared memory buffer",
+      );
+    }
+    None => surface.post_error(
+      wl_surface::Error::InvalidSize,
+      "unsupported buffer resource",
+    ),
+  }
+
+  Ok(BufferUpdate::Unchanged)
+}
+
+fn clamp_u32(value: i64) -> Result<u32, Never> {
+  console_core_number_conversion::fitted(value)
+}
+
+fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Rectangle<u32>>, Never> {
+  match Equality::from(area.size.width > 0 && area.size.height > 0) {
+    Equality::Unequal => return Ok(None),
+    Equality::Equal => {}
+  }
+
+  let left = i64::from(area.origin.x).max(0);
+  let top = i64::from(area.origin.y).max(0);
+  let right = i64::from(area.origin.x).saturating_add(i64::from(area.size.width));
+  let bottom = i64::from(area.origin.y).saturating_add(i64::from(area.size.height));
+
+  match Equality::from(right > left && bottom > top) {
+    Equality::Unequal => return Ok(None),
+    Equality::Equal => {}
+  }
+
+  let Ok(clamped_left) = clamp_u32(left);
+  let Ok(clamped_top) = clamp_u32(top);
+  let Ok(clamped_right) = clamp_u32(right);
+  let Ok(clamped_bottom) = clamp_u32(bottom);
+  let width = clamped_right.saturating_sub(clamped_left);
+  let height = clamped_bottom.saturating_sub(clamped_top);
+
+  match Equality::from(width > 0 && height > 0) {
+    Equality::Equal => Ok(Some(Rectangle {
+      origin: Point {
+        x: clamped_left,
+        y: clamped_top,
+      },
+      size: Size { width, height },
+    })),
+    Equality::Unequal => Ok(None),
+  }
+}
+
+fn union_damage(first: Rectangle<u32>, second: Rectangle<u32>) -> Result<Rectangle<u32>, Never> {
+  let left = first.origin.x.min(second.origin.x);
+  let top = first.origin.y.min(second.origin.y);
+  let right = first
+    .origin
+    .x
+    .saturating_add(first.size.width)
+    .max(second.origin.x.saturating_add(second.size.width));
+  let bottom = first
+    .origin
+    .y
+    .saturating_add(first.size.height)
+    .max(second.origin.y.saturating_add(second.size.height));
+
+  Ok(Rectangle {
+    origin: Point { x: left, y: top },
+    size: Size {
+      width: right.saturating_sub(left),
+      height: bottom.saturating_sub(top),
+    },
+  })
+}
+
+fn merge_damage(pending: PendingDamage, rect: Rectangle<u32>) -> Result<PendingDamage, Never> {
+  match pending {
+    PendingDamage::Empty => Ok(PendingDamage::Region(rect)),
+    PendingDamage::Region(previous) => {
+      let Ok(combined) = union_damage(previous, rect);
+
+      Ok(PendingDamage::Region(combined))
+    }
+    PendingDamage::Full => Ok(PendingDamage::Full),
+  }
+}
+
+fn resolve_pending_damage(
+  buffer_damage: PendingDamage,
+  surface_damage: PendingDamage,
+  scale: u32,
+  transform: PictureTransform,
+  view: viewport::View,
+) -> Result<Option<Rectangle<u32>>, Never> {
+  let Ok(identity_view) = view.is_identity();
+  let scaled_surface = match surface_damage {
+    PendingDamage::Empty => PendingDamage::Empty,
+    PendingDamage::Full => PendingDamage::Full,
+    PendingDamage::Region(rect) => match (
+      Equality::from(transform == PictureTransform::NORMAL),
+      identity_view,
+    ) {
+      (Equality::Equal, Equality::Equal) => {
+        let factor = scale.max(1);
+        let left = rect.origin.x.saturating_mul(factor);
+        let top = rect.origin.y.saturating_mul(factor);
+        let right = rect
+          .origin
+          .x
+          .saturating_add(rect.size.width)
+          .saturating_mul(factor);
+        let bottom = rect
+          .origin
+          .y
+          .saturating_add(rect.size.height)
+          .saturating_mul(factor);
+
+        PendingDamage::Region(Rectangle {
+          origin: Point { x: left, y: top },
+          size: Size {
+            width: right.saturating_sub(left),
+            height: bottom.saturating_sub(top),
+          },
+        })
+      }
+      _ => PendingDamage::Full,
+    },
+  };
+
+  match (buffer_damage, scaled_surface) {
+    (PendingDamage::Empty, PendingDamage::Empty)
+    | (PendingDamage::Full, _)
+    | (_, PendingDamage::Full) => Ok(None),
+    (PendingDamage::Region(rect), PendingDamage::Empty)
+    | (PendingDamage::Empty, PendingDamage::Region(rect)) => Ok(Some(rect)),
+    (PendingDamage::Region(first), PendingDamage::Region(second)) => {
+      let Ok(combined) = union_damage(first, second);
+
+      Ok(Some(combined))
+    }
   }
 }
 
 fn copy_surface_buffer(
   surface: &wl_surface::WlSurface,
   buffer: &wl_buffer::WlBuffer,
+  conversion: &color::Conversion,
 ) -> Result<Option<Frame>, Never> {
-  let Ok(graphics) = crate::graphics_buffers::snapshot(buffer);
+  let Ok(encoding) = color::Encoding::committed(surface);
+  let Ok(graphics) = crate::graphics_buffers::snapshot(buffer, encoding, conversion);
 
   match graphics {
     crate::graphics_buffers::Snapshot::Frame(frame) => return Ok(Some(frame)),
@@ -3208,10 +3754,22 @@ fn copy_surface_buffer(
     crate::graphics_buffers::Snapshot::OtherBuffer => {}
   }
 
+  read_shared_buffer(surface, buffer, encoding, conversion)
+}
+
+fn read_shared_buffer(
+  surface: &wl_surface::WlSurface,
+  buffer: &wl_buffer::WlBuffer,
+  encoding: color::Encoding,
+  conversion: &color::Conversion,
+) -> Result<Option<Frame>, Never> {
   let supplied = buffer.data::<Buffer>().map(Buffer::read);
 
   match supplied {
-    Some(Ok(frame)) => return Ok(Some(frame)),
+    Some(Ok(mut frame)) => {
+      let Ok(()) = conversion.convert(encoding, &mut frame.pixels, frame.format);
+      return Ok(Some(frame));
+    }
     Some(Err(fault)) => {
       console_core_logging::warn!("compositor: could not read surface buffer: {fault}");
       surface.post_error(
@@ -3251,4 +3809,15 @@ fn integer_rectangle(tile: Rectangle<f64>) -> Result<Rectangle<i32>, Never> {
       height: bottom.saturating_sub(top),
     },
   })
+}
+
+impl Surface {
+  fn cache_update(&mut self, update: BufferUpdate) -> Result<(), Never> {
+    match update {
+      BufferUpdate::Updated(region) => self.cached = Content::Updated(region),
+      BufferUpdate::Unchanged => {}
+    }
+
+    Ok(())
+  }
 }

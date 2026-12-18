@@ -40,6 +40,26 @@ impl Neon {
   }
 
   #[inline]
+  pub fn source_over_solid_bgra(
+    self,
+    _pixel: [u8; 4],
+    _coverage: u8,
+    _destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    Ok(0)
+  }
+
+  #[inline]
+  pub fn source_over_mask_bgra(
+    self,
+    _coverage: &[u8],
+    _tint: [u8; 4],
+    _destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    Ok(0)
+  }
+
+  #[inline]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(

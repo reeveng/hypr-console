@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Base<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(vert_axis_offset_byte_range) = self.vert_axis_offset_byte_range();
 
         Ok(0..vert_axis_offset_byte_range.end)
@@ -166,14 +166,14 @@ impl<'a> SomeTable<'a> for Base<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Base<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Base<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for Axis<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_script_list_offset_byte_range) = self.base_script_list_offset_byte_range();
 
         Ok(0..base_script_list_offset_byte_range.end)
@@ -281,14 +281,14 @@ impl<'a> SomeTable<'a> for Axis<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Axis<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Axis<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for BaseTagList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(baseline_tags_byte_range) = self.baseline_tags_byte_range();
 
         Ok(0..baseline_tags_byte_range.end)
@@ -385,14 +385,14 @@ impl<'a> SomeTable<'a> for BaseTagList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseTagList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseTagList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for BaseScriptList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_script_records_byte_range) = self.base_script_records_byte_range();
 
         Ok(0..base_script_records_byte_range.end)
@@ -498,8 +498,8 @@ impl<'a> SomeTable<'a> for BaseScriptList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseScriptList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseScriptList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -554,7 +554,7 @@ impl<'a> SomeRecord<'a> for BaseScriptRecord {
 }
 
 impl<'a> MinByteRange<'a> for BaseScript<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_lang_sys_records_byte_range) = self.base_lang_sys_records_byte_range();
 
         Ok(0..base_lang_sys_records_byte_range.end)
@@ -703,8 +703,8 @@ impl<'a> SomeTable<'a> for BaseScript<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseScript<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseScript<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -759,7 +759,7 @@ impl<'a> SomeRecord<'a> for BaseLangSysRecord {
 }
 
 impl<'a> MinByteRange<'a> for BaseValues<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_coord_offsets_byte_range) = self.base_coord_offsets_byte_range();
 
         Ok(0..base_coord_offsets_byte_range.end)
@@ -877,14 +877,14 @@ impl<'a> SomeTable<'a> for BaseValues<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseValues<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseValues<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for MinMax<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(feat_min_max_records_byte_range) = self.feat_min_max_records_byte_range();
 
         Ok(0..feat_min_max_records_byte_range.end)
@@ -1033,8 +1033,8 @@ impl<'a> SomeTable<'a> for MinMax<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MinMax<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MinMax<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1166,7 +1166,7 @@ impl<'a> FontRead<'a> for BaseCoord<'a> {
 }
 
 impl<'a> MinByteRange<'a> for BaseCoord<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -1195,8 +1195,8 @@ impl<'a> BaseCoord<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for BaseCoord<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for BaseCoord<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -1221,7 +1221,7 @@ impl Format<u16> for BaseCoordFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for BaseCoordFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(coordinate_byte_range) = self.coordinate_byte_range();
 
         Ok(0..coordinate_byte_range.end)
@@ -1317,8 +1317,8 @@ impl<'a> SomeTable<'a> for BaseCoordFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseCoordFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseCoordFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1328,7 +1328,7 @@ impl Format<u16> for BaseCoordFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for BaseCoordFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_coord_point_byte_range) = self.base_coord_point_byte_range();
 
         Ok(0..base_coord_point_byte_range.end)
@@ -1439,8 +1439,8 @@ impl<'a> SomeTable<'a> for BaseCoordFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseCoordFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseCoordFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1450,7 +1450,7 @@ impl Format<u16> for BaseCoordFormat3<'_> {
 }
 
 impl<'a> MinByteRange<'a> for BaseCoordFormat3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(device_offset_byte_range) = self.device_offset_byte_range();
 
         Ok(0..device_offset_byte_range.end)
@@ -1553,8 +1553,8 @@ impl<'a> SomeTable<'a> for BaseCoordFormat3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseCoordFormat3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseCoordFormat3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

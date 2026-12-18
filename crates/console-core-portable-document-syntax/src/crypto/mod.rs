@@ -13,7 +13,10 @@ use crate::object::dict::keys::{
   CF, CFM, ENCRYPT_META_DATA, FILTER, LENGTH, O, OE, P, R, STM_F, STR_F, U, UE, V,
 };
 use crate::object::{Dict, Name, ObjectIdentifier, PdfBoolean};
-use crate::sync::HashMap;
+#[cfg(not(feature = "std"))]
+use alloc::collections::BTreeMap;
+#[cfg(feature = "std")]
+use std::collections::HashMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
@@ -431,7 +434,10 @@ impl DecryptorData {
     dict: &Dict<'_>,
     default_length: u16,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let mut mappings = HashMap::new();
+    let mut mappings = cfg_select! {
+      feature = "std" => { HashMap::new() }
+      _ => { BTreeMap::new() }
+    };
 
     let Ok(explicit_value) = dict.get::<Dict<'_>>(CF);
 

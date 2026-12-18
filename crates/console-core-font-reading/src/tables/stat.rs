@@ -81,7 +81,7 @@ impl AxisValue<'_> {
 
 #[cfg(test)]
 mod tests {
-  use font_types::{Fixed, NameId};
+  use console_core_font_types::{Fixed, NameId};
 
   use crate::{FontRef, table_provider::TableProvider};
 
@@ -90,7 +90,7 @@ mod tests {
   #[test]
   fn smoke_test() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::VAZIRMATN_VAR),
+      FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR),
       "fixture value",
     )?;
     let table = crate::test_support::fixture_value(font.stat(), "fixture value")?;

@@ -438,3 +438,79 @@ fn assert_committed_buffer_transform(
     )),
   }
 }
+
+#[test]
+fn nested_windows_keep_only_the_latest_graphics_buffer_until_draw() -> TestResult<()> {
+  let mut wire = Wire::open(Some(Box::new(Import)))?;
+  let Ok(()) = wire.desktop.pace_buffers_with_host();
+  let manager = wire.bind::<ZwpLinuxDmabufV1>(3)?;
+  let create = |fixture: &mut Wire, value| -> TestResult<wl_buffer::WlBuffer> {
+    let descriptor =
+      rustix::fs::memfd_create("paced-graphics", rustix::fs::MemfdFlags::CLOEXEC)?;
+    let source = File::from(descriptor);
+    source.write_all_at(&[value; 16], 0)?;
+    let parameters = manager.create_params(&fixture.queue.handle(), ());
+    parameters.add(source.as_fd(), 0, 0, 8, 0, 0);
+    parameters.create(
+      2,
+      2,
+      u32::from_le_bytes(*b"AB24"),
+      zwp_linux_buffer_params_v1::Flags::empty(),
+    );
+    fixture.exchange()?;
+    parameters.destroy();
+
+    let buffer = fixture.events.imported.take().ok_or("missing graphics buffer")?;
+
+    Ok(buffer)
+  };
+  let first = create(&mut wire, 1)?;
+  let discarded = create(&mut wire, 2)?;
+  let latest = create(&mut wire, 3)?;
+  let surface = map_buffer(&mut wire, &first)?;
+
+  for buffer in [&discarded, &latest, &latest] {
+    surface.attach(Some(buffer), 0, 0);
+    surface.commit();
+  }
+
+  surface.commit();
+  wire.exchange()?;
+  assert_eq!(wire.events.released, vec![first.clone(), discarded.clone()]);
+  let Ok(before) = wire.desktop.pictures_on(OutputId::PRIMARY);
+  let before_picture = before.first().ok_or("missing window")?;
+  assert_eq!(before_picture.frame.pixels, [1; 16]);
+
+  let Ok(()) = wire.desktop.resolve_buffers();
+  let Ok(()) = wire.desktop.resolve_buffers();
+  wire.exchange()?;
+  let Ok(after) = wire.desktop.pictures_on(OutputId::PRIMARY);
+  let after_picture = after.first().ok_or("missing window")?;
+  assert_eq!(after_picture.frame.pixels, [3; 16]);
+  assert_eq!(wire.events.released, vec![first, discarded.clone(), latest]);
+
+  let destroyed = create(&mut wire, 4)?;
+  surface.attach(Some(&destroyed), 0, 0);
+  surface.commit();
+  destroyed.destroy();
+  wire.exchange()?;
+  let Ok(()) = wire.desktop.resolve_buffers();
+  wire.exchange()?;
+  let Ok(retained) = wire.desktop.pictures_on(OutputId::PRIMARY);
+  let retained_picture = retained.first().ok_or("missing retained window")?;
+  assert_eq!(retained_picture.frame.pixels, [4; 16]);
+  assert_eq!(wire.events.released.len(), 3);
+
+  surface.attach(Some(&discarded), 0, 0);
+  surface.commit();
+  surface.attach(None, 0, 0);
+  surface.commit();
+  wire.exchange()?;
+  let Ok(()) = wire.desktop.resolve_buffers();
+  let Ok(none) = wire.desktop.pictures_on(OutputId::PRIMARY);
+  assert!(none.is_empty());
+  assert_eq!(wire.events.released.len(), 4);
+  assert_eq!(wire.events.released.last(), Some(&discarded));
+
+  Ok(())
+}

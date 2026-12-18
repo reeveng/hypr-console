@@ -5,7 +5,7 @@
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#defining-and-using-functions-and-instructions>
 
 use console_core_computer_concepts::Equality;
-use read_fonts::tables::glyf::bytecode::Opcode;
+use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
 use super::{
   super::{definition::Definition, program::Program},
@@ -531,7 +531,7 @@ mod tests {
         migrated_value
       }),
     ]);
-    font_code.extend(std::iter::repeat_n(
+    font_code.extend(core::iter::repeat_n(
       {
         let Ok(migrated_value) = op(NEG);
         migrated_value

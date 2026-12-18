@@ -40,14 +40,14 @@ default = [
 ]
 libm = [
     "dep:libm",
-    "read-fonts/libm",
+    "console-core-font-reading/libm",
     "console-core-font-hinting/libm",
 ]
-spec_next = ["read-fonts/spec_next"]
-std = ["read-fonts/std", "console-core-font-hinting/std"]
+spec_next = ["console-core-font-reading/spec_next"]
+std = ["console-core-font-reading/std", "console-core-font-hinting/std"]
 traversal = [
     "std",
-    "read-fonts/experimental_traverse",
+    "console-core-font-reading/experimental_traverse",
 ]
 
 [lib]
@@ -61,22 +61,19 @@ version = "1.13.1"
 workspace = true
 optional = true
 
-[dependencies.read-fonts]
-package = "console-core-font-reading"
+[dependencies.console-core-font-reading]
 path = "../console-core-font-reading"
 version = "0.41.0"
 default-features = false
 
-[dev-dependencies.font-test-data]
-package = "console-core-font-fixtures"
+[dev-dependencies.console-core-font-fixtures]
 path = "../console-core-font-fixtures"
 
 [dev-dependencies.console-core-curve-geometry]
 workspace = true
 features = ["std"]
 
-[dev-dependencies.read-fonts]
-package = "console-core-font-reading"
+[dev-dependencies.console-core-font-reading]
 path = "../console-core-font-reading"
 version = "0.41.0"
 features = [

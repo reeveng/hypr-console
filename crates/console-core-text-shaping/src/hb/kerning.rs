@@ -1,6 +1,6 @@
 use super::aat::layout::DELETED_GLYPH;
 use alloc::boxed::Box;
-use read_fonts::{
+use console_core_font_reading::{
   tables::{
     aat,
     kern::{Subtable, Subtable0, Subtable2, Subtable3, SubtableKind},
@@ -17,7 +17,7 @@ use super::ot_layout_common::lookup_flags;
 use super::ot_layout_gpos_table::attach_type;
 use super::ot_layout_gsubgpos::{OT::hb_ot_apply_context_t, skipping_iterator_t};
 use super::ot_shape_plan::ShapePlan;
-use super::{hb_font_t, hb_mask_t};
+use super::{Shaper, hb_mask_t};
 use crate::U32Set;
 
 pub(crate) fn get_class(machine: &aat::StateTable, glyph_id: GlyphId, cache: &ClassCache) -> u8 {
@@ -62,7 +62,7 @@ pub(crate) fn get_class(machine: &aat::StateTable, glyph_id: GlyphId, cache: &Cl
 
 pub fn hb_ot_layout_kern(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   scale: Scale,
   buffer: &mut hb_buffer_t,
 ) -> Option<()> {
@@ -172,7 +172,7 @@ pub fn hb_ot_layout_kern(
 }
 
 fn machine_kern<F>(
-  face: &hb_font_t,
+  face: &Shaper,
   scale: Scale,
   buffer: &mut hb_buffer_t,
   kern_mask: hb_mask_t,

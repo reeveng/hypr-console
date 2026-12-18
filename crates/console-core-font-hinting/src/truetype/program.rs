@@ -6,7 +6,7 @@ use super::{
   error::HintErrorKind,
 };
 use console_core_never::Never;
-use read_fonts::tables::glyf::bytecode::Decoder;
+use console_core_font_reading::tables::glyf::bytecode::Decoder;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 #[cfg_attr(

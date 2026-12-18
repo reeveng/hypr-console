@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for TupleVariationHeader<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(intermediate_end_tuple_byte_range) = self.intermediate_end_tuple_byte_range();
 
         Ok(0..intermediate_end_tuple_byte_range.end)
@@ -159,8 +159,8 @@ impl<'a> SomeTable<'a> for TupleVariationHeader<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for TupleVariationHeader<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for TupleVariationHeader<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -236,7 +236,7 @@ impl Format<u8> for DeltaSetIndexMapFormat0<'_> {
 }
 
 impl<'a> MinByteRange<'a> for DeltaSetIndexMapFormat0<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(map_data_byte_range) = self.map_data_byte_range();
 
         Ok(0..map_data_byte_range.end)
@@ -363,8 +363,8 @@ impl<'a> SomeTable<'a> for DeltaSetIndexMapFormat0<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for DeltaSetIndexMapFormat0<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for DeltaSetIndexMapFormat0<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -374,7 +374,7 @@ impl Format<u8> for DeltaSetIndexMapFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for DeltaSetIndexMapFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(map_data_byte_range) = self.map_data_byte_range();
 
         Ok(0..map_data_byte_range.end)
@@ -501,8 +501,8 @@ impl<'a> SomeTable<'a> for DeltaSetIndexMapFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for DeltaSetIndexMapFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for DeltaSetIndexMapFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -570,7 +570,7 @@ impl<'a> FontRead<'a> for DeltaSetIndexMap<'a> {
 }
 
 impl<'a> MinByteRange<'a> for DeltaSetIndexMap<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format0(item) => item.min_byte_range(),
             Self::Format1(item) => item.min_byte_range(),
@@ -596,8 +596,8 @@ impl<'a> DeltaSetIndexMap<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for DeltaSetIndexMap<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for DeltaSetIndexMap<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -731,7 +731,7 @@ impl EntryFormat {
     }
 }
 
-impl std::ops::BitOr for EntryFormat {
+impl core::ops::BitOr for EntryFormat {
     type Output = Self;
 
     #[inline]
@@ -742,14 +742,14 @@ impl std::ops::BitOr for EntryFormat {
     }
 }
 
-impl std::ops::BitOrAssign for EntryFormat {
+impl core::ops::BitOrAssign for EntryFormat {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for EntryFormat {
+impl core::ops::BitXor for EntryFormat {
     type Output = Self;
 
     #[inline]
@@ -760,14 +760,14 @@ impl std::ops::BitXor for EntryFormat {
     }
 }
 
-impl std::ops::BitXorAssign for EntryFormat {
+impl core::ops::BitXorAssign for EntryFormat {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for EntryFormat {
+impl core::ops::BitAnd for EntryFormat {
     type Output = Self;
 
     #[inline]
@@ -778,14 +778,14 @@ impl std::ops::BitAnd for EntryFormat {
     }
 }
 
-impl std::ops::BitAndAssign for EntryFormat {
+impl core::ops::BitAndAssign for EntryFormat {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for EntryFormat {
+impl core::ops::Sub for EntryFormat {
     type Output = Self;
 
     #[inline]
@@ -796,14 +796,14 @@ impl std::ops::Sub for EntryFormat {
     }
 }
 
-impl std::ops::SubAssign for EntryFormat {
+impl core::ops::SubAssign for EntryFormat {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for EntryFormat {
+impl core::ops::Not for EntryFormat {
     type Output = Self;
 
     #[inline]
@@ -812,8 +812,8 @@ impl std::ops::Not for EntryFormat {
     }
 }
 
-impl std::fmt::Debug for EntryFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for EntryFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             (
                 "INNER_INDEX_BIT_COUNT_MASK",
@@ -843,38 +843,38 @@ impl std::fmt::Debug for EntryFormat {
     }
 }
 
-impl std::fmt::Binary for EntryFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for EntryFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for EntryFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for EntryFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for EntryFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for EntryFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for EntryFormat {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for EntryFormat {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for EntryFormat {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for EntryFormat {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -889,7 +889,7 @@ impl<'a> From<EntryFormat> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for VariationRegionList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(variation_regions_byte_range) = self.variation_regions_byte_range();
 
         Ok(0..variation_regions_byte_range.end)
@@ -1016,8 +1016,8 @@ impl<'a> SomeTable<'a> for VariationRegionList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for VariationRegionList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for VariationRegionList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1143,7 +1143,7 @@ impl<'a> SomeRecord<'a> for RegionAxisCoordinates {
 }
 
 impl<'a> MinByteRange<'a> for ItemVariationStore<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(item_variation_data_offsets_byte_range) = self.item_variation_data_offsets_byte_range();
 
         Ok(0..item_variation_data_offsets_byte_range.end)
@@ -1289,14 +1289,14 @@ impl<'a> SomeTable<'a> for ItemVariationStore<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ItemVariationStore<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ItemVariationStore<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for ItemVariationData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(delta_sets_byte_range) = self.delta_sets_byte_range();
 
         Ok(0..delta_sets_byte_range.end)
@@ -1442,8 +1442,8 @@ impl<'a> SomeTable<'a> for ItemVariationData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ItemVariationData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ItemVariationData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

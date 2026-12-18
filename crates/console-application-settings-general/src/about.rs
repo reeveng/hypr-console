@@ -36,23 +36,28 @@ pub fn rows() -> Result<Vec<Row>, Never> {
   Ok(vec![heading, console, system_row, kernel_row, hardware_row])
 }
 
-pub fn compositor_row() -> Result<Option<Row>, Never> {
+pub fn compositor_row() -> Result<Row, Never> {
+  const LABEL: &str = "Desktop compositor (advanced)";
+  let unavailable = || Row::text(LABEL, Aside("Switching unavailable in this login"));
   let Ok(socket) = switching_compositor::socket().run(&mut LocalPlaces);
   let at = match socket {
     Some(at) => at,
-    None => return Ok(None),
+    None => return unavailable(),
   };
 
   match LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&at)) {
     Ok(_socket_exists) => {}
-    Err(_login_ended) => return Ok(None),
+    Err(_login_ended) => return unavailable(),
   }
 
   let Ok(current) = console_compositor::socket::Connection::native_control(
     &mut console_compositor::LocalCompositor::default(),
   );
   let (name, question) = current.map_or(
-    ("Hyprland", "Restart the desktop with the Console compositor?"),
+    (
+      "Hyprland",
+      "Restart the desktop with the Console compositor?",
+    ),
     |_control| ("Console", "Restart the desktop with Hyprland?"),
   );
   let Ok(command) = Command::internal(
@@ -69,9 +74,7 @@ pub fn compositor_row() -> Result<Option<Row>, Never> {
       Box::new(move |confirmed, _| confirmed.run(confirmed_task)),
     );
   });
-  let Ok(row) = Row::new("Desktop compositor (advanced)", Aside(name), switch);
-
-  Ok(Some(row))
+  Row::new(LABEL, Aside(name), switch)
 }
 
 fn build_label(generation: Option<&Generation>) -> Result<String, Never> {

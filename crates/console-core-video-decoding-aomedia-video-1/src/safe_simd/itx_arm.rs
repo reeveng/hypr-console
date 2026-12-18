@@ -2097,7 +2097,6 @@ use crate::src::levels::V_ADST;
 use crate::src::levels::V_DCT;
 use crate::src::levels::V_FLIPADST;
 use crate::src::levels::WHT_WHT;
-use crate::src::strided::Strided as _;
 
 pub fn itxfm_add_dispatch<BD: BitDepth>(
   tx_size: usize,
@@ -2124,7 +2123,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
     {
       use crate::include::common::bitdepth::BPC;
       use crate::src::levels::{self, TxfmSize};
-      use crate::src::strided::Strided as _;
       use zerocopy::IntoBytes;
 
       use archmage::SimdToken;
@@ -2826,7 +2824,7 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod bench_autoversion_vs_neon {
-  use archmage::SimdToken as _;
+  use archmage::SimdToken;
   use console_waiting::clock::SystemMonotonicClock;
 
   #[must_use]

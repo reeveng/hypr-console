@@ -1,10 +1,10 @@
 //! Error types associated with outlines.
 
 use core::fmt;
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::GlyphId;
 
-pub use read_fonts::ReadError;
-use read_fonts::ps;
+pub use console_core_font_reading::ReadError;
+use console_core_font_reading::ps;
 
 pub use super::glyf::HintError;
 pub use super::path::ToPathError;
@@ -89,4 +89,4 @@ impl fmt::Display for DrawError {
 }
 
 #[cfg(feature = "std")]
-impl std::error::Error for DrawError {}
+impl core::error::Error for DrawError {}

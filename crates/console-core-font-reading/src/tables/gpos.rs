@@ -303,7 +303,7 @@ mod tests {
   #[test]
   fn pair_pos2_values_match_value_records()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(data) = FontData::new(font_test_data::gpos::PAIRPOSFORMAT2);
+    let Ok(data) = FontData::new(console_core_font_fixtures::gpos::PAIRPOSFORMAT2);
     let table = crate::test_support::fixture_value(PairPosFormat2::read(data), "fixture value")?;
     let Ok(class1_count) = table.class1_count();
     let Ok(class2_count) = table.class2_count();

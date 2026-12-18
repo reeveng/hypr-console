@@ -35,15 +35,15 @@ impl MyEnum1 {
     }
 }
 
-impl font_types::Scalar for MyEnum1 {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for MyEnum1 {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         let Ok(value) = self.discriminant_value();
         value.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(value_2) = <u16>::from_raw(raw);
 
         let t = value_2;
@@ -96,15 +96,15 @@ impl MyEnum2 {
     }
 }
 
-impl font_types::Scalar for MyEnum2 {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for MyEnum2 {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         let Ok(value) = self.discriminant_value();
         value.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(value_5) = <u16>::from_raw(raw);
 
         let t = value_5;

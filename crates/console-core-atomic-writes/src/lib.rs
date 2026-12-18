@@ -408,11 +408,20 @@ fn replace_with_permissions(
   commit(&target, at, bytes, Replacement::WithMode(mode))
 }
 
-fn create_file(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+#[must_use]
+#[doc = "Atomically create an owner-only file without replacing an existing entry."]
+pub fn create_private<'a>(
+  at: &'a Path,
+  bytes: &'a [u8],
+) -> impl Effect<(), Unwritten, LocalFiles> + 'a {
+  move |_files: &mut LocalFiles| create_file(at, bytes, Mode::RUSR | Mode::WUSR)
+}
+
+fn create_file(at: &Path, bytes: &[u8], mode: Mode) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
 
-  commit(&target, at, bytes, Replacement::Rejected)
+  commit(&target, at, bytes, Replacement::Rejected(mode))
 }
 
 fn replace_in_folders_with_permissions(
@@ -481,7 +490,7 @@ enum Replacement {
   Allowed,
   Published,
   WithMode(Mode),
-  Rejected,
+  Rejected(Mode),
 }
 
 enum WriteStep<'a> {
@@ -536,7 +545,7 @@ fn commit_at(
     Replacement::Allowed | Replacement::Published | Replacement::WithMode(_) => {
       RenameFlags::empty()
     }
-    Replacement::Rejected => RenameFlags::NOREPLACE,
+    Replacement::Rejected(_) => RenameFlags::NOREPLACE,
   };
 
   let renamed = before(WriteStep::Rename).and_then(|()| {
@@ -559,7 +568,7 @@ fn commit_at(
 
   match replacement {
     Replacement::Published => Ok(()),
-    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected => {
+    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected(_) => {
       sync_renamed_directory(target, at, before)
     }
   }
@@ -596,9 +605,8 @@ fn stage_and_sync(
     .ok_or_else(|| Unwritten::Making(at.to_path_buf(), io::Error::from(Errno::INVAL)))?;
   let mode = match replacement {
     Replacement::WithMode(_) => Mode::RUSR | Mode::WUSR,
-    Replacement::Allowed | Replacement::Published | Replacement::Rejected => {
-      Mode::from_raw_mode(0o644)
-    }
+    Replacement::Rejected(mode) => mode,
+    Replacement::Allowed | Replacement::Published => Mode::from_raw_mode(0o644),
   };
   before(WriteStep::Create).map_err(|fault| Unwritten::Making(at.to_path_buf(), fault))?;
   let descriptor = target
@@ -650,7 +658,7 @@ fn fill_staged(
       before(WriteStep::Preserve).map_err(|fault| Unwritten::Keeping(live.clone(), fault))?;
       copy_ownership(target, &live, file)?
     }
-    Replacement::WithMode(_) | Replacement::Rejected => {}
+    Replacement::WithMode(_) | Replacement::Rejected(_) => {}
   }
 
   before(WriteStep::Write(file)).map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
@@ -662,12 +670,12 @@ fn fill_staged(
     Replacement::WithMode(mode) => rustix::fs::fchmod(&*file, mode).map_err(|fault| {
       Unwritten::Keeping(at.with_file_name(&target.name), io::Error::from(fault))
     })?,
-    Replacement::Allowed | Replacement::Published | Replacement::Rejected => {}
+    Replacement::Allowed | Replacement::Published | Replacement::Rejected(_) => {}
   }
 
   match replacement {
     Replacement::Published => Ok(()),
-    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected => {
+    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected(_) => {
       before(WriteStep::SyncFile)
         .and_then(|()| transactions::sync_file(file).map_err(io::Error::from))
         .map_err(|fault| Unwritten::Settling(at.to_path_buf(), fault))
@@ -1140,6 +1148,22 @@ mod tests {
   }
 
   #[test]
+  fn private_records_are_owner_only_and_cannot_replace_a_live_record()
+  -> Result<(), Box<dyn Error>> {
+    let here = somewhere("private-record")?;
+    let at = here.join("authority");
+    LocalFiles::run(create_private(&at, b"original"))?;
+    let about = metadata(&at)?;
+    let duplicate = LocalFiles::run(create_private(&at, b"replacement"));
+    let kept = LocalFiles::run(read_bytes(&at))?;
+
+    assert_eq!(about.st_mode & 0o777, 0o600);
+    assert!(matches!(duplicate, Err(Unwritten::Moving(..))));
+    assert_eq!(kept, b"original");
+    Ok(())
+  }
+
+  #[test]
   fn a_name_somebody_already_has_is_refused_rather_than_written_over()
   -> Result<(), Box<dyn Error>> {
     let here = somewhere("without-overwriting")?;
@@ -1414,6 +1438,26 @@ mod tests {
 
     assert_eq!(about.st_mode & 0o077, 0);
     assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
+    Ok(())
+  }
+
+  #[test]
+  fn a_lock_record_read_stops_at_its_limit_or_at_eof() -> Result<(), Box<dyn Error>> {
+    let here = somewhere("bounded-lock-record")?;
+    let at = here.join("picker.lock");
+    let opened = LocalFiles::run(filesystem::open_lock_record(
+      &at,
+      filesystem::LockRecord::CreateIfMissing,
+    ))?;
+    let mut file = &opened;
+
+    filesystem::write_lock_record(format_args!("123 menu")).run(&mut file)?;
+    let prefix = filesystem::read_lock_record::<3>().run(&mut file)?;
+    let whole = filesystem::read_lock_record::<32>().run(&mut file)?;
+
+    assert_eq!(prefix, "123");
+    assert_eq!(whole, "123 menu");
+
     Ok(())
   }
 

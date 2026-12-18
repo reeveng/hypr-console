@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Colr<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(num_layer_records_byte_range) = self.num_layer_records_byte_range();
 
         Ok(0..num_layer_records_byte_range.end)
@@ -376,8 +376,8 @@ impl<'a> SomeTable<'a> for Colr<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Colr<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Colr<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -476,7 +476,7 @@ impl<'a> SomeRecord<'a> for Layer {
 }
 
 impl<'a> MinByteRange<'a> for BaseGlyphList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(base_glyph_paint_records_byte_range) = self.base_glyph_paint_records_byte_range();
 
         Ok(0..base_glyph_paint_records_byte_range.end)
@@ -582,8 +582,8 @@ impl<'a> SomeTable<'a> for BaseGlyphList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for BaseGlyphList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for BaseGlyphList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -638,7 +638,7 @@ impl<'a> SomeRecord<'a> for BaseGlyphPaint {
 }
 
 impl<'a> MinByteRange<'a> for LayerList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(paint_offsets_byte_range) = self.paint_offsets_byte_range();
 
         Ok(0..paint_offsets_byte_range.end)
@@ -741,14 +741,14 @@ impl<'a> SomeTable<'a> for LayerList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for LayerList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for LayerList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for ClipList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(clips_byte_range) = self.clips_byte_range();
 
         Ok(0..clips_byte_range.end)
@@ -867,8 +867,8 @@ impl<'a> SomeTable<'a> for ClipList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ClipList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ClipList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1007,7 +1007,7 @@ impl<'a> FontRead<'a> for ClipBox<'a> {
 }
 
 impl<'a> MinByteRange<'a> for ClipBox<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -1033,8 +1033,8 @@ impl<'a> ClipBox<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for ClipBox<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for ClipBox<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -1059,7 +1059,7 @@ impl Format<u8> for ClipBoxFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for ClipBoxFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(y_max_byte_range) = self.y_max_byte_range();
 
         Ok(0..y_max_byte_range.end)
@@ -1199,8 +1199,8 @@ impl<'a> SomeTable<'a> for ClipBoxFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ClipBoxFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ClipBoxFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1210,7 +1210,7 @@ impl Format<u8> for ClipBoxFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for ClipBoxFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -1353,8 +1353,8 @@ impl<'a> SomeTable<'a> for ClipBoxFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ClipBoxFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ClipBoxFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1561,7 +1561,7 @@ impl<'a> SomeRecord<'a> for VarColorStop {
 }
 
 impl<'a> MinByteRange<'a> for ColorLine<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(color_stops_byte_range) = self.color_stops_byte_range();
 
         Ok(0..color_stops_byte_range.end)
@@ -1680,14 +1680,14 @@ impl<'a> SomeTable<'a> for ColorLine<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ColorLine<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ColorLine<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for VarColorLine<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(color_stops_byte_range) = self.color_stops_byte_range();
 
         Ok(0..color_stops_byte_range.end)
@@ -1807,8 +1807,8 @@ impl<'a> SomeTable<'a> for VarColorLine<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for VarColorLine<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for VarColorLine<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1849,15 +1849,15 @@ impl Extend {
     }
 }
 
-impl font_types::Scalar for Extend {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for Extend {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         let Ok(value) = self.discriminant_value();
         value.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(value_57) = <u8>::from_raw(raw);
 
         let t = value_57;
@@ -2166,7 +2166,7 @@ impl<'a> FontRead<'a> for Paint<'a> {
 }
 
 impl<'a> MinByteRange<'a> for Paint<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::ColrLayers(item) => item.min_byte_range(),
             Self::Solid(item) => item.min_byte_range(),
@@ -2282,8 +2282,8 @@ impl<'a> Paint<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for Paint<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Paint<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -2308,7 +2308,7 @@ impl Format<u8> for PaintColrLayers<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintColrLayers<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(first_layer_index_byte_range) = self.first_layer_index_byte_range();
 
         Ok(0..first_layer_index_byte_range.end)
@@ -2418,8 +2418,8 @@ impl<'a> SomeTable<'a> for PaintColrLayers<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintColrLayers<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintColrLayers<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2429,7 +2429,7 @@ impl Format<u8> for PaintSolid<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintSolid<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(alpha_byte_range) = self.alpha_byte_range();
 
         Ok(0..alpha_byte_range.end)
@@ -2525,8 +2525,8 @@ impl<'a> SomeTable<'a> for PaintSolid<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintSolid<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintSolid<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2536,7 +2536,7 @@ impl Format<u8> for PaintVarSolid<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarSolid<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -2647,8 +2647,8 @@ impl<'a> SomeTable<'a> for PaintVarSolid<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarSolid<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarSolid<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2658,7 +2658,7 @@ impl Format<u8> for PaintLinearGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintLinearGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(y2_byte_range) = self.y2_byte_range();
 
         Ok(0..y2_byte_range.end)
@@ -2838,8 +2838,8 @@ impl<'a> SomeTable<'a> for PaintLinearGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintLinearGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintLinearGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -2849,7 +2849,7 @@ impl Format<u8> for PaintVarLinearGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarLinearGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -3044,8 +3044,8 @@ impl<'a> SomeTable<'a> for PaintVarLinearGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarLinearGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarLinearGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3055,7 +3055,7 @@ impl Format<u8> for PaintRadialGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintRadialGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(radius1_byte_range) = self.radius1_byte_range();
 
         Ok(0..radius1_byte_range.end)
@@ -3235,8 +3235,8 @@ impl<'a> SomeTable<'a> for PaintRadialGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintRadialGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintRadialGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3246,7 +3246,7 @@ impl Format<u8> for PaintVarRadialGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarRadialGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -3441,8 +3441,8 @@ impl<'a> SomeTable<'a> for PaintVarRadialGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarRadialGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarRadialGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3452,7 +3452,7 @@ impl Format<u8> for PaintSweepGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintSweepGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(end_angle_byte_range) = self.end_angle_byte_range();
 
         Ok(0..end_angle_byte_range.end)
@@ -3602,8 +3602,8 @@ impl<'a> SomeTable<'a> for PaintSweepGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintSweepGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintSweepGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3613,7 +3613,7 @@ impl Format<u8> for PaintVarSweepGradient<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarSweepGradient<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -3778,8 +3778,8 @@ impl<'a> SomeTable<'a> for PaintVarSweepGradient<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarSweepGradient<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarSweepGradient<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3789,7 +3789,7 @@ impl Format<u8> for PaintGlyph<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintGlyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_id_byte_range) = self.glyph_id_byte_range();
 
         Ok(0..glyph_id_byte_range.end)
@@ -3893,8 +3893,8 @@ impl<'a> SomeTable<'a> for PaintGlyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintGlyph<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintGlyph<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3904,7 +3904,7 @@ impl Format<u8> for PaintColrGlyph<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintColrGlyph<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_id_byte_range) = self.glyph_id_byte_range();
 
         Ok(0..glyph_id_byte_range.end)
@@ -3986,8 +3986,8 @@ impl<'a> SomeTable<'a> for PaintColrGlyph<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintColrGlyph<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintColrGlyph<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -3997,7 +3997,7 @@ impl Format<u8> for PaintTransform<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintTransform<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(transform_offset_byte_range) = self.transform_offset_byte_range();
 
         Ok(0..transform_offset_byte_range.end)
@@ -4108,8 +4108,8 @@ impl<'a> SomeTable<'a> for PaintTransform<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintTransform<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintTransform<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -4119,7 +4119,7 @@ impl Format<u8> for PaintVarTransform<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarTransform<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(transform_offset_byte_range) = self.transform_offset_byte_range();
 
         Ok(0..transform_offset_byte_range.end)
@@ -4230,14 +4230,14 @@ impl<'a> SomeTable<'a> for PaintVarTransform<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarTransform<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarTransform<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for Affine2x3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(dy_byte_range) = self.dy_byte_range();
 
         Ok(0..dy_byte_range.end)
@@ -4392,14 +4392,14 @@ impl<'a> SomeTable<'a> for Affine2x3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Affine2x3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Affine2x3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for VarAffine2x3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -4569,8 +4569,8 @@ impl<'a> SomeTable<'a> for VarAffine2x3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for VarAffine2x3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for VarAffine2x3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -4580,7 +4580,7 @@ impl Format<u8> for PaintTranslate<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintTranslate<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(dy_byte_range) = self.dy_byte_range();
 
         Ok(0..dy_byte_range.end)
@@ -4698,8 +4698,8 @@ impl<'a> SomeTable<'a> for PaintTranslate<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintTranslate<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintTranslate<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -4709,7 +4709,7 @@ impl Format<u8> for PaintVarTranslate<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarTranslate<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -4844,8 +4844,8 @@ impl<'a> SomeTable<'a> for PaintVarTranslate<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarTranslate<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarTranslate<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -4855,7 +4855,7 @@ impl Format<u8> for PaintScale<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintScale<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(scale_y_byte_range) = self.scale_y_byte_range();
 
         Ok(0..scale_y_byte_range.end)
@@ -4973,8 +4973,8 @@ impl<'a> SomeTable<'a> for PaintScale<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintScale<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintScale<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -4984,7 +4984,7 @@ impl Format<u8> for PaintVarScale<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarScale<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -5119,8 +5119,8 @@ impl<'a> SomeTable<'a> for PaintVarScale<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarScale<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarScale<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5130,7 +5130,7 @@ impl Format<u8> for PaintScaleAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintScaleAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(center_y_byte_range) = self.center_y_byte_range();
 
         Ok(0..center_y_byte_range.end)
@@ -5280,8 +5280,8 @@ impl<'a> SomeTable<'a> for PaintScaleAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintScaleAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintScaleAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5291,7 +5291,7 @@ impl Format<u8> for PaintVarScaleAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarScaleAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -5456,8 +5456,8 @@ impl<'a> SomeTable<'a> for PaintVarScaleAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarScaleAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarScaleAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5467,7 +5467,7 @@ impl Format<u8> for PaintScaleUniform<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintScaleUniform<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(scale_byte_range) = self.scale_byte_range();
 
         Ok(0..scale_byte_range.end)
@@ -5570,8 +5570,8 @@ impl<'a> SomeTable<'a> for PaintScaleUniform<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintScaleUniform<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintScaleUniform<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5581,7 +5581,7 @@ impl Format<u8> for PaintVarScaleUniform<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarScaleUniform<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -5699,8 +5699,8 @@ impl<'a> SomeTable<'a> for PaintVarScaleUniform<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarScaleUniform<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarScaleUniform<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5710,7 +5710,7 @@ impl Format<u8> for PaintScaleUniformAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintScaleUniformAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(center_y_byte_range) = self.center_y_byte_range();
 
         Ok(0..center_y_byte_range.end)
@@ -5845,8 +5845,8 @@ impl<'a> SomeTable<'a> for PaintScaleUniformAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintScaleUniformAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintScaleUniformAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -5856,7 +5856,7 @@ impl Format<u8> for PaintVarScaleUniformAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarScaleUniformAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -6006,8 +6006,8 @@ impl<'a> SomeTable<'a> for PaintVarScaleUniformAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarScaleUniformAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarScaleUniformAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6017,7 +6017,7 @@ impl Format<u8> for PaintRotate<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintRotate<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(angle_byte_range) = self.angle_byte_range();
 
         Ok(0..angle_byte_range.end)
@@ -6120,8 +6120,8 @@ impl<'a> SomeTable<'a> for PaintRotate<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintRotate<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintRotate<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6131,7 +6131,7 @@ impl Format<u8> for PaintVarRotate<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarRotate<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -6249,8 +6249,8 @@ impl<'a> SomeTable<'a> for PaintVarRotate<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarRotate<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarRotate<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6260,7 +6260,7 @@ impl Format<u8> for PaintRotateAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintRotateAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(center_y_byte_range) = self.center_y_byte_range();
 
         Ok(0..center_y_byte_range.end)
@@ -6395,8 +6395,8 @@ impl<'a> SomeTable<'a> for PaintRotateAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintRotateAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintRotateAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6406,7 +6406,7 @@ impl Format<u8> for PaintVarRotateAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarRotateAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -6556,8 +6556,8 @@ impl<'a> SomeTable<'a> for PaintVarRotateAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarRotateAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarRotateAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6567,7 +6567,7 @@ impl Format<u8> for PaintSkew<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintSkew<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(y_skew_angle_byte_range) = self.y_skew_angle_byte_range();
 
         Ok(0..y_skew_angle_byte_range.end)
@@ -6685,8 +6685,8 @@ impl<'a> SomeTable<'a> for PaintSkew<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintSkew<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintSkew<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6696,7 +6696,7 @@ impl Format<u8> for PaintVarSkew<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarSkew<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -6831,8 +6831,8 @@ impl<'a> SomeTable<'a> for PaintVarSkew<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarSkew<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarSkew<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -6842,7 +6842,7 @@ impl Format<u8> for PaintSkewAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintSkewAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(center_y_byte_range) = self.center_y_byte_range();
 
         Ok(0..center_y_byte_range.end)
@@ -6992,8 +6992,8 @@ impl<'a> SomeTable<'a> for PaintSkewAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintSkewAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintSkewAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -7003,7 +7003,7 @@ impl Format<u8> for PaintVarSkewAroundCenter<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintVarSkewAroundCenter<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_index_base_byte_range) = self.var_index_base_byte_range();
 
         Ok(0..var_index_base_byte_range.end)
@@ -7168,8 +7168,8 @@ impl<'a> SomeTable<'a> for PaintVarSkewAroundCenter<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintVarSkewAroundCenter<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintVarSkewAroundCenter<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -7179,7 +7179,7 @@ impl Format<u8> for PaintComposite<'_> {
 }
 
 impl<'a> MinByteRange<'a> for PaintComposite<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(backdrop_paint_offset_byte_range) = self.backdrop_paint_offset_byte_range();
 
         Ok(0..backdrop_paint_offset_byte_range.end)
@@ -7306,8 +7306,8 @@ impl<'a> SomeTable<'a> for PaintComposite<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for PaintComposite<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for PaintComposite<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -7423,15 +7423,15 @@ impl CompositeMode {
     }
 }
 
-impl font_types::Scalar for CompositeMode {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for CompositeMode {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         let Ok(value) = self.discriminant_value();
         value.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(value_129) = <u8>::from_raw(raw);
 
         let t = value_129;

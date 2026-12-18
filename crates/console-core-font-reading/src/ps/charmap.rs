@@ -5,7 +5,7 @@
 #[cfg(feature = "agl")]
 use super::agl;
 use alloc::vec::Vec;
-use font_types::GlyphId;
+use console_core_font_types::GlyphId;
 
 const VARIANT_BIT: u32 = 0x80000000;
 
@@ -239,7 +239,7 @@ mod tests {
   #[test]
   fn cmap_from_type1() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      Type1Font::new(font_test_data::type1::NOTO_SERIF_REGULAR_SUBSET_PFB),
+      Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB),
       "fixture value",
     )?;
     let cmap = Charmap::from_glyph_names(font.glyph_names());

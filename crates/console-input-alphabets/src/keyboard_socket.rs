@@ -1,4 +1,7 @@
 //! The settings notification sent to the on-screen keyboard for this display.
+//!
+//! A native display can include its entire private directory. Hash its path
+//! so the notification socket fits the Unix socket address length limit.
 
 use console_core_places::{LocalPlaces, Locations};
 use std::io;
@@ -15,14 +18,24 @@ pub const TOGGLE: &str = "toggle";
 pub fn filename(display: &str) -> Result<String, Never> {
   Ok(match display {
     "" => format!("{NAME}.sock"),
-    display_2 => {
-      let component = display_2
-        .replace('%', "%25")
-        .replace('/', "%2F")
-        .replace('\0', "%00");
+    name => match Path::new(name).is_absolute().then_some(name) {
+      Some(path) => {
+        use std::hash::{Hash, Hasher};
 
-      format!("{NAME}-{component}.sock")
-    }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hash);
+
+        format!("{NAME}-%2F{:016x}.sock", hash.finish())
+      }
+      None => {
+        let component = name
+          .replace('%', "%25")
+          .replace('/', "%2F")
+          .replace('\0', "%00");
+
+        format!("{NAME}-{component}.sock")
+      }
+    },
   })
 }
 
@@ -108,5 +121,21 @@ fn send<SocketService: Connection>(word: &str) -> impl Effect<(), io::Error, Soc
       configured.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no keyboard socket"))?;
 
     connection.send(&at, word, Delivery::Nonblocking)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn private_displays_get_distinct_short_socket_names() {
+    let root = "/run/user/1000/console";
+    let Ok(one) =
+      filename("/run/user/1000/console-wl-1234567-0123456789abcdef0123456789abcdef/w");
+    let Ok(two) =
+      filename("/run/user/1000/console-wl-1234567-0123456789abcdef0123456789abcdee/w");
+    assert_ne!(one, two);
+    assert!(Path::new(root).join(SocketName(one)).as_os_str().len() < 108);
   }
 }

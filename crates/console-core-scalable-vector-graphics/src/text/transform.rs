@@ -1,15 +1,15 @@
 use console_core_never::Never;
 
 pub(crate) fn skrifa_to_tsp_transform(
-  t: skrifa::color::Transform,
+  t: console_core_font_metrics::color::Transform,
 ) -> Result<console_core_paths::Transform, Never> {
   console_core_paths::Transform::from_row(t.xx, t.yx, t.xy, t.yy, t.dx, t.dy)
 }
 
 pub(crate) fn tsp_to_skrifa_transform(
   t: console_core_paths::Transform,
-) -> Result<skrifa::color::Transform, Never> {
-  Ok(skrifa::color::Transform {
+) -> Result<console_core_font_metrics::color::Transform, Never> {
+  Ok(console_core_font_metrics::color::Transform {
     xx: t.sx,
     yx: t.ky,
     xy: t.kx,

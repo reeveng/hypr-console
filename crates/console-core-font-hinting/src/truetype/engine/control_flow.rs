@@ -4,7 +4,7 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#managing-the-flow-of-control>
 
-use read_fonts::tables::glyf::bytecode::Opcode;
+use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
 use super::{Engine, HintErrorKind, OpResult};
 

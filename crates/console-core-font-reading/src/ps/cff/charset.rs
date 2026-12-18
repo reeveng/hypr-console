@@ -480,7 +480,7 @@ enum IterKind<'a> {
 
 #[derive(Clone)]
 struct RangeIter<'a, T> {
-  ranges: std::slice::Iter<'a, T>,
+  ranges: core::slice::Iter<'a, T>,
   num_glyphs: u32,
   gid: u32,
   first: u32,
@@ -599,7 +599,7 @@ where
 }
 
 fn next_range<T: CharsetRange>(
-  ranges: &mut std::slice::Iter<T>,
+  ranges: &mut core::slice::Iter<T>,
 ) -> core::result::Result<Option<(u32, u32)>, console_core_never::Never> {
   Ok(ranges.next().map(|range| {
     (
@@ -732,7 +732,7 @@ mod tests {
 
   #[test]
   fn custom_mapping_format0() -> Result<(), crate::test_support::Failure> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     let glyph_count = 6;
     buf.extend([0u8; 4]);
     buf.extend([0u8]);
@@ -766,7 +766,7 @@ mod tests {
 
   #[test]
   fn custom_mapping_format1() -> Result<(), crate::test_support::Failure> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     let num_glyphs = 7;
 
     buf.extend([0u8; 4]);
@@ -794,7 +794,7 @@ mod tests {
 
   #[test]
   fn custom_mapping_format2() -> Result<(), crate::test_support::Failure> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     buf.extend([0u8; 4]);
 

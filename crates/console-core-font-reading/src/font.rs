@@ -6,7 +6,7 @@
 use crate::{Emptiness, FontData, FontRead, ReadError, TTCHeader, TableDirectory, TableRecord};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use font_types::{CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag};
+use console_core_font_types::{CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag};
 
 #[derive(Clone)]
 pub enum FileRef<'a> {
@@ -244,7 +244,7 @@ impl<'a> FontRef<'a> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::{AHEM, ttc::TTC};
+  use console_core_font_fixtures::{AHEM, ttc::TTC};
 
   #[test]
   fn a_single_font_exposes_its_original_table_bytes() -> Result<(), ReadError> {

@@ -7,13 +7,13 @@ include!("../../../../generated/console-core-font-reading/generated_base.rs");
 #[cfg(test)]
 mod tests {
 
-  use font_types::MajorMinor;
+  use console_core_font_types::MajorMinor;
 
   use super::*;
 
   #[test]
   fn example_1() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::be_buffer! { (MajorMinor::VERSION_1_0), (8u16), (0x10c_u16), (4u16), (0x12_u16), (3u16), ({ let Ok(value) = Tag::new(b"hang"); value }), ({ let Ok(value) = Tag::new(b"ideo"); value }), ({ let Ok(value) = Tag::new(b"romn"); value }), (4u16), ({ let Ok(value) = Tag::new(b"cyrl"); value }), (0x1a_u16), ({ let Ok(value) = Tag::new(b"devn"); value }), (0x60_u16), ({ let Ok(value) = Tag::new(b"hani"); value }), (0x8a_u16), ({ let Ok(value) = Tag::new(b"latn"); value }), (0xb4_u16) };
+    let data = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_0), (8u16), (0x10c_u16), (4u16), (0x12_u16), (3u16), ({ let Ok(value) = Tag::new(b"hang"); value }), ({ let Ok(value) = Tag::new(b"ideo"); value }), ({ let Ok(value) = Tag::new(b"romn"); value }), (4u16), ({ let Ok(value) = Tag::new(b"cyrl"); value }), (0x1a_u16), ({ let Ok(value) = Tag::new(b"devn"); value }), (0x60_u16), ({ let Ok(value) = Tag::new(b"hani"); value }), (0x8a_u16), ({ let Ok(value) = Tag::new(b"latn"); value }), (0xb4_u16) };
 
     let base = Base::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],

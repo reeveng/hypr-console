@@ -5,7 +5,7 @@ use console_core_number_conversion::{fitted, index};
 
 use super::{super::error::Error, blend::BlendState};
 use crate::{Emptiness, ps::cs::CharstringKind};
-use font_types::Fixed;
+use console_core_font_types::Fixed;
 
 type StackSlots<T> = [T; 513];
 
@@ -576,7 +576,7 @@ impl From<Fixed> for Number {
   }
 }
 
-impl std::fmt::Display for Number {
+impl core::fmt::Display for Number {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::I32(value) => value.fmt(f),
@@ -589,7 +589,7 @@ impl std::fmt::Display for Number {
 mod tests {
   use super::*;
   use crate::{FontData, FontRead, tables::variations::ItemVariationStore};
-  use font_types::{F2Dot14, Fixed};
+  use console_core_font_types::{F2Dot14, Fixed};
 
   #[test]
   fn push_pop() -> ::core::result::Result<(), crate::ps::error::Error> {
@@ -725,7 +725,7 @@ mod tests {
 
   #[test]
   fn blend() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let ivs_data = &*match <[_]>::get(&*font_test_data::cff2::EXAMPLE, 18..) {
+    let ivs_data = &*match <[_]>::get(&*console_core_font_fixtures::cff2::EXAMPLE, 18..) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(

@@ -21,7 +21,7 @@ pub struct RepeatInfo {
 
 #[cfg(feature = "surface")]
 impl Cadence {
-  pub(crate) fn from_repeat_info(info: RepeatInfo) -> Result<Option<Self>, Never> {
+  pub fn from_repeat_info(info: RepeatInfo) -> Result<Option<Self>, Never> {
     let (rate, delay) = match (info.rate, info.delay) {
       (1.., 0..) => (info.rate.unsigned_abs(), info.delay.unsigned_abs()),
       _ => return Ok(None),

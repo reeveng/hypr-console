@@ -1,5 +1,5 @@
 use console_core_never::Never;
-use unicode_script::Script;
+use console_core_writing_scripts::Script;
 
 pub const fn common() -> Result<&'static [&'static str], Never> {
   Ok(&[

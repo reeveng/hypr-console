@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Varc<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(var_composite_glyphs_offset_byte_range) = self.var_composite_glyphs_offset_byte_range();
 
         Ok(0..var_composite_glyphs_offset_byte_range.end)
@@ -198,8 +198,8 @@ impl<'a> SomeTable<'a> for Varc<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Varc<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Varc<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -209,7 +209,7 @@ impl Format<u16> for MultiItemVariationStore<'_> {
 }
 
 impl<'a> MinByteRange<'a> for MultiItemVariationStore<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(variation_data_offsets_byte_range) = self.variation_data_offsets_byte_range();
 
         Ok(0..variation_data_offsets_byte_range.end)
@@ -349,14 +349,14 @@ impl<'a> SomeTable<'a> for MultiItemVariationStore<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MultiItemVariationStore<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MultiItemVariationStore<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for SparseVariationRegionList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(region_offsets_byte_range) = self.region_offsets_byte_range();
 
         Ok(0..region_offsets_byte_range.end)
@@ -462,14 +462,14 @@ impl<'a> SomeTable<'a> for SparseVariationRegionList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for SparseVariationRegionList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for SparseVariationRegionList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for SparseVariationRegion<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(region_axes_byte_range) = self.region_axes_byte_range();
 
         Ok(0..region_axes_byte_range.end)
@@ -577,8 +577,8 @@ impl<'a> SomeTable<'a> for SparseVariationRegion<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for SparseVariationRegion<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for SparseVariationRegion<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -646,7 +646,7 @@ impl Format<u8> for MultiItemVariationData<'_> {
 }
 
 impl<'a> MinByteRange<'a> for MultiItemVariationData<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(raw_delta_sets_byte_range) = self.raw_delta_sets_byte_range();
 
         Ok(0..raw_delta_sets_byte_range.end)
@@ -777,14 +777,14 @@ impl<'a> SomeTable<'a> for MultiItemVariationData<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MultiItemVariationData<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MultiItemVariationData<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for ConditionList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(condition_offsets_byte_range) = self.condition_offsets_byte_range();
 
         Ok(0..condition_offsets_byte_range.end)
@@ -888,8 +888,8 @@ impl<'a> SomeTable<'a> for ConditionList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ConditionList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ConditionList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1080,7 +1080,7 @@ impl VarcFlags {
     }
 }
 
-impl std::ops::BitOr for VarcFlags {
+impl core::ops::BitOr for VarcFlags {
     type Output = Self;
 
     #[inline]
@@ -1091,14 +1091,14 @@ impl std::ops::BitOr for VarcFlags {
     }
 }
 
-impl std::ops::BitOrAssign for VarcFlags {
+impl core::ops::BitOrAssign for VarcFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for VarcFlags {
+impl core::ops::BitXor for VarcFlags {
     type Output = Self;
 
     #[inline]
@@ -1109,14 +1109,14 @@ impl std::ops::BitXor for VarcFlags {
     }
 }
 
-impl std::ops::BitXorAssign for VarcFlags {
+impl core::ops::BitXorAssign for VarcFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for VarcFlags {
+impl core::ops::BitAnd for VarcFlags {
     type Output = Self;
 
     #[inline]
@@ -1127,14 +1127,14 @@ impl std::ops::BitAnd for VarcFlags {
     }
 }
 
-impl std::ops::BitAndAssign for VarcFlags {
+impl core::ops::BitAndAssign for VarcFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for VarcFlags {
+impl core::ops::Sub for VarcFlags {
     type Output = Self;
 
     #[inline]
@@ -1145,14 +1145,14 @@ impl std::ops::Sub for VarcFlags {
     }
 }
 
-impl std::ops::SubAssign for VarcFlags {
+impl core::ops::SubAssign for VarcFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for VarcFlags {
+impl core::ops::Not for VarcFlags {
     type Output = Self;
 
     #[inline]
@@ -1161,8 +1161,8 @@ impl std::ops::Not for VarcFlags {
     }
 }
 
-impl std::fmt::Debug for VarcFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for VarcFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("RESET_UNSPECIFIED_AXES", Self::RESET_UNSPECIFIED_AXES),
             ("HAVE_AXES", Self::HAVE_AXES),
@@ -1206,38 +1206,38 @@ impl std::fmt::Debug for VarcFlags {
     }
 }
 
-impl std::fmt::Binary for VarcFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for VarcFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for VarcFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for VarcFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for VarcFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for VarcFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for VarcFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for VarcFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for VarcFlags {
-    type Raw = <u32 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for VarcFlags {
+    type Raw = <u32 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u32>::from_raw(raw);
 
         Self::from_bits_truncate(bits)

@@ -29,6 +29,7 @@ use std::os::fd::AsFd;
 
 pub mod relative;
 mod touch;
+mod virtual_input;
 pub use touch::Cancel;
 
 pub struct PointerTarget {
@@ -200,13 +201,18 @@ impl From<bool> for InputChange {
 }
 
 pub struct Seat {
+  pub layouts: Vec<String>,
+  pub active_layout: u32,
   keymap: Option<Keymap>,
   available: wl_seat::Capability,
+  device_capabilities: wl_seat::Capability,
+  virtual_pointers: u64,
   seen: wl_seat::Capability,
   resources: Vec<wl_seat::WlSeat>,
   position: Point<i32>,
   pointer_focus: PointerFocus,
   keyboard_focus: Option<wl_surface::WlSurface>,
+  virtual_keys: std::collections::HashMap<ObjectId, virtual_input::Keyboard>,
   keys: BTreeSet<u16>,
   buttons: pointer::Buttons<ObjectId, u16, u32>,
   modifiers: Modifiers,
@@ -220,6 +226,16 @@ pub struct Seat {
 }
 
 impl Seat {
+  pub fn repeat_info(&self) -> Result<RepeatInfo, Never> {
+    Ok(match self.source {
+      KeyboardSource::Physical => RepeatInfo {
+        rate: 25,
+        delay: 600,
+      },
+      KeyboardSource::Host { repeat } => repeat,
+    })
+  }
+
   #[must_use]
   pub fn open<Files: FileSystem, Memory: SealedMemoryProvider>(
     position: Point<i32>,
@@ -241,6 +257,20 @@ impl Seat {
     files: &mut impl FileSystem,
     memory: &mut impl SealedMemoryProvider,
   ) -> io::Result<Self> {
+    let layout = group.layout.to_owned();
+    let map = Self::compile_layout(group, files, memory)?;
+    let capabilities = available | wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer;
+    let Ok(mut seat) =
+      Self::with_keymap(position, capabilities, Some(map), KeyboardSource::Physical);
+    seat.layouts.push(layout);
+    Ok(seat)
+  }
+
+  fn compile_layout(
+    group: Group<'_>,
+    files: &mut impl FileSystem,
+    memory: &mut impl SealedMemoryProvider,
+  ) -> io::Result<Keymap> {
     let Ok(builder) = Context::builder();
     let Ok(context) = builder.build();
     let mut diagnostics = Vec::new();
@@ -269,17 +299,52 @@ impl Seat {
       sealed_bytes("console-compositor-keymap", &chunks).run(memory)?;
     let keymap_size = u32::try_from(length).map_err(io::Error::other)?;
 
-    let Ok(seat) = Self::with_keymap(
-      position,
-      available,
-      Some(Keymap {
-        file,
-        size: keymap_size,
-      }),
-      KeyboardSource::Physical,
-    );
+    Ok(Keymap {
+      file,
+      size: keymap_size,
+    })
+  }
 
-    Ok(seat)
+  pub fn change_layout(
+    &mut self,
+    layouts: Vec<String>,
+    selected: u64,
+    serial: u32,
+  ) -> io::Result<()> {
+    use console_core_atomic_writes::LocalFiles;
+    use console_operating_system_linux::shared_memory::LocalMemory;
+    let invalid = || io::Error::other("invalid keyboard layout");
+    (layouts.len() <= 32
+      && layouts.iter().all(|name| {
+        (1..=64).contains(&name.len())
+          && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+      }))
+    .then_some(())
+    .ok_or_else(invalid)?;
+    let Ok(position) = console_core_number_conversion::index(selected);
+    let layout = layouts.get(position).ok_or_else(invalid)?;
+    let map = Self::compile_layout(
+      Group {
+        layout,
+        variant: "",
+      },
+      &mut LocalFiles,
+      &mut LocalMemory,
+    )?;
+    let group = u32::try_from(selected).map_err(io::Error::other)?;
+    self.host_keymap(map.file, map.size)?;
+    self.layouts = layouts;
+    self.active_layout = group;
+    let Ok(()) = self.host_modifiers(
+      Modifiers {
+        group: 0,
+        ..self.modifiers
+      },
+      serial,
+    );
+    Ok(())
   }
 
   #[must_use]
@@ -306,11 +371,16 @@ impl Seat {
     Ok(Self {
       keymap,
       available,
+      layouts: Vec::new(),
+      active_layout: 0,
       seen: available,
+      device_capabilities: available,
+      virtual_pointers: 0,
       resources: Vec::new(),
       position,
       pointer_focus: PointerFocus::Outside,
       keyboard_focus: None,
+      virtual_keys: std::collections::HashMap::new(),
       keys: BTreeSet::new(),
       buttons: pointer::Buttons::Idle,
       modifiers: Modifiers::default(),
@@ -461,8 +531,21 @@ impl Seat {
 
   pub fn capabilities(
     &mut self,
-    available: wl_seat::Capability,
+    reported: wl_seat::Capability,
   ) -> core::result::Result<(), console_core_never::Never> {
+    let devices = match self.source {
+      KeyboardSource::Physical => {
+        reported | wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer
+      }
+      KeyboardSource::Host { .. } => reported,
+    };
+
+    self.device_capabilities = devices;
+    let available = match self.virtual_pointers {
+      0 => devices,
+      1.. => devices | wl_seat::Capability::Pointer,
+    };
+
     match Equality::from(available == self.available) {
       Equality::Equal => return Ok(()),
       Equality::Unequal => {}
@@ -1009,13 +1092,7 @@ impl Seat {
 
       match keyboard.version() {
         wl_keyboard::EVT_REPEAT_INFO_SINCE.. => {
-          let repeat = match self.source {
-            KeyboardSource::Physical => RepeatInfo {
-              rate: 25,
-              delay: 600,
-            },
-            KeyboardSource::Host { repeat } => repeat,
-          };
+          let Ok(repeat) = self.repeat_info();
           keyboard.repeat_info(repeat.rate, repeat.delay);
         }
         _older => {}
@@ -1148,6 +1225,7 @@ fn pointer_frame(
 
 pub fn register(display: &DisplayHandle) -> core::result::Result<(), console_core_never::Never> {
   {
+    let Ok(()) = virtual_input::register(display);
     let _seat = display.create_global::<Desktop, wl_seat::WlSeat, ()>(5, ());
   };
 

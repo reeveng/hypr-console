@@ -7,7 +7,7 @@ use crate::hb::ot_layout_gsubgpos::{
   skipping_iterator_t,
 };
 use alloc::boxed::Box;
-use read_fonts::tables::gpos::{PairPosFormat1, PairPosFormat2};
+use console_core_font_reading::tables::gpos::{PairPosFormat1, PairPosFormat2};
 
 impl Apply for PairPosFormat1<'_> {
   fn apply_with_external_cache(
@@ -142,7 +142,7 @@ impl Apply for PairPosFormat1<'_> {
             value
           });
       let glyph_id = set_data
-        .read_at::<read_fonts::types::GlyphId16>(
+        .read_at::<console_core_font_reading::types::GlyphId16>(
           ({
             let Ok(value) = console_core_number_conversion::fitted::<_, u64>(record_offset);
             value
@@ -159,10 +159,10 @@ impl Apply for PairPosFormat1<'_> {
           }
           false => {
             let Ok(is_empty) = format2.is_empty();
-            let has_record2 = !(is_empty == read_fonts::Emptiness::Empty);
+            let has_record2 = !(is_empty == console_core_font_reading::Emptiness::Empty);
             let worked1 = !({
               let Ok(explicit_value) = format1.is_empty();
-              (explicit_value == read_fonts::Emptiness::Empty)
+              (explicit_value == console_core_font_reading::Emptiness::Empty)
             }) && super::apply_value(
               ctx,
               ctx.buffer.idx,
@@ -369,10 +369,10 @@ impl Apply for PairPosFormat2<'_> {
         value
       });
     let Ok(is_empty) = format2.is_empty();
-    let has_record2 = !(is_empty == read_fonts::Emptiness::Empty);
+    let has_record2 = !(is_empty == console_core_font_reading::Emptiness::Empty);
     let worked1 = !({
       let Ok(explicit_value) = format1.is_empty();
-      (explicit_value == read_fonts::Emptiness::Empty)
+      (explicit_value == console_core_font_reading::Emptiness::Empty)
     }) && super::apply_value(
       ctx,
       ctx.buffer.idx,

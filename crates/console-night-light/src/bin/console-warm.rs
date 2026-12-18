@@ -71,6 +71,11 @@ enum Report {
   Off,
   #[words(word = "daemon", about = "run the service's night light daemon")]
   Daemon,
+  #[words(
+    word = "reset-display",
+    about = "restore neutral colors when the Console service stops"
+  )]
+  ResetDisplay,
 }
 
 impl Subcommand for Report {
@@ -194,6 +199,19 @@ fn run_with(
   >,
 ) -> Result<ExitCode, Never> {
   match asked {
+    Some(Report::ResetDisplay) => {
+      let Ok(native) = display::native_control();
+      return Ok(match native {
+        None => ExitCode::SUCCESS,
+        Some(at) => match console_compositor::native::set_color_gains(&at, [1.0; 3]) {
+          Ok(()) => ExitCode::SUCCESS,
+          Err(fault) => {
+            eprintln!("console-warm: restoring neutral colors: {fault}");
+            ExitCode::FAILURE
+          }
+        },
+      });
+    }
     Some(Report::Curve) => return curve(),
     Some(
       Report::Get
@@ -244,6 +262,7 @@ fn run_with(
       });
     }
     Some(Report::Curve) => return curve(),
+    Some(Report::ResetDisplay) => return Ok(ExitCode::SUCCESS),
     Some(Report::Daemon) => {
       let shown = match display_configuration(standing, options) {
         Ok(Some((look, gamma))) => display::run(look, gamma).run(&mut services.display),

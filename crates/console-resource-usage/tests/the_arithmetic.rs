@@ -537,3 +537,45 @@ fn a_window_mostly_awake_or_on_the_cable_is_not_a_sleep() -> Result<(), Box<dyn 
 
   Ok(())
 }
+
+#[test]
+fn the_latest_sleep_excludes_charging_reboots_and_missing_edges() -> Result<(), Box<dyn Error>> {
+  use console_resource_usage::last_battery_sleep;
+  let Ok(mut start) = quiet((100, 100.0, 40.0));
+  start.power.sample = Sample::BeforeSleep;
+  start.power.supply = Some(Supply::Battery);
+  start.power.boot = Some("boot".to_owned());
+  let Ok(mut wake) = quiet((3700, 3700.0, 35.0));
+  wake.power = start.power.clone();
+  wake.power.sample = Sample::AfterSleep;
+  let mut readings = vec![start.clone(), wake.clone()];
+  let Ok(first_reading) = last_battery_sleep(&readings);
+  let first = first_reading.ok_or("missing sleep")?;
+  assert_eq!(first.watthours, WattHours(5.0));
+
+  start.at = 4000;
+  start.up = Some(Seconds(4000.0));
+  wake.at = 7600;
+  wake.up = Some(Seconds(7600.0));
+  wake.energy = Some(WattHours(39.0));
+  readings.extend([start.clone(), wake.clone()]);
+  let Ok(last_reading) = last_battery_sleep(&readings);
+  let last = last_reading.ok_or("missing sleep")?;
+  assert_eq!(last.at_most(), Ok(1.0));
+  assert_eq!(last.woke, 7600);
+
+  let Ok(interrupted) = quiet((4300, 4300.0, 39.5));
+  assert_eq!(
+    last_battery_sleep(&[start.clone(), interrupted, wake.clone()]),
+    Ok(None)
+  );
+  wake.energy = Some(WattHours(41.0));
+  assert_eq!(last_battery_sleep(&[start.clone(), wake.clone()]), Ok(None));
+  wake.energy = Some(WattHours(39.0));
+  wake.power.supply = Some(Supply::Mains);
+  assert_eq!(last_battery_sleep(&[start.clone(), wake.clone()]), Ok(None));
+  wake.power.supply = Some(Supply::Battery);
+  wake.power.boot = Some("different".to_owned());
+  assert_eq!(last_battery_sleep(&[start, wake]), Ok(None));
+  Ok(())
+}

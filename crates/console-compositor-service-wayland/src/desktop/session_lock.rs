@@ -325,6 +325,7 @@ impl LockSurface {
     settings: ViewportCommit,
     expected: Size<i32>,
     existing: Option<&Frame>,
+    conversion: &color::Conversion,
   ) -> Result<Option<Frame>, Never> {
     use ext_session_lock_surface_v1::Error;
 
@@ -350,7 +351,7 @@ impl LockSurface {
         Ok(None)
       }
       (None, Attachment::Buffer(buffer), _) => {
-        let Ok(pixels) = copy_surface_buffer(&self.surface, buffer);
+        let Ok(pixels) = copy_surface_buffer(&self.surface, buffer, conversion);
 
         Ok(pixels.filter(|frame| {
           let Ok(dimensions) = self.check_dimensions(frame, settings, expected);
@@ -480,7 +481,7 @@ impl Desktop {
       Some(LockEffect::RefreshFocus) => return self.lock_focus_changed(),
       Some(LockEffect::Confirm(wire)) => {
         wire.locked();
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
       Some(LockEffect::Refuse(wire)) => wire.finished(),
       Some(LockEffect::InvalidUnlock(wire)) => wire.post_error(
@@ -504,6 +505,8 @@ impl Desktop {
       let Ok(()) = self.dismiss_grabs();
       let Ok(_release) = self.floating_drag.handle(floating::Request::Cancel);
       let Ok(()) = self.shortcuts.reset();
+      let Ok(()) = self.controller.reset();
+      let Ok(()) = self.refresh_bindings();
       let Ok(serial) = self.next_serial();
 
       match self.seat.as_mut() {
@@ -515,7 +518,7 @@ impl Desktop {
         ::core::option::Option::None => {}
       }
 
-      self.paint = Paint::Pending;
+      self.change = SceneChange::Visibility;
       self.arrangement = Arrangement::Pending;
       let Ok(()) = self.refresh_focus(0);
     };
@@ -633,7 +636,7 @@ impl Desktop {
       None => ViewportCommit::default(),
     };
     let existing = slot.and_then(|entry| entry.frame.as_ref());
-    let Ok(content) = slot_lock.attachment(attachment, settings, area.size, existing);
+    let Ok(content) = slot_lock.attachment(attachment, settings, area.size, existing, &self.pixel_conversion);
 
     let Ok(found) = self.surface_mut(&surface.id());
 
@@ -688,7 +691,7 @@ impl Desktop {
           None => {}
         }
 
-        self.paint = Paint::Pending;
+        self.change = SceneChange::Visibility;
       }
       None => {}
     }

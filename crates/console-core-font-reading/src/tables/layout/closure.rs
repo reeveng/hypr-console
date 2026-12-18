@@ -1,7 +1,7 @@
 //! Support Layout Closure
 
 use console_core_integer_sets::{Membership, Overlap};
-use font_types::{BigEndian, GlyphId16, Offset16};
+use console_core_font_types::{BigEndian, GlyphId16, Offset16};
 
 use super::{
   ArrayOfOffsets, ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,
@@ -170,8 +170,8 @@ impl ScriptList<'_> {
           let Ok(offset) = record.script_offset();
 
           match offset.nullness() {
-            Ok(font_types::Nullness::NonNull) => {}
-            Ok(font_types::Nullness::Null) => continue,
+            Ok(console_core_font_types::Nullness::NonNull) => {}
+            Ok(console_core_font_types::Nullness::Null) => continue,
           }
 
           let script = record.script(font_data)?;
@@ -197,10 +197,10 @@ impl ScriptList<'_> {
           let Ok(script_nullness) = script_offset.nullness();
 
           match script_nullness {
-            font_types::Nullness::Null => {
+            console_core_font_types::Nullness::Null => {
               continue;
             }
-            font_types::Nullness::NonNull => {}
+            console_core_font_types::Nullness::NonNull => {}
           }
 
           let script = record.script(font_data)?;
@@ -253,8 +253,8 @@ impl Script<'_> {
           let Ok(offset) = record.lang_sys_offset();
 
           match offset.nullness() {
-            Ok(font_types::Nullness::NonNull) => {}
-            Ok(font_types::Nullness::Null) => continue,
+            Ok(console_core_font_types::Nullness::NonNull) => {}
+            Ok(console_core_font_types::Nullness::Null) => continue,
           }
 
           let lang_sys = record.lang_sys(font_data)?;
@@ -280,10 +280,10 @@ impl Script<'_> {
           let Ok(lang_sys_nullness) = lang_sys_offset.nullness();
 
           match lang_sys_nullness {
-            font_types::Nullness::Null => {
+            console_core_font_types::Nullness::Null => {
               continue;
             }
-            font_types::Nullness::NonNull => {}
+            console_core_font_types::Nullness::NonNull => {}
           }
 
           let lang_sys = record.lang_sys(font_data)?;
@@ -433,10 +433,10 @@ impl FeatureList<'_> {
           let Ok(feature_nullness) = feature_offset.nullness();
 
           match feature_nullness {
-            font_types::Nullness::Null => {
+            console_core_font_types::Nullness::Null => {
               continue;
             }
-            font_types::Nullness::NonNull => {}
+            console_core_font_types::Nullness::NonNull => {}
           }
 
           let feature = feature_rec.feature(font_data)?;
@@ -459,10 +459,10 @@ impl FeatureList<'_> {
           let Ok(feature_nullness) = feature_offset.nullness();
 
           match feature_nullness {
-            font_types::Nullness::Null => {
+            console_core_font_types::Nullness::Null => {
               continue;
             }
-            font_types::Nullness::NonNull => {}
+            console_core_font_types::Nullness::NonNull => {}
           }
 
           let feature = feature_rec.feature(font_data)?;
@@ -508,10 +508,10 @@ impl FeatureVariations<'_> {
         let Ok(alternate_feature_nullness) = alternate_feature_offset.nullness();
 
         match alternate_feature_nullness {
-          font_types::Nullness::Null => {
+          console_core_font_types::Nullness::Null => {
             continue 'over_sub_record_2;
           }
-          font_types::Nullness::NonNull => {}
+          console_core_font_types::Nullness::NonNull => {}
         }
 
         let Ok(value_31) = subs.offset_data();
@@ -923,8 +923,8 @@ impl ContextFormat1<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table.coverage().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table.coverage().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
       ContextFormat1::Chain(table) => {
@@ -932,8 +932,8 @@ impl ContextFormat1<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table.coverage().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table.coverage().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
     }
@@ -1151,8 +1151,8 @@ impl ContextFormat2<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table.coverage().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table.coverage().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
       ContextFormat2::Chain(table) => {
@@ -1160,8 +1160,8 @@ impl ContextFormat2<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table.coverage().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table.coverage().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
     }
@@ -1174,8 +1174,8 @@ impl ContextFormat2<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table_ref.class_def().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table_ref.class_def().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
       ContextFormat2::Chain(table_ref) => {
@@ -1183,8 +1183,8 @@ impl ContextFormat2<'_> {
         let Ok(nullness) = offset.nullness();
 
         match nullness {
-          font_types::Nullness::NonNull => table_ref.input_class_def().map(Some),
-          font_types::Nullness::Null => Ok(None),
+          console_core_font_types::Nullness::NonNull => table_ref.input_class_def().map(Some),
+          console_core_font_types::Nullness::Null => Ok(None),
         }
       }
     }
@@ -1629,12 +1629,12 @@ impl Intersect for ContextFormat2<'_> {
         let Ok(backtrack_class_def_nullness) = backtrack_class_def_offset.nullness();
 
         match backtrack_class_def_nullness {
-          font_types::Nullness::Null => {
+          console_core_font_types::Nullness::Null => {
             let Ok(value_100) = IntSet::empty();
 
             value_100
           }
-          font_types::Nullness::NonNull => {
+          console_core_font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
             backtrack_class_def.intersect_classes(glyph_set)
@@ -1653,12 +1653,12 @@ impl Intersect for ContextFormat2<'_> {
         let Ok(lookahead_class_def_nullness) = lookahead_class_def_offset.nullness();
 
         match lookahead_class_def_nullness {
-          font_types::Nullness::Null => {
+          console_core_font_types::Nullness::Null => {
             let Ok(value_102) = IntSet::empty();
 
             value_102
           }
-          font_types::Nullness::NonNull => {
+          console_core_font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
             lookahead_class_def.intersect_classes(glyph_set)
@@ -1745,12 +1745,12 @@ impl LookupClosure for ContextFormat2<'_> {
         let Ok(backtrack_class_def_nullness) = backtrack_class_def_offset.nullness();
 
         match backtrack_class_def_nullness {
-          font_types::Nullness::Null => {
+          console_core_font_types::Nullness::Null => {
             let Ok(value_104) = IntSet::empty();
 
             value_104
           }
-          font_types::Nullness::NonNull => {
+          console_core_font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
             backtrack_class_def.intersect_classes(glyph_set)
@@ -1769,12 +1769,12 @@ impl LookupClosure for ContextFormat2<'_> {
         let Ok(lookahead_class_def_nullness) = lookahead_class_def_offset.nullness();
 
         match lookahead_class_def_nullness {
-          font_types::Nullness::Null => {
+          console_core_font_types::Nullness::Null => {
             let Ok(value_106) = IntSet::empty();
 
             value_106
           }
-          font_types::Nullness::NonNull => {
+          console_core_font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
             lookahead_class_def.intersect_classes(glyph_set)

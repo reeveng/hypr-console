@@ -172,6 +172,12 @@ fn own(
 
   let Ok(()) = count_ticks(serial);
 
+  #[cfg(feature = "native-hibernation")]
+  match generation::CALCULATOR {
+    Some(_calculator) => {}
+    None => hibernation(serial, reserved, trap_stack),
+  }
+
   #[cfg(feature = "virtio-block-recovery")]
   generation::CALCULATOR.map_or_else(|| storage_recovery(serial), |_calculator| ());
 
@@ -216,6 +222,26 @@ fn own(
   }
 
   run(serial, ByteCount(owned), reserved, trap_stack, acpi_root)
+}
+
+#[cfg(feature = "native-hibernation")]
+fn hibernation(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
+  use userspace::scheduled::hibernation::{Outcome, check};
+
+  let Ok(machine) = machine();
+
+  match machine {
+    Machine::Physical => stop(format_args!("the hibernation fixture requires QEMU")),
+    Machine::Virtual => {}
+  }
+
+  let line = match check(stack).run(reserved) {
+    Ok(Outcome::Saved) => "ring 3 task hibernated",
+    Ok(Outcome::Resumed) => "ring 3 task resumed and returned 42",
+    Err(error) => stop(format_args!("hibernation failed: {error}")),
+  };
+  let Ok(()) = say(serial, format_args!("console-kernel: {line}"));
+  exit(SUCCESS)
 }
 
 #[cfg(feature = "virtio-block-recovery")]

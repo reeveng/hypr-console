@@ -6,6 +6,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use console_core_number_conversion::checked_index;
 pub use console_operating_system_files::transactions::Ownership;
 use console_operating_system_files::transactions::{self, PathAccess};
 
@@ -370,6 +371,41 @@ fn read_descriptor(at: &Path) -> io::Result<std::os::fd::OwnedFd> {
   Ok(descriptor)
 }
 
+#[doc = "Attempt one kernel copy to the start of the destination without moving"]
+#[doc = "either file cursor. The caller must handle short copies and unsupported files."]
+#[must_use]
+pub fn copy_range<'input, 'output>(
+  range: std::ops::Range<u64>,
+) -> impl Effect<
+  u64,
+  io::Error,
+  (
+    std::os::fd::BorrowedFd<'input>,
+    std::os::fd::BorrowedFd<'output>,
+  ),
+> {
+  use std::os::fd::BorrowedFd;
+
+  move |(source, destination): &mut (BorrowedFd<'_>, BorrowedFd<'_>)| {
+    let length = range
+      .end
+      .checked_sub(range.start)
+      .ok_or(io::ErrorKind::InvalidInput)?;
+    let count = checked_index(length).map_err(|_too_wide| io::ErrorKind::InvalidInput)?;
+    let mut from = range.start;
+    let mut written = 0;
+    let _copied = rustix::fs::copy_file_range(
+      *source,
+      Some(&mut from),
+      *destination,
+      Some(&mut written),
+      count,
+    )?;
+
+    Ok(written)
+  }
+}
+
 #[must_use]
 pub fn copy<Dependency: FileSystem>(
   from: impl AsRef<Path>,
@@ -614,7 +650,8 @@ pub fn open_lock_record(
       LockRecord::Existing => OFlags::RDWR,
       LockRecord::CreateIfMissing => OFlags::RDWR | OFlags::CREATE,
     };
-    let descriptor = rustix::fs::open(at, flags | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)?;
+    let access = flags | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let descriptor = rustix::fs::open(at, access, Mode::RUSR | Mode::WUSR)?;
 
     Ok(File::from(descriptor))
   }
@@ -630,6 +667,59 @@ pub fn write_lock_record<'file>(
     file.set_len(0)?;
     file.write_fmt(contents)?;
     file.flush()
+  }
+}
+
+#[doc = "Read at most LIMIT bytes from the start of an open regular lock file."]
+#[must_use]
+pub fn read_lock_record<'file, const LIMIT: usize>() -> impl Effect<String, io::Error, &'file File> {
+  |file: &mut &'file File| {
+    use rustix::fs;
+    use rustix::io::{Errno, pread};
+
+    let metadata = fs::fstat(*file)?;
+
+    match fs::FileType::from_raw_mode(metadata.st_mode) {
+      fs::FileType::RegularFile => {}
+      fs::FileType::Directory
+      | fs::FileType::Symlink
+      | fs::FileType::Fifo
+      | fs::FileType::Socket
+      | fs::FileType::CharacterDevice
+      | fs::FileType::BlockDevice
+      | fs::FileType::Unknown => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    }
+
+    let mut bytes = [0; LIMIT];
+    let mut filled = 0u64;
+
+    for _attempt in 0..LIMIT {
+      let start = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidInput)?;
+      let remaining = match bytes.get_mut(start..) {
+        Some([]) | None => break,
+        Some(unfilled) => unfilled,
+      };
+
+      match pread(*file, remaining, filled) {
+        Ok(0) => break,
+        Ok(read) => {
+          let count = u64::try_from(read).map_err(|_too_wide| io::ErrorKind::InvalidData)?;
+          filled = filled.saturating_add(count);
+        }
+        Err(Errno::INTR) => continue,
+        Err(fault) => match filled {
+          0 => return Err(io::Error::from(fault)),
+          1.. => break,
+        },
+      }
+    }
+
+    let end = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidData)?;
+    let prefix = bytes.get(..end).ok_or(io::ErrorKind::InvalidData)?;
+    let text = std::str::from_utf8(prefix)
+      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
+
+    Ok(text.to_owned())
   }
 }
 
@@ -729,4 +819,33 @@ pub fn read_directory<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<ReadDir, io::Error, Dependency> {
   move |files: &mut Dependency| files.read_directory(at.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use rustix::fs::{MemfdFlags, memfd_create};
+  use std::os::fd::AsFd;
+  use std::os::unix::fs::FileExt;
+
+  #[test]
+  fn range_copy_reports_short_input_without_moving_either_cursor() -> io::Result<()> {
+    let input = memfd_create("source", MemfdFlags::CLOEXEC)?;
+    let output = memfd_create("destination", MemfdFlags::CLOEXEC)?;
+    let mut source = File::from(input);
+    let mut destination = File::from(output);
+    source.write_all(b"prefix:abc")?;
+    destination.write_all(b"......")?;
+    let mut files = (source.as_fd(), destination.as_fd());
+    let copied = copy_range(7..13).run(&mut files)?;
+    let mut bytes = [0; 6];
+    destination.read_exact_at(&mut bytes, 0)?;
+    assert_eq!(copied, 3);
+    assert_eq!(&bytes, b"abc...");
+    let input_position = source.stream_position()?;
+    let output_position = destination.stream_position()?;
+    assert_eq!((input_position, output_position), (10, 6));
+
+    Ok(())
+  }
 }

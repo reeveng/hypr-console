@@ -14,17 +14,23 @@ use console_operating_system_linux::run_shared;
 use console_operating_system_linux::unix_datagram::{self, LocalDatagrams, Timeouts};
 use console_operating_system_linux::unix_stream::{self, Connector};
 use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::setup::{Mode, Output, OutputFocus, OutputRule, OutputScale, RefreshHertz};
 use crate::{
-  Action, Carrying, Direction, Layer, Monitor, TileChange, Workspace, WorkspaceTarget,
+  Action, Carrying, RequestedDirection, Layer, Monitor, TileChange, Workspace, WorkspaceTarget,
 };
 
-pub const CONTROL_ENV: &str = "CONSOLE_COMPOSITOR_CONTROL";
-const VERSION: u16 = 1;
+mod actions;
+mod launch;
+pub(crate) use launch::start_with_rules;
+mod shell;
+pub(crate) use actions::{Step, result, run_steps, steps};
+pub(crate) use shell::snapshot;
+pub use shell::{Changes, Shell};
+
 const PATIENCE: Duration = Duration::from_millis(250);
-const DISPLAY_POWER_PATIENCE: Duration = Duration::from_secs(3);
+const SLOW_REQUEST_PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn control_path(display: &Path) -> Result<PathBuf, Never> {
   let mut path = display.as_os_str().to_os_string();
@@ -119,59 +125,18 @@ pub fn read_update(stream: &UnixStream) -> io::Result<WorkspaceUpdate> {
   }
 }
 
-#[derive(Serialize)]
-struct Envelope {
-  version: u16,
-  request: Request,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-enum Request {
-  Workspaces,
-  Outputs,
-  OutputConfigurations,
-  ConfigureOutput {
-    output: u32,
-    connector: String,
-    settings: OutputConfiguration,
-  },
-  Layers,
-  SessionProtection,
-  StopWhenUnlocked,
-  SetDisplayPower {
-    power: &'static str,
-  },
-  SwitchWorkspace {
-    workspace: Selector,
-  },
-  MoveWindowToWorkspace {
-    workspace: Selector,
-    visit: &'static str,
-  },
-  FocusDirection {
-    direction: &'static str,
-  },
-  SwapDirection {
-    direction: &'static str,
-  },
-  CloseWindow,
-  ToggleFullscreen,
-  ToggleSplit,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum Selector {
-  Number(u32),
-  Relative(String),
-}
+use console_compositor_commands::{
+  Command, Envelope, OutputConfiguration, RequestedPower, RequestedVisit, VERSION,
+};
+use console_compositor_commands::workspace::{ControlWorkspace, ToggleSpecialWorkspace, parse_special};
+use console_monitor::AvailableMode;
+pub use console_compositor_commands::{CONTROL_ENV, LockBehavior, RepeatMode, Shortcut};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EnvelopeReply {
+struct EnvelopeReply<T> {
   version: u16,
-  reply: Reply,
+  reply: T,
 }
 
 #[derive(Deserialize)]
@@ -187,9 +152,6 @@ enum Reply {
   OutputConfigurationRejected {
     message: String,
   },
-  Layers {
-    layers: Vec<LayerEntry>,
-  },
   SessionProtection {
     state: ProtectionSnapshot,
   },
@@ -199,18 +161,25 @@ enum Reply {
   },
   Applied,
   InvalidRequest,
+  InvalidBinding,
+  InvalidGeometry,
+  InvalidRatio,
+  ConfigurationFailed {
+    message: String,
+  },
   UnsupportedVersion,
+  UnknownScript,
   UnknownWindow,
   UnknownOutput,
   NoFocusedWindow,
   FloatingWindow,
+  NotPinnable,
   InvalidWorkspaceOffset,
 }
 
 enum Answer {
   Workspaces(Vec<WorkspaceEntry>),
   Outputs(Vec<OutputEntry>),
-  Layers(Vec<LayerEntry>),
   SessionProtection(Protection),
   Applied,
 }
@@ -234,32 +203,30 @@ impl From<ProtectionSnapshot> for Protection {
 }
 
 pub fn session_protection(at: &Path) -> Result<Protection, Error> {
-  let (answer, _text) = exchange(at, Request::SessionProtection)?;
+  let (answer, _text) = exchange(at, Command::SessionProtection)?;
 
   match answer {
     Answer::SessionProtection(state) => Ok(state),
-    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Layers(_) | Answer::Applied => {
-      Err(Error::InvalidReply)
-    }
+    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Applied => Err(Error::InvalidReply),
   }
 }
 
 pub fn stop_when_unlocked(at: &Path) -> Result<Protection, Error> {
-  let (answer, _text) = exchange(at, Request::StopWhenUnlocked)?;
+  let (answer, _text) = exchange(at, Command::StopWhenUnlocked)?;
 
   match answer {
     Answer::Applied => Ok(Protection::Unlocked),
     Answer::SessionProtection(state) => Ok(state),
-    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Layers(_) => Err(Error::InvalidReply),
+    Answer::Workspaces(_) | Answer::Outputs(_) => Err(Error::InvalidReply),
   }
 }
 
 pub fn set_display_power(at: &Path, power: Power) -> Result<(), Error> {
   let requested = match power {
-    Power::On => "on",
-    Power::Off => "off",
+    Power::On => RequestedPower::On,
+    Power::Off => RequestedPower::Off,
   };
-  let (answer, _text) = exchange(at, Request::SetDisplayPower { power: requested })?;
+  let (answer, _text) = exchange(at, Command::SetDisplayPower { power: requested })?;
 
   applied(answer)
 }
@@ -273,14 +240,14 @@ struct WorkspaceEntry {
   #[serde(rename = "visible")]
   _visible: Option<IgnoredAny>,
   #[serde(rename = "output")]
-  _output: Option<IgnoredAny>,
+  display: Option<u32>,
   #[serde(rename = "focused")]
   _focused: Option<IgnoredAny>,
   #[serde(rename = "fullscreen")]
-  _fullscreen: Option<IgnoredAny>,
+  filled: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(from = "bool")]
 enum Selection {
   Active,
@@ -296,7 +263,7 @@ impl From<bool> for Selection {
   }
 }
 
-#[derive(Deserialize)]
+#[derive(PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 enum WorkspaceKey {
   Number(std::num::NonZeroU32),
@@ -334,27 +301,10 @@ struct OutputEntry {
   _pixel_height: Option<IgnoredAny>,
   focused: Option<Selection>,
   #[serde(default)]
-  available_modes: Vec<DisplayMode>,
+  available_modes: Vec<AvailableMode>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DisplayMode {
-  width: u32,
-  height: u32,
-  refresh_millihertz: u32,
-}
-
-#[derive(Serialize)]
-struct OutputConfiguration {
-  mode: DisplayMode,
-  x: i32,
-  y: i32,
-  scale_percent: u16,
-  transform: i64,
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, Hash, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct LayerEntry {
   namespace: Box<str>,
@@ -365,23 +315,74 @@ struct LayerEntry {
 }
 
 #[doc = "Bound each reply at the datagram boundary before decoding any string or collection."]
-fn exchange(at: &Path, request: Request) -> Result<(Answer, String), Error> {
+#[doc = "Send a typed command and return the version-checked JSON reply."]
+pub fn send(at: &Path, command: Command) -> Result<serde_json::Value, Error> {
+  let (reply, _) = receive(at, command)?;
+  Ok(reply)
+}
+
+fn exchange(at: &Path, request: Command) -> Result<(Answer, String), Error> {
+  let (reply, text) = receive::<Reply>(at, request)?;
+  let answer = reply.answer()?;
+  Ok((answer, text))
+}
+
+fn receive<T: serde::de::DeserializeOwned>(
+  at: &Path,
+  request: Command,
+) -> Result<(T, String), Error> {
+  let (reply, text, _) = transaction(at, request)?;
+  Ok((reply, text))
+}
+
+fn transaction<T: serde::de::DeserializeOwned>(
+  at: &Path,
+  request: Command,
+) -> Result<(T, String, std::os::unix::net::UnixDatagram), Error> {
   let patience = match request {
-    Request::SetDisplayPower { .. } => DISPLAY_POWER_PATIENCE,
-    Request::Workspaces
-    | Request::Outputs
-    | Request::OutputConfigurations
-    | Request::ConfigureOutput { .. }
-    | Request::Layers
-    | Request::SessionProtection
-    | Request::StopWhenUnlocked
-    | Request::SwitchWorkspace { .. }
-    | Request::MoveWindowToWorkspace { .. }
-    | Request::FocusDirection { .. }
-    | Request::SwapDirection { .. }
-    | Request::CloseWindow
-    | Request::ToggleFullscreen
-    | Request::ToggleSplit => PATIENCE,
+    Command::PlaceLaunch { .. }
+    | Command::Outputs
+    | Command::Layers
+    | Command::Windows
+    | Command::SetWindowMode { .. }
+    | Command::PreviousWorkspace
+    | Command::RunScript { .. }
+    | Command::SetBindings { .. }
+    | Command::Stop
+    | Command::Preselect { .. }
+    | Command::TogglePinned { .. }
+    | Command::PlaceBeside { .. }
+    | Command::WorkspaceToOutput { .. }
+    | Command::MoveToRoot
+    | Command::ResizeWindow { .. }
+    | Command::SwapSplit
+    | Command::DisconnectWindow { .. }
+    | Command::SetColorGains { .. }
+    | Command::PasteInto { .. }
+    | Command::RegisterShortcuts { .. } => PATIENCE,
+    Command::Shell
+    | Command::FocusWindow { .. }
+    | Command::FocusOutput { .. }
+    | Command::ToggleSpecialWorkspace(_)
+    | Command::ToggleFloating { .. }
+    | Command::SetFloatingGeometry { .. }
+    | Command::SetSplitRatio { .. }
+    | Command::ReloadConfiguration => PATIENCE,
+    Command::SetLayouts { .. }
+    | Command::SwitchLayout { .. }
+    | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
+    Command::Workspaces
+    | Command::OutputConfigurations
+    | Command::ConfigureOutput { .. }
+    | Command::SessionProtection
+    | Command::StopWhenUnlocked
+    | Command::SwitchWorkspace { .. }
+    | Command::MoveWindowToWorkspace { .. }
+    | Command::FocusDirection { .. }
+    | Command::SwapDirection { .. }
+    | Command::CloseWindow { .. }
+    | Command::ToggleFullscreen { .. }
+    | Command::ToggleSplit => PATIENCE,
   };
   let packet = serde_json::to_vec(&Envelope {
     version: VERSION,
@@ -411,27 +412,31 @@ fn exchange(at: &Path, request: Request) -> Result<(Answer, String), Error> {
   let Ok(used) = index(received_bytes);
   buffer.truncate(used);
   let text = String::from_utf8(buffer).map_err(|_encoding| Error::InvalidReply)?;
-  let envelope: EnvelopeReply = serde_json::from_str(&text).map_err(Error::Json)?;
+  let envelope: EnvelopeReply<T> = serde_json::from_str(&text).map_err(Error::Json)?;
 
   match Equality::from(envelope.version == VERSION) {
     Equality::Equal => {}
     Equality::Unequal => return Err(Error::InvalidReply),
   }
 
-  let answer = envelope.reply.answer()?;
-
-  Ok((answer, text))
+  Ok((envelope.reply, text, socket))
 }
 
 impl Reply {
   fn answer(self) -> Result<Answer, Error> {
     let status = match self {
+      Self::InvalidGeometry => "invalid window geometry",
+      Self::InvalidRatio => "invalid split ratio",
+      Self::ConfigurationFailed { message } => return Err(Error::Io(io::Error::other(message))),
+      Self::InvalidBinding => "invalid keyboard shortcut",
       Self::InvalidRequest => "invalid request",
       Self::UnsupportedVersion => "unsupported version",
+      Self::UnknownScript => "unknown script",
       Self::UnknownWindow => "unknown window",
       Self::UnknownOutput => "unknown display",
       Self::NoFocusedWindow => "no focused window",
       Self::FloatingWindow => "floating window",
+      Self::NotPinnable => "only floating windows on regular workspaces can be pinned",
       Self::InvalidWorkspaceOffset => "workspace offset is outside the numbered workspaces",
       Self::DisplayPowerUnsupported => return Err(Error::Unsupported),
       Self::DisplayPowerFailed { message } => return Err(Error::Io(io::Error::other(message))),
@@ -440,7 +445,6 @@ impl Reply {
       }
       Self::Workspaces { workspaces } => return Ok(Answer::Workspaces(workspaces)),
       Self::Outputs { outputs } => return Ok(Answer::Outputs(outputs)),
-      Self::Layers { layers } => return Ok(Answer::Layers(layers)),
       Self::SessionProtection { state } => {
         return Ok(Answer::SessionProtection(Protection::from(state)));
       }
@@ -454,10 +458,9 @@ impl Reply {
 fn applied(answer: Answer) -> Result<(), Error> {
   match answer {
     Answer::Applied => Ok(()),
-    Answer::Workspaces(_)
-    | Answer::Outputs(_)
-    | Answer::Layers(_)
-    | Answer::SessionProtection(_) => Err(Error::InvalidReply),
+    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::SessionProtection(_) => {
+      Err(Error::InvalidReply)
+    }
   }
 }
 
@@ -474,10 +477,10 @@ pub fn workspace_state(at: &Path) -> Result<WorkspaceState, Error> {
 
 #[doc = "The existing bar's workspace buttons dispatch numeric IDs."]
 fn workspace_reply(at: &Path) -> Result<(WorkspaceState, String), Error> {
-  let (answer, text) = exchange(at, Request::Workspaces)?;
+  let (answer, text) = exchange(at, Command::Workspaces)?;
   let workspaces = match answer {
     Answer::Workspaces(workspaces) => workspaces,
-    Answer::Outputs(_) | Answer::Layers(_) | Answer::SessionProtection(_) | Answer::Applied => {
+    Answer::Outputs(_) | Answer::SessionProtection(_) | Answer::Applied => {
       return Err(Error::InvalidReply);
     }
   };
@@ -513,56 +516,21 @@ fn workspace_reply(at: &Path) -> Result<(WorkspaceState, String), Error> {
   ))
 }
 
-pub(crate) fn active_workspace(at: &Path) -> Result<(Option<Workspace>, String), Error> {
-  let (state, text) = workspace_reply(at)?;
-
-  Ok((state.active, text))
-}
-
-pub(crate) fn workspaces(at: &Path) -> Result<(Vec<Workspace>, String), Error> {
-  let (state, text) = workspace_reply(at)?;
-
-  Ok((state.numbered, text))
-}
-
-pub(crate) fn outputs(at: &Path) -> Result<(Vec<Monitor>, String), Error> {
-  let (answer, text) = exchange(at, Request::Outputs)?;
-
-  match answer {
-    Answer::Outputs(outputs) => {
-      let monitors = outputs
-        .into_iter()
-        .map(|output| Monitor {
-          named: String::from(output.name),
-          size: Some((i64::from(output.mode_width), i64::from(output.mode_height))),
-          scale: Some(f64::from(output.scale_percent) / 100.0),
-          refresh: Some(f64::from(output.refresh_millihertz) / 1000.0),
-          transform: Some(output.transform),
-        })
-        .collect();
-
-      Ok((monitors, text))
-    }
-    Answer::Workspaces(_)
-    | Answer::Layers(_)
-    | Answer::SessionProtection(_)
-    | Answer::Applied => Err(Error::InvalidReply),
-  }
-}
-
 pub fn output_configurations(at: &Path) -> Result<(Vec<Output>, String), Error> {
-  let (answer, text) = exchange(at, Request::OutputConfigurations)?;
+  let (answer, text) = exchange(at, Command::OutputConfigurations)?;
   let outputs = match answer {
     Answer::Outputs(outputs) => outputs,
-    Answer::Workspaces(_)
-    | Answer::Layers(_)
-    | Answer::SessionProtection(_)
-    | Answer::Applied => {
+    Answer::Workspaces(_) | Answer::SessionProtection(_) | Answer::Applied => {
       return Err(Error::InvalidReply);
     }
   };
+  let displays = displays(&outputs)?;
+  Ok((displays, text))
+}
+
+fn displays(outputs: &[OutputEntry]) -> Result<Vec<Output>, Error> {
   let displays = outputs
-    .into_iter()
+    .iter()
     .map(|output| {
       let identifier = output.identifier.ok_or(Error::InvalidReply)?;
       let (x, y) = output.x.zip(output.y).ok_or(Error::InvalidReply)?;
@@ -570,7 +538,7 @@ pub fn output_configurations(at: &Path) -> Result<(Vec<Output>, String), Error> 
 
       Ok(Output {
         id: i64::from(identifier),
-        connector: String::from(output.name),
+        connector: output.name.to_string(),
         make: String::new(),
         model: String::new(),
         serial: String::new(),
@@ -579,7 +547,7 @@ pub fn output_configurations(at: &Path) -> Result<(Vec<Output>, String), Error> 
         refresh: RefreshHertz(f64::from(output.refresh_millihertz) / 1000.0),
         available_modes: output
           .available_modes
-          .into_iter()
+          .iter()
           .map(|mode| Mode {
             size: (i64::from(mode.width), i64::from(mode.height)),
             refresh: RefreshHertz(f64::from(mode.refresh_millihertz) / 1000.0),
@@ -598,7 +566,7 @@ pub fn output_configurations(at: &Path) -> Result<(Vec<Output>, String), Error> 
     })
     .collect::<Result<Vec<_>, Error>>()?;
 
-  Ok((displays, text))
+  Ok(displays)
 }
 
 pub fn configure_output(
@@ -630,7 +598,7 @@ pub fn configure_output(
   let Ok(scale_percent) = whole_u16(scale);
   let Ok(refresh_millihertz) = whole_u32(frequency);
   let settings = OutputConfiguration {
-    mode: DisplayMode {
+    mode: AvailableMode {
       width,
       height,
       refresh_millihertz,
@@ -642,7 +610,7 @@ pub fn configure_output(
   };
   let (answer, _) = exchange(
     at,
-    Request::ConfigureOutput {
+    Command::ConfigureOutput {
       output,
       connector: rule.connector.to_owned(),
       settings,
@@ -653,32 +621,6 @@ pub fn configure_output(
   Ok(OutputScale(f64::from(scale_percent) / 100.0))
 }
 
-pub(crate) fn layers(at: &Path) -> Result<(Vec<Layer>, String), Error> {
-  let (answer, text) = exchange(at, Request::Layers)?;
-
-  match answer {
-    Answer::Layers(layers) => {
-      let observed = layers
-        .into_iter()
-        .map(|layer| Layer {
-          namespace: String::from(layer.namespace),
-          address: None,
-          x: Some(i64::from(layer.x)),
-          y: Some(i64::from(layer.y)),
-          width: Some(i64::from(layer.width)),
-          height: Some(i64::from(layer.height)),
-        })
-        .collect();
-
-      Ok((observed, text))
-    }
-    Answer::Workspaces(_)
-    | Answer::Outputs(_)
-    | Answer::SessionProtection(_)
-    | Answer::Applied => Err(Error::InvalidReply),
-  }
-}
-
 pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
   let request = match action {
     Action::MoveWorkspace { target, carrying } => {
@@ -687,39 +629,133 @@ pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
           let narrowed = u32::try_from(id).map_err(|_| Error::InvalidWorkspace)?;
           let number =
             std::num::NonZeroU32::try_from(narrowed).map_err(|_| Error::InvalidWorkspace)?;
-          Selector::Number(number.get())
+          let Ok(absolute) = ControlWorkspace::number(number);
+
+          absolute
         }
-        WorkspaceTarget::Relative(step) => Selector::Relative(format!("{step:+}")),
+        WorkspaceTarget::Relative(step) => ControlWorkspace::Relative(step),
       };
 
       match carrying {
-        Carrying::None => Request::SwitchWorkspace { workspace },
-        Carrying::Window => Request::MoveWindowToWorkspace {
+        Carrying::None => Command::SwitchWorkspace { workspace },
+        Carrying::Window => Command::MoveWindowToWorkspace {
+          id: None,
           workspace,
-          visit: "switch",
+          visit: RequestedVisit::Switch,
         },
       }
     }
     Action::Focus(direction) => {
-      let Ok(direction_2) = Direction::name(direction);
-      Request::FocusDirection {
-        direction: direction_2,
+      Command::FocusDirection {
+        direction,
       }
     }
     Action::Tile(TileChange::Swap(direction)) => {
-      let Ok(direction_2) = Direction::name(direction);
-      Request::SwapDirection {
-        direction: direction_2,
+      Command::SwapDirection {
+        direction,
       }
     }
-    Action::Tile(TileChange::ToggleSplit) => Request::ToggleSplit,
-    Action::CloseWindow => Request::CloseWindow,
-    Action::ToggleFullscreen => Request::ToggleFullscreen,
-    Action::Tile(TileChange::Resize(_) | TileChange::Place { .. } | TileChange::MoveToRoot) => {
-      return Err(Error::Unsupported);
+    Action::Tile(TileChange::ToggleSplit) => Command::ToggleSplit,
+    Action::CloseWindow => Command::CloseWindow { id: None },
+    Action::ToggleFullscreen => Command::ToggleFullscreen { id: None },
+    Action::Tile(TileChange::Resize(direction)) => {
+      let (x, y) = match direction {
+        RequestedDirection::Left => (-32, 0),
+        RequestedDirection::Right => (32, 0),
+        RequestedDirection::Up => (0, -32),
+        RequestedDirection::Down => (0, 32),
+      };
+      Command::ResizeWindow { id: None, x, y }
+    }
+    Action::Tile(TileChange::MoveToRoot) => Command::MoveToRoot,
+    Action::Tile(TileChange::Place { column, edge }) => {
+      let (shell, _) = snapshot(at)?;
+      let clients = shell.clients()?;
+      let active = shell.active_window()?;
+      let window = active.ok_or(Error::Rejected("no focused window"))?;
+      let Ok(anchor) = crate::tile_position::anchor(&clients, &window, column, edge);
+      let target = match anchor {
+        Some(address) => address,
+        None => return Ok(()),
+      };
+      let side = match edge {
+        crate::TileEdge::Above => RequestedDirection::Up,
+        crate::TileEdge::Below => RequestedDirection::Down,
+      };
+      let moving = shell.window(&window.address)?;
+      let beside = shell.window(&target)?;
+      Command::PlaceBeside {
+        id: moving.id,
+        anchor: beside.id,
+        side,
+      }
     }
   };
   let (answer, _text) = exchange(at, request)?;
 
   applied(answer)
+}
+
+pub struct ShortcutFeed(std::os::unix::net::UnixDatagram);
+
+impl std::os::fd::AsFd for ShortcutFeed {
+  fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+    self.0.as_fd()
+  }
+}
+
+impl ShortcutFeed {
+  pub fn register(at: &Path, shortcuts: Vec<Shortcut>) -> Result<Self, Error> {
+    let (reply, _, socket) = transaction::<Reply>(at, Command::RegisterShortcuts { shortcuts })?;
+    let answer = reply.answer()?;
+    applied(answer)?;
+    run_shared(unix_datagram::nonblocking(), &socket).map_err(Error::Io)?;
+    Ok(Self(socket))
+  }
+
+  pub fn pressed(&self) -> Result<Option<u32>, Error> {
+    let mut buffer = [0; 5];
+
+    match run_shared(unix_datagram::receive(&mut buffer), &self.0) {
+      Ok(4) => {
+        let [a, b, c, d, _] = buffer;
+        Ok(Some(u32::from_le_bytes([a, b, c, d])))
+      }
+      Ok(_) => Err(Error::InvalidReply),
+      Err(why) => match why.kind().cmp(&io::ErrorKind::WouldBlock) {
+        std::cmp::Ordering::Equal => Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Error::Io(why)),
+      },
+    }
+  }
+}
+
+pub(crate) fn start(program: std::process::Command) -> Result<crate::DispatchResult, Never> {
+  result(spawn(program).map(|_| ()))
+}
+
+fn spawn(mut program: std::process::Command) -> Result<u32, Error> {
+  use console_core_time::Effect;
+  use console_operating_system_linux::program_runtime::commands::reap_in_background;
+  use console_program_lifetime::let_go;
+  program.stdin(std::process::Stdio::null());
+
+  match let_go().run(&mut program) {
+    Ok(child) => {
+      let Ok(pid) = child.id();
+      let Ok(()) = reap_in_background(child);
+      Ok(pid)
+    }
+    Err(fault) => Err(Error::Io(fault)),
+  }
+}
+
+#[doc = "RGB multipliers, with 256 representing the unchanged channel."]
+pub fn set_color_gains(at: &Path, matrix: [f64; 3]) -> Result<(), Error> {
+  let gains = matrix.map(|value| {
+    let Ok(gain) = whole_u16(value.clamp(0.0, 2.0) * 256.0);
+    gain
+  });
+  let (reply, _) = exchange(at, Command::SetColorGains { gains })?;
+  applied(reply)
 }

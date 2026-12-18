@@ -204,6 +204,7 @@ pub enum WallpaperEffect {
   },
   WeatherLocation,
   ReadWeather(Answer),
+  PublishWeather(Weather),
   Paint(PathBuf),
   Freeze(PathBuf),
   ChangeScene {
@@ -221,7 +222,7 @@ impl EffectDependencies for WallpaperEffect {
         Service::Configuration,
         Service::FileSystem,
       ],
-      Self::Resolve { .. } => &[Service::FileSystem],
+      Self::Resolve { .. } | Self::PublishWeather(_) => &[Service::FileSystem],
       Self::WeatherLocation => &[Service::Clock, Service::Configuration],
       Self::ReadWeather(_) => &[],
       Self::Paint(_) | Self::Freeze(_) => &[Service::FileSystem, Service::Display],
@@ -516,6 +517,7 @@ fn weather_arrived(
     Going::KeepGoing => {
       let interval = match weather {
         Some(observed) => {
+          let Ok(()) = effects.offer(Effect::Custom(WallpaperEffect::PublishWeather(observed)));
           state.weather = Some(observed);
           state.weather_delay = ASK_SOONER;
           ASK_AGAIN

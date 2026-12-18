@@ -1,6 +1,6 @@
 //! COLR table instance.
 
-use read_fonts::{
+use console_core_font_reading::{
   ReadError,
   tables::{
     colr::*,
@@ -1121,14 +1121,14 @@ pub fn resolve_paint<'a>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use raw::{FontRef, TableProvider};
+  use console_core_font_reading::{FontRef, TableProvider};
 
   /// OSS Fuzz caught add with overflow when computing delta indices.
   /// See <https://oss-fuzz.com/testcase-detail/5180237819478016>
   /// and <https://g-issues.oss-fuzz.com/issues/439498857>
   #[test]
   fn var_delta_index_overflow() {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE).unwrap();
     let coords = &[({
       let Ok(value) = F2Dot14::from_f32(0.5);
       value

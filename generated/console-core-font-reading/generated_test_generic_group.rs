@@ -7,7 +7,7 @@ impl Discriminant for MyLookup<'_, ()> {
 }
 
 impl<'a, T> MinByteRange<'a> for MyLookup<'a, T> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(subtable_offsets_byte_range) = self.subtable_offsets_byte_range();
 
         Ok(0..subtable_offsets_byte_range.end)
@@ -36,7 +36,7 @@ impl<'a, T> FontRead<'a> for MyLookup<'a, T> {
 
     Ok(Self {
             data,
-            offset_type: std::marker::PhantomData,
+            offset_type: core::marker::PhantomData,
         })
     }
 }
@@ -46,7 +46,7 @@ impl<'a, T> MyLookup<'a, T> {
     pub(crate) fn of_unit_type(&self) -> Result<MyLookup<'a, ()>, Never> {
         Ok(MyLookup {
             data: self.data,
-            offset_type: std::marker::PhantomData,
+            offset_type: core::marker::PhantomData,
         })
     }
 
@@ -55,7 +55,7 @@ impl<'a, T> MyLookup<'a, T> {
 #[derive(Clone)]
 pub struct MyLookup<'a, T = ()> {
     data: FontData<'a>,
-    offset_type: std::marker::PhantomData<*const T>,
+    offset_type: core::marker::PhantomData<*const T>,
 }
 
 impl<'a, T> MyLookup<'a, T> {
@@ -122,7 +122,7 @@ impl<T> Default for MyLookup<'_, T> {
 
         Self {
             data: value_3,
-            offset_type: std::marker::PhantomData,
+            offset_type: core::marker::PhantomData,
         }
     }
 }
@@ -144,8 +144,8 @@ impl<'a, T: FontRead<'a> + SomeTable<'a> + 'a> SomeTable<'a> for MyLookup<'a, T>
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a, T: FontRead<'a> + SomeTable<'a> + 'a> std::fmt::Debug for MyLookup<'a, T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a, T: FontRead<'a> + SomeTable<'a> + 'a> core::fmt::Debug for MyLookup<'a, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -199,7 +199,7 @@ impl<'a> FontRead<'a> for MySubtable<'a> {
 }
 
 impl<'a> MinByteRange<'a> for MySubtable<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -225,8 +225,8 @@ impl<'a> MySubtable<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for MySubtable<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for MySubtable<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -251,7 +251,7 @@ impl Format<u16> for MySubtableFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for MySubtableFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(value_byte_range) = self.value_byte_range();
 
         Ok(0..value_byte_range.end)
@@ -347,8 +347,8 @@ impl<'a> SomeTable<'a> for MySubtableFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MySubtableFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MySubtableFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -358,7 +358,7 @@ impl Format<u16> for MySubtableFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for MySubtableFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(values_byte_range) = self.values_byte_range();
 
         Ok(0..values_byte_range.end)
@@ -457,8 +457,8 @@ impl<'a> SomeTable<'a> for MySubtableFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for MySubtableFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for MySubtableFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -531,14 +531,14 @@ impl<'a> SomeTable<'a> for MyLookupGroup<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for MyLookupGroup<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for MyLookupGroup<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for ContainsLookupGroup<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(lookup_offset_byte_range) = self.lookup_offset_byte_range();
 
         Ok(0..lookup_offset_byte_range.end)
@@ -641,8 +641,8 @@ impl<'a> SomeTable<'a> for ContainsLookupGroup<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for ContainsLookupGroup<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for ContainsLookupGroup<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

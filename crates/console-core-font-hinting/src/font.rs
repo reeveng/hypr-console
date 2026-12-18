@@ -1,7 +1,7 @@
 //! Borrowed font programs and interpreter resource limits.
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use read_fonts::{FontRef, ReadError, TableProvider, types::Tag};
+use console_core_font_reading::{FontRef, ReadError, TableProvider, types::Tag};
 
 #[derive(Clone)]
 pub struct FontProgram<'a> {

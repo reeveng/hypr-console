@@ -393,7 +393,12 @@ impl Driver {
   fn listen(&mut self) -> Result<Round, Failure> {
     let opened = self.run_effects(Request::Retry, None)?;
     let stream = opened.ok_or("missing connection")?;
-    let at = console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))?;
+    let Ok(native) =
+      socket::Connection::native_control(&mut console_compositor::LocalCompositor::default());
+    let at = match native {
+      Some(endpoint) => endpoint,
+      None => console_compositor::LocalCompositor::run(socket::socket(Socket::Requests))?,
+    };
     let _no_new_connection = self.run_effects(Request::Subscribed, Some(&at))?;
 
     let listened = iterate(
@@ -494,7 +499,10 @@ impl Driver {
           .ok_or_else(|| Failure::from(fault));
       }
     };
-    let update = changed(frame, observed)?;
+    let update = match at.extension().and_then(std::ffi::OsStr::to_str) {
+      Some("control") => Changed::Yes,
+      Some(_) | None => changed(frame, observed)?,
+    };
 
     match update {
       Changed::Yes => {

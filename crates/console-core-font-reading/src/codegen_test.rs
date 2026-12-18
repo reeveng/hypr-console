@@ -55,7 +55,7 @@ pub mod offsets_arrays {
 
   #[test]
   fn array_offsets() -> ::core::result::Result<(), crate::read::ReadError> {
-    let builder = font_test_data::be_buffer! { (MajorMinor::VERSION_1_0), (12_u16), (0u16), (2u16), (12u16), (..([0xdead_u16, 0xbeef])) };
+    let builder = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_0), (12_u16), (0u16), (2u16), (12u16), (..([0xdead_u16, 0xbeef])) };
 
     let table =
       KindsOfOffsets::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -78,7 +78,7 @@ pub mod offsets_arrays {
 
   #[test]
   fn var_len_array_empty() -> ::core::result::Result<(), crate::read::ReadError> {
-    let builder = font_test_data::be_buffer! { (0u16), (0xdeadbeef_u32) };
+    let builder = console_core_font_fixtures::be_buffer! { (0u16), (0xdeadbeef_u32) };
 
     let table = VarLenHaver::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
@@ -89,7 +89,7 @@ pub mod offsets_arrays {
 
   #[test]
   fn var_len_array_some() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let builder = font_test_data::be_buffer! { (3u16), (0u16), (2u16), (..([1u8, 1])), (5u16), (..([7u8, 7, 7, 7, 7])), (0xdeadbeef_u32) };
+    let builder = console_core_font_fixtures::be_buffer! { (3u16), (0u16), (2u16), (..([1u8, 1])), (5u16), (..([7u8, 7, 7, 7, 7])), (0xdeadbeef_u32) };
 
     let table = crate::test_support::fixture_value(
       VarLenHaver::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -120,7 +120,7 @@ pub mod offsets_arrays {
   #[test]
   #[cfg(feature = "experimental_traverse")]
   fn array_offsets_traverse() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut builder = font_test_data::be_buffer! { (MajorMinor::VERSION_1_1), (22_u16), (0u16), (2u16), (26u16), (30u16), (0u16), (42u16), (0u32) };
+    let mut builder = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_1), (22_u16), (0u16), (2u16), (26u16), (30u16), (0u16), (42u16), (0u32) };
 
     let Ok(data_start) = builder.len();
     assert_eq!(data_start, 22);
@@ -156,7 +156,7 @@ pub mod offsets_arrays {
 
   #[test]
   fn versioned_array_bad_data() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (1u16), (1u16), (2u16), (3u16), (4u32) };
+    let buf = console_core_font_fixtures::be_buffer! { (1u16), (1u16), (2u16), (3u16), (4u32) };
     let table = KindsOfArrays::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
     >>::from(&*buf))?;
@@ -203,7 +203,7 @@ pub mod flags {
 
   #[test]
   fn impl_traits() {
-    fn impl_check<T: Copy + std::hash::Hash + Eq + Ord>()
+    fn impl_check<T: Copy + core::hash::Hash + Eq + Ord>()
     -> core::result::Result<(), console_core_never::Never> {
       {};
 
@@ -249,14 +249,14 @@ pub mod count_all {
 
 pub mod conditions {
   #[cfg(test)]
-  use font_test_data::bebuffer::BeBuffer;
-  use font_types::MajorMinor;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
+  use console_core_font_types::MajorMinor;
 
   include!("../../../generated/console-core-font-reading/generated_test_conditions.rs");
 
   #[test]
   fn majorminor_1() -> ::core::result::Result<(), crate::read::ReadError> {
-    let bytes = font_test_data::be_buffer! { (MajorMinor::VERSION_1_0), (0u16) };
+    let bytes = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_0), (0u16) };
     let table =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -267,7 +267,7 @@ pub mod conditions {
 
   #[test]
   fn majorminor_1_1() -> ::core::result::Result<(), crate::read::ReadError> {
-    let bytes = font_test_data::be_buffer! { (MajorMinor::VERSION_1_1), (0u16) };
+    let bytes = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_1), (0u16) };
     let too_small =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -275,7 +275,7 @@ pub mod conditions {
 
     assert!(matches!(too_small.if_11(), Ok(None)));
 
-    let bytes_2 = font_test_data::be_buffer! { (MajorMinor::VERSION_1_1), (0u16), (1u16) };
+    let bytes_2 = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_1), (0u16), (1u16) };
     let table =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -286,7 +286,7 @@ pub mod conditions {
 
   #[test]
   fn major_minor_2() -> ::core::result::Result<(), crate::read::ReadError> {
-    let bytes = font_test_data::be_buffer! { (MajorMinor::VERSION_2_0), (0u16) };
+    let bytes = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_2_0), (0u16) };
     let too_small =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -294,7 +294,7 @@ pub mod conditions {
     assert!(matches!(too_small.if_11(), Ok(None)));
     assert!(matches!(too_small.if_20(), Ok(None)));
 
-    let bytes_2 = font_test_data::be_buffer! { (MajorMinor::VERSION_2_0), (0u16), (2u32) };
+    let bytes_2 = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_2_0), (0u16), (2u32) };
     let table =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -309,7 +309,7 @@ pub mod conditions {
   fn make_flag_data(
     flags: GotFlags,
   ) -> core::result::Result<BeBuffer, console_core_never::Never> {
-    let mut buf = font_test_data::be_buffer! { (42u16), (flags) };
+    let mut buf = console_core_font_fixtures::be_buffer! { (42u16), (flags) };
     let Ok(foo) = flags.contains(GotFlags::FOO);
     let Ok(bar) = flags.contains(GotFlags::BAR);
     let Ok(baz) = flags.contains(GotFlags::BAZ);
@@ -390,14 +390,14 @@ pub mod generic_group {
   include!("../../../generated/console-core-font-reading/generated_test_generic_group.rs");
 
   #[cfg(test)]
-  use font_test_data::bebuffer::BeBuffer;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
 
   #[cfg(test)]
   #[must_use]
   fn make_lookup_with_format1(
     lookup_type: u16,
   ) -> core::result::Result<BeBuffer, console_core_never::Never> {
-    Ok(font_test_data::be_buffer! { (lookup_type), (1u16), (6u16), (1u16), (42u16) })
+    Ok(console_core_font_fixtures::be_buffer! { (lookup_type), (1u16), (6u16), (1u16), (42u16) })
   }
 
   #[test]
@@ -436,7 +436,7 @@ pub mod generic_group {
   #[test]
   fn parse_subtable_format_dispatch() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let buf = font_test_data::be_buffer! { (1u16), (42u16) };
+    let buf = console_core_font_fixtures::be_buffer! { (1u16), (42u16) };
     let sub = crate::test_support::fixture_value(
       MySubtable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -453,7 +453,7 @@ pub mod generic_group {
       }
     }
 
-    let buf_2 = font_test_data::be_buffer! { (2u16), (2u16), (..([10u16, 20])) };
+    let buf_2 = console_core_font_fixtures::be_buffer! { (2u16), (2u16), (..([10u16, 20])) };
     let sub_2 = crate::test_support::fixture_value(
       MySubtable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],

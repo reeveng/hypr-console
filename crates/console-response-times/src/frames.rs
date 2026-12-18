@@ -47,6 +47,79 @@ pub const INPUT_FEEDBACK_BUDGET: Duration = Duration::from_millis(1);
 pub const FIRST_PRESENTATION: &str = "first presentation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BudgetOutcome {
+  WithinBudget,
+  OverBudget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedbackTimestamps {
+  pub input: Duration,
+  pub dispatched: Duration,
+  pub committed: Duration,
+  pub output: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndToEndFeedback {
+  pub delivery: Duration,
+  pub client: Duration,
+  pub compositing: Duration,
+}
+
+impl EndToEndFeedback {
+  #[must_use]
+  pub fn from_timestamps(timestamps: FeedbackTimestamps) -> Result<Option<Self>, Never> {
+    let delivery = match timestamps.dispatched.checked_sub(timestamps.input) {
+      Some(elapsed) => elapsed,
+      None => return Ok(None),
+    };
+    let client = match timestamps.committed.checked_sub(timestamps.dispatched) {
+      Some(elapsed) => elapsed,
+      None => return Ok(None),
+    };
+    let compositing = match timestamps.output.checked_sub(timestamps.committed) {
+      Some(elapsed) => elapsed,
+      None => return Ok(None),
+    };
+
+    Ok(Some(Self {
+      delivery,
+      client,
+      compositing,
+    }))
+  }
+
+  #[must_use]
+  pub fn total(&self) -> Result<Duration, Never> {
+    Ok(
+      self
+        .delivery
+        .saturating_add(self.client)
+        .saturating_add(self.compositing),
+    )
+  }
+
+  #[must_use]
+  pub fn outcome(&self) -> Result<BudgetOutcome, Never> {
+    let Ok(total) = self.total();
+
+    Ok(match total.cmp(&INPUT_FEEDBACK_BUDGET) {
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => BudgetOutcome::WithinBudget,
+      std::cmp::Ordering::Greater => BudgetOutcome::OverBudget,
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FeedbackSummary {
+  pub commits: u64,
+  pub over_budget: u64,
+  pub without_frame: u64,
+  pub slowest: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Painting(Option<Duration>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,21 +254,40 @@ impl Frames {
   }
 
   #[must_use]
+  pub fn feedback_summary(&self) -> Result<FeedbackSummary, Never> {
+    Ok(FeedbackSummary {
+      commits: self.feedback.commits,
+      over_budget: self.feedback.over_budget,
+      without_frame: self.without_frame,
+      slowest: self.feedback.slowest,
+    })
+  }
+
+  #[must_use]
   pub fn handled_input<Dependency: TimingSources>(
     &mut self,
   ) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| {
-      self.input = match self.input {
+      let now = match self.input {
         Some(held) => Some(held),
         None => {
-          let Ok(now) = services.monotonic();
+          let Ok(observed) = services.monotonic();
 
-          now
+          observed
         }
       };
 
-      Ok(())
+      self.handled_input_at(now)
     }
+  }
+
+  pub fn handled_input_at(&mut self, now: Option<Duration>) -> Result<(), Never> {
+    self.input = match self.input {
+      Some(held) => Some(held),
+      None => now,
+    };
+
+    Ok(())
   }
 
   pub fn end_input_turn(&mut self) -> Result<(), Never> {
@@ -215,18 +307,24 @@ impl Frames {
         InputState::Pending(_started) => {
           let Ok(now) = services.monotonic();
 
-          match now {
-            Some(at) => {
-              let Ok(_input) = self.feedback_at(at);
-            }
-            None => {}
-          }
+          self.dismissed_at(now)
         }
-        InputState::None => {}
+        InputState::None => Ok(()),
       }
-
-      Ok(())
     }
+  }
+
+  pub fn dismissed_at(&mut self, now: Option<Duration>) -> Result<(), Never> {
+    let input = self.input.map_or(InputState::None, InputState::Pending);
+
+    match (input, now) {
+      (InputState::Pending(_), Some(at)) => {
+        let Ok(_input) = self.feedback_at(at);
+      }
+      (InputState::Pending(_), None) | (InputState::None, _) => {}
+    }
+
+    Ok(())
   }
 
   fn feedback_at(&mut self, at: Duration) -> Result<Option<Duration>, Never> {
@@ -537,6 +635,10 @@ pub fn missed(timed: Timed) -> Result<u64, Never> {
 
   fitted::<u128, u64>(refreshes.saturating_sub(1))
 }
+
+#[cfg(kani)]
+#[path = "../proofs/feedback_budget.rs"]
+mod proofs;
 
 #[cfg(test)]
 mod tests {

@@ -13,7 +13,7 @@ use super::super::{
   style::ScriptGroup,
   topo::{Axis, Dimension, Segment, TopoFlags},
 };
-use raw::tables::glyf::PointFlags;
+use console_core_font_reading::tables::glyf::PointFlags;
 
 const MAX_SCORE: i32 = 32000;
 const MIN_SCORE: i32 = -32000;
@@ -871,10 +871,10 @@ impl State {
 
     match (!matches!(
       self.min_flags.curve_membership(),
-      read_fonts::tables::glyf::CurveMembership::OnCurve
+      console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     ) || !matches!(
       self.max_flags.curve_membership(),
-      read_fonts::tables::glyf::CurveMembership::OnCurve
+      console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     )) && (self.max_on_coord - self.min_on_coord) < flat_threshold
     {
       true => {
@@ -902,11 +902,11 @@ impl State {
 mod tests {
   use super::{super::super::outline::Direction, *};
   use crate::MetadataProvider;
-  use raw::{FontRef, types::GlyphId};
+  use console_core_font_reading::{FontRef, types::GlyphId};
 
   #[test]
   fn horizontal_segments() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let glyphs = font.outline_glyphs();
     let glyph = glyphs
       .get(
@@ -1025,7 +1025,7 @@ mod tests {
 
   #[test]
   fn vertical_segments() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let glyphs = font.outline_glyphs();
     let glyph = glyphs
       .get(
@@ -1120,7 +1120,7 @@ mod tests {
 
   #[test]
   fn cjk_horizontal_segments() {
-    let font = FontRef::new(font_test_data::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
     let glyphs = font.outline_glyphs();
     let glyph = glyphs
       .get(
@@ -1251,7 +1251,7 @@ mod tests {
 
   #[test]
   fn cjk_vertical_segments() {
-    let font = FontRef::new(font_test_data::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
     let glyphs = font.outline_glyphs();
     let glyph = glyphs
       .get(

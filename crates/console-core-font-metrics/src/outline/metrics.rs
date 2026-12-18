@@ -1,6 +1,6 @@
 //! Helper for loading (possibly variable) horizontal glyph metrics.
 
-use raw::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{hmtx::Hmtx, hvar::Hvar},
   types::{F2Dot14, GlyphId},

@@ -115,6 +115,50 @@ impl Simd {
     })
   }
 
+  #[doc = "Blends one opaque BGRA pixel with constant coverage over destination pixels using exact rounded division by 255. Returns the number of pixels written."]
+  #[inline]
+  pub fn source_over_solid_bgra(
+    self,
+    pixel: [u8; 4],
+    coverage: u8,
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    let _ = (pixel, coverage, destination);
+
+    match self.0 {
+      Backend::Scalar => Ok(0),
+      #[cfg(all(feature = "std", target_arch = "x86_64"))]
+      Backend::Avx2(cpu) => cpu.source_over_solid_bgra(pixel, coverage, destination),
+      #[cfg(all(feature = "std", target_arch = "x86_64"))]
+      Backend::Avx512(cpu) => cpu.source_over_solid_bgra(pixel, coverage, destination),
+      #[cfg(all(feature = "std", target_arch = "aarch64"))]
+      Backend::Neon(cpu) => cpu.source_over_solid_bgra(pixel, coverage, destination),
+    }
+  }
+
+  #[doc = "Composites a one-byte coverage mask tinted with a constant opaque BGRA pixel over destination pixels using exact rounded division by 255. Returns the number of pixels written."]
+  #[inline]
+  pub fn source_over_mask_bgra(
+    self,
+    coverage: &[u8],
+    tint: [u8; 4],
+    destination: &mut [[u8; 4]],
+  ) -> Result<u64, Infallible> {
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    let _ = (coverage, tint, destination);
+
+    match self.0 {
+      Backend::Scalar => Ok(0),
+      #[cfg(all(feature = "std", target_arch = "x86_64"))]
+      Backend::Avx2(cpu) => cpu.source_over_mask_bgra(coverage, tint, destination),
+      #[cfg(all(feature = "std", target_arch = "x86_64"))]
+      Backend::Avx512(cpu) => cpu.source_over_mask_bgra(coverage, tint, destination),
+      #[cfg(all(feature = "std", target_arch = "aarch64"))]
+      Backend::Neon(cpu) => cpu.source_over_mask_bgra(coverage, tint, destination),
+    }
+  }
+
   #[doc = "Writes Q8 channels from adjacent pairs of four-channel byte pixels. Each offset starts a two-pixel window in `source`. Its second weight is in 0..=256. The first pixel has weight 256 minus that value. Returns the number of output pixels written. Processing stops before the first vector that uses an offset without two pixels in `source`."]
   pub fn weighted_pairs<const SWAP_RED_BLUE: bool>(
     self,
@@ -381,6 +425,155 @@ mod tests {
           }
 
           assert!(output.iter().skip(count).all(|&value| value == 42));
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  fn div_255_exact(value: u16) -> Result<u8, core::convert::Infallible> {
+    let rounded = value.saturating_add(128);
+    let shifted = rounded.saturating_add(rounded.wrapping_shr(8)).wrapping_shr(8);
+    let [low, _] = shifted.to_le_bytes();
+
+    Ok(low)
+  }
+
+  #[test]
+  fn solid_bgra_source_over_matches_scalar_for_all_coverages_and_channels()
+  -> Result<(), FixtureError> {
+    let mut base = [[0_u8; 4]; 19];
+
+    for (pixel, position) in base.iter_mut().zip(0_u8..) {
+      *pixel = [
+        position.wrapping_mul(13),
+        position.wrapping_mul(29).wrapping_add(7),
+        255_u8.wrapping_sub(position.wrapping_mul(11)),
+        position.wrapping_mul(17).wrapping_add(3),
+      ];
+    }
+
+    let pixel = [47, 139, 223, 255];
+    let Ok(available) = Simd::available();
+
+    for simd in available {
+      for coverage in 0..=255_u8 {
+        let mut actual = base;
+        let Ok(written_count) = simd.source_over_solid_bgra(pixel, coverage, &mut actual);
+        let Ok(count) = index(written_count);
+        let (written, tail) = actual
+          .split_at_checked(count)
+          .ok_or(FixtureError::RowPrefix)?;
+        let alpha = u16::from(coverage);
+        let uncovered = 255_u16.saturating_sub(alpha);
+
+        for (actual_pixel, original_pixel) in written.iter().zip(&base) {
+          let mut expected = [0_u8; 4];
+
+          for ((out, dst), src) in expected
+            .iter_mut()
+            .zip(original_pixel)
+            .zip(pixel)
+          {
+            let Ok(blended) = div_255_exact(
+              u16::from(src)
+                .saturating_mul(alpha)
+                .saturating_add(u16::from(*dst).saturating_mul(uncovered)),
+            );
+            *out = blended;
+          }
+
+          assert_eq!(*actual_pixel, expected, "{simd:?} coverage {coverage}");
+        }
+
+        for (actual_tail, original_tail) in tail.iter().zip(base.iter().skip(count)) {
+          assert_eq!(actual_tail, original_tail, "{simd:?} tail coverage {coverage}");
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  fn expected_mask_pixel(
+    original_pixel: [u8; 4],
+    tint: [u8; 4],
+    alpha: u8,
+  ) -> Result<[u8; 4], core::convert::Infallible> {
+    Ok(match alpha {
+      0 => original_pixel,
+      255 => tint,
+      value => {
+        let a = u16::from(value);
+        let uncovered = 255_u16.saturating_sub(a);
+        let mut out = [0_u8; 4];
+
+        for ((slot, dst), src) in out.iter_mut().zip(original_pixel).zip(tint) {
+          let Ok(s) = div_255_exact(u16::from(src).saturating_mul(a));
+          let Ok(d) = div_255_exact(u16::from(dst).saturating_mul(uncovered));
+          *slot = s.saturating_add(d);
+        }
+
+        out
+      }
+    })
+  }
+
+  #[test]
+  fn mask_bgra_source_over_matches_scalar_for_all_coverages_and_skip_patterns()
+  -> Result<(), FixtureError> {
+    let mut coverage = [0_u8; 275];
+
+    for (slot, byte) in coverage.iter_mut().take(256).enumerate() {
+      let [low, ..] = slot.to_le_bytes();
+      *byte = low;
+    }
+
+    let zero_block = coverage
+      .get_mut(256..264)
+      .ok_or(FixtureError::ShortOutput)?;
+    zero_block.fill(0);
+    let opaque_block = coverage
+      .get_mut(264..272)
+      .ok_or(FixtureError::ShortOutput)?;
+    opaque_block.fill(255);
+
+    let mut base = [[0_u8; 4]; 275];
+
+    for (position, pixel) in base.iter_mut().enumerate() {
+      let [p, ..] = position.to_le_bytes();
+      *pixel = [
+        p,
+        255_u8.wrapping_sub(p),
+        p.wrapping_mul(37),
+        p.wrapping_mul(19).wrapping_add(5),
+      ];
+    }
+
+    let tint = [214, 198, 177, 255];
+    let Ok(available) = Simd::available();
+
+    for simd in available {
+      for len in [0, 3, 4, 7, 8, 12, 15, 16, 275] {
+        let cov_slice = coverage.get(..len).ok_or(FixtureError::ShortOutput)?;
+        let mut actual = base;
+        let dst_slice = actual.get_mut(..len).ok_or(FixtureError::ShortOutput)?;
+        let Ok(written_count) = simd.source_over_mask_bgra(cov_slice, tint, dst_slice);
+        let Ok(count) = index(written_count);
+        let (written, tail) = dst_slice
+          .split_at_checked(count)
+          .ok_or(FixtureError::RowPrefix)?;
+
+        for ((actual_pixel, original_pixel), &alpha) in
+          written.iter().zip(&base).zip(cov_slice)
+        {
+          let Ok(expected) = expected_mask_pixel(*original_pixel, tint, alpha);
+          assert_eq!(*actual_pixel, expected, "{simd:?} len {len} alpha {alpha}");
+        }
+
+        for (actual_tail, original_tail) in tail.iter().zip(base.iter().skip(count)) {
+          assert_eq!(actual_tail, original_tail, "{simd:?} tail len {len}");
         }
       }
     }

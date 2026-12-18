@@ -2,24 +2,26 @@
 
 use crate::control::Command;
 use crate::desktop::frame_feedback;
-use crate::desktop::output::{AvailableMode, ConnectorLabel, OutputSettings, OutputSpec};
+use crate::desktop::output::{
+  AvailableMode, ConnectorLabel, HardwareSettings, OutputSettings, OutputSpec,
+};
 use crate::desktop::{Desktop, OUTPUT, OutputMode, Paint};
 use crate::native::Inputs;
-use crate::presentation::{FrameLayout, retained::RetainedScanout};
 #[cfg(feature = "vulkan")]
 use crate::presentation::accelerated::Accelerated;
+use crate::presentation::{FrameLayout, retained::RetainedScanout};
 use console_compositor_core::output::{ModePreference, OutputId, Power};
 use console_core_computer_concepts::Equality;
-use console_core_effect::{Clock, LiveClock};
+use console_core_effect::Clock;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_time::Duration;
-use console_operating_system_linux::descriptor_wait::{self, LocalPolling, Polling, Readiness};
+use console_operating_system_linux::descriptor_wait::{self, Polling, Readiness};
 use console_operating_system_linux::input::{Service, hotplug};
 use console_operating_system_linux::kms::{
-  ConnectedOutput, Connector, DisplayChange, Hotplug, PresentationClock, Presented, Scanout,
-  Session, SessionEvent, Submission,
+  AdaptiveSync, DisplayChange, Hotplug, PresentationClock, Session, SessionEvent,
+  SharedSubmission, Submission,
 };
 use console_operating_system_linux::{Effect, run_shared};
 use console_wayland::server::DisplayHandle;
@@ -29,14 +31,17 @@ use rustix::event::{PollFd, PollFlags};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
+use std::num::NonZeroU32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-mod frame;
+mod cards;
+use cards::{Cards, ConnectedOutput, Connector, Presented};
+use console_compositor_core::frame;
 
 enum Display {
   Active {
-    scanout: Box<Scanout>,
+    scanout: Box<Cards>,
     next: DisplayWake,
   },
   Paused,
@@ -97,9 +102,12 @@ pub struct NativeKms {
   stop: OwnedFd,
   card: PathBuf,
   watch: Option<Hotplug>,
+  hardware: HardwareSettings,
+  mirrors: BTreeMap<OutputId, OutputId>,
   outputs: Vec<ConnectedOutput>,
   ids: BTreeMap<ConnectorLabel, OutputId>,
-  delivery: frame::Delivery<wl_callback::WlCallback, ObjectId>,
+  connectors: BTreeMap<OutputId, Connector>,
+  delivery: frame::Schedule<wl_callback::WlCallback, ObjectId, frame_feedback::Submitted>,
   retained: BTreeMap<OutputId, RetainedScanout>,
   #[cfg(feature = "vulkan")]
   accelerated: Option<Accelerated>,
@@ -109,8 +117,31 @@ pub struct NativeKms {
 }
 
 impl NativeKms {
+  pub(crate) fn register_sync(
+    &self,
+    desktop: &mut Desktop,
+    handle: &DisplayHandle,
+  ) -> Result<(), Never> {
+    use console_operating_system_linux::kms::Timelines;
+    let device = match &self.display {
+      Display::Active { scanout, .. } => scanout.devices.get(&None),
+      Display::Paused | Display::Unavailable { .. } => None,
+    };
+
+    match device.map(Timelines::open) {
+      Some(Ok(timelines)) => crate::desktop::explicit_sync::register(desktop, handle, timelines),
+      Some(Err(fault)) => {
+        console_core_logging::debug!("DRM timeline synchronization unavailable: {fault}");
+        Ok(())
+      }
+      None => Ok(()),
+    }
+  }
+
   #[cfg(feature = "vulkan")]
-  pub(crate) fn graphics_buffer_importer(&self) -> Result<Option<Box<dyn crate::graphics_buffers::Importer>>, Never> {
+  pub(crate) fn graphics_buffer_importer(
+    &self,
+  ) -> Result<Option<Box<dyn crate::graphics_buffers::Importer>>, Never> {
     match &self.accelerated {
       Some(renderer) => renderer.importer(),
       None => Ok(None),
@@ -128,7 +159,7 @@ impl NativeKms {
     let Ok(watch) = Inputs::watch();
     let mut input = watch.run(devices)?;
     input.open_session(&session)?;
-    let watch_2 = match Hotplug::watch(&card) {
+    let watch_2 = match Hotplug::watch_cards(&card, &settings.hardware.additional_cards) {
       Ok(monitor) => Some(monitor),
       Err(fault) => {
         console_core_logging::warn!("could not subscribe to DRM connector events: {fault}");
@@ -136,34 +167,53 @@ impl NativeKms {
       }
     };
     let Ok(observed_modes) = collect_modes(settings);
-    let (display, active_modes) = match open_scanout(&session, &card, &observed_modes, Power::On)
-    {
+    let (display, active_modes) = match Cards::open(
+      &session,
+      &card,
+      &settings.hardware,
+      &observed_modes,
+      Power::On,
+    ) {
       Ok(scanout) => (scanout, observed_modes.clone()),
       Err(fault) => match Equality::from(observed_modes.is_empty()) {
         Equality::Unequal => {
           console_core_logging::warn!(
             "could not apply the configured DRM modes: {fault}; using preferred modes"
           );
-          let preferred = Scanout::open(&session, &card)?;
+          let preferred = Cards::open(
+            &session,
+            &card,
+            &settings.hardware,
+            &ModePreferences::new(),
+            Power::On,
+          )?;
 
           (preferred, ModePreferences::new())
         }
         Equality::Equal => return Err(fault),
       },
     };
-    let Ok(outputs) = collect_outputs(&display);
+    let Ok(outputs) = display.outputs();
     let Ok(()) = warn_unavailable_modes(&active_modes, &outputs);
     #[cfg(feature = "vulkan")]
-    let accelerated = match console_operating_system_linux::vulkan::DeviceSelection::display(&display).and_then(Accelerated::open) {
-      Ok(renderer) => {
-        console_core_logging::info!("compositor: using Vulkan for native composition");
-        Some(renderer)
-      }
-      Err(fault) => {
-        console_core_logging::warn!("compositor: using software composition: {fault}");
-        None
-      }
-    };
+    let device = display
+      .devices
+      .get(&None)
+      .ok_or_else(|| io::Error::other("missing primary display card"))?;
+    #[cfg(feature = "vulkan")]
+    let accelerated =
+      match console_operating_system_linux::vulkan::DeviceSelection::display(device)
+        .and_then(Accelerated::open)
+      {
+        Ok(renderer) => {
+          console_core_logging::info!("compositor: using Vulkan for native composition");
+          Some(renderer)
+        }
+        Err(fault) => {
+          console_core_logging::warn!("compositor: using software composition: {fault}");
+          None
+        }
+      };
 
     let mut native = Self {
       display: Display::Active {
@@ -175,9 +225,12 @@ impl NativeKms {
       stop,
       card,
       watch: watch_2,
+      hardware: settings.hardware.clone(),
+      mirrors: BTreeMap::new(),
       outputs,
       ids: BTreeMap::new(),
-      delivery: frame::Delivery::default(),
+      connectors: BTreeMap::new(),
+      delivery: frame::Schedule::default(),
       retained: BTreeMap::new(),
       #[cfg(feature = "vulkan")]
       accelerated,
@@ -209,10 +262,12 @@ impl NativeKms {
 
   fn publish_output_modes(&self, desktop: &mut Desktop) -> Result<(), Never> {
     let mut available = BTreeMap::new();
+    let mut hdr = std::collections::BTreeSet::new();
 
     let scanout = match &self.display {
       Display::Active { scanout, .. } => scanout,
       Display::Paused | Display::Unavailable { .. } => {
+        let Ok(()) = desktop.colors.update(hdr);
         return desktop.publish_output_modes(available);
       }
     };
@@ -223,6 +278,21 @@ impl NativeKms {
         Some(identifier) => *identifier,
         None => continue 'output,
       };
+
+      let range = scanout
+        .devices
+        .get(&output.connector.card)
+        .and_then(|device| {
+          let Ok(range) = device.dynamic_range(output.connector.local);
+          range
+        });
+
+      match range {
+        Some(console_operating_system_linux::kms::DynamicRange::Hdr10) => {
+          let _added = hdr.insert(identifier);
+        }
+        Some(console_operating_system_linux::kms::DynamicRange::Sdr) | None => {}
+      }
 
       match scanout.available_modes(output.connector) {
         Ok(modes) => {
@@ -244,6 +314,7 @@ impl NativeKms {
       }
     }
 
+    let Ok(()) = desktop.colors.update(hdr);
     desktop.publish_output_modes(available)
   }
 
@@ -255,22 +326,25 @@ impl NativeKms {
   }
 
   pub fn set_power(&mut self, desktop: &mut Desktop, requested: Power) -> io::Result<()> {
-    let (finished, changed) = match &mut self.display {
+    let mut finished = Vec::new();
+    let changed = match &mut self.display {
       Display::Active { scanout, .. } => {
-        let Ok(clock) = LiveClock::started();
-        let finished = scanout.finish_pending().run(&mut (clock, LocalPolling))?;
+        let drained = scanout.finish_pending(&mut finished);
         let Ok(power) = drm_power(requested);
         let mut scene = ScanoutScene {
           desktop,
           outputs: &self.outputs,
           ids: &self.ids,
+          mirrors: &self.mirrors,
           retained: &mut self.retained,
           #[cfg(feature = "vulkan")]
           accelerated: self.accelerated.as_mut(),
         };
-        let changed = scanout.set_power_with(power, &mut scene, ScanoutScene::paint);
 
-        (finished, changed)
+        match drained {
+          Ok(()) => scanout.set_power(power, &mut scene),
+          Err(fault) => Err(fault),
+        }
       }
       Display::Paused | Display::Unavailable { .. } => {
         self.requested_power = requested;
@@ -278,11 +352,8 @@ impl NativeKms {
       }
     };
 
-    match finished {
-      Some(presented) => {
-        let Ok(()) = self.complete_presentation(desktop, presented);
-      }
-      ::core::option::Option::None => {}
+    for presented in finished {
+      let Ok(()) = self.complete_presentation(desktop, presented);
     }
 
     let Ok(()) = desktop.request_repaint();
@@ -299,6 +370,36 @@ impl NativeKms {
     wayland: &DisplayHandle,
   ) -> io::Result<()> {
     let Ok(settings) = desktop.output_settings();
+
+    match Equality::from(self.hardware == settings.hardware) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let Ok(requested) = collect_modes(settings);
+        self.mode_request = ModeRequest::Pending(requested);
+        self.hardware.clone_from(&settings.hardware);
+
+        match Hotplug::watch_cards(&self.card, &self.hardware.additional_cards) {
+          Ok(watch) => self.watch = Some(watch),
+          Err(fault) => {
+            console_core_logging::warn!("could not renew DRM hotplug subscription: {fault}")
+          }
+        }
+
+        return match self.display {
+          Display::Active { .. } => self.reopen(now, desktop, wayland),
+          Display::Unavailable { .. } | Display::Paused => Ok(()),
+        };
+      }
+    }
+
+    match (self.requested_power, &self.display) {
+      (Power::On, Display::Active { scanout, .. }) => match scanout.signals {
+        cards::SignalSetup::Ready => {}
+        cards::SignalSetup::DeferredUntilWake => return self.reopen(now, desktop, wayland),
+      },
+      (Power::Off, _) | (Power::On, Display::Unavailable { .. } | Display::Paused) => {}
+    }
+
     let Ok(requests) = mode_preferences(settings);
     let Ok(observed) = self.mode_request.preferences();
 
@@ -352,20 +453,27 @@ impl NativeKms {
 
   fn remember_outputs(&mut self) -> io::Result<()> {
     let Ok(mut assigned) = fixed_index(self.ids.len());
+    self.connectors.clear();
+    let mut names = BTreeMap::new();
 
     for output in &self.outputs {
       let Ok(label) = connector_label(*output);
 
-      match self.ids.entry(label) {
-        Entry::Occupied(_) => {}
+      let name = label.to_string();
+      let identifier = match self.ids.entry(label) {
+        Entry::Occupied(slot) => *slot.get(),
         Entry::Vacant(slot) => {
-          let next = assigned.saturating_add(1);
-          let id = u32::try_from(next).map_err(io::Error::other)?;
-          let _assigned = slot.insert(OutputId(id));
-          assigned = next;
+          assigned = assigned.saturating_add(1);
+          let id = u32::try_from(assigned).map_err(io::Error::other)?;
+          *slot.insert(OutputId(id))
         }
-      }
+      };
+      let _previous = self.connectors.insert(identifier, output.connector);
+      let _known = names.insert(name, identifier);
     }
+
+    let Ok(mirrors) = self.hardware.mirror_links(&names);
+    self.mirrors = mirrors;
 
     Ok(())
   }
@@ -379,11 +487,15 @@ impl NativeKms {
           let Ok(mode) = output_mode(*output);
           let Ok(label) = connector_label(*output);
 
-          self.ids.get(&label).map(|id| OutputSpec {
-            id: *id,
-            mode,
-            connector: Some(label),
-          })
+          self
+            .ids
+            .get(&label)
+            .filter(|id| !self.mirrors.contains_key(*id))
+            .map(|id| OutputSpec {
+              id: *id,
+              mode,
+              connector: Some(label),
+            })
         })
         .collect(),
     )
@@ -416,52 +528,89 @@ impl NativeKms {
         let Ok(frame) = desktop.lock_frame();
         let Ok(()) = desktop.lock_presented(frame);
         let Ok(()) = desktop.discard_presentation_feedback();
+        let Ok(()) = desktop.retire_unused_buffers(std::iter::empty());
         return Ok(Command::Continue);
       }
       console_operating_system_linux::kms::Power::On => {}
     }
 
     match paint {
-      Paint::Current => return Ok(Command::Continue),
-      Paint::Pending => {}
-    }
-
-    let mut scene = ScanoutScene {
-      desktop,
-      outputs: &self.outputs,
-      ids: &self.ids,
-      retained: &mut self.retained,
-      #[cfg(feature = "vulkan")]
-      accelerated: self.accelerated.as_mut(),
-    };
-    let submitted = display.submit_with(&mut scene, ScanoutScene::paint);
-    let queued = match submitted {
-      Ok(outcome) => outcome,
-      Err(fault) => match self.display_change() {
-        Ok(DisplayChange::Changed) => {
-          console_core_logging::debug!("DRM topology changed during scanout submission: {fault}");
-          let Ok(now) = clock.elapsed();
-          self.reopen(now, desktop, wayland)?;
-          return Ok(Command::Continue);
-        }
-        Ok(DisplayChange::Current) => return Err(fault),
-      },
-    };
-
-    match queued {
-      Submission::Queued => {
-        let Ok(lock) = desktop.lock_frame();
-        let Ok(callbacks) = desktop.presented();
-        let Ok(feedback) = desktop.submit_presentation_feedback();
-        let Ok(_no_completion) = self.delivery.request(frame::Request::Submit(frame::Frame {
-          callbacks,
-          lock,
-          feedback,
-        }));
+      Paint::Current => {}
+      Paint::Pending => {
+        let Ok(()) = self.delivery.damage(self.connectors.keys().copied());
+        let Ok(()) = desktop.begin_paint();
       }
-      Submission::WaitingForFlip => {}
     }
 
+    let Ok(ready) = self.delivery.ready();
+
+    for id in ready {
+      let connector = self
+        .connectors
+        .get(&id)
+        .copied()
+        .ok_or_else(|| io::Error::other("missing scheduled output"))?;
+      let Ok(candidate) = desktop.take_scanout(id);
+      let direct = match candidate {
+        Some(lease) => match display.direct(connector, lease) {
+          Ok(outcome) => Some(outcome),
+          Err(fault) => {
+            console_core_logging::debug!("direct scanout unavailable: {fault}");
+            None
+          }
+        },
+        None => None,
+      };
+      let submitted = match direct {
+        Some(SharedSubmission::Queued) => Ok(Submission::Queued),
+        Some(SharedSubmission::WaitingForDisplay) => Ok(Submission::WaitingForFlip),
+        Some(SharedSubmission::WaitingForProducer | SharedSubmission::Interrupted) | None => {
+          let mut scene = ScanoutScene {
+            desktop,
+            outputs: &self.outputs,
+            ids: &self.ids,
+            mirrors: &self.mirrors,
+            retained: &mut self.retained,
+            #[cfg(feature = "vulkan")]
+            accelerated: self.accelerated.as_mut(),
+          };
+          display.submit(connector, &mut scene)
+        }
+      };
+
+      match submitted {
+        Ok(Submission::Queued) => {
+          let Ok(lock) = desktop.lock_frame();
+          let Ok(callbacks) = desktop.presented_on(Some(id));
+          let Ok(feedback) = desktop.feedback_on(id);
+          let Ok(()) = self.delivery.submit(
+            id,
+            frame::Frame {
+              callbacks,
+              lock,
+              feedback,
+            },
+          );
+        }
+        Ok(Submission::WaitingForFlip) => {}
+        Err(fault) => match self.display_change() {
+          Ok(DisplayChange::Changed) => {
+            console_core_logging::debug!(
+              "DRM topology changed during scanout submission: {fault}"
+            );
+            let Ok(now) = clock.elapsed();
+            self.reopen(now, desktop, wayland)?;
+            return Ok(Command::Continue);
+          }
+          Ok(DisplayChange::Current) => return Err(fault),
+        },
+      }
+    }
+
+    let Ok(unsubmitted) = self.delivery.unsubmitted();
+    let Ok(()) = desktop.retire_unused_buffers(unsubmitted);
+    let Ok(still_unsubmitted) = self.delivery.unsubmitted();
+    let Ok(()) = desktop.discard_hidden_feedback(still_unsubmitted);
     Ok(Command::Continue)
   }
 
@@ -523,10 +672,11 @@ impl NativeKms {
       (DisplayAction::Hold, _) => return Ok(Command::Continue),
       (DisplayAction::Reopen, _) => self.reopen(now, desktop, wayland)?,
       (DisplayAction::ReadEvents, Display::Active { scanout, .. }) => match scanout.presented() {
-        Ok(Some(presented)) => {
-          let Ok(()) = self.complete_presentation(desktop, presented);
+        Ok(events) => {
+          for presented in events {
+            let Ok(()) = self.complete_presentation(desktop, presented);
+          }
         }
-        Ok(None) => {}
         Err(fault) => {
           console_core_logging::debug!("could not read DRM presentation events: {fault}");
           self.reopen(now, desktop, wayland)?;
@@ -555,7 +705,21 @@ impl NativeKms {
     desktop: &mut Desktop,
     presented: Presented,
   ) -> Result<(), Never> {
-    let Ok(completed) = self.delivery.request(frame::Request::Presented);
+    let connected = match self
+      .outputs
+      .iter()
+      .find(|output| output.connector == presented.port)
+    {
+      Some(output) => output,
+      None => return Ok(()),
+    };
+    let Ok(label) = connector_label(*connected);
+    let id = match self.ids.get(&label) {
+      Some(id) => *id,
+      None => return Ok(()),
+    };
+    let Ok(count) = fixed_index(self.outputs.len());
+    let Ok(completed) = self.delivery.complete(id, count);
     let frame::Frame {
       callbacks,
       lock,
@@ -565,7 +729,7 @@ impl NativeKms {
       None => return Ok(()),
     };
     let Ok(()) = desktop.lock_presented(lock);
-    let Ok(timestamp) = crate::time(presented.latest);
+    let Ok(timestamp) = crate::time(presented.stamp.timestamp);
 
     for callback in callbacks {
       callback.done(timestamp);
@@ -573,16 +737,14 @@ impl NativeKms {
 
     match presented.clock {
       PresentationClock::Monotonic => feedback.presented(desktop, |output| {
-        let connected = self.outputs.iter().find(|connected| {
-          let Ok(label) = connector_label(**connected);
-
-          self.ids.get(&label) == Some(&output)
-        })?;
-        let stamp = presented
-          .outputs
-          .iter()
-          .find(|stamp| stamp.connector == connected.connector)?;
-        let Ok(refresh_millihertz) = connected.refresh_millihertz();
+        let stamp = (output == id).then_some(&presented.stamp)?;
+        let refresh_millihertz = match stamp.adaptive_sync {
+          AdaptiveSync::On => None,
+          AdaptiveSync::Default | AdaptiveSync::Off => {
+            let Ok(rate) = connected.physical.refresh_millihertz();
+            NonZeroU32::new(rate)
+          }
+        };
 
         Some(frame_feedback::Presented {
           timestamp: stamp.timestamp,
@@ -632,13 +794,17 @@ impl NativeKms {
         Ordering::Less => DisplayAction::Keep,
         Ordering::Equal | Ordering::Greater => DisplayAction::Reopen,
       },
-      (Display::Active { .. }, event, change) => {
+      (Display::Active { scanout, .. }, event, change) => {
         let topology = match change {
           DisplayChange::Current => DisplayChange::Current,
-          DisplayChange::Changed => {
-            let Ok(topology) = self.display_change();
-            topology
-          }
+          DisplayChange::Changed => match scanout.secondary_cards {
+            cards::SecondaryCards::Missing => DisplayChange::Changed,
+            cards::SecondaryCards::Available => {
+              let Ok(topology) = self.display_change();
+
+              topology
+            }
+          },
         };
 
         match (event, topology) {
@@ -684,12 +850,14 @@ impl NativeKms {
       retry: now.saturating_add(Duration::from_secs(1)),
     };
     self.retained.clear();
-    let Ok(_no_completion) = self.delivery.request(frame::Request::Invalidate);
+    let Ok(()) = self
+      .delivery
+      .invalidate(console_wayland::server::Resource::is_alive);
 
     match self.open_replacement() {
       Ok((scanout, installed)) => {
         let Ok(()) = self.mode_request.settled(installed, &mut self.active_modes);
-        let Ok(outputs) = collect_outputs(&scanout);
+        let Ok(outputs) = scanout.outputs();
         self.outputs = outputs;
         let Ok(()) = warn_unavailable_modes(&self.active_modes, &self.outputs);
         let next = match self.outputs.as_slice() {
@@ -704,6 +872,7 @@ impl NativeKms {
       Err(fault) => {
         console_core_logging::warn!("could not reopen the DRM card: {fault}");
         self.outputs.clear();
+        self.connectors.clear();
       }
     }
 
@@ -716,10 +885,16 @@ impl NativeKms {
     Ok(())
   }
 
-  fn open_replacement(&self) -> io::Result<(Scanout, InstalledModes)> {
+  fn open_replacement(&self) -> io::Result<(Cards, InstalledModes)> {
     match &self.mode_request {
       ModeRequest::Pending(requested) => {
-        match open_scanout(&self.session, &self.card, requested, self.requested_power) {
+        match Cards::open(
+          &self.session,
+          &self.card,
+          &self.hardware,
+          requested,
+          self.requested_power,
+        ) {
           Ok(scanout) => return Ok((scanout, InstalledModes::Requested)),
           Err(fault) => console_core_logging::warn!(
             "could not apply the configured DRM modes: {fault}; restoring the previous modes"
@@ -729,9 +904,10 @@ impl NativeKms {
       ModeRequest::Observed(_) => {}
     }
 
-    let restored = open_scanout(
+    let restored = Cards::open(
       &self.session,
       &self.card,
+      &self.hardware,
       &self.active_modes,
       self.requested_power,
     )?;
@@ -751,10 +927,9 @@ impl NativeKms {
         let Ok(()) = self.input.suspend(now, desktop);
         self.display = Display::Paused;
         self.retained.clear();
-        let Ok(_no_completion) = self.delivery.request(frame::Request::Invalidate);
         let Ok(()) = self
           .delivery
-          .retain(console_wayland::server::Resource::is_alive);
+          .invalidate(console_wayland::server::Resource::is_alive);
         self.session.acknowledge_disable()?;
       }
       (SessionEvent::Enabled, Display::Paused) => {
@@ -791,10 +966,12 @@ impl NativeKms {
       )
     });
     let scanout = match &self.display {
-      Display::Active { scanout, .. } => Some((
-        Watch::Scanout,
-        PollFd::from_borrowed_fd(scanout.as_fd(), PollFlags::IN),
-      )),
+      Display::Active { scanout, .. } => Some(scanout.devices.values().map(|device| {
+        (
+          Watch::Scanout,
+          PollFd::from_borrowed_fd(device.as_fd(), PollFlags::IN),
+        )
+      })),
       Display::Paused | Display::Unavailable { .. } => None,
     };
     let input = match self.display {
@@ -817,7 +994,7 @@ impl NativeKms {
     let (roles, mut watched): (Vec<_>, Vec<_>) = fixed
       .into_iter()
       .chain(connectors)
-      .chain(scanout)
+      .chain(scanout.into_iter().flatten())
       .chain(input.into_iter().flatten())
       .chain(external)
       .unzip();
@@ -869,19 +1046,6 @@ fn mode_rank(
   }
 }
 
-fn open_scanout(
-  session: &Session,
-  card: &Path,
-  preferences: &ModePreferences,
-  power: Power,
-) -> io::Result<Scanout> {
-  let Ok(drm) = drm_power(power);
-  Scanout::open_with_power(session, card, drm, |name, size, refresh| {
-    let Ok(rank) = mode_rank(preferences, name, size, refresh);
-    rank
-  })
-}
-
 fn drm_power(power: Power) -> Result<console_operating_system_linux::kms::Power, Never> {
   use console_operating_system_linux::kms;
 
@@ -895,6 +1059,7 @@ struct ScanoutScene<'desktop> {
   desktop: &'desktop Desktop,
   outputs: &'desktop [ConnectedOutput],
   ids: &'desktop BTreeMap<ConnectorLabel, OutputId>,
+  mirrors: &'desktop BTreeMap<OutputId, OutputId>,
   retained: &'desktop mut BTreeMap<OutputId, RetainedScanout>,
   #[cfg(feature = "vulkan")]
   accelerated: Option<&'desktop mut Accelerated>,
@@ -914,11 +1079,15 @@ impl ScanoutScene<'_> {
       .and_then(|output| {
         let Ok(label) = connector_label(*output);
         let id = self.ids.get(&label)?;
-        let Ok(display) = self.desktop.display(*id);
-
-        display
+        let source = self.mirrors.get(id).copied();
+        let selected = match source {
+          Some(primary) => primary,
+          None => *id,
+        };
+        let Ok(found) = self.desktop.display(selected);
+        found.map(|display| (display, source))
       });
-    let display =
+    let (display, source) =
       output.ok_or_else(|| io::Error::other("KMS scanout is missing its desktop output"))?;
 
     let layout = FrameLayout {
@@ -926,31 +1095,30 @@ impl ScanoutScene<'_> {
       extent: mode.size,
     };
 
+    match source {
+      Some(_source) => return crate::presentation::mirror(self.desktop, display, pixels, layout),
+      None => {}
+    }
+
     let retained = self.retained.entry(display.id).or_default();
 
     #[cfg(feature = "vulkan")]
     match self.accelerated.as_deref_mut() {
       Some(renderer) => {
         return retained.paint_with(
-          self.desktop, display, pixels, layout, mode.slot, (renderer, Accelerated::paint),
+          self.desktop,
+          display,
+          pixels,
+          layout,
+          mode.slot,
+          (renderer, Accelerated::paint),
         );
       }
       None => {}
     }
 
-    retained.paint(
-      self.desktop,
-      display,
-      pixels,
-      layout,
-      mode.slot,
-    )
+    retained.paint(self.desktop, display, pixels, layout, mode.slot)
   }
-}
-
-fn collect_outputs(scanout: &Scanout) -> Result<Vec<ConnectedOutput>, Never> {
-  let Ok(outputs) = scanout.outputs();
-  Ok(outputs.collect())
 }
 
 fn warn_unavailable_modes(
@@ -958,7 +1126,8 @@ fn warn_unavailable_modes(
   outputs: &[ConnectedOutput],
 ) -> Result<(), Never> {
   for output in outputs {
-    let name = format!("{}-{}", output.interface, output.number);
+    let Ok(label) = connector_label(*output);
+    let name = label.to_string();
 
     let requested = {
       let optional_requested = preferences.get(&name);
@@ -969,8 +1138,8 @@ fn warn_unavailable_modes(
       }
     };
 
-    let Ok(size) = output.size();
-    let Ok(refresh) = output.refresh_millihertz();
+    let Ok(size) = output.physical.size();
+    let Ok(refresh) = output.physical.refresh_millihertz();
     let Ok(distance) = requested.rank(size, refresh);
 
     match Equality::from(distance.is_some()) {
@@ -987,8 +1156,8 @@ fn warn_unavailable_modes(
 }
 
 fn output_mode(output: ConnectedOutput) -> Result<OutputMode, Never> {
-  let Ok(size) = output.size();
-  let Ok(refresh_millihertz) = output.refresh_millihertz();
+  let Ok(size) = output.physical.size();
+  let Ok(refresh_millihertz) = output.physical.refresh_millihertz();
 
   Ok(OutputMode {
     size,
@@ -999,8 +1168,9 @@ fn output_mode(output: ConnectedOutput) -> Result<OutputMode, Never> {
 
 fn connector_label(output: ConnectedOutput) -> Result<ConnectorLabel, Never> {
   Ok(ConnectorLabel {
-    interface: output.interface,
-    number: output.number,
+    secondary: output.connector.card,
+    interface: output.physical.interface,
+    number: output.physical.number,
   })
 }
 
@@ -1045,7 +1215,13 @@ impl Ready {
       match role {
         Watch::Seat => ready.session = Readiness::from(flags),
         Watch::Stop => ready.stop = Readiness::from(flags),
-        Watch::Scanout => ready.output = Readiness::from(flags),
+        Watch::Scanout => {
+          ready.output = match (ready.output, Readiness::from(flags)) {
+            (Readiness::Failed, _) | (_, Readiness::Failed) => Readiness::Failed,
+            (Readiness::Readable, _) | (_, Readiness::Readable) => Readiness::Readable,
+            _ => Readiness::Quiet,
+          }
+        }
         Watch::Connectors => ready.connectors = Readiness::from(flags),
         Watch::InputChanges => ready.hotplug = flags,
         Watch::InputDevice => ready.input.push(flags),
@@ -1090,6 +1266,7 @@ mod tests {
         (Watch::Seat, PollFlags::empty()),
         (Watch::Stop, PollFlags::empty()),
         (Watch::Scanout, PollFlags::IN | PollFlags::ERR),
+        (Watch::Scanout, PollFlags::empty()),
         (Watch::InputChanges, PollFlags::IN),
         (Watch::InputDevice, PollFlags::empty()),
         (Watch::InputDevice, PollFlags::IN),

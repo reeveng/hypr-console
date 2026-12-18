@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use core::cmp;
 use core::ops::Range;
 
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::GlyphId;
 
 use super::algs::*;
 use super::buffer::*;
@@ -17,7 +17,7 @@ use super::ot_shaper::*;
 use super::ot_shaper_syllabic::*;
 use super::unicode::Codepoint;
 use super::unicode::{CharExt, hb_gc};
-use super::{GlyphInfo, Script, Tag, hb_font_t, hb_mask_t, script};
+use super::{GlyphInfo, Script, Tag, Shaper, hb_mask_t, script};
 
 pub const INDIC_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   collect_features: Some(collect_features),
@@ -495,7 +495,7 @@ impl IndicWouldSubstituteFeature {
   pub fn would_substitute(
     &self,
     map: &hb_ot_map_t,
-    face: &hb_font_t,
+    face: &Shaper,
     glyphs: &[GlyphId],
   ) -> bool {
     for index in self.lookups.clone() {
@@ -788,7 +788,7 @@ fn update_consonant_positions(
 fn consonant_position_from_face(
   plan: &ShapePlan,
   indic_plan: &IndicShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   consonant: GlyphId,
   virama: GlyphId,
 ) -> u8 {

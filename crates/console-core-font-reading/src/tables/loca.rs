@@ -9,7 +9,7 @@ use crate::{
 };
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;
-use font_types::{BigEndian, GlyphId, Tag};
+use console_core_font_types::{BigEndian, GlyphId, Tag};
 
 #[cfg(feature = "experimental_traverse")]
 use crate::traversal;
@@ -254,16 +254,16 @@ impl<'a> traversal::SomeArray<'a> for Loca<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Loca<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Loca<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn traversal::SomeTable<'a>>(self).fmt(f)
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use font_test_data::bebuffer::BeBuffer;
-  use font_types::Scalar;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
+  use console_core_font_types::Scalar;
 
   use super::{Loca, OffsetFormat, OffsetOrder};
 

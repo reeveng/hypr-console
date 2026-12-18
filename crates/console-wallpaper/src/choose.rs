@@ -829,8 +829,11 @@ mod tests {
         })
       }
 
-      fn variable_text(&mut self, _name: &str) -> Result<Option<String>, Never> {
-        Ok(None)
+      fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {
+        Ok(match name {
+          "XDG_RUNTIME_DIR" => self.path.to_str().map(str::to_owned),
+          _ => None,
+        })
       }
 
       fn user_id(&mut self) -> Result<u32, Never> {
@@ -875,6 +878,14 @@ mod tests {
     assert_eq!(crate::scene::selected(&saved).run(&mut home), Ok(None));
 
     check_scenes(&saved, &mut home)?;
+
+    let weather = home.path.join("console/wallpaper-weather");
+
+    for (observed, expected) in [(Weather::Rain, "rain"), (Weather::Clear, "clear")] {
+      crate::scene::publish_weather(observed).run(&mut home)?;
+      let Ok(stored) = console_core_atomic_writes::read(&weather).run(home.files());
+      assert_eq!(stored, Stored::Text(expected.to_string()));
+    }
 
     place::LocalFiles::run(filesystem::remove_folder_tree(&home.path))?;
 

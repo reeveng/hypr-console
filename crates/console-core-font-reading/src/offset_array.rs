@@ -6,7 +6,7 @@ use crate::{
 };
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use font_types::{BigEndian, Nullable, Offset16, Scalar};
+use console_core_font_types::{BigEndian, Nullable, Offset16, Scalar};
 
 #[derive(Clone)]
 pub struct ArrayOfOffsets<'a, T: ReadArgs, O: Scalar = Offset16> {
@@ -154,7 +154,7 @@ where
   T::Arguments: Copy + 'static,
 {
   fn type_name(&self) -> Result<&str, Never> {
-    let full_name = std::any::type_name::<T>();
+    let full_name = core::any::type_name::<T>();
     Ok(match full_name.rsplit_once("::") {
       Some((_module, short_name)) => short_name,
       None => full_name,
@@ -191,7 +191,7 @@ where
   T::Arguments: Copy + 'static,
 {
   fn type_name(&self) -> Result<&str, Never> {
-    let full_name = std::any::type_name::<T>();
+    let full_name = core::any::type_name::<T>();
     Ok(match full_name.rsplit_once("::") {
       Some((_module, short_name)) => short_name,
       None => full_name,

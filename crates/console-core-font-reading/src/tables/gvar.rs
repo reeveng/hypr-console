@@ -253,7 +253,7 @@ impl<'a> GlyphVariationData<'a> {
       shared_point_numbers,
       header_data,
       serialized_data,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     })
   }
 }
@@ -506,7 +506,7 @@ mod tests {
 
   #[test]
   fn vazirmatn_var_a() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let gvar = match FontRef::new(font_test_data::VAZIRMATN_VAR) {
+    let gvar = match FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -575,7 +575,7 @@ mod tests {
 
   #[test]
   fn vazirmatn_var_agrave() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let gvar = match FontRef::new(font_test_data::VAZIRMATN_VAR) {
+    let gvar = match FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -616,7 +616,7 @@ mod tests {
 
   #[test]
   fn vazirmatn_var_grave() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let gvar = match FontRef::new(font_test_data::VAZIRMATN_VAR) {
+    let gvar = match FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR) {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -650,7 +650,7 @@ mod tests {
   #[test]
   fn phantom_point_deltas() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::VAZIRMATN_VAR),
+      FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR),
       "fixture value",
     )?;
 
@@ -739,7 +739,7 @@ mod tests {
 
   #[test]
   fn avoid_data_range_overflow() -> ::core::result::Result<(), crate::read::ReadError> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     {
       buf.extend([1u16]);
@@ -778,7 +778,7 @@ mod tests {
 
   #[test]
   fn follow_use_my_metrics() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::gvar::USE_MY_METRICS)?;
+    let font = FontRef::new(console_core_font_fixtures::gvar::USE_MY_METRICS)?;
     let glyf = font.glyf()?;
     let loca = font.loca(None)?;
     let post = font.post()?;

@@ -10,7 +10,10 @@ use crate::object::Stream;
 use crate::object::dict::keys::*;
 use crate::object::{Object, ObjectLike};
 use crate::reader::ReaderContext;
-use crate::sync::OnceLock;
+#[cfg(not(feature = "std"))]
+use core::cell::OnceCell;
+#[cfg(feature = "std")]
+use std::sync::OnceLock;
 use crate::transform::Transform;
 use crate::util::FloatExt;
 use crate::xref::XRef;
@@ -256,7 +259,10 @@ pub struct Page<'a> {
   media_box: Rectangle,
   crop_box: Rectangle,
   rotation: Rotation,
-  page_streams: OnceLock<Option<Vec<u8>>>,
+  page_streams: cfg_select! {
+    feature = "std" => { OnceLock<Option<Vec<u8>>> }
+    _ => { OnceCell<Option<Vec<u8>>> }
+  },
   resources: Resources<'a>,
   ctx: ReaderContext<'a>,
 }
@@ -306,7 +312,7 @@ impl<'a> Page<'a> {
       media_box,
       crop_box,
       rotation,
-      page_streams: OnceLock::new(),
+      page_streams: Default::default(),
       resources,
       ctx,
     }))
@@ -805,7 +811,7 @@ mod coordinate_tests {
       media_box,
       crop_box,
       rotation: Rotation::None,
-      page_streams: OnceLock::new(),
+      page_streams: Default::default(),
       resources,
       ctx,
     };

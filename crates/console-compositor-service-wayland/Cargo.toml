@@ -15,7 +15,10 @@ kms = ["console-operating-system-linux/kms", "dep:console-waiting"]
 vulkan = ["kms", "console-operating-system-linux/vulkan-display"]
 
 [dependencies]
+console-compositor-commands.workspace = true
+console-monitor = { workspace = true, features = ["serde"] }
 console-operating-system-process-supervision-local.workspace = true
+console-operating-system-randomness.workspace = true
 console-operating-system-file-watching.workspace = true
 console-operating-system-file-watching-local.workspace = true
 console-core-time.workspace = true
@@ -45,12 +48,17 @@ console-program-lifetime.workspace = true
 console-signals = { path = "../console-signals" }
 console-waiting = { workspace = true, optional = true }
 console-wayland = { path = "../console-wayland", features = ["server", "surface"] }
-rustix.workspace = true
+rustix = { workspace = true, features = ["system"] }
+x11rb = { version = "0.13.2", default-features = false, features = ["composite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
 console-compositor.workspace = true
+console-core-color.workspace = true
+console-core-shapes.workspace = true
+console-draw-painting.workspace = true
+console-response-times.workspace = true
 console-waiting.workspace = true
 console-core-temporary-directories.workspace = true
 criterion.workspace = true

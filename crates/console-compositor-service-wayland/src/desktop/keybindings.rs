@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub enum Binding {
   Desktop(DesktopAction),
   Script(ScriptId),
+  Shortcut(u32),
 }
 
 pub type Bindings = BTreeMap<Chord<u16>, Binding>;

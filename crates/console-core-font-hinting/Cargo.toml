@@ -8,8 +8,8 @@ description = "Embedded TrueType hinting programs for caller-provided glyph outl
 
 [features]
 default = ["std"]
-std = ["read-fonts/std"]
-libm = ["read-fonts/libm"]
+std = ["console-core-font-reading/std"]
+libm = ["console-core-font-reading/libm"]
 scaler_test = []
 
 [dependencies.console-core-number-conversion]
@@ -19,17 +19,14 @@ default-features = false
 [dependencies.console-core-never]
 workspace = true
 
-[dependencies.read-fonts]
-package = "console-core-font-reading"
+[dependencies.console-core-font-reading]
 path = "../console-core-font-reading"
 default-features = false
 
-[dev-dependencies.font-test-data]
-package = "console-core-font-fixtures"
+[dev-dependencies.console-core-font-fixtures]
 path = "../console-core-font-fixtures"
 
-[dev-dependencies.read-fonts]
-package = "console-core-font-reading"
+[dev-dependencies.console-core-font-reading]
 path = "../console-core-font-reading"
 default-features = false
 features = ["scaler_test"]

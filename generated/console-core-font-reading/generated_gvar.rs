@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Gvar<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_variation_data_offsets_byte_range) = self.glyph_variation_data_offsets_byte_range();
 
         Ok(0..glyph_variation_data_offsets_byte_range.end)
@@ -205,8 +205,8 @@ impl<'a> SomeTable<'a> for Gvar<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Gvar<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Gvar<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -322,7 +322,7 @@ impl GvarFlags {
     }
 }
 
-impl std::ops::BitOr for GvarFlags {
+impl core::ops::BitOr for GvarFlags {
     type Output = Self;
 
     #[inline]
@@ -333,14 +333,14 @@ impl std::ops::BitOr for GvarFlags {
     }
 }
 
-impl std::ops::BitOrAssign for GvarFlags {
+impl core::ops::BitOrAssign for GvarFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for GvarFlags {
+impl core::ops::BitXor for GvarFlags {
     type Output = Self;
 
     #[inline]
@@ -351,14 +351,14 @@ impl std::ops::BitXor for GvarFlags {
     }
 }
 
-impl std::ops::BitXorAssign for GvarFlags {
+impl core::ops::BitXorAssign for GvarFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for GvarFlags {
+impl core::ops::BitAnd for GvarFlags {
     type Output = Self;
 
     #[inline]
@@ -369,14 +369,14 @@ impl std::ops::BitAnd for GvarFlags {
     }
 }
 
-impl std::ops::BitAndAssign for GvarFlags {
+impl core::ops::BitAndAssign for GvarFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for GvarFlags {
+impl core::ops::Sub for GvarFlags {
     type Output = Self;
 
     #[inline]
@@ -387,14 +387,14 @@ impl std::ops::Sub for GvarFlags {
     }
 }
 
-impl std::ops::SubAssign for GvarFlags {
+impl core::ops::SubAssign for GvarFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for GvarFlags {
+impl core::ops::Not for GvarFlags {
     type Output = Self;
 
     #[inline]
@@ -403,8 +403,8 @@ impl std::ops::Not for GvarFlags {
     }
 }
 
-impl std::fmt::Debug for GvarFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for GvarFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[("LONG_OFFSETS", Self::LONG_OFFSETS)];
         let mut separator = "";
 
@@ -428,38 +428,38 @@ impl std::fmt::Debug for GvarFlags {
     }
 }
 
-impl std::fmt::Binary for GvarFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for GvarFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for GvarFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for GvarFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for GvarFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for GvarFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for GvarFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for GvarFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for GvarFlags {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for GvarFlags {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -474,7 +474,7 @@ impl<'a> From<GvarFlags> for FieldType<'a> {
 }
 
 impl<'a> MinByteRange<'a> for SharedTuples<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(tuples_byte_range) = self.tuples_byte_range();
 
         Ok(0..tuples_byte_range.end)
@@ -595,14 +595,14 @@ impl<'a> SomeTable<'a> for SharedTuples<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for SharedTuples<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for SharedTuples<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
 
 impl<'a> MinByteRange<'a> for GlyphVariationDataHeader<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(tuple_variation_headers_byte_range) = self.tuple_variation_headers_byte_range();
 
         Ok(0..tuple_variation_headers_byte_range.end)
@@ -721,8 +721,8 @@ impl<'a> SomeTable<'a> for GlyphVariationDataHeader<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for GlyphVariationDataHeader<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for GlyphVariationDataHeader<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

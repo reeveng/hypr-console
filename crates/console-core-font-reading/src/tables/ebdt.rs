@@ -49,7 +49,7 @@ mod tests {
 
   #[test]
   fn read_eblc_3_ebdt_2() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::EMBEDDED_BITMAPS)?;
+    let font = FontRef::new(console_core_font_fixtures::EMBEDDED_BITMAPS)?;
     let eblc = font.eblc()?;
     let ebdt = font.ebdt()?;
     let Ok(location_data) = eblc.offset_data();
@@ -87,8 +87,8 @@ mod tests {
         SmallGlyphMetrics {
           height: 8,
           width: 3,
-          bearing_x: font_types::BigEndian::from(1),
-          bearing_y: font_types::BigEndian::from(6),
+          bearing_x: console_core_font_types::BigEndian::from(1),
+          bearing_y: console_core_font_types::BigEndian::from(6),
           advance: 4,
         },
       ),
@@ -101,8 +101,8 @@ mod tests {
         SmallGlyphMetrics {
           height: 8,
           width: 4,
-          bearing_x: font_types::BigEndian::from(0),
-          bearing_y: font_types::BigEndian::from(6),
+          bearing_x: console_core_font_types::BigEndian::from(0),
+          bearing_y: console_core_font_types::BigEndian::from(6),
           advance: 4,
         },
       ),
@@ -123,7 +123,7 @@ mod tests {
 
   #[test]
   fn read_eblc_2_ebdt_5() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::EMBEDDED_BITMAPS)?;
+    let font = FontRef::new(console_core_font_fixtures::EMBEDDED_BITMAPS)?;
     let eblc = font.eblc()?;
     let ebdt = font.ebdt()?;
     let Ok(location_data) = eblc.offset_data();
@@ -169,11 +169,11 @@ mod tests {
         &Some(BigGlyphMetrics {
           height: 17,
           width: 9,
-          hori_bearing_x: font_types::BigEndian::from(0),
-          hori_bearing_y: font_types::BigEndian::from(12),
+          hori_bearing_x: console_core_font_types::BigEndian::from(0),
+          hori_bearing_y: console_core_font_types::BigEndian::from(12),
           hori_advance: 9,
-          vert_bearing_x: font_types::BigEndian::from(-4),
-          vert_bearing_y: font_types::BigEndian::from(-9),
+          vert_bearing_x: console_core_font_types::BigEndian::from(-4),
+          vert_bearing_y: console_core_font_types::BigEndian::from(-9),
           vert_advance: 0,
         })
       );

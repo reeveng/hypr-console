@@ -10,8 +10,8 @@ use super::{
 };
 use crate::{FontRef, MetadataProvider};
 use alloc::vec::Vec;
-use raw::TableProvider;
-use raw::types::F2Dot14;
+use console_core_font_reading::TableProvider;
+use console_core_font_reading::types::F2Dot14;
 
 /// Maximum number of blue values.
 ///
@@ -1048,11 +1048,11 @@ mod tests {
     },
     UnscaledBlue, satisfies_min_long_segment_len,
   };
-  use raw::FontRef;
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn latin_blues() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let style = &style::STYLE_CLASSES[super::StyleClass::LATN];
     let blues = super::compute_default_blues(&shaper, &[], style);
@@ -1106,7 +1106,7 @@ mod tests {
 
   #[test]
   fn hebrew_long_blues() {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
 
     let style = &style::STYLE_CLASSES[super::StyleClass::HEBR];
@@ -1141,7 +1141,7 @@ mod tests {
 
   #[test]
   fn cjk_blues() {
-    let font = FontRef::new(font_test_data::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let style = &style::STYLE_CLASSES[super::StyleClass::HANI];
     let blues = super::compute_cjk_blues(&shaper, &[], style);
@@ -1167,7 +1167,7 @@ mod tests {
 
   #[test]
   fn c2sc_shaped_blues() {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::BestEffort);
     let style = &style::STYLE_CLASSES[super::StyleClass::LATN_C2SC];
     let blues = super::compute_default_blues(&shaper, &[], style);

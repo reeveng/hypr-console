@@ -90,6 +90,7 @@ impl<T: Copy> From<&(&str, T)> for Setting<T> {
 /// // For convenience, a conversion from (&str, f32) is provided.
 /// let slightly_bolder: VariationSetting = ("wght", 720.0).into();
 ///
-/// assert_eq!(slightly_bolder, VariationSetting::new(Tag::new(b"wght"), 720.0));
+/// let Ok(weight) = Tag::new(b"wght");
+/// assert_eq!(slightly_bolder, VariationSetting::new(weight, 720.0));
 /// ```
 pub type VariationSetting = Setting<f32>;

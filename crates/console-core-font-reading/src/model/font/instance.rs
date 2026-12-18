@@ -14,7 +14,7 @@ use core::{
   str::FromStr,
   sync::atomic::{self, AtomicU32},
 };
-use font_types::{Fixed, Tag};
+use console_core_font_types::{Fixed, Tag};
 
 pub struct FontInstance {
   font: Font,
@@ -398,7 +398,7 @@ where
   Ok(())
 }
 
-pub type NormalizedCoord = font_types::F2Dot14;
+pub type NormalizedCoord = console_core_font_types::F2Dot14;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 #[cfg_attr(
@@ -739,8 +739,8 @@ pub(crate) fn feature_variation_index(
     let Ok(nullness) = condition_set_offset.nullness();
 
     match nullness {
-      font_types::Nullness::Null => return Ok(Some(index)),
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::Null => return Ok(Some(index)),
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let Ok(condition_data) = feature_vars.offset_data();
@@ -793,7 +793,7 @@ mod tests {
 
   #[test]
   fn named_instances() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::CANTARELL_VF_TRIMMED, 0)?;
+    let font = Font::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 0)?;
     let cases = [(0, 100.0), (1, 300.0), (2, 400.0), (3, 700.0), (4, 800.0)];
 
     for (index, weight) in cases {
@@ -819,7 +819,7 @@ mod tests {
   #[test]
   fn named_instance_with_overrides_override_named_value()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let actual = FontInstance::builder(&font)
       .named_instance_with_overrides(3, [("FILL", 1.0)])
       .build();
@@ -838,7 +838,7 @@ mod tests {
   #[test]
   fn named_instance_with_overrides_invalid_index_uses_overrides_only()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let actual = FontInstance::builder(&font)
       .named_instance_with_overrides(999, [("FILL", 1.0), ("ZZZZ", 123.0)])
       .build();
@@ -853,7 +853,7 @@ mod tests {
   #[test]
   fn named_instance_with_overrides_overwrites_previous_settings()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let actual = FontInstance::builder(&font)
       .variations([("FILL", 0.0), ("wght", 100.0)])
       .named_instance_with_overrides(5, [("GRAD", -25.0)])
@@ -873,7 +873,7 @@ mod tests {
   #[test]
   fn feature_variations() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0),
+      Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0),
       "fixture value",
     )?;
 
@@ -899,7 +899,7 @@ mod tests {
   #[test]
   fn feature_variation_cache_marks_both_absent()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let instance = FontInstance::builder(&font)
       .variations([("FILL", 0.5)])
       .build();
@@ -918,7 +918,7 @@ mod tests {
   #[test]
   fn feature_variation_cache_is_thread_safe_and_stable()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let instance = FontInstance::builder(&font)
       .variations([("FILL", 1.0)])
       .build();
@@ -958,7 +958,7 @@ mod tests {
   #[test]
   fn variations_last_value_wins_and_unknown_axis_ignored()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::CANTARELL_VF_TRIMMED, 0)?;
+    let font = Font::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 0)?;
     let expected = FontInstance::builder(&font)
       .variations([("wght", 700.0)])
       .build();
@@ -982,7 +982,7 @@ mod tests {
   #[test]
   fn later_variation_call_overwrites_previous()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::CANTARELL_VF_TRIMMED, 0)?;
+    let font = Font::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 0)?;
     let overwritten = FontInstance::builder(&font)
       .variations([("wght", 700.0)])
       .variations([("wght", 100.0)])
@@ -1000,7 +1000,7 @@ mod tests {
   #[test]
   fn normalized_coords_empty_resets_to_default_instance()
   -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let instance = FontInstance::builder(&font).normalized_coords([]).build();
     assert!(instance.normalized_coords().is_empty());
     ::core::result::Result::Ok(())
@@ -1009,7 +1009,7 @@ mod tests {
   #[test]
   fn normalized_coords_truncates_and_pads() -> ::core::result::Result<(), crate::read::ReadError>
   {
-    let font = Font::new(font_test_data::MATERIAL_SYMBOLS_SUBSET, 0)?;
+    let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let axis_count = {
       let Ok(font_axis_count) = match font.tables().fvar() {
         ::core::result::Result::Ok(read_value) => read_value,

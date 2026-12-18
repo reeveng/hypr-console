@@ -1,13 +1,13 @@
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
-use super::hb_font_t;
+use super::Shaper;
 use super::ot_layout::*;
 use super::ot_shape_plan::ShapePlan;
 use crate::Direction;
 
 pub fn position(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) {
@@ -113,7 +113,7 @@ fn propagate_attachment_offsets(
 pub mod GPOS {
   use super::*;
 
-  pub fn position_start(_: &hb_font_t, buffer: &mut hb_buffer_t) {
+  pub fn position_start(_: &Shaper, buffer: &mut hb_buffer_t) {
     let len = buffer.len;
     for pos in &mut buffer.pos[..len] {
       pos.set_attach_chain(0);
@@ -121,9 +121,9 @@ pub mod GPOS {
     }
   }
 
-  pub fn position_finish_advances(_: &hb_font_t, _: &mut hb_buffer_t) {}
+  pub fn position_finish_advances(_: &Shaper, _: &mut hb_buffer_t) {}
 
-  pub fn position_finish_offsets(_: &hb_font_t, buffer: &mut hb_buffer_t) {
+  pub fn position_finish_offsets(_: &Shaper, buffer: &mut hb_buffer_t) {
     buffer.assert_gsubgpos_vars();
 
     let len = buffer.len;

@@ -304,7 +304,7 @@ mod tests {
   }
 
   fn example_track_table() -> ::core::result::Result<Vec<u8>, ::console_core_never::Never> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     buf.extend([MajorMinor::VERSION_1_0]);
     buf.extend([0u16, 12, 0, 0]);

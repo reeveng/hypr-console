@@ -25,7 +25,8 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32, toward_zero_u32};
 use console_core_shapes::{Font, Text, Weight};
-use console_core_text_layout::fontdb::{Database, Query};
+use console_core_single_instruction_multiple_data::Simd;
+use console_core_text_layout::console_core_font_database::{Database, Query};
 use console_core_text_layout::{
   Attrs, Buffer, CacheKey, Family, FontSystem, GlyphCache, GlyphContent, GlyphStretch, Hinting,
   LayoutGlyph, LayoutRun, Metrics, PhysicalGlyph, ScaleFactor, Shaping, Wrap,
@@ -41,14 +42,14 @@ const IMAGE_GENERATION_BYTES: u64 = 1024 * 1024;
 const INK_GENERATION_BYTES: u64 = 128 * 1024;
 const RASTER_ENTRY_BYTES: u64 = 128;
 
-type TintedKey = (CacheKey, GlyphStretch, [u8; 4]);
+type GlyphKey = (CacheKey, GlyphStretch);
 type InkBounds = (i32, i32);
 
 struct TextSystem {
   fonts: FontSystem,
   icon_family: String,
   glyphs: GlyphCache,
-  surfaces: Recent<TintedKey, Option<Glyph>>,
+  surfaces: Recent<GlyphKey, Option<Glyph>>,
   ink_bounds: Recent<CacheKey, Option<InkBounds>>,
   raster_scales: Vec<Size<u32>>,
   layouts: Vec<Option<PaintLayout>>,
@@ -236,9 +237,44 @@ impl FontCatalog {
   }
 }
 
+enum GlyphRaster {
+  Mask {
+    coverage: Vec<u8>,
+    size: Size<u32>,
+  },
+  Color {
+    surface: Pixmap,
+  },
+}
+
 struct Glyph {
-  surface: Pixmap,
+  raster: GlyphRaster,
   at: Point<i32>,
+}
+
+#[derive(Clone, Copy)]
+struct InkTint {
+  color: ColorU8,
+  alpha: u8,
+  opaque_pixel: [u8; 4],
+}
+
+impl InkTint {
+  fn of(ink: Color) -> Result<Self, Never> {
+    let Ok(color) = ink.to_color_u8();
+    let Ok(red) = color.red();
+    let Ok(green) = color.green();
+    let Ok(blue) = color.blue();
+    let Ok(alpha) = color.alpha();
+    let Ok(opaque) = ColorU8::from_rgba(red, green, blue, 255);
+    let Ok(opaque_pixel) = crate::raster::buffer_pixel(opaque);
+
+    Ok(Self {
+      color,
+      alpha,
+      opaque_pixel,
+    })
+  }
 }
 
 struct Recent<Key, Value> {
@@ -260,7 +296,11 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
     })
   }
 
-  fn fetch<Context, Error>(
+  fn get(&self, key: &Key) -> Result<Option<&Value>, Never> {
+    Ok(self.current.get(key))
+  }
+
+  fn insert_miss<Context, Error>(
     &mut self,
     key: Key,
     context: Context,
@@ -268,11 +308,6 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
     cost: impl FnOnce(&Value) -> Result<u64, Never>,
   ) -> Result<&Value, Error> {
     self.transient = Value::default();
-
-    match Membership::from(self.current.contains_key(&key)) {
-      Membership::Included => return Ok(self.current.entry(key).or_default()),
-      Membership::Excluded => {}
-    }
 
     let value = match self.previous.remove(&key) {
       Some(value) => value,
@@ -557,28 +592,76 @@ impl Layout {
     let Ok(()) = system.prepare_grid(&grid);
     let Ok(stretch) = grid.stretch();
     let Ok(paint) = grid.paint();
+    let Ok(direct_clip) = device_clip_bounds(&grid, canvas);
+    let Ok(tint) = InkTint::of(ink);
+    let Ok(simd) = Simd::detected();
+    let context = GlyphDrawContext {
+      grid: &grid,
+      direct_clip,
+      paint: &paint,
+      tint,
+      simd,
+    };
     let Ok(runs) = self.0.layout_runs();
 
     for run in runs {
-      for glyph in run.glyphs {
+      'glyphs: for glyph in run.glyphs {
         let Ok(physical) = grid.place(&run, glyph);
-        let painted = system.image(physical.cache_key, stretch, ink)?;
+        let glyph_origin = Point {
+          x: physical.x,
+          y: physical.y,
+        };
+        let key = (physical.cache_key, stretch);
 
-        match painted {
-          Some(image) => {
-            let position = Point {
-              x: physical.x.saturating_add(image.at.x),
-              y: physical.y.saturating_sub(image.at.y),
-            };
-            let Ok(transform) = grid.bitmap_transform(position);
-            let Ok(()) = image.draw(canvas, transform, &paint);
+        match system.surfaces.get(&key) {
+          Ok(Some(cached)) => {
+            draw_cached_glyph(cached.as_ref(), glyph_origin, &context, canvas)?;
+            continue 'glyphs;
           }
-          None => {}
+          Ok(None) => {}
         }
+
+        let painted = system.load_image(physical.cache_key, stretch)?;
+        draw_cached_glyph(painted, glyph_origin, &context, canvas)?;
       }
     }
 
     Ok(())
+  }
+}
+
+struct GlyphDrawContext<'a> {
+  grid: &'a RasterGrid,
+  direct_clip: Option<crate::raster::ClipBounds>,
+  paint: &'a PixmapPaint,
+  tint: InkTint,
+  simd: Simd,
+}
+
+fn draw_cached_glyph(
+  painted: Option<&Glyph>,
+  glyph_origin: Point<i32>,
+  context: &GlyphDrawContext<'_>,
+  canvas: &mut Canvas<'_>,
+) -> Result<(), Cannot> {
+  let image = match painted {
+    Some(image) => image,
+    None => return Ok(()),
+  };
+  let position = Point {
+    x: glyph_origin.x.saturating_add(image.at.x),
+    y: glyph_origin.y.saturating_sub(image.at.y),
+  };
+
+  match context.direct_clip {
+    Some(clip) => {
+      let Ok(()) = image.blit_device(context.simd, canvas, position, clip, context.tint);
+      Ok(())
+    }
+    None => {
+      let Ok(transform) = context.grid.bitmap_transform(position);
+      image.draw(canvas, transform, context.paint, context.tint)
+    }
   }
 }
 
@@ -695,39 +778,394 @@ impl RasterGrid {
   }
 }
 
+fn device_clip_bounds(
+  grid: &RasterGrid,
+  canvas: &Canvas<'_>,
+) -> Result<Option<crate::raster::ClipBounds>, Never> {
+  match grid {
+    RasterGrid::Device { .. } => {}
+    RasterGrid::Affine { .. } => return Ok(None),
+  }
+
+  match canvas.clip.as_ref() {
+    Some(clip) => clip.exact_bounds(),
+    None => {
+      let Ok(width) = canvas.pixels.width();
+      let Ok(height) = canvas.pixels.height();
+
+      Ok(Some(crate::raster::ClipBounds {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+      }))
+    }
+  }
+}
+
+fn div_255(value: u16) -> Result<u8, Never> {
+  let rounded = value.saturating_add(128);
+  let shifted = rounded.saturating_add(rounded.wrapping_shr(8)).wrapping_shr(8);
+
+  fitted::<u16, u8>(shifted)
+}
+
+fn blend_mask_pixel(destination: &mut [u8; 4], alpha: u8, opaque_tint: [u8; 4]) -> Result<(), Never> {
+  match alpha {
+    0 => {}
+    255 => *destination = opaque_tint,
+    value => {
+      let a = u16::from(value);
+      let uncovered = 255_u16.saturating_sub(a);
+
+      for (dst, src) in destination.iter_mut().zip(opaque_tint) {
+        let Ok(s) = div_255(u16::from(src).saturating_mul(a));
+        let Ok(d) = div_255(u16::from(*dst).saturating_mul(uncovered));
+        *dst = s.saturating_add(d);
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn over_premultiplied(destination: &mut [u8; 4], source: [u8; 4]) -> Result<(), Never> {
+  match source {
+    [0, 0, 0, 0] => {}
+    [_, _, _, 255] => *destination = source,
+    [_, _, _, alpha] => {
+      let uncovered = 255_u16.saturating_sub(u16::from(alpha));
+
+      for (dst, src) in destination.iter_mut().zip(source) {
+        let product = u16::from(*dst).saturating_mul(uncovered).saturating_add(128);
+        let blended = product.saturating_add(product.wrapping_shr(8)).wrapping_shr(8);
+        let Ok(channel) = fitted::<u16, u8>(u16::from(src).saturating_add(blended));
+        *dst = channel;
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn tinted_mask_pixmap(coverage: &[u8], size: Size<u32>, tint: InkTint) -> Result<Pixmap, Cannot> {
+  let Ok(bytes) = fitted::<_, u64>(coverage.len());
+  let Ok(pixmap) = Pixmap::new(size.width, size.height);
+  let mut surface = pixmap.ok_or(Cannot::Buffer {
+    device: size,
+    bytes,
+  })?;
+  let Ok(red) = tint.color.red();
+  let Ok(green) = tint.color.green();
+  let Ok(blue) = tint.color.blue();
+
+  for (alpha, target) in coverage.iter().zip(
+    ({
+      let Ok(value) = surface.data_mut();
+      value
+    })
+    .as_chunks_mut::<4>()
+    .0,
+  ) {
+    let alpha_2 = u16::from(*alpha)
+      .saturating_mul(u16::from(tint.alpha))
+      .saturating_add(127)
+      .saturating_div(255);
+    let Ok(alpha_3) = fitted::<_, u8>(alpha_2);
+    let Ok(color_u8) = ColorU8::from_rgba(red, green, blue, alpha_3);
+    let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
+
+    *target = pixel;
+  }
+
+  Ok(surface)
+}
+
+struct BlitBox {
+  source_width: u32,
+  src_x: u32,
+  src_y: u32,
+  dst_x: u32,
+  dst_y: u32,
+  copy_width: u32,
+  copy_height: u32,
+}
+
+fn clip_blit_box(
+  source_size: Size<u32>,
+  at: Point<i32>,
+  clip: crate::raster::ClipBounds,
+) -> Result<Option<BlitBox>, Never> {
+  let x0 = i64::from(at.x);
+  let y0 = i64::from(at.y);
+  let x1 = x0.saturating_add(i64::from(source_size.width));
+  let y1 = y0.saturating_add(i64::from(source_size.height));
+  let visible_left = x0.max(i64::from(clip.left));
+  let visible_top = y0.max(i64::from(clip.top));
+  let visible_right = x1.min(i64::from(clip.right));
+  let visible_bottom = y1.min(i64::from(clip.bottom));
+
+  match (
+    visible_left.cmp(&visible_right),
+    visible_top.cmp(&visible_bottom),
+  ) {
+    (std::cmp::Ordering::Less, std::cmp::Ordering::Less) => {}
+    _ => return Ok(None),
+  }
+
+  let Ok(src_x) = fitted::<i64, u32>(visible_left.saturating_sub(x0));
+  let Ok(src_y) = fitted::<i64, u32>(visible_top.saturating_sub(y0));
+  let Ok(dst_x) = fitted::<i64, u32>(visible_left);
+  let Ok(dst_y) = fitted::<i64, u32>(visible_top);
+  let Ok(copy_width) = fitted::<i64, u32>(visible_right.saturating_sub(visible_left));
+  let Ok(copy_height) = fitted::<i64, u32>(visible_bottom.saturating_sub(visible_top));
+
+  Ok(Some(BlitBox {
+    source_width: source_size.width,
+    src_x,
+    src_y,
+    dst_x,
+    dst_y,
+    copy_width,
+    copy_height,
+  }))
+}
+
+fn blit_mask_span(
+  simd: Simd,
+  cov_span: &[u8],
+  dst_span: &mut [[u8; 4]],
+  tint: InkTint,
+) -> Result<(), Never> {
+  match tint.alpha {
+    255 => {
+      let Ok(written) = simd.source_over_mask_bgra(cov_span, tint.opaque_pixel, dst_span);
+      let Ok(tail_at) = index(written);
+
+      match (cov_span.get(tail_at..), dst_span.get_mut(tail_at..)) {
+        (Some(cov_tail), Some(dst_tail)) => {
+          for (dst, &alpha) in dst_tail.iter_mut().zip(cov_tail) {
+            let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
+          }
+        }
+        _ => {}
+      }
+    }
+    0 => {}
+    tint_alpha => {
+      for (dst, &cov) in dst_span.iter_mut().zip(cov_span) {
+        let scaled = u16::from(cov)
+          .saturating_mul(u16::from(tint_alpha))
+          .saturating_add(127)
+          .saturating_div(255);
+        let Ok(alpha) = fitted::<u16, u8>(scaled);
+        let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn blit_mask_rows(
+  simd: Simd,
+  coverage: &[u8],
+  region: &BlitBox,
+  target_width: u32,
+  dst_pixels: &mut [[u8; 4]],
+  tint: InkTint,
+) -> Result<(), Never> {
+  for row in 0..region.copy_height {
+    let src_start = u64::from(region.src_y.saturating_add(row))
+      .saturating_mul(u64::from(region.source_width))
+      .saturating_add(u64::from(region.src_x));
+    let dst_start = u64::from(region.dst_y.saturating_add(row))
+      .saturating_mul(u64::from(target_width))
+      .saturating_add(u64::from(region.dst_x));
+    let Ok(src_from) = index(src_start);
+    let Ok(src_to) = index(src_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(dst_from) = index(dst_start);
+    let Ok(dst_to) = index(dst_start.saturating_add(u64::from(region.copy_width)));
+
+    match (
+      coverage.get(src_from..src_to),
+      dst_pixels.get_mut(dst_from..dst_to),
+    ) {
+      (Some(cov_span), Some(dst_span)) => {
+        let Ok(()) = blit_mask_span(simd, cov_span, dst_span, tint);
+      }
+      _ => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn blit_color_rows(
+  src_pixels: &[[u8; 4]],
+  region: &BlitBox,
+  target_width: u32,
+  dst_pixels: &mut [[u8; 4]],
+) -> Result<(), Never> {
+  for row in 0..region.copy_height {
+    let src_start = u64::from(region.src_y.saturating_add(row))
+      .saturating_mul(u64::from(region.source_width))
+      .saturating_add(u64::from(region.src_x));
+    let dst_start = u64::from(region.dst_y.saturating_add(row))
+      .saturating_mul(u64::from(target_width))
+      .saturating_add(u64::from(region.dst_x));
+    let Ok(src_from) = index(src_start);
+    let Ok(src_to) = index(src_start.saturating_add(u64::from(region.copy_width)));
+    let Ok(dst_from) = index(dst_start);
+    let Ok(dst_to) = index(dst_start.saturating_add(u64::from(region.copy_width)));
+
+    match (
+      src_pixels.get(src_from..src_to),
+      dst_pixels.get_mut(dst_from..dst_to),
+    ) {
+      (Some(src_span), Some(dst_span)) => {
+        for (dst, src) in dst_span.iter_mut().zip(src_span) {
+          let Ok(()) = over_premultiplied(dst, *src);
+        }
+      }
+      _ => {}
+    }
+  }
+
+  Ok(())
+}
+
 impl Glyph {
+  fn blit_device(
+    &self,
+    simd: Simd,
+    canvas: &mut Canvas<'_>,
+    at: Point<i32>,
+    clip: crate::raster::ClipBounds,
+    tint: InkTint,
+  ) -> Result<(), Never> {
+    let Ok(target_width) = canvas.pixels.width();
+
+    match &self.raster {
+      GlyphRaster::Mask { coverage, size } => {
+        let Ok(visible) = clip_blit_box(*size, at, clip);
+        let region = match visible {
+          Some(region) => region,
+          None => return Ok(()),
+        };
+        let Ok(dst_bytes) = canvas.pixels.data_mut();
+        let dst_pixels = dst_bytes.as_chunks_mut::<4>().0;
+
+        blit_mask_rows(simd, coverage, &region, target_width, dst_pixels, tint)
+      }
+      GlyphRaster::Color { surface } => {
+        let Ok(source_width) = surface.width();
+        let Ok(source_height) = surface.height();
+        let Ok(visible) = clip_blit_box(
+          Size {
+            width: source_width,
+            height: source_height,
+          },
+          at,
+          clip,
+        );
+        let region = match visible {
+          Some(region) => region,
+          None => return Ok(()),
+        };
+        let Ok(src_bytes) = surface.data();
+        let Ok(dst_bytes) = canvas.pixels.data_mut();
+        let src_pixels = src_bytes.as_chunks::<4>().0;
+        let dst_pixels = dst_bytes.as_chunks_mut::<4>().0;
+
+        blit_color_rows(src_pixels, &region, target_width, dst_pixels)
+      }
+    }
+  }
+
   fn draw(
     &self,
     canvas: &mut Canvas<'_>,
     transform: Transform,
     paint: &PixmapPaint,
-  ) -> Result<(), Never> {
-    let Ok(surface) = self.surface.as_ref();
-    let mask = canvas.clip.as_ref().and_then(|clip| {
-      let Ok(wide) = surface.width();
-      let Ok(tall) = surface.height();
-      let Ok(width) = narrow_f32(f64::from(wide));
-      let Ok(height) = narrow_f32(f64::from(tall));
-      let Ok(rectangle) = FloatRectangle::from_xywh(0.0, 0.0, width, height);
+    tint: InkTint,
+  ) -> Result<(), Cannot> {
+    match &self.raster {
+      GlyphRaster::Mask { coverage, size } => {
+        let surface = tinted_mask_pixmap(coverage, *size, tint)?;
+        let Ok(()) = draw_pixmap_clipped(&surface, canvas, transform, paint);
 
-      match rectangle {
-        Some(bounds) => {
-          let Ok(mask) = clip.mask_for(bounds, transform);
+        Ok(())
+      }
+      GlyphRaster::Color { surface } => {
+        let Ok(()) = draw_pixmap_clipped(surface, canvas, transform, paint);
 
-          mask
-        }
-        None => {
-          let Ok(mask) = clip.mask();
+        Ok(())
+      }
+    }
+  }
+}
 
-          Some(mask)
+enum DrawClipAction<'a> {
+  Draw(Option<&'a console_core_path_rasterizer::Mask>),
+  Skip,
+}
+
+fn clip_mask_for_surface<'a>(
+  clip: &'a mut crate::raster::ClipMask,
+  surface: console_core_path_rasterizer::PixmapRef<'_>,
+  transform: Transform,
+) -> Result<DrawClipAction<'a>, Never> {
+  let Ok(wide) = surface.width();
+  let Ok(tall) = surface.height();
+  let Ok(width) = narrow_f32(f64::from(wide));
+  let Ok(height) = narrow_f32(f64::from(tall));
+  let Ok(rectangle) = FloatRectangle::from_xywh(0.0, 0.0, width, height);
+
+  match rectangle {
+    Some(bounds) => {
+      let Ok(coverage) = clip.coverage_for(bounds, transform);
+
+      match coverage {
+        crate::raster::ClipCoverage::WithinOpaque => Ok(DrawClipAction::Draw(None)),
+        crate::raster::ClipCoverage::Outside => Ok(DrawClipAction::Skip),
+        crate::raster::ClipCoverage::NeedsMask => {
+          let Ok(built) = clip.ensure_mask();
+
+          Ok(DrawClipAction::Draw(built))
         }
       }
-    });
+    }
+    None => {
+      let Ok(built) = clip.ensure_mask();
 
-    canvas
-      .pixels
-      .draw_pixmap(0, 0, surface, paint, transform, mask)
+      Ok(DrawClipAction::Draw(built))
+    }
   }
+}
+
+fn draw_pixmap_clipped(
+  pixmap: &Pixmap,
+  canvas: &mut Canvas<'_>,
+  transform: Transform,
+  paint: &PixmapPaint,
+) -> Result<(), Never> {
+  let Ok(surface) = pixmap.as_ref();
+  let mask = match canvas.clip.as_mut() {
+    Some(clip) => {
+      let Ok(action) = clip_mask_for_surface(clip, surface, transform);
+
+      match action {
+        DrawClipAction::Draw(mask) => mask,
+        DrawClipAction::Skip => return Ok(()),
+      }
+    }
+    None => None,
+  };
+
+  canvas
+    .pixels
+    .draw_pixmap(0, 0, surface, paint, transform, mask)
 }
 
 fn icon_family(db: &Database) -> Result<String, Never> {
@@ -816,26 +1254,18 @@ impl TextSystem {
     Ok(())
   }
 
-  fn image(
+  fn load_image(
     &mut self,
     key: CacheKey,
     stretch: GlyphStretch,
-    ink: Color,
   ) -> Result<Option<&Glyph>, Cannot> {
-    let Ok(tint) = ink.to_color_u8();
-    let Ok(tint_red) = tint.red();
-    let Ok(tint_green) = tint.green();
-    let Ok(tint_blue) = tint.blue();
-    let Ok(tint_alpha) = tint.alpha();
-    let tint_key = [tint_red, tint_green, tint_blue, tint_alpha];
-
-    let cached = self.surfaces.fetch(
-      (key, stretch, tint_key),
+    let cached = self.surfaces.insert_miss(
+      (key, stretch),
       (&mut self.glyphs, &mut self.fonts),
       |(glyphs, fonts)| {
         let Ok(image) = glyphs.get_stretched_image_uncached(fonts, key, stretch);
 
-        raster_image(image, tint)
+        raster_image(image)
       },
       image_cost,
     )?;
@@ -844,7 +1274,12 @@ impl TextSystem {
   }
 
   fn ink_bounds(&mut self, key: CacheKey) -> Result<Option<InkBounds>, Never> {
-    let Ok(bounds) = self.ink_bounds.fetch::<_, Never>(
+    match self.ink_bounds.get(&key) {
+      Ok(Some(bounds)) => return Ok(*bounds),
+      Ok(None) => {}
+    }
+
+    let Ok(bounds) = self.ink_bounds.insert_miss::<_, Never>(
       key,
       (&mut self.glyphs, &mut self.fonts),
       |(glyphs, fonts)| {
@@ -865,12 +1300,19 @@ impl TextSystem {
 
 fn image_cost(value: &Option<Glyph>) -> Result<u64, Never> {
   let pixels = match value {
-    Some(glyph) => {
-      let Ok(data) = glyph.surface.data();
-      let Ok(bytes) = fitted::<_, u64>(data.len());
+    Some(glyph) => match &glyph.raster {
+      GlyphRaster::Mask { coverage, .. } => {
+        let Ok(bytes) = fitted::<_, u64>(coverage.len());
 
-      bytes
-    }
+        bytes
+      }
+      GlyphRaster::Color { surface } => {
+        let Ok(data) = surface.data();
+        let Ok(bytes) = fitted::<_, u64>(data.len());
+
+        bytes
+      }
+    },
     None => 0,
   };
 
@@ -879,7 +1321,6 @@ fn image_cost(value: &Option<Glyph>) -> Result<u64, Never> {
 
 fn raster_image(
   image: Option<console_core_text_layout::GlyphImage>,
-  tint: ColorU8,
 ) -> Result<Option<Glyph>, Cannot> {
   let image_3 = match image {
     Some(image_2) => image_2,
@@ -891,55 +1332,33 @@ fn raster_image(
     (1.., 1..) => {}
   }
 
-  let Ok(bytes) = fitted::<_, u64>(image_3.data.len());
-  let Ok(pixmap) = Pixmap::new(image_3.placement.width, image_3.placement.height);
-  let mut surface = pixmap.ok_or(Cannot::Buffer {
-    device: Size {
-      width: image_3.placement.width,
-      height: image_3.placement.height,
-    },
-    bytes,
-  })?;
+  let at = Point {
+    x: image_3.placement.left,
+    y: image_3.placement.top,
+  };
 
   match image_3.content {
-    GlyphContent::Mask => {
-      for (alpha, target) in image_3.data.iter().zip(
-        ({
-          let Ok(value) = surface.data_mut();
-          value
-        })
-        .as_chunks_mut::<4>()
-        .0,
-      ) {
-        let alpha_2 = u16::from(*alpha)
-          .saturating_mul(u16::from({
-            let Ok(value) = tint.alpha();
-            value
-          }))
-          .saturating_add(127)
-          .saturating_div(255);
-        let Ok(alpha_3) = fitted::<_, u8>(alpha_2);
-        let Ok(color_u8) = ColorU8::from_rgba(
-          {
-            let Ok(value) = tint.red();
-            value
-          },
-          {
-            let Ok(value) = tint.green();
-            value
-          },
-          {
-            let Ok(value) = tint.blue();
-            value
-          },
-          alpha_3,
-        );
-        let Ok(pixel) = crate::raster::buffer_pixel(color_u8);
-
-        *target = pixel;
-      }
-    }
+    GlyphContent::Mask => Ok(Some(Glyph {
+      raster: GlyphRaster::Mask {
+        coverage: image_3.data,
+        size: Size {
+          width: image_3.placement.width,
+          height: image_3.placement.height,
+        },
+      },
+      at,
+    })),
     GlyphContent::Color => {
+      let Ok(bytes) = fitted::<_, u64>(image_3.data.len());
+      let Ok(pixmap) = Pixmap::new(image_3.placement.width, image_3.placement.height);
+      let mut surface = pixmap.ok_or(Cannot::Buffer {
+        device: Size {
+          width: image_3.placement.width,
+          height: image_3.placement.height,
+        },
+        bytes,
+      })?;
+
       for (source, target) in image_3.data.as_chunks::<4>().0.iter().zip(
         ({
           let Ok(value) = surface.data_mut();
@@ -954,18 +1373,13 @@ fn raster_image(
 
         *target = pixel;
       }
+
+      Ok(Some(Glyph {
+        raster: GlyphRaster::Color { surface },
+        at,
+      }))
     }
   }
-
-  let image_4 = Glyph {
-    surface,
-    at: Point {
-      x: image_3.placement.left,
-      y: image_3.placement.top,
-    },
-  };
-
-  Ok(Some(image_4))
 }
 
 #[cfg(test)]
@@ -973,22 +1387,38 @@ mod tests {
   use super::*;
   use console_core_path_rasterizer::Transform;
 
+  struct CacheProbe {
+    key: u32,
+    fallback: u32,
+  }
+
+  fn fetch_value(cache: &mut Recent<u32, u32>, probe: CacheProbe) -> Result<u32, Never> {
+    match cache.get(&probe.key) {
+      Ok(Some(found)) => Ok(*found),
+      Ok(None) => {
+        let Ok(inserted) =
+          cache.insert_miss::<_, Never>(probe.key, probe.fallback, Ok, |_: &u32| Ok(1));
+
+        Ok(*inserted)
+      }
+    }
+  }
+
   #[test]
   fn the_raster_cache_keeps_reused_entries_and_discards_old_ones() {
     let Ok(mut cache) = Recent::new(2);
-    let cost = |_: &u32| Ok(1);
 
     for key in [1, 2, 3] {
-      let Ok(_entry) = cache.fetch::<_, Never>(key, key, Ok, cost);
+      let Ok(_entry) = fetch_value(&mut cache, CacheProbe { key, fallback: key });
     }
 
-    let Ok(reused) = cache.fetch::<_, Never>(1, 100, Ok, cost);
-    assert_eq!(*reused, 1);
-    let Ok(_entry) = cache.fetch::<_, Never>(4, 4, Ok, cost);
-    let Ok(expired) = cache.fetch::<_, Never>(2, 200, Ok, cost);
-    assert_eq!(*expired, 200);
-    let Ok(reused_again) = cache.fetch::<_, Never>(1, 100, Ok, cost);
-    assert_eq!(*reused_again, 1);
+    let Ok(reused) = fetch_value(&mut cache, CacheProbe { key: 1, fallback: 100 });
+    assert_eq!(reused, 1);
+    let Ok(_entry) = fetch_value(&mut cache, CacheProbe { key: 4, fallback: 4 });
+    let Ok(expired) = fetch_value(&mut cache, CacheProbe { key: 2, fallback: 200 });
+    assert_eq!(expired, 200);
+    let Ok(reused_again) = fetch_value(&mut cache, CacheProbe { key: 1, fallback: 100 });
+    assert_eq!(reused_again, 1);
   }
 
   #[test]

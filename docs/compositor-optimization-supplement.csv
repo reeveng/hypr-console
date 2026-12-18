@@ -1,0 +1,15 @@
+metric,build,median,run_1,run_2,run_3,run_4,run_5
+fifo_180_server_cpu_s,Console Vulkan,1.48,1.48,1.27,1.26,1.48,1.52
+fifo_180_server_cpu_s,Hyprland,0.11,0.12,0.11,0.12,0.1,0.11
+fifo_180_wall_s,Console Vulkan,3.0536,3.0644,3.0191,3.0545,3.0171,3.0536
+fifo_180_wall_s,Hyprland,2.9999,3.0025,2.993,11.9643,2.9999,2.9768
+mailbox_180_server_cpu_s,Console Vulkan,1.27,1.35,0.94,1.27,1.31,1.26
+mailbox_180_server_cpu_s,Hyprland,0.01,0.0,0.01,0.02,0.01,0.0
+mailbox_180_wall_s,Console Vulkan,1.4071,1.4962,1.0669,1.4071,1.4565,1.391
+mailbox_180_wall_s,Hyprland,0.0591,0.1169,0.0523,0.0994,0.0591,0.0557
+rotation_270_ms,Console after rotation change,6.915,6.837,6.982,6.915,NA,NA
+rotation_270_ms,Console before rotation change,9.276,9.276,9.266,9.587,NA,NA
+rotation_90_ms,Console after rotation change,9.618,9.618,9.765,9.485,NA,NA
+rotation_90_ms,Console before rotation change,24.493,24.493,24.09,24.642,NA,NA
+vulkan_idle_pss_kib,Console Vulkan,19907,19901,19855,19957,19907,19964
+vulkan_idle_pss_kib,Hyprland,110407,110407,110185,110206,110415,110780

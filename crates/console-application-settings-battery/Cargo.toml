@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-bus.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-operating-system-linux.workspace = true
+console-resource-usage.workspace = true
 console-operating-system-battery-local.workspace = true
 console-operating-system-battery.workspace = true
 console-core-time.workspace = true

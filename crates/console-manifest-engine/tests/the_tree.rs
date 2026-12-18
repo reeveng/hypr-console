@@ -624,6 +624,27 @@ fn the_target_pulls_in_exactly_the_services_that_are_enabled() -> Result<(), Fai
 }
 
 #[test]
+fn rust_session_starts_and_stops_the_desktop_services() -> Result<(), Failure> {
+  let held = manifest()?;
+  let services = section(&held, Section::Services)?;
+  let mut enabled: BTreeSet<_> = services.into_iter().collect();
+  let unit = read("files/etc/systemd/user/console-rust.target")?;
+  let members = |prefix: &str| {
+    unit
+      .lines()
+      .filter_map(|line| line.strip_prefix(prefix))
+      .flat_map(str::split_whitespace)
+      .map(str::to_owned)
+      .collect::<BTreeSet<_>>()
+  };
+  assert_eq!(members("PropagatesStopTo="), enabled);
+  let separately_started_for_lock_recovery = enabled.remove("console-idle.service");
+  assert!(separately_started_for_lock_recovery);
+  assert_eq!(members("Wants="), enabled);
+  Ok(())
+}
+
+#[test]
 fn every_program_a_unit_starts_is_carried() -> Result<(), Failure> {
   let held = manifest()?;
   let listed = carried_or_declared(&held)?;

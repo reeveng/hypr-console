@@ -2,7 +2,7 @@ use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::fmt;
 
-use unicode_segmentation::{ClusterKind, UnicodeSegmentation};
+use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
 
 use crate::{
   Affinity, Align, Attrs, AttrsList, BidiParagraphs, BorrowedWithFontSystem, BufferLine, Color,
@@ -138,7 +138,7 @@ impl LayoutRun<'_> {
           || {
             self.glyphs.last().map_or(0.0, |glyph| {
               match Equality::from(
-                glyph.level.direction() == Ok(unicode_bidi::Direction::RightToLeft),
+                glyph.level.direction() == Ok(console_core_text_direction::Direction::RightToLeft),
               ) {
                 Equality::Equal => glyph.x,
                 Equality::Unequal => glyph.x + glyph.w,
@@ -146,7 +146,7 @@ impl LayoutRun<'_> {
             })
           },
           |glyph| match Equality::from(
-            glyph.level.direction() == Ok(unicode_bidi::Direction::RightToLeft),
+            glyph.level.direction() == Ok(console_core_text_direction::Direction::RightToLeft),
           ) {
             Equality::Equal => glyph.x + glyph.w - glyph_offset,
             Equality::Unequal => glyph.x + glyph_offset,
@@ -362,10 +362,10 @@ impl LayoutRun<'_> {
 }
 
 fn cluster_edge(
-  direction: unicode_bidi::Direction,
+  direction: console_core_text_direction::Direction,
   comparison: Option<Ordering>,
 ) -> Result<crate::BoundarySide, console_core_never::Never> {
-  use unicode_bidi::Direction;
+  use console_core_text_direction::Direction;
 
   Ok(match (direction, comparison) {
     (Direction::LeftToRight, Some(Ordering::Equal | Ordering::Greater))
@@ -1165,8 +1165,8 @@ impl Buffer {
         let Ok(end) =
           Cursor::new_with_affinity(cursor.line, crate::ByteIndex(glyph.end), Affinity::Before);
         let (left, right) = match glyph.level.direction() {
-          Ok(unicode_bidi::Direction::LeftToRight) => (start, end),
-          Ok(unicode_bidi::Direction::RightToLeft) => (end, start),
+          Ok(console_core_text_direction::Direction::LeftToRight) => (start, end),
+          Ok(console_core_text_direction::Direction::RightToLeft) => (end, start),
         };
         let Ok(index) = console_core_number_conversion::fitted::<_, u32>(glyph_index);
         let placement = match (cursor == left, cursor == right) {

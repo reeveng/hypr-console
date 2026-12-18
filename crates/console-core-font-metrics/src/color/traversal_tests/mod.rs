@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub mod test_glyph_defs;
 
-use read_fonts::{
+use console_core_font_reading::{
   FontRef,
   tables::colr::{CompositeMode, Extend},
   types::{BoundingBox, GlyphId, Point},
@@ -257,8 +257,8 @@ fn colrv1_traversal_test(
   test_chars: &[char],
   settings: &[(&str, f32)],
   required_format: crate::color::ColorGlyphFormat,
-) -> Result<(), font_test_data::colrv1_json::MissingExpectedData> {
-  let colr_font = font_test_data::COLRV0V1_VARIABLE;
+) -> Result<(), console_core_font_fixtures::colrv1_json::MissingExpectedData> {
+  let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
   let font = FontRef::new(colr_font).unwrap();
 
   let location = ({
@@ -312,7 +312,7 @@ fn colrv1_traversal_test(
       });
     }
     false => {
-      let expected = font_test_data::colrv1_json::expected(set_name, settings)?;
+      let expected = console_core_font_fixtures::colrv1_json::expected(set_name, settings)?;
       let mut lines = io::BufReader::new(expected.as_bytes()).lines();
       for dump in paint_dumps_iter {
         match lines.next() {
@@ -343,7 +343,7 @@ macro_rules! colrv1_traversal_tests {
         ($($test_name:ident: $glyph_set:ident, $settings:expr,)*) => {
         $(
             #[test]
-            fn $test_name() -> Result<(), font_test_data::colrv1_json::MissingExpectedData> {
+            fn $test_name() -> Result<(), console_core_font_fixtures::colrv1_json::MissingExpectedData> {
                 colrv1_traversal_test(stringify!($glyph_set), $glyph_set, $settings, crate::color::ColorGlyphFormat::ColrV1)
             }
         )*

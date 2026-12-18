@@ -396,13 +396,13 @@ impl CoverageFormat1<'_> {
   )]
   pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
     let gid16: GlyphId16 =
-      (match <_ as ::core::convert::Into<::font_types::GlyphId>>::into(gid).try_into() {
+      (match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).try_into() {
         Ok(value) => Some(value),
         Err(_glyph_outside_font_range) => None,
       })?;
     let be_glyph: BigEndian<GlyphId16> =
-      <::font_types::BigEndian<::font_types::GlyphId16> as ::core::convert::From<
-        ::font_types::GlyphId16,
+      <::console_core_font_types::BigEndian<::console_core_font_types::GlyphId16> as ::core::convert::From<
+        ::console_core_font_types::GlyphId16,
       >>::from(gid16);
     let Ok(glyph_array) = self.glyph_array();
 
@@ -556,7 +556,7 @@ impl CoverageFormat2<'_> {
   )]
   pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
     let gid_2: GlyphId16 =
-      (match <_ as ::core::convert::Into<::font_types::GlyphId>>::into(gid).try_into() {
+      (match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).try_into() {
         Ok(value) => Some(value),
         Err(_glyph_outside_font_range) => None,
       })?;
@@ -864,7 +864,7 @@ impl<'a> ClassDefFormat1<'a> {
     )
   )]
   pub fn get(&self, gid: impl Into<GlyphId>) -> u16 {
-    let Ok(value_15) = <_ as ::core::convert::Into<::font_types::GlyphId>>::into(gid).to_u32();
+    let Ok(value_15) = <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).to_u32();
     let Ok(start_glyph_id) = self.start_glyph_id();
     let Ok(value_16) = start_glyph_id.to_u32();
 
@@ -1146,7 +1146,7 @@ impl<'a> ClassDefFormat2<'a> {
     )
   )]
   pub fn get(&self, gid: impl Into<GlyphId>) -> u16 {
-    let Ok(gid_2) = <_ as ::core::convert::Into<::font_types::GlyphId>>::into(gid).to_u32();
+    let Ok(gid_2) = <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).to_u32();
     let Ok(records) = self.class_range_records();
     let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
       match records.binary_search_by(|rec| {
@@ -1801,7 +1801,7 @@ impl<T> TaggedElement<T> {
   }
 }
 
-impl<T> std::ops::Deref for TaggedElement<T> {
+impl<T> core::ops::Deref for TaggedElement<T> {
   type Target = T;
 
   fn deref(&self) -> &Self::Target {
@@ -1986,7 +1986,7 @@ mod tests {
   fn classdef_get_format2() -> ::core::result::Result<(), crate::test_support::Failure> {
     let classdef = crate::test_support::fixture_value(
       ClassDef::read({
-        let Ok(explicit_value) = FontData::new(font_test_data::gdef::MARKATTACHCLASSDEF_TABLE);
+        let Ok(explicit_value) = FontData::new(console_core_font_fixtures::gdef::MARKATTACHCLASSDEF_TABLE);
         explicit_value
       }),
       "fixture value",

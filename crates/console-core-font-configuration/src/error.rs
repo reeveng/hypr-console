@@ -5,7 +5,7 @@ use std::str::ParseBoolError;
 
 #[derive(Debug)]
 pub enum Error {
-  Xml(roxmltree::Error),
+  Xml(console_core_extensible_markup::Error),
   NoFontconfig,
   InvalidFormat(String),
   IoError(std::io::Error),
@@ -21,8 +21,8 @@ impl From<std::io::Error> for Error {
   }
 }
 
-impl From<roxmltree::Error> for Error {
-  fn from(e: roxmltree::Error) -> Self {
+impl From<console_core_extensible_markup::Error> for Error {
+  fn from(e: console_core_extensible_markup::Error) -> Self {
     Self::Xml(e)
   }
 }

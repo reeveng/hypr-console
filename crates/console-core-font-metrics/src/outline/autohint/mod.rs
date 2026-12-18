@@ -24,7 +24,7 @@ pub use topo::{Axis, BlueProvenance, Dimension, Edge, Segment, TopoFlags};
 use crate::outline::{DrawError, Target};
 use crate::{FontRef, MetadataProvider};
 use alloc::vec::Vec;
-use raw::types::{F2Dot14, GlyphId};
+use console_core_font_reading::types::{F2Dot14, GlyphId};
 
 /// Controls quirks for the different autohinters.
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]

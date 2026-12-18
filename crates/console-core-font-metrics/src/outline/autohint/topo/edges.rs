@@ -645,7 +645,7 @@ mod tests {
     *,
   };
   use crate::{MetadataProvider, attribute::Style};
-  use raw::{FontRef, TableProvider, types::GlyphId};
+  use console_core_font_reading::{FontRef, TableProvider, types::GlyphId};
 
   #[test]
   fn edges_default() {
@@ -778,7 +778,7 @@ mod tests {
       },
     ];
     check_edges(
-      font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
       ({
         let Ok(value) = GlyphId::new(9);
         value
@@ -1054,7 +1054,7 @@ mod tests {
       },
     ];
     check_edges(
-      font_test_data::NOTOSERIFTC_AUTOHINT_METRICS,
+      console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
       ({
         let Ok(value) = GlyphId::new(9);
         value

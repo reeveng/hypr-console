@@ -11,7 +11,7 @@ use crate::hb::kerning::KernSubtableCache;
 use crate::hb::ot::OtTables;
 use crate::hb::tables::TableRanges;
 use alloc::vec::Vec;
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{ankr::Ankr, feat::Feat, kern::Kern, kerx::Kerx, morx::Morx, trak::Trak},
 };

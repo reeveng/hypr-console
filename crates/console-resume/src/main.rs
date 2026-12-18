@@ -90,6 +90,11 @@ enum Mode {
     about = "save open windows and the connected display setup"
   )]
   Save,
+  #[words(
+    word = "hibernate",
+    about = "preserve all running processes in a system hibernation image"
+  )]
+  Hibernate,
   #[words(word = "watch", about = "keep saving what is on the screen")]
   Watch,
   #[words(word = "list", about = "the sessions that are saved")]
@@ -198,6 +203,7 @@ fn seconds(
 #[derive(Debug)]
 enum Unstarted {
   Homeless,
+  Hibernation(std::io::Error),
   Making(PathBuf, std::io::Error),
   NoSession(PathBuf),
   Resuming(Unresumed),
@@ -206,6 +212,7 @@ enum Unstarted {
 impl std::fmt::Display for Unstarted {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
+      Unstarted::Hibernation(error) => write!(to, "could not hibernate the session: {error}"),
       Unstarted::Homeless => write!(to, "there is no home to keep a session in"),
       Unstarted::Making(at, fault) => {
         write!(to, "{}: making it: {fault}", at.display())
@@ -251,6 +258,13 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
   }
 
   let ending = match said {
+    Some(Mode::Hibernate) => match named.first() {
+      Some(name) => {
+        let Ok(refusal) = line.refusal(Reason::ExtraArgument(name.clone()));
+        return Err(refusal);
+      }
+      None => None,
+    },
     Some(Mode::Checkpoint) => Some(Action::Checkpoint),
     Some(Mode::Finish) => {
       let operand = match named.first() {
@@ -382,7 +396,31 @@ fn putting_back(
   Ok(())
 }
 
+#[must_use]
+fn hibernate<Provider>(really: Really) -> impl Effect<(), Unstarted, Provider>
+where
+  Provider: console_operating_system_sleep::Hibernate<
+      Target = console_operating_system_sleep::LiveSession,
+      Error = std::io::Error,
+    >,
+{
+  move |provider: &mut Provider| match really {
+    Really::Simulated => {
+      println!("would request hibernation of the running session");
+      Ok(())
+    }
+    Really::Truly => {
+      let _progress =
+        console_operating_system_sleep::hibernate(console_operating_system_sleep::LiveSession)
+          .run(provider)
+          .map_err(Unstarted::Hibernation)?;
+      Ok(())
+    }
+  }
+}
+
 struct Host<Places, Files, Watch, Ending> {
+  sleep: console_resume::hibernate::Logind<console_core_external_programs::LocalPrograms>,
   places: Places,
   files: Files,
   watch: Watch,
@@ -410,6 +448,20 @@ fn run_with(
     impl ending::Services,
   >,
 ) -> Result<(), Unstarted> {
+  match asked.mode {
+    Mode::Hibernate => return hibernate(asked.really).run(&mut host.sleep),
+    Mode::Default
+    | Mode::Watch
+    | Mode::Save
+    | Mode::List
+    | Mode::Load
+    | Mode::Recall
+    | Mode::Clear
+    | Mode::Delete
+    | Mode::Checkpoint
+    | Mode::Finish => {}
+  }
+
   let at = where_sessions_live().run(&mut host.places)?;
 
   match asked.ending {
@@ -439,7 +491,7 @@ fn run_with(
   }
 
   match asked.mode {
-    Mode::Checkpoint | Mode::Finish => {}
+    Mode::Hibernate | Mode::Checkpoint | Mode::Finish => {}
     Mode::Clear => sessions.clearing().run(&mut host.watch)?,
     Mode::Default => putting_back(
       &sessions,
@@ -490,6 +542,7 @@ fn run_with(
     | Mode::Clear
     | Mode::Delete
     | Mode::Checkpoint
+    | Mode::Hibernate
     | Mode::Finish => Ok(()),
   }
 }
@@ -547,6 +600,7 @@ fn main() -> ExitCode {
   };
 
   match run(asked).run(&mut Host {
+    sleep: console_resume::hibernate::Logind(console_core_external_programs::LocalPrograms),
     places: LocalPlaces,
     files: LocalFiles,
     watch: LocalWatch::default(),
@@ -606,6 +660,53 @@ mod tests {
 
   fn words(said: &[&str]) -> Result<Vec<String>, Never> {
     Ok(said.iter().map(|word| (*word).to_string()).collect())
+  }
+
+  #[test]
+  fn simulation_does_not_sleep_and_a_refusal_is_final() {
+    struct Refusing(u32);
+
+    impl console_operating_system_sleep::Hibernate for Refusing {
+      type Target = console_operating_system_sleep::LiveSession;
+      type Error = std::io::Error;
+
+      fn hibernate(
+        &mut self,
+        _session: Self::Target,
+      ) -> Result<console_operating_system_sleep::Progress, Self::Error> {
+        self.0 = self.0.saturating_add(1);
+        Err(std::io::Error::other("inhibited"))
+      }
+    }
+
+    let mut provider = Refusing(0);
+    assert!(matches!(
+      hibernate(Really::Simulated).run(&mut provider),
+      Ok(())
+    ));
+    assert_eq!(provider.0, 0);
+    assert!(matches!(
+      hibernate(Really::Truly).run(&mut provider),
+      Err(Unstarted::Hibernation(_))
+    ));
+    assert_eq!(provider.0, 1);
+  }
+
+  #[test]
+  fn hibernate_has_no_named_session_or_logout_action() -> Result<(), ValidationError> {
+    let Ok(dry) = words(&["hibernate", "--simulate"]);
+    let asked = parse_arguments(&dry)?;
+    assert_eq!(asked.mode, Mode::Hibernate);
+    assert_eq!(asked.really, Really::Simulated);
+    assert!(asked.ending.is_none());
+    let Ok(named) = words(&["hibernate", "yesterday"]);
+    assert_eq!(
+      parse_arguments(&named)
+        .map(|parsed| parsed.mode)
+        .map_err(|refusal| refusal.reason),
+      Err(Reason::ExtraArgument("yesterday".to_owned()))
+    );
+    Ok(())
   }
 
   #[test]

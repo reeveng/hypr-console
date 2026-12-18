@@ -84,7 +84,7 @@ pub enum Volume {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Power {
-  #[words(says = "Sleep", systemctl = "suspend")]
+  #[words(says = "Sleep", systemctl = "sleep")]
   Sleep,
   #[words(says = "Restart", systemctl = "reboot")]
   Restart,
@@ -873,7 +873,7 @@ mod tests {
         .collect::<Vec<_>>()
     };
 
-    assert_eq!(asked(Power::Sleep), ["suspend"]);
+    assert_eq!(asked(Power::Sleep), ["sleep"]);
     assert_eq!(asked(Power::Restart), ["finish", "reboot"]);
     assert_eq!(asked(Power::ShutDown), ["finish", "poweroff"]);
   }

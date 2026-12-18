@@ -1,18 +1,18 @@
 use console_core_bytes::Bytes;
-use harfrust::Shaper;
-use skrifa::raw::ReadError;
+use console_core_text_shaping::Shaper;
+use console_core_font_metrics::console_core_font_reading::ReadError;
 #[cfg(feature = "monospace_fallback")]
-use skrifa::raw::TableProvider;
-use skrifa::{metrics::Metrics, prelude::*};
+use console_core_font_metrics::console_core_font_reading::TableProvider;
+use console_core_font_metrics::{metrics::Metrics, prelude::*};
 
-pub use skrifa;
+pub use console_core_font_metrics;
 
 use core::fmt;
 
 use alloc::sync::Arc;
 #[cfg(feature = "monospace_fallback")]
-use fontdb::Pitch;
-use fontdb::Style;
+use console_core_font_database::Pitch;
+use console_core_font_database::Style;
 
 pub mod fallback;
 pub use fallback::{Fallback, PlatformFallback};
@@ -40,12 +40,12 @@ impl FontBytes {
       reason = "a shaper keeps the database's existing immutable shared backing alive across database eviction and shutdown"
     )
   )]
-  fn open(source: &fontdb::Source) -> Result<Option<Self>, console_core_never::Never> {
+  fn open(source: &console_core_font_database::Source) -> Result<Option<Self>, console_core_never::Never> {
     Ok(match source {
-      fontdb::Source::Binary(bytes) | fontdb::Source::SharedFile(_, bytes) => {
+      console_core_font_database::Source::Binary(bytes) | console_core_font_database::Source::SharedFile(_, bytes) => {
         Some(Self::Shared(Arc::clone(bytes)))
       }
-      fontdb::Source::File(path) => match console_core_atomic_writes::LocalFiles::run(
+      console_core_font_database::Source::File(path) => match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::read(path),
       ) {
         Ok(bytes) => Some(Self::Owned(Bytes::from(bytes))),
@@ -68,8 +68,8 @@ impl FontBytes {
 #[must_use]
 struct OwnedFaceData {
   data: FontBytes,
-  shaper_data: harfrust::ShaperData,
-  shaper_instance: harfrust::ShaperInstance,
+  shaper_data: console_core_text_shaping::ShaperData,
+  shaper_instance: console_core_text_shaping::ShaperInstance,
   metrics: Metrics,
 }
 
@@ -137,7 +137,7 @@ struct FontMonospaceFallback {
 pub struct Font {
   index: u32,
   harfrust: OwnedFace,
-  id: fontdb::ID,
+  id: console_core_font_database::ID,
   monospace_fallback: Option<FontMonospaceFallback>,
   pub(crate) italic_or_oblique: bool,
 }
@@ -151,7 +151,7 @@ impl fmt::Debug for Font {
 }
 
 impl Font {
-  pub const fn id(&self) -> Result<fontdb::ID, console_core_never::Never> {
+  pub const fn id(&self) -> Result<console_core_font_database::ID, console_core_never::Never> {
     Ok(self.id)
   }
 
@@ -185,13 +185,13 @@ impl Font {
     self.harfrust.borrow_owner().data.bytes()
   }
 
-  pub fn shaper(&self) -> Result<&harfrust::Shaper<'_>, console_core_never::Never> {
+  pub fn shaper(&self) -> Result<&console_core_text_shaping::Shaper<'_>, console_core_never::Never> {
     Ok(self.harfrust.borrow_dependent())
   }
 
   pub(crate) fn shaper_instance(
     &self,
-  ) -> Result<&harfrust::ShaperInstance, console_core_never::Never> {
+  ) -> Result<&console_core_text_shaping::ShaperInstance, console_core_never::Never> {
     Ok(&self.harfrust.borrow_owner().shaper_instance)
   }
 
@@ -210,7 +210,7 @@ impl Font {
 }
 
 pub(crate) fn glyph_in(
-  charmap: &skrifa::charmap::Charmap<'_>,
+  charmap: &console_core_font_metrics::charmap::Charmap<'_>,
   letter: char,
 ) -> Result<u16, console_core_never::Never> {
   Ok(
@@ -228,7 +228,7 @@ pub(crate) fn glyph_in(
 }
 
 pub(crate) fn advance_in(
-  advances: &skrifa::metrics::GlyphMetrics<'_>,
+  advances: &console_core_font_metrics::metrics::GlyphMetrics<'_>,
   glyph: u16,
 ) -> Result<f32, console_core_never::Never> {
   Ok(
@@ -244,15 +244,15 @@ pub(crate) fn advance_in(
 
 pub(crate) fn advances_per_em<'a>(
   face: &FontRef<'a>,
-) -> Result<skrifa::metrics::GlyphMetrics<'a>, console_core_never::Never> {
+) -> Result<console_core_font_metrics::metrics::GlyphMetrics<'a>, console_core_never::Never> {
   Ok(face.glyph_metrics(Size::new(1.0), LocationRef::default()))
 }
 
 impl Font {
   pub fn new(
-    db: &fontdb::Database,
-    id: fontdb::ID,
-    weight: fontdb::Weight,
+    db: &console_core_font_database::Database,
+    id: console_core_font_database::ID,
+    weight: console_core_font_database::Weight,
   ) -> Result<Option<Self>, console_core_never::Never> {
     let Ok(face) = db.face(id);
     let info = match face {
@@ -287,8 +287,8 @@ impl Font {
     let monospace_fallback = None;
 
     let shaper_instance =
-      harfrust::ShaperInstance::from_coords(&font, location.coords().iter().copied());
-    let shaper_data = harfrust::ShaperData::new(&font);
+      console_core_text_shaping::ShaperInstance::from_coords(&font, location.coords().iter().copied());
+    let shaper_data = console_core_text_shaping::ShaperData::new(&font);
     let source = OwnedFaceData {
       data,
       shaper_data,
@@ -326,7 +326,7 @@ impl Font {
 #[cfg(feature = "monospace_fallback")]
 fn monospace_data(
   font: &FontRef<'_>,
-  glyph_metrics: &skrifa::metrics::GlyphMetrics<'_>,
+  glyph_metrics: &console_core_font_metrics::metrics::GlyphMetrics<'_>,
   pitch: Pitch,
   units_per_em: u16,
 ) -> Result<Option<FontMonospaceFallback>, console_core_never::Never> {
@@ -364,11 +364,11 @@ mod test {
   #[test]
   fn font_bytes_survive_database_drop() -> Result<(), std::io::Error> {
     let mut database = {
-      let Ok(adapted) = fontdb::Database::new();
+      let Ok(adapted) = console_core_font_database::Database::new();
       adapted
     };
 
-    fontdb::LocalFontSources::run(database.load_font_file(concat!(
+    console_core_font_database::LocalFontSources::run(database.load_font_file(concat!(
       env!("CARGO_MANIFEST_DIR"),
       "/fonts/Inter-Regular.ttf"
     )))?;
@@ -379,13 +379,13 @@ mod test {
     })
     .next()
     .ok_or_else(|| std::io::Error::other("fixture has no font face"))?;
-    let Ok(font) = super::Font::new(&database, face.id, fontdb::Weight::NORMAL);
+    let Ok(font) = super::Font::new(&database, face.id, console_core_font_database::Weight::NORMAL);
     let loaded = font.ok_or_else(|| std::io::Error::other("fixture cannot be shaped"))?;
 
     drop(database);
 
     let Ok(bytes) = loaded.data();
-    let _parsed = skrifa::FontRef::from_index(bytes, 0)
+    let _parsed = console_core_font_metrics::FontRef::from_index(bytes, 0)
       .map_err(|error| std::io::Error::other(format!("Owned font is invalid: {error:?}")))?;
 
     assert!(

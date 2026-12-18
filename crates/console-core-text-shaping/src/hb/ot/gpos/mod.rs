@@ -2,7 +2,7 @@
 
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use console_core_number_conversion::fitted;
-use read_fonts::{
+use console_core_font_reading::{
   FontData, Overlap, Presence,
   tables::{
     gpos::ValueFormat,

@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Console compositor configuration, version 1",
+  "type": "object",
+  "required": ["version"],
+  "examples": [
+    {
+      "$schema": "./compositor.schema.json",
+      "version": 1,
+      "additional_drm_cards": [2],
+      "outputs": {
+        "eDP-1": { "scale_percent": 125, "signal": { "adaptive_sync": "on" } },
+        "card2:DP-1": { "mirror": "eDP-1", "signal": { "hdr": "hdr10" } }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "window_rules": {
+      "description": "First exact match on initial app_id and/or title wins.",
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["apply"],
+        "anyOf": [{"required": ["app_id"]}, {"required": ["title"]}],
+        "properties": {
+          "app_id": {"type": "string"}, "title": {"type": "string"},
+          "apply": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "workspace": {"oneOf": [{"type": "integer", "minimum": 1, "maximum": 4294967295}, {"type": "string", "pattern": "^(special|(?:name|special):.+)$"}]},
+              "monitor": {"type": "string"}, "tag": {"type": "string", "minLength": 1},
+              "floating": {"type": "boolean"}, "pinned": {"type": "boolean"}, "fullscreen": {"type": "boolean"},
+              "geometry": {
+                "type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height"],
+                "properties": {
+                  "x": {"type": "integer"}, "y": {"type": "integer"},
+                  "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}
+                }
+              }
+            },
+            "if": {"required": ["floating"], "properties": {"floating": {"const": false}}},
+            "then": {"properties": {"pinned": {"const": false}, "geometry": false}}
+          }
+        }
+      }
+    },
+    "focus_policy": { "enum": ["click_to_focus", "follow_pointer"] },
+    "output_scale_percent": { "$ref": "#/$defs/scale" },
+    "additional_drm_cards": {
+      "description": "Additional DRM primary node numbers on this seat, in discovery order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 0, "maximum": 63 }
+    },
+    "outputs": {
+      "type": "object",
+      "propertyNames": { "pattern": "\\S" },
+      "additionalProperties": { "$ref": "#/$defs/output" }
+    },
+    "virtual_outputs": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["width", "height"], "additionalProperties": false,
+        "properties": {
+          "width": { "$ref": "#/$defs/dimension" },
+          "height": { "$ref": "#/$defs/dimension" }
+        }
+      }
+    },
+    "touchscreens": {
+      "type": "object",
+      "additionalProperties": { "type": ["string", "null"], "minLength": 1 }
+    },
+    "tiling": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "inset": { "$ref": "#/$defs/byte" },
+        "border_width": { "$ref": "#/$defs/byte" },
+        "active_border": { "$ref": "#/$defs/rgb" },
+        "inactive_border": { "$ref": "#/$defs/rgb" }
+      }
+    },
+    "scripts": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["name", "program"], "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "program": { "type": "string", "minLength": 1 },
+          "args": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "on_start": { "$ref": "#/$defs/hooks" },
+    "on_reload": { "$ref": "#/$defs/hooks" },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["key", "modifiers", "command"], "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string" },
+          "modifiers": { "type": "array", "items": { "enum": ["alt", "shift", "control", "super"] } },
+          "command": {
+            "type": "object", "required": ["action"], "additionalProperties": false,
+            "properties": {
+              "action": { "enum": [
+                "switch_workspace", "previous_workspace", "toggle_special_workspace",
+                "move_window_to_workspace", "focus_direction", "swap_direction", "close_window",
+                "toggle_fullscreen", "toggle_floating", "toggle_pinned", "preselect", "run_script"
+              ] },
+              "side": { "$ref": "#/$defs/direction" },
+              "direction": { "$ref": "#/$defs/direction" },
+              "workspace": { "type": ["integer", "string"], "minimum": 1, "minLength": 1 },
+              "visit": { "enum": ["stay", "switch"] },
+              "name": { "type": "string" }
+            },
+            "allOf": [
+              { "if": { "properties": { "action": { "enum": ["switch_workspace", "move_window_to_workspace"] } } }, "then": { "required": ["workspace"] } },
+              { "if": { "properties": { "action": { "enum": ["focus_direction", "swap_direction"] } } }, "then": { "required": ["direction"] } },
+              { "if": { "properties": { "action": { "const": "run_script" } } }, "then": { "required": ["name"] } }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hooks": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+    "direction": { "enum": ["left", "right", "up", "down"] },
+    "scale": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "dimension": { "type": "integer", "minimum": 1, "maximum": 4096 },
+    "coordinate": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+    "byte": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "rgb": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/byte" } },
+    "output": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "scale_percent": { "$ref": "#/$defs/scale" },
+        "transform": { "enum": [0, 1, 2, 3] },
+        "position": {
+          "type": "object", "required": ["x", "y"], "additionalProperties": false,
+          "properties": { "x": { "$ref": "#/$defs/coordinate" }, "y": { "$ref": "#/$defs/coordinate" } }
+        },
+        "mode": {
+          "type": "object", "required": ["width", "height"], "additionalProperties": false,
+          "properties": {
+            "width": { "$ref": "#/$defs/dimension" },
+            "height": { "$ref": "#/$defs/dimension" },
+            "refresh_millihertz": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
+          }
+        },
+        "mirror": {
+          "type": "string", "pattern": "\\S",
+          "description": "Source connector. Chains and cycles are rejected. An unplugged source leaves this output independent."
+        },
+        "signal": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "adaptive_sync": { "enum": ["default", "on", "off"], "default": "default" },
+            "hdr": { "enum": ["sdr", "hdr10"], "default": "sdr" }
+          }
+        }
+      }
+    }
+  }
+}

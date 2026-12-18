@@ -1,0 +1,17 @@
+[Unit]
+Description=Set the battery sleep delay to %i
+
+[Service]
+Type=oneshot
+# A normal system unit start requires logind/session policy authorization.
+# Only link a packaged preset. Never accept a path or config from a session.
+ExecStartPre=/usr/bin/test %i = off -o %i = 1min -o %i = 15min -o %i = 30min -o %i = 60min
+ExecStartPre=/usr/bin/test -f /etc/console-sleep/%i.conf
+ExecStart=/usr/bin/ln -sfnT /etc/console-sleep/%i.conf /etc/systemd/sleep.conf.d/70-console-choice.conf
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/sleep.conf.d
+ProtectHome=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=

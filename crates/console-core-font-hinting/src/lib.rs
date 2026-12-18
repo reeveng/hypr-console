@@ -3,11 +3,9 @@
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 
 extern crate alloc;
-#[cfg(not(any(test, feature = "std")))]
-extern crate core as std;
 
 pub mod raw {
-  pub use read_fonts::*;
+  pub use console_core_font_reading::*;
 }
 
 mod choices;

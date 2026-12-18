@@ -2,7 +2,7 @@
 
 include!("../../../../generated/console-core-font-reading/generated_hdmx.rs");
 
-use std::cmp::Ordering;
+use core::cmp::Ordering;
 
 impl<'a> Hdmx<'a> {
   #[must_use]
@@ -164,7 +164,7 @@ impl<'a> SomeRecord<'a> for DeviceRecord<'a> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use font_test_data::{be_buffer, bebuffer::BeBuffer};
+  use console_core_font_fixtures::{be_buffer, bebuffer::BeBuffer};
 
   #[test]
   fn read_hdmx() -> ::core::result::Result<(), crate::read::ReadError> {

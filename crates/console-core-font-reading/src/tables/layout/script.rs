@@ -1,7 +1,7 @@
 //! Additional support for working with OpenType scripts and language systems.
 
 use super::{FeatureList, LangSys, ReadError, Script, ScriptList, Tag, TaggedElement};
-use std::ops::Deref;
+use core::ops::Deref;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct SelectedScript {
@@ -262,7 +262,7 @@ impl Deref for ScriptTags {
   }
 }
 
-impl std::fmt::Debug for ScriptTags {
+impl core::fmt::Debug for ScriptTags {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     write!(f, "{:?}", self.as_slice())
   }
@@ -412,7 +412,7 @@ mod tests {
   #[test]
   fn script_index_for_tag() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS),
+      FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS),
       "fixture value",
     )?;
     let fixture_value = crate::test_support::fixture_value(font.gsub(), "fixture value")?;
@@ -509,7 +509,7 @@ mod tests {
 
   #[test]
   fn select_scripts_from_unicode() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
     let gsub_scripts = match font.gsub() {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
@@ -564,7 +564,7 @@ mod tests {
       let Ok(explicit_value) = Tag::new(b"latn");
       explicit_value
     };
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let gsub = font.gsub()?;
     let script_list = gsub.script_list()?;
     let latn_script_index =
@@ -581,7 +581,7 @@ mod tests {
       let Ok(explicit_value) = Tag::new(b"TRK ");
       explicit_value
     };
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let gsub = font.gsub()?;
     let script_list = gsub.script_list()?;
     let script = script_list.get(1)?;
@@ -603,7 +603,7 @@ mod tests {
   #[test]
   fn feature_index_for_tag() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET),
+      FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET),
       "fixture value",
     )?;
     let gsub = crate::test_support::fixture_value(font.gsub(), "fixture value")?;

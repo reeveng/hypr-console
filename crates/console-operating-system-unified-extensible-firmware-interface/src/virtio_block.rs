@@ -60,6 +60,8 @@ pub(super) enum Error {
   Flush,
   #[cfg(feature = "virtio-block-recovery")]
   Record,
+  #[cfg(feature = "native-hibernation")]
+  Image(console_kernel::hibernation::Invalid),
   SubmissionBudget,
   Allocation(amd_vi::Error),
   Read(Fault),
@@ -89,6 +91,8 @@ impl fmt::Display for Error {
       Self::Record => {
         out.write_str("the durable document record is corrupt or conflicts with the retry")
       }
+      #[cfg(feature = "native-hibernation")]
+      Self::Image(reason) => write!(out, "invalid hibernation image ({reason:?})"),
       Self::SubmissionBudget => out.write_str("VirtIO block submission left a pending effect"),
       Self::Allocation(error) => write!(out, "could not reserve block DMA pages: {error}"),
       Self::Read(Fault::Completion) => out.write_str("invalid VirtIO block completion"),

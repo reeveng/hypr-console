@@ -2,7 +2,7 @@
 
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;
-use font_types::{BigEndian, Fixed, FixedSize, NameId};
+use console_core_font_types::{BigEndian, Fixed, FixedSize, NameId};
 
 #[cfg(feature = "experimental_traverse")]
 use crate::traversal::{Field, RecordResolver, SomeRecord};

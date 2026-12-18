@@ -1,5 +1,9 @@
 //! Run the same public Wayland workload against any compatible compositor.
 
+mod comparison;
+mod interaction;
+mod stateful_feedback;
+
 use super::{Client, Events, Failure, Result, Server, Window, desktop_shell};
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
@@ -21,6 +25,23 @@ enum Display {
   Private(Server),
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit026_env_read_once",
+  expect(
+    explicit026_env_read_once,
+    reason = "The paired benchmark runner selects a saved compositor for each private server"
+  )
+)]
+fn benchmark_server(directory: PathBuf, host: Option<&Path>) -> Result<Server> {
+  match std::env::var("BENCH_COMPOSITOR_BINARY") {
+    Ok(program) => {
+      Server::launch_protocols(&program, directory, host, None, None, super::Compatibility::Wayland)
+    }
+    Err(std::env::VarError::NotPresent) => Server::launch_at(directory, host, None),
+    Err(fault) => Err(Failure::from(fault)),
+  }
+}
+
 impl Display {
   #[cfg_attr(
     dylint_lib = "explicit026_env_read_once",
@@ -33,7 +54,8 @@ impl Display {
     Ok(match std::env::var_os("BENCH_WAYLAND_SOCKET") {
       Some(path) => Self::External(PathBuf::from(path)),
       None => {
-        let server = Server::start()?;
+        let directory = super::LocalTemporaryDirectories::run(super::private("compositor-protocol"))?;
+        let server = benchmark_server(directory, None)?;
         Self::Private(server)
       }
     })
@@ -53,14 +75,17 @@ enum Mode {
 }
 
 enum ActiveMode {
+  Criterion(comparison::Suite),
   Throughput,
   Paced(PacedMode),
   CaptureThroughput,
+  Pointer,
   Input,
 }
 
 enum PacedMode {
   Callbacks,
+  Partial,
   Readback,
 }
 
@@ -70,14 +95,21 @@ impl TryFrom<&str> for Mode {
   fn try_from(value: &str) -> std::result::Result<Self, Self::Error> {
     Ok(match value {
       "idle" => Self::Idle,
+      "criterion" => Self::Active(ActiveMode::Criterion(comparison::Suite::Commits)),
+      "criterion-surfaces" => Self::Active(ActiveMode::Criterion(comparison::Suite::Surfaces)),
+      "criterion-windows" => Self::Active(ActiveMode::Criterion(comparison::Suite::Windows)),
+      "criterion-capture" => Self::Active(ActiveMode::Criterion(comparison::Suite::Capture)),
+      "criterion-pointer" => Self::Active(ActiveMode::Criterion(comparison::Suite::Pointer)),
       "throughput" => Self::Active(ActiveMode::Throughput),
       "paced" => Self::Active(ActiveMode::Paced(PacedMode::Callbacks)),
       "capture" => Self::Active(ActiveMode::Paced(PacedMode::Readback)),
       "capture-throughput" => Self::Active(ActiveMode::CaptureThroughput),
       "input" => Self::Active(ActiveMode::Input),
+      "pointer" => Self::Active(ActiveMode::Pointer),
+      "partial" => Self::Active(ActiveMode::Paced(PacedMode::Partial)),
       _ => {
         return Err(
-          "BENCH_WAYLAND_MODE must be idle, throughput, paced, capture, capture-throughput, or input",
+          "BENCH_WAYLAND_MODE must be criterion, criterion-surfaces, criterion-windows, criterion-capture, criterion-pointer, idle, throughput, paced, partial, capture, capture-throughput, pointer, or input",
         );
       }
     })
@@ -126,13 +158,16 @@ fn compare_wayland_compositors() -> Result<()> {
       after.report(&before, elapsed, 0)
     }
     Mode::Active(workload) => {
+      let setup = comparison::prepare(&mut client, &workload)?;
       let mut benchmark = WindowBenchmark::open(&mut client, &process)?;
 
       match workload {
+        ActiveMode::Criterion(suite) => benchmark.compare(suite, &setup),
         ActiveMode::Throughput => benchmark.throughput(),
         ActiveMode::Paced(pacing) => benchmark.paced(pacing),
         ActiveMode::CaptureThroughput => benchmark.capture_throughput(),
         ActiveMode::Input => benchmark.input(),
+        ActiveMode::Pointer => benchmark.pointer(),
       }
     }
   }
@@ -180,8 +215,14 @@ impl<'client> WindowBenchmark<'client> {
       Err(fault) => return Err(Failure::from(fault)),
     };
 
-    for size in [1_u32, 16, 128] {
-      let commits = size.checked_mul(batches).ok_or("commit count overflowed")?;
+    for size in [1_u32, 16, 128, 0] {
+      let (unit, operations) = match size {
+        0 => ("syncs", batches),
+        1.. => {
+          let commits = size.checked_mul(batches).ok_or("commit count overflowed")?;
+          ("commits", commits)
+        }
+      };
 
       for _ in 0..32 {
         self.send_batch(size)?;
@@ -200,12 +241,12 @@ impl<'client> WindowBenchmark<'client> {
 
       let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
       println!(
-        "batch={size} commits/s={:.0}",
-        f64::from(commits) / elapsed.as_secs_f64()
+        "batch={size} {unit}/s={:.0}",
+        f64::from(operations) / elapsed.as_secs_f64()
       );
       report("batch acknowledgment", &mut samples)?;
       let after = ProcessUsage::read(self.process)?;
-      after.report(&before, elapsed, commits)?;
+      after.report(&before, elapsed, operations)?;
     }
 
     Ok(())
@@ -223,6 +264,10 @@ impl<'client> WindowBenchmark<'client> {
   fn paced(&mut self, mode: PacedMode) -> Result<()> {
     let area = match mode {
       PacedMode::Callbacks => None,
+      PacedMode::Partial => {
+        self.prepare_partial_damage()?;
+        None
+      }
       PacedMode::Readback => {
         let selected = capture_area()?;
         Some(selected)
@@ -666,7 +711,7 @@ fn benchmark_surface_dismissal() -> Result<()> {
   server.stop()
 }
 
-enum Receipt {
+pub(super) enum Receipt {
   Received,
   Pending,
 }
@@ -707,7 +752,7 @@ fn wait_for_key(client: &mut Client, code: u32) -> Result<()> {
   })
 }
 
-fn wait_for_event(
+pub(super) fn wait_for_event(
   client: &mut Client,
   budget: Duration,
   description: &str,

@@ -1,9 +1,9 @@
 //! Hinting error definitions.
 
-use read_fonts::tables::glyf::bytecode::{DecodeError, Opcode};
+use console_core_font_reading::tables::glyf::bytecode::{DecodeError, Opcode};
 
 use super::program::Program;
-use read_fonts::types::GlyphId;
+use console_core_font_reading::types::GlyphId;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum HintErrorKind {
@@ -33,7 +33,7 @@ pub enum HintErrorKind {
 }
 
 impl core::fmt::Display for HintErrorKind {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self {
       Self::UnexpectedEndOfBytecode => write!(f, "unexpected end of bytecode"),
       Self::UnhandledOpcode(opcode) => write!(f, "unhandled instruction opcode {opcode}"),
@@ -104,7 +104,7 @@ pub struct HintError {
 }
 
 impl core::fmt::Display for HintError {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self.program {
       Program::ControlValue => write!(f, "prep")?,
       Program::Font => write!(f, "fpgm")?,

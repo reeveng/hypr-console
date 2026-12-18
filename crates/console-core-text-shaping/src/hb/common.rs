@@ -4,7 +4,7 @@ use core::{
   str::FromStr,
 };
 
-use read_fonts::types::Tag;
+use console_core_font_reading::types::Tag;
 
 use super::text_parser::TextParser;
 

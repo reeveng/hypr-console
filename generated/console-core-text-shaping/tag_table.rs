@@ -1,5 +1,5 @@
 use alloc::vec::Vec;
-use read_fonts::types::Tag;
+use console_core_font_reading::types::Tag;
 
 pub(crate) struct LangTag {
   pub language: [u8; 4],

@@ -8,7 +8,7 @@ use super::ot::lookup::LookupInfo;
 use super::ot_layout_gsubgpos::OT;
 use super::ot_shape_plan::ShapePlan;
 use super::unicode::hb_unicode_funcs_t;
-use super::{GlyphInfo, hb_font_t};
+use super::{GlyphInfo, Shaper};
 use crate::hb::ot_layout_gsubgpos::OT::check_glyph_property;
 use crate::hb::unicode::GeneralCategory;
 
@@ -54,11 +54,11 @@ impl hb_buffer_t {
 pub const MAX_NESTING_LEVEL: usize = 64;
 pub const MAX_CONTEXT_LENGTH: usize = 64;
 
-pub fn hb_ot_layout_has_kerning(face: &hb_font_t) -> bool {
+pub fn hb_ot_layout_has_kerning(face: &Shaper) -> bool {
   face.aat_tables.kern.is_some()
 }
 
-pub fn hb_ot_layout_has_machine_kerning(face: &hb_font_t) -> bool {
+pub fn hb_ot_layout_has_machine_kerning(face: &Shaper) -> bool {
   match face.aat_tables.kern {
     Some(ref kern) => kern
       .0
@@ -69,7 +69,7 @@ pub fn hb_ot_layout_has_machine_kerning(face: &hb_font_t) -> bool {
   }
 }
 
-pub fn hb_ot_layout_has_cross_kerning(face: &hb_font_t) -> bool {
+pub fn hb_ot_layout_has_cross_kerning(face: &Shaper) -> bool {
   match face.aat_tables.kern {
     Some(ref kern) => kern
       .0
@@ -80,7 +80,7 @@ pub fn hb_ot_layout_has_cross_kerning(face: &hb_font_t) -> bool {
   }
 }
 
-pub fn _hb_ot_layout_set_glyph_props(face: &hb_font_t, buffer: &mut hb_buffer_t) {
+pub fn _hb_ot_layout_set_glyph_props(face: &Shaper, buffer: &mut hb_buffer_t) {
   buffer.assert_gsubgpos_vars();
 
   let len = buffer.len;
@@ -90,7 +90,7 @@ pub fn _hb_ot_layout_set_glyph_props(face: &hb_font_t, buffer: &mut hb_buffer_t)
   }
 }
 
-pub fn hb_ot_layout_has_glyph_classes(face: &hb_font_t) -> bool {
+pub fn hb_ot_layout_has_glyph_classes(face: &Shaper) -> bool {
   face.ot_tables.has_glyph_classes()
 }
 
@@ -134,14 +134,14 @@ pub trait LayoutTable {
 
 /// Called before substitution lookups are performed, to ensure that glyph
 /// class and other properties are set on the glyphs in the buffer.
-pub fn hb_ot_layout_substitute_start(face: &hb_font_t, buffer: &mut hb_buffer_t) {
+pub fn hb_ot_layout_substitute_start(face: &Shaper, buffer: &mut hb_buffer_t) {
   _hb_ot_layout_set_glyph_props(face, buffer);
 }
 
 /// Applies the lookups in the given GSUB or GPOS table.
 pub fn apply_layout_table<T: LayoutTable>(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   font_funcs: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
   table: Option<&T>,

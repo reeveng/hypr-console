@@ -3,12 +3,12 @@ use super::map::RangeFlags;
 use crate::U32Set;
 use crate::hb::buffer::{HB_BUFFER_SCRATCH_FLAG_SHAPER0, hb_buffer_t};
 use crate::hb::face::Scale;
-use crate::hb::face::hb_font_t;
+use crate::hb::face::Shaper;
 use crate::hb::hb_mask_t;
 use crate::hb::ot_layout_gsubgpos::MappingCache;
 use crate::hb::ot_shape_plan::ShapePlan;
-use read_fonts::tables::aat::*;
-use read_fonts::types::{FixedSize, GlyphId};
+use console_core_font_reading::tables::aat::*;
+use console_core_font_reading::types::{FixedSize, GlyphId};
 
 pub const HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED: u32 = HB_BUFFER_SCRATCH_FLAG_SHAPER0;
 
@@ -59,7 +59,7 @@ pub(crate) fn get_class<T: bytemuck::AnyBitPattern + FixedSize>(
 #[doc(alias = "hb_aat_apply_context_t")]
 pub struct AatApplyContext<'a> {
   pub plan: &'a ShapePlan,
-  pub face: &'a hb_font_t<'a>,
+  pub face: &'a Shaper<'a>,
   pub scale: Scale,
   pub buffer: &'a mut hb_buffer_t,
   pub has_glyph_classes: bool,
@@ -77,7 +77,7 @@ pub struct AatApplyContext<'a> {
 impl<'a> AatApplyContext<'a> {
   pub fn new(
     plan: &'a ShapePlan,
-    face: &'a hb_font_t<'a>,
+    face: &'a Shaper<'a>,
     scale: Scale,
     buffer: &'a mut hb_buffer_t,
   ) -> Self {

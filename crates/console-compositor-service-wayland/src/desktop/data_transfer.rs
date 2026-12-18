@@ -8,7 +8,7 @@ use console_wayland::server::protocol::{wl_data_device, wl_data_source};
 impl Desktop {
   pub fn data_drag_changed(&mut self, progress: DragProgress) -> Result<(), Never> {
     match progress {
-      DragProgress::Ended => self.paint = Paint::Pending,
+      DragProgress::Ended => self.change = SceneChange::Visibility,
       DragProgress::Continuing => {}
     }
 
@@ -74,7 +74,7 @@ impl Desktop {
       None => {}
     }
 
-    self.paint = Paint::Pending;
+    self.change = SceneChange::Visibility;
     self.capture_drag_pointer()
   }
 
@@ -129,7 +129,7 @@ impl Desktop {
 
         match progress {
           DragProgress::Ended => {
-            self.paint = Paint::Pending;
+            self.change = SceneChange::Visibility;
             return self.refresh_focus(time);
           }
           DragProgress::Continuing => {}

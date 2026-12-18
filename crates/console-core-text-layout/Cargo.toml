@@ -21,23 +21,22 @@ console-core-path-rasterizer.workspace = true
 console-core-picture-scaling.workspace = true
 console-core-portable-network-graphics-files.workspace = true
 console-operating-system-fonts.workspace = true
-fontdb = { package = "console-core-font-database", path = "../console-core-font-database", default-features = false, features = ["memmap", "std"] }
-harfrust = { package = "console-core-text-shaping", path = "../console-core-text-shaping", version = "0.12.0", default-features = false, features = ["std"] }
+console-core-font-database = { path = "../console-core-font-database", default-features = false, features = ["memmap", "std"] }
+console-core-text-shaping = { path = "../console-core-text-shaping", version = "0.12.0", default-features = false, features = ["std"] }
 console-core-logging = { workspace = true, features = ["std"] }
 self_cell = "1.2.2"
-skrifa = { package = "console-core-font-metrics", path = "../console-core-font-metrics", version = "0.44.0", default-features = false, features = ["std"] }
+console-core-font-metrics = { path = "../console-core-font-metrics", version = "0.44.0", default-features = false, features = ["std"] }
 console-core-line-breaking.workspace = true
-unicode-script = { package = "console-core-writing-scripts", path = "../console-core-writing-scripts", version = "0.5.8" }
-unicode-segmentation = { package = "console-core-text-boundaries", path = "../console-core-text-boundaries", version = "1.12.0" }
+console-core-writing-scripts = { path = "../console-core-writing-scripts", version = "0.5.8" }
+console-core-text-boundaries = { path = "../console-core-text-boundaries", version = "1.12.0" }
 
-[dependencies.unicode-bidi]
-package = "console-core-text-direction"
+[dependencies.console-core-text-direction]
 path = "../console-core-text-direction"
 version = "0.3.18"
 
 [features]
 default = ["std", "fontconfig"]
-fontconfig = ["fontdb/fontconfig", "std"]
+fontconfig = ["console-core-font-database/fontconfig", "std"]
 monospace_fallback = []
 shape-run-cache = []
 # Kept as a compatibility flag; this local crate always uses std.

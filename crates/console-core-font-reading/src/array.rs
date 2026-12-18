@@ -4,11 +4,11 @@
 //! consume a positive record extent at each step; a zero extent ends the walk,
 //! and a truncated extent is returned to the caller as a read error.
 
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 use bytemuck::AnyBitPattern;
 use console_core_never::Never;
-use font_types::FixedSize;
+use console_core_font_types::FixedSize;
 
 use crate::read::{ComputeSize, FontReadWithArgs, ReadArgs, VarSize};
 use crate::{Emptiness, FontData, FontRead, ReadError};
@@ -127,8 +127,8 @@ where
   }
 }
 
-impl<T: ReadArgs> std::fmt::Debug for ComputedArray<'_, T> {
-  fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T: ReadArgs> core::fmt::Debug for ComputedArray<'_, T> {
+  fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     output
       .debug_struct("DynSizedArray")
       .field("bytes", &self.data)
@@ -202,7 +202,7 @@ impl<'a, T: FontRead<'a> + VarSize> Iterator for VariableItems<'a, T> {
       Emptiness::NonEmpty => {}
     }
 
-    let current = std::mem::replace(&mut self.rest, FontData::EMPTY);
+    let current = core::mem::replace(&mut self.rest, FontData::EMPTY);
     let length = match T::read_len_at(current, 0) {
       Ok(0) => return None,
       Ok(length) => length,

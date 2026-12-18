@@ -1,10 +1,10 @@
 //! Support for accessing glyph names.
 
 use core::ops::Range;
-use raw::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   ps::{
-    cff::charset::{Charset, Iter as CharsetIter},
+    cff::charset::{self, Charset},
     string::Sid,
   },
   tables::{cff::Cff, post::Post},
@@ -281,7 +281,7 @@ impl core::fmt::Write for GlyphNameWrite<'_> {
 #[derive(Clone)]
 enum Iter<'a> {
   Post(Range<u32>, Post<'a>),
-  Cff(Cff<'a>, CharsetIter<'a>),
+  Cff(Cff<'a>, charset::Iter<'a>),
   Synthesized(Range<u32>),
 }
 
@@ -333,7 +333,7 @@ impl Iterator for Iter<'_> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use raw::{FontData, FontRead};
+  use console_core_font_reading::{FontData, FontRead};
 
   #[test]
   fn synthesized_glyph_names() {
@@ -351,7 +351,7 @@ mod tests {
 
   #[test]
   fn synthesize_for_empty_names() {
-    let mut post_data = font_test_data::post::SIMPLE.to_vec();
+    let mut post_data = console_core_font_fixtures::post::SIMPLE.to_vec();
 
     post_data.truncate(post_data.len() - 5);
     post_data.push(0);
@@ -376,7 +376,7 @@ mod tests {
 
   #[test]
   fn cff_glyph_names() {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED).unwrap();
     let names = GlyphNames::new(&font);
     assert_eq!(names.source(), GlyphNameSource::Cff);
     let expected_names = [".notdef", "i", "j", "k", "l"];
@@ -385,7 +385,7 @@ mod tests {
 
   #[test]
   fn post_glyph_names() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let names = GlyphNames::new(&font);
     let expected_names = [
       ".notdef",
@@ -418,7 +418,7 @@ mod tests {
 
   #[test]
   fn post_glyph_names_partial() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let mut names = GlyphNames::new(&font);
     let Inner::Post(_, len) = &mut names.inner else {
       panic!("it's a post table!");

@@ -32,6 +32,16 @@ use console_wayland::{registry, waiting};
 
 use super::clock::MinuteTimer;
 
+enum Manager {
+  Hyprland(HyprlandCtmControlManagerV1),
+  Console(std::path::PathBuf),
+}
+
+pub fn native_control() -> Result<Option<std::path::PathBuf>, Never> {
+  use console_compositor::socket::Connection;
+  console_compositor::LocalCompositor::default().native_control()
+}
+
 pub enum Look {
   Scheduled,
   Fixed(Temperature),
@@ -86,18 +96,22 @@ impl Outputs {
     Ok(())
   }
 
-  fn apply(
-    &mut self,
-    manager: &HyprlandCtmControlManagerV1,
-    matrix: [f64; 3],
-  ) -> Result<(), Never> {
-    let [red, green, blue] = matrix;
+  fn apply(&mut self, manager: &Manager, matrix: [f64; 3]) -> io::Result<()> {
+    match manager {
+      Manager::Console(at) => {
+        console_compositor::native::set_color_gains(at, matrix).map_err(io::Error::other)?;
+      }
+      Manager::Hyprland(control) => {
+        let [red, green, blue] = matrix;
 
-    for output in self.active.values() {
-      manager.set_ctm_for_output(output, red, 0.0, 0.0, 0.0, green, 0.0, 0.0, 0.0, blue);
+        for output in self.active.values() {
+          control.set_ctm_for_output(output, red, 0.0, 0.0, 0.0, green, 0.0, 0.0, 0.0, blue);
+        }
+
+        control.commit();
+      }
     }
 
-    manager.commit();
     self.control = Control::Current;
 
     Ok(())
@@ -239,13 +253,21 @@ fn run_with(
   let connection = console_wayland::connect().run(wayland)?;
   let (globals, mut queue) = registry::queue::<Outputs>(&connection)?;
   let hand = queue.handle();
-  let manager = globals
-    .bind::<HyprlandCtmControlManagerV1, _, _>(&hand, 1..=2, ())
-    .map_err(|fault| {
-      io::Error::other(format!(
-        "Hyprland color transforms are unavailable: {fault}"
-      ))
-    })?;
+  let Ok(native) = native_control();
+  let manager = match native {
+    Some(at) => Manager::Console(at),
+    None => {
+      let bound = globals
+        .bind::<HyprlandCtmControlManagerV1, _, _>(&hand, 1..=2, ())
+        .map_err(|fault| {
+          io::Error::other(format!(
+            "Hyprland color transforms are unavailable: {fault}"
+          ))
+        })?;
+
+      Manager::Hyprland(bound)
+    }
+  };
   let mut outputs = Outputs::default();
   let Ok(fallback) = curve();
   let (temperature, clock) = match look {
@@ -296,7 +318,7 @@ struct Display {
   connection: Connection,
   queue: EventQueue<Outputs>,
   outputs: Outputs,
-  manager: HyprlandCtmControlManagerV1,
+  manager: Manager,
   fallback: Vec<Step>,
   temperature: Temperature,
   gamma: GammaPercent,
@@ -339,7 +361,7 @@ impl Display {
     match self.outputs.control {
       Control::NeedsCommit => {
         let Ok(gains) = matrix(self.temperature, &self.gamma);
-        let Ok(()) = self.outputs.apply(&self.manager, gains);
+        self.outputs.apply(&self.manager, gains)?;
       }
       Control::Current => {}
       Control::Blocked => {

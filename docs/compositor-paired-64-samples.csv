@@ -1,0 +1,313 @@
+metric,pair,before,after
+batch 1/s,1,59884,58485
+batch 1/s,2,59510,58290
+batch 1/s,3,60084,56626
+batch 1/s,4,59274,58795
+batch 1/s,5,50848,58299
+batch 1/s,6,50679,53920
+batch 1/s,7,57044,51196
+batch 1/s,8,58752,61013
+batch 1/s,9,57924,59481
+batch 1/s,10,59850,54405
+batch 1/s,11,48750,59061
+batch 1/s,12,49000,49665
+batch 1/s,13,50345,50781
+batch 1/s,14,59939,57349
+batch 1/s,15,58847,58905
+batch 1/s,16,59571,59822
+batch 1/s,17,60640,57985
+batch 1/s,18,56755,59355
+batch 1/s,19,50318,51845
+batch 1/s,20,59812,48661
+batch 1/s,21,49691,49108
+batch 1/s,22,48860,48993
+batch 1/s,23,56202,55102
+batch 1/s,24,57718,54896
+batch 128/s,1,329230,341895
+batch 128/s,2,322847,331003
+batch 128/s,3,326062,329461
+batch 128/s,4,320665,330010
+batch 128/s,5,337716,335380
+batch 128/s,6,340074,342446
+batch 128/s,7,332768,343096
+batch 128/s,8,319459,327544
+batch 128/s,9,328466,336274
+batch 128/s,10,326337,328145
+batch 128/s,11,323413,323482
+batch 128/s,12,330702,342336
+batch 128/s,13,325989,337680
+batch 128/s,14,317599,338384
+batch 128/s,15,327412,332825
+batch 128/s,16,327168,334450
+batch 128/s,17,329673,332019
+batch 128/s,18,321683,322966
+batch 128/s,19,329499,322535
+batch 128/s,20,315613,333765
+batch 128/s,21,329285,313709
+batch 128/s,22,330755,333450
+batch 128/s,23,317940,327379
+batch 128/s,24,320175,328622
+batch 16/s,1,258122,254812
+batch 16/s,2,264344,265664
+batch 16/s,3,259976,267947
+batch 16/s,4,265562,272729
+batch 16/s,5,256490,268315
+batch 16/s,6,237745,236313
+batch 16/s,7,236414,240563
+batch 16/s,8,255283,263096
+batch 16/s,9,268328,267631
+batch 16/s,10,264332,264190
+batch 16/s,11,264860,268892
+batch 16/s,12,245945,249862
+batch 16/s,13,245641,237415
+batch 16/s,14,221447,248028
+batch 16/s,15,256329,258501
+batch 16/s,16,262652,266637
+batch 16/s,17,267859,273325
+batch 16/s,18,257693,267006
+batch 16/s,19,236493,234688
+batch 16/s,20,256478,254961
+batch 16/s,21,241887,245528
+batch 16/s,22,232470,235396
+batch 16/s,23,239536,228524
+batch 16/s,24,241447,249365
+focus ns,1,1.57,1.31
+focus ns,2,1.62,1.27
+focus ns,3,1.65,1.34
+focus ns,4,1.6,1.35
+focus ns,5,1.56,1.37
+focus ns,6,1.58,1.38
+focus ns,7,2.8,1.38
+focus ns,8,1.59,1.36
+focus ns,9,2.28,1.38
+focus ns,10,1.72,1.34
+focus ns,11,1.58,1.28
+focus ns,12,1.59,1.32
+focus ns,13,1.66,1.27
+focus ns,14,1.58,1.39
+focus ns,15,1.63,1.29
+focus ns,16,1.5,1.33
+focus ns,17,1.73,1.29
+focus ns,18,1.57,1.32
+focus ns,19,1.54,1.31
+focus ns,20,1.59,1.3
+focus ns,21,1.65,1.33
+focus ns,22,1.55,1.38
+focus ns,23,2.05,1.33
+focus ns,24,1.54,1.38
+full_redraw p50 ms,1,0.984,1.158
+full_redraw p50 ms,2,0.959,1.138
+full_redraw p50 ms,3,1.007,1.089
+full_redraw p50 ms,4,0.955,0.954
+full_redraw p50 ms,5,1.419,1.179
+full_redraw p50 ms,6,1.238,1.131
+full_redraw p50 ms,7,1.12,1.131
+full_redraw p50 ms,8,1.061,1.038
+full_redraw p50 ms,9,0.997,0.992
+full_redraw p50 ms,10,1.015,1.011
+full_redraw p50 ms,11,0.958,0.987
+full_redraw p50 ms,12,0.962,1.288
+full_redraw p50 ms,13,1.144,1.197
+full_redraw p50 ms,14,1.174,1.048
+full_redraw p50 ms,15,1.009,1.077
+full_redraw p50 ms,16,0.995,1.029
+full_redraw p50 ms,17,0.969,1.03
+full_redraw p50 ms,18,0.955,1.062
+full_redraw p50 ms,19,1.003,1.002
+full_redraw p50 ms,20,0.906,1.159
+full_redraw p50 ms,21,1.15,1.538
+full_redraw p50 ms,22,1.144,1.238
+full_redraw p50 ms,23,0.997,1.205
+full_redraw p50 ms,24,1.402,0.999
+full_redraw p95 ms,1,1.97,2.051
+full_redraw p95 ms,2,1.662,2.09
+full_redraw p95 ms,3,1.686,2.199
+full_redraw p95 ms,4,1.604,1.932
+full_redraw p95 ms,5,2.65,2.517
+full_redraw p95 ms,6,2.582,1.989
+full_redraw p95 ms,7,2.103,2.365
+full_redraw p95 ms,8,1.72,2.104
+full_redraw p95 ms,9,1.953,1.694
+full_redraw p95 ms,10,1.676,1.675
+full_redraw p95 ms,11,1.781,1.695
+full_redraw p95 ms,12,1.759,2.093
+full_redraw p95 ms,13,2.043,2.069
+full_redraw p95 ms,14,2.545,1.881
+full_redraw p95 ms,15,1.983,1.729
+full_redraw p95 ms,16,1.711,1.865
+full_redraw p95 ms,17,1.977,2.031
+full_redraw p95 ms,18,2.286,1.982
+full_redraw p95 ms,19,1.847,2.247
+full_redraw p95 ms,20,1.83,2.157
+full_redraw p95 ms,21,2.322,2.733
+full_redraw p95 ms,22,1.97,2.02
+full_redraw p95 ms,23,2.66,2.114
+full_redraw p95 ms,24,2.549,1.932
+full_redraw p99 ms,1,2.152,2.693
+full_redraw p99 ms,2,2.866,2.825
+full_redraw p99 ms,3,2.719,2.83
+full_redraw p99 ms,4,1.954,3.406
+full_redraw p99 ms,5,3.248,2.653
+full_redraw p99 ms,6,2.87,2.578
+full_redraw p99 ms,7,2.806,3.116
+full_redraw p99 ms,8,2.376,2.913
+full_redraw p99 ms,9,2.275,2.515
+full_redraw p99 ms,10,1.933,2.624
+full_redraw p99 ms,11,3.112,2.037
+full_redraw p99 ms,12,2.817,2.631
+full_redraw p99 ms,13,3.103,2.827
+full_redraw p99 ms,14,3.455,3.266
+full_redraw p99 ms,15,3.161,2.451
+full_redraw p99 ms,16,2.521,2.826
+full_redraw p99 ms,17,2.485,2.83
+full_redraw p99 ms,18,2.752,2.85
+full_redraw p99 ms,19,2.254,3.456
+full_redraw p99 ms,20,2.262,3.618
+full_redraw p99 ms,21,2.654,3.316
+full_redraw p99 ms,22,3.04,4.161
+full_redraw p99 ms,23,3.176,2.472
+full_redraw p99 ms,24,4.127,3.102
+retained_dirty_rows p50 ms,1,0.316,0.362
+retained_dirty_rows p50 ms,2,0.328,0.355
+retained_dirty_rows p50 ms,3,0.305,0.286
+retained_dirty_rows p50 ms,4,0.308,0.288
+retained_dirty_rows p50 ms,5,0.445,0.311
+retained_dirty_rows p50 ms,6,0.362,0.413
+retained_dirty_rows p50 ms,7,0.326,0.369
+retained_dirty_rows p50 ms,8,0.319,0.329
+retained_dirty_rows p50 ms,9,0.325,0.289
+retained_dirty_rows p50 ms,10,0.309,0.328
+retained_dirty_rows p50 ms,11,0.319,0.323
+retained_dirty_rows p50 ms,12,0.315,0.362
+retained_dirty_rows p50 ms,13,0.386,0.379
+retained_dirty_rows p50 ms,14,0.36,0.307
+retained_dirty_rows p50 ms,15,0.314,0.331
+retained_dirty_rows p50 ms,16,0.288,0.319
+retained_dirty_rows p50 ms,17,0.297,0.331
+retained_dirty_rows p50 ms,18,0.304,0.321
+retained_dirty_rows p50 ms,19,0.293,0.346
+retained_dirty_rows p50 ms,20,0.31,0.371
+retained_dirty_rows p50 ms,21,0.396,0.38
+retained_dirty_rows p50 ms,22,0.367,0.335
+retained_dirty_rows p50 ms,23,0.406,0.356
+retained_dirty_rows p50 ms,24,0.42,0.319
+retained_dirty_rows p95 ms,1,0.67,0.769
+retained_dirty_rows p95 ms,2,0.691,0.724
+retained_dirty_rows p95 ms,3,0.59,0.527
+retained_dirty_rows p95 ms,4,0.629,0.596
+retained_dirty_rows p95 ms,5,1.106,0.587
+retained_dirty_rows p95 ms,6,0.854,0.84
+retained_dirty_rows p95 ms,7,0.859,0.99
+retained_dirty_rows p95 ms,8,0.676,0.824
+retained_dirty_rows p95 ms,9,0.965,0.622
+retained_dirty_rows p95 ms,10,0.655,1.118
+retained_dirty_rows p95 ms,11,0.605,0.873
+retained_dirty_rows p95 ms,12,0.745,0.962
+retained_dirty_rows p95 ms,13,1.019,1.22
+retained_dirty_rows p95 ms,14,0.919,0.656
+retained_dirty_rows p95 ms,15,0.791,0.742
+retained_dirty_rows p95 ms,16,0.67,0.818
+retained_dirty_rows p95 ms,17,0.594,0.773
+retained_dirty_rows p95 ms,18,0.81,0.894
+retained_dirty_rows p95 ms,19,0.598,0.705
+retained_dirty_rows p95 ms,20,0.795,0.916
+retained_dirty_rows p95 ms,21,0.807,1.009
+retained_dirty_rows p95 ms,22,0.737,0.663
+retained_dirty_rows p95 ms,23,0.822,0.889
+retained_dirty_rows p95 ms,24,0.835,0.649
+retained_dirty_rows p99 ms,1,2.897,1.519
+retained_dirty_rows p99 ms,2,1.959,0.988
+retained_dirty_rows p99 ms,3,1.544,1.479
+retained_dirty_rows p99 ms,4,1.125,1.756
+retained_dirty_rows p99 ms,5,1.618,1.719
+retained_dirty_rows p99 ms,6,1.2,0.905
+retained_dirty_rows p99 ms,7,1.274,1.294
+retained_dirty_rows p99 ms,8,1.692,1.911
+retained_dirty_rows p99 ms,9,1.794,1.066
+retained_dirty_rows p99 ms,10,1.284,1.354
+retained_dirty_rows p99 ms,11,0.917,1.166
+retained_dirty_rows p99 ms,12,1.453,1.205
+retained_dirty_rows p99 ms,13,1.184,2.276
+retained_dirty_rows p99 ms,14,2.192,2.046
+retained_dirty_rows p99 ms,15,2.438,2.439
+retained_dirty_rows p99 ms,16,1.072,1.359
+retained_dirty_rows p99 ms,17,0.976,1.176
+retained_dirty_rows p99 ms,18,1.708,1.515
+retained_dirty_rows p99 ms,19,1.129,1.41
+retained_dirty_rows p99 ms,20,1.016,2.67
+retained_dirty_rows p99 ms,21,1.495,1.93
+retained_dirty_rows p99 ms,22,2.471,1.317
+retained_dirty_rows p99 ms,23,1.513,2.701
+retained_dirty_rows p99 ms,24,1.211,1.026
+rotate 270 ms,1,2.53,2.042
+rotate 270 ms,2,2.148,2.215
+rotate 270 ms,3,2.307,2.169
+rotate 270 ms,4,2.37,2.079
+rotate 270 ms,5,2.302,2.525
+rotate 270 ms,6,2.626,2.127
+rotate 270 ms,7,2.394,2.602
+rotate 270 ms,8,2.866,2.214
+rotate 270 ms,9,2.366,2.453
+rotate 270 ms,10,2.35,2.059
+rotate 270 ms,11,2.125,2.175
+rotate 270 ms,12,2.285,2.443
+rotate 270 ms,13,2.33,2.357
+rotate 270 ms,14,2.375,2.114
+rotate 270 ms,15,2.635,2.038
+rotate 270 ms,16,2.255,2.239
+rotate 270 ms,17,2.312,2.17
+rotate 270 ms,18,2.444,2.172
+rotate 270 ms,19,2.369,2.239
+rotate 270 ms,20,2.357,2.136
+rotate 270 ms,21,2.502,2.408
+rotate 270 ms,22,2.227,2.273
+rotate 270 ms,23,2.258,2.16
+rotate 270 ms,24,2.649,2.097
+rotate 90 ms,1,2.681,2.239
+rotate 90 ms,2,2.309,2.243
+rotate 90 ms,3,2.359,2.416
+rotate 90 ms,4,2.405,2.123
+rotate 90 ms,5,2.558,2.432
+rotate 90 ms,6,2.81,2.307
+rotate 90 ms,7,2.529,2.505
+rotate 90 ms,8,2.624,2.453
+rotate 90 ms,9,2.425,2.564
+rotate 90 ms,10,2.311,2.16
+rotate 90 ms,11,2.317,2.194
+rotate 90 ms,12,2.275,2.392
+rotate 90 ms,13,2.49,2.207
+rotate 90 ms,14,2.352,2.308
+rotate 90 ms,15,2.694,2.124
+rotate 90 ms,16,2.522,2.261
+rotate 90 ms,17,2.669,2.38
+rotate 90 ms,18,2.357,2.39
+rotate 90 ms,19,2.723,2.277
+rotate 90 ms,20,2.344,2.198
+rotate 90 ms,21,2.552,2.422
+rotate 90 ms,22,2.334,2.22
+rotate 90 ms,23,2.317,2.251
+rotate 90 ms,24,2.413,2.342
+sync/s,1,76867,76205
+sync/s,2,74484,68711
+sync/s,3,78533,75751
+sync/s,4,73783,76706
+sync/s,5,64191,62810
+sync/s,6,64637,73241
+sync/s,7,74431,76433
+sync/s,8,72005,72137
+sync/s,9,74684,79246
+sync/s,10,70232,71631
+sync/s,11,74356,74250
+sync/s,12,65287,71034
+sync/s,13,65288,70869
+sync/s,14,66412,74484
+sync/s,15,74618,66517
+sync/s,16,74462,75512
+sync/s,17,65317,73747
+sync/s,18,74341,74689
+sync/s,19,66514,74809
+sync/s,20,75883,52251
+sync/s,21,63235,61831
+sync/s,22,61110,72523
+sync/s,23,72252,59911
+sync/s,24,65706,75020

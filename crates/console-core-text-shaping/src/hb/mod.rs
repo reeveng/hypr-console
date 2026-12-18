@@ -84,10 +84,10 @@ mod unicode_emoji_table;
 mod ucd_table;
 mod unicode;
 
-use read_fonts::types::Tag;
+use console_core_font_reading::types::Tag;
 
 use self::buffer::GlyphInfo;
-use self::face::hb_font_t;
+use self::face::Shaper;
 
 type hb_mask_t = u32;
 

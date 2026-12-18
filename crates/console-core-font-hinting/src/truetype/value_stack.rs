@@ -4,8 +4,8 @@ use super::error::HintErrorKind;
 use crate::Validation;
 use HintErrorKind::{ValueStackOverflow, ValueStackUnderflow};
 use console_core_never::Never;
-use read_fonts::tables::glyf::bytecode::InlineOperands;
-use read_fonts::types::F26Dot6;
+use console_core_font_reading::tables::glyf::bytecode::InlineOperands;
+use console_core_font_reading::types::F26Dot6;
 
 pub struct ValueStack<'a> {
   values: &'a mut [i32],
@@ -272,7 +272,7 @@ impl<'a> ValueStack<'a> {
 #[cfg(test)]
 mod tests {
   use super::{HintErrorKind, ValueStack};
-  use read_fonts::tables::glyf::bytecode::MockInlineOperands;
+  use console_core_font_reading::tables::glyf::bytecode::MockInlineOperands;
 
   fn filled_stack(values: &mut [i32]) -> Result<ValueStack<'_>, console_core_never::Never> {
     let Ok(len) = console_core_number_conversion::fitted::<_, u64>(values.len());

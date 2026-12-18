@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use super::layout::*;
-use crate::hb::{Tag, hb_font_t, hb_mask_t};
+use crate::hb::{Tag, Shaper, hb_mask_t};
 
 /// HB: hb_aat_map_t
 ///
@@ -57,7 +57,7 @@ impl Default for AatMapBuilder {
 }
 
 impl AatMapBuilder {
-  pub fn add_feature(&mut self, face: &hb_font_t, feature: &Feature) -> Option<()> {
+  pub fn add_feature(&mut self, face: &Shaper, feature: &Feature) -> Option<()> {
     let feat = face.aat_tables.feat.as_ref()?;
 
     if feature.tag
@@ -183,7 +183,7 @@ impl AatMapBuilder {
     Some(())
   }
 
-  pub fn compile(&mut self, face: &hb_font_t, m: &mut AatMap) {
+  pub fn compile(&mut self, face: &Shaper, m: &mut AatMap) {
     let mut feature_events = vec![];
     for feature in &self.features {
       match feature.start == feature.end {

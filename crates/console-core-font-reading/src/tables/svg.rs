@@ -70,7 +70,7 @@ mod tests {
       1, 2, 0, 0,
     ];
 
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(data);
 
     let table = Svg::read(<crate::font_data::FontData<'_> as ::core::convert::From<

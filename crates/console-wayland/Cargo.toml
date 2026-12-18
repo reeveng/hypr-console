@@ -31,7 +31,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-server = { version = "0.31", optional = true }
 
 [features]
-server = ["dep:wayland-server", "wayland-protocols/server", "wayland-protocols-wlr/server"]
+server = ["dep:wayland-server", "virtual-keyboard", "wayland-protocols-misc/server", "wayland-protocols/server", "wayland-protocols-wlr/server"]
 surface = [
     "dep:console-core-atomic-writes",
     "dep:console-core-highlight",

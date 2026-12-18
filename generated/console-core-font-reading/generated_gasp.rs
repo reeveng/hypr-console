@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Gasp<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(gasp_ranges_byte_range) = self.gasp_ranges_byte_range();
 
         Ok(0..gasp_ranges_byte_range.end)
@@ -125,8 +125,8 @@ impl<'a> SomeTable<'a> for Gasp<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Gasp<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Gasp<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -294,7 +294,7 @@ impl GaspRangeBehavior {
     }
 }
 
-impl std::ops::BitOr for GaspRangeBehavior {
+impl core::ops::BitOr for GaspRangeBehavior {
     type Output = Self;
 
     #[inline]
@@ -305,14 +305,14 @@ impl std::ops::BitOr for GaspRangeBehavior {
     }
 }
 
-impl std::ops::BitOrAssign for GaspRangeBehavior {
+impl core::ops::BitOrAssign for GaspRangeBehavior {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for GaspRangeBehavior {
+impl core::ops::BitXor for GaspRangeBehavior {
     type Output = Self;
 
     #[inline]
@@ -323,14 +323,14 @@ impl std::ops::BitXor for GaspRangeBehavior {
     }
 }
 
-impl std::ops::BitXorAssign for GaspRangeBehavior {
+impl core::ops::BitXorAssign for GaspRangeBehavior {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for GaspRangeBehavior {
+impl core::ops::BitAnd for GaspRangeBehavior {
     type Output = Self;
 
     #[inline]
@@ -341,14 +341,14 @@ impl std::ops::BitAnd for GaspRangeBehavior {
     }
 }
 
-impl std::ops::BitAndAssign for GaspRangeBehavior {
+impl core::ops::BitAndAssign for GaspRangeBehavior {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for GaspRangeBehavior {
+impl core::ops::Sub for GaspRangeBehavior {
     type Output = Self;
 
     #[inline]
@@ -359,14 +359,14 @@ impl std::ops::Sub for GaspRangeBehavior {
     }
 }
 
-impl std::ops::SubAssign for GaspRangeBehavior {
+impl core::ops::SubAssign for GaspRangeBehavior {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for GaspRangeBehavior {
+impl core::ops::Not for GaspRangeBehavior {
     type Output = Self;
 
     #[inline]
@@ -375,8 +375,8 @@ impl std::ops::Not for GaspRangeBehavior {
     }
 }
 
-impl std::fmt::Debug for GaspRangeBehavior {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for GaspRangeBehavior {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("GASP_GRIDFIT", Self::GASP_GRIDFIT),
             ("GASP_DOGRAY", Self::GASP_DOGRAY),
@@ -405,38 +405,38 @@ impl std::fmt::Debug for GaspRangeBehavior {
     }
 }
 
-impl std::fmt::Binary for GaspRangeBehavior {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for GaspRangeBehavior {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for GaspRangeBehavior {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for GaspRangeBehavior {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for GaspRangeBehavior {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for GaspRangeBehavior {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for GaspRangeBehavior {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for GaspRangeBehavior {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for GaspRangeBehavior {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for GaspRangeBehavior {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)

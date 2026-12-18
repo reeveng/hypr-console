@@ -53,7 +53,7 @@ mod tests {
 
   #[test]
   fn test_empty() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (0x1u32), (0x0u16), (0x0u16) };
+    let buf = console_core_font_fixtures::be_buffer! { (0x1u32), (0x0u16), (0x0u16) };
 
     let dsig = Dsig::read({
       let Ok(explicit_value) = FontData::new(&buf);
@@ -68,7 +68,7 @@ mod tests {
 
   #[test]
   fn test_beef() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x1_u32), (0xC_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
+    let buf = console_core_font_fixtures::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x1_u32), (0xC_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
 
     let Ok(data) = FontData::new(&buf);
 
@@ -96,7 +96,7 @@ mod tests {
 
   #[test]
   fn test_unknown_format() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x2_u32), (0xC_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
+    let buf = console_core_font_fixtures::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x2_u32), (0xC_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
 
     let Ok(data) = FontData::new(&buf);
 
@@ -121,7 +121,7 @@ mod tests {
 
   #[test]
   fn test_lying_length() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf = font_test_data::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x1_u32), (0xB_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
+    let buf = console_core_font_fixtures::be_buffer! { (0x1_u32), (0x1_u16), (0x1_u16), (0x1_u32), (0xB_u32), (0x14_u32), (0x0_u16), (0x0_u16), (0x4_u32), (0xDEADBEEF_u32) };
 
     let Ok(data) = FontData::new(&buf);
 

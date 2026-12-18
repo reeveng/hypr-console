@@ -20,8 +20,6 @@
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 extern crate alloc;
-#[cfg(not(any(feature = "std", test)))]
-extern crate core as std;
 
 #[cfg(feature = "serde")]
 use alloc::format;
@@ -661,7 +659,7 @@ impl<'de, T: Domain> serde::Deserialize<'de> for IntSet<T> {
 mod test {
   use core::cmp::Ordering;
   #[cfg(feature = "font-types")]
-  use font_types::{GlyphId, GlyphId16, Tag};
+  use console_core_font_types::{GlyphId, GlyphId16, Tag};
   use std::{collections::HashSet, hash::Hash};
 
   use super::*;
@@ -943,12 +941,12 @@ mod test {
   }
 
   #[allow(deprecated, reason = "the test compares hashes from a fixed SipHasher")]
-  fn hash<T>(set: &IntSet<T>) -> std::result::Result<u64, console_core_never::Never>
+  fn hash<T>(set: &IntSet<T>) -> core::result::Result<u64, console_core_never::Never>
   where
     T: Domain,
   {
-    use std::hash::Hasher;
-    let mut h = std::hash::SipHasher::new();
+    use core::hash::Hasher;
+    let mut h = core::hash::SipHasher::new();
     set.hash(&mut h);
     Ok(h.finish())
   }
@@ -1781,7 +1779,7 @@ mod test {
   #[test]
   #[cfg(feature = "font-types")]
   fn with_glyph_id_16() -> Result<(), crate::TestFailure> {
-    let Ok(mut set) = IntSet::<font_types::GlyphId16>::empty();
+    let Ok(mut set) = IntSet::<console_core_font_types::GlyphId16>::empty();
 
     for id in [5, 8, 12] {
       let Ok(glyph) = glyph16(id);
@@ -1841,7 +1839,7 @@ mod test {
   #[test]
   #[cfg(feature = "font-types")]
   fn with_glyph_id() -> Result<(), crate::TestFailure> {
-    let Ok(mut set) = IntSet::<font_types::GlyphId>::empty();
+    let Ok(mut set) = IntSet::<console_core_font_types::GlyphId>::empty();
 
     for id in [5, 8, 12] {
       let Ok(glyph) = glyph(id);

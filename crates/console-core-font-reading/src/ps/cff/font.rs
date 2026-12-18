@@ -17,7 +17,7 @@ use crate::{
   tables::{cff, cff2, variations::ItemVariationStore},
 };
 use core::ops::Range;
-use font_types::{BoundingBox, F2Dot14, Fixed, GlyphId};
+use console_core_font_types::{BoundingBox, F2Dot14, Fixed, GlyphId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlyphIndexing {
@@ -1510,7 +1510,7 @@ mod tests {
 
   #[test]
   fn read_cff_static() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -1563,14 +1563,14 @@ mod tests {
   fn read_cff_metadata() -> Result<(), crate::test_support::Failure> {
     let cases = [
       (
-        font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
+        console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
         "NotoSerifDisplay-Regular",
         "Noto Serif Display Regular",
         Some("Noto Serif Display"),
         [-693, -470, 2797, 1048],
       ),
       (
-        font_test_data::MATERIAL_ICONS_SUBSET,
+        console_core_font_fixtures::MATERIAL_ICONS_SUBSET,
         "GoogleMaterialIcons-Regular",
         "GoogleMaterialIcons-Regular",
         None,
@@ -1615,7 +1615,7 @@ mod tests {
 
   #[test]
   fn read_cff2_static() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
@@ -1665,7 +1665,7 @@ mod tests {
 
   #[test]
   fn read_example_cff2_table() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let cff = CffFontRef::new_cff2(font_test_data::cff2::EXAMPLE, None)?;
+    let cff = CffFontRef::new_cff2(console_core_font_fixtures::cff2::EXAMPLE, None)?;
     assert_eq!(cff.version(), 2);
     assert!(cff.var_store().is_some());
 
@@ -1699,7 +1699,7 @@ mod tests {
   #[test]
   fn charset() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED),
+      FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
       "fixture value",
     )?;
     let cff = crate::test_support::fixture_value(
@@ -1721,7 +1721,7 @@ mod tests {
         let Ok(id) = glyph.to_u32();
         let bytes =
           crate::test_support::fixture_value(sid.resolve_standard(), "standard CFF glyph name")?;
-        let name = std::str::from_utf8(bytes)?;
+        let name = core::str::from_utf8(bytes)?;
         Ok((id, name))
       })
       .collect::<Result<Vec<_>, _>>()?;
@@ -1733,7 +1733,7 @@ mod tests {
 
   #[test]
   fn top_dict_ivs_offset_overflow() {
-    let top_dict = font_test_data::be_buffer! { (29u8), (-1i32), (24u8) }.to_vec();
+    let top_dict = console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (24u8) }.to_vec();
 
     assert!(
       (match &(TopDict::new(&[], &top_dict, Index::Empty, CffVersion::Cff2)) {
@@ -1745,7 +1745,7 @@ mod tests {
 
   #[test]
   fn subrs_offset_overflow() {
-    let private_dict = font_test_data::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
+    let private_dict = console_core_font_fixtures::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
 
     assert!(
       (match &(Subfont::new(
@@ -1766,7 +1766,7 @@ mod tests {
 
   #[test]
   fn empty_private_dict() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET)?;
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -1806,11 +1806,11 @@ mod tests {
   #[test]
   fn capture_family_other_blues() -> ::core::result::Result<(), crate::test_support::Failure> {
     let private_dict_data = crate::test_support::fixture_value(
-      font_test_data::cff2::EXAMPLE.get(0x4f..=0xc0),
+      console_core_font_fixtures::cff2::EXAMPLE.get(0x4f..=0xc0),
       "CFF2 fixture private DICT",
     )?;
     let variation_data = crate::test_support::fixture_value(
-      font_test_data::cff2::EXAMPLE.get(18..),
+      console_core_font_fixtures::cff2::EXAMPLE.get(18..),
       "CFF2 fixture variation store bytes",
     )?;
     let Ok(store_data) = FontData::new(variation_data);
@@ -1852,7 +1852,7 @@ mod tests {
 
   #[test]
   fn subfont_cff() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -1902,7 +1902,7 @@ mod tests {
 
   #[test]
   fn hinted_subfont_cff() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -1959,7 +1959,7 @@ mod tests {
 
   #[test]
   fn subfont_cff2() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
@@ -1987,7 +1987,7 @@ mod tests {
 
   #[test]
   fn hinted_subfont_cff2() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
@@ -2037,7 +2037,7 @@ mod tests {
 
   #[test]
   fn subfont_matrix() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET_MATRIX)?;
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -2087,7 +2087,7 @@ mod tests {
 
   #[test]
   fn eval_charstring_cff() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
@@ -2127,7 +2127,7 @@ mod tests {
 
   #[test]
   fn eval_charstring_cff2() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
@@ -2169,7 +2169,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(
       CffFontRef::new(
         {
-          let Ok(explicit_value) = match match FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)
+          let Ok(explicit_value) = match match FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)
           {
             ::core::result::Result::Ok(read_value) => read_value,
             ::core::result::Result::Err(read_error) => {
@@ -2200,7 +2200,7 @@ mod tests {
           CffFontRef::new(
             {
               let Ok(explicit_value) =
-                match match FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET_MATRIX) {
+                match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX) {
                   ::core::result::Result::Ok(read_value) => read_value,
                   ::core::result::Result::Err(read_error) => {
                     return ::core::result::Result::Err(crate::test_support::Failure::from(
@@ -2257,7 +2257,7 @@ mod tests {
 
   #[test]
   fn transform() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET_MATRIX)?;
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX)?;
 
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
@@ -2321,7 +2321,7 @@ mod tests {
 
   #[test]
   fn cff_encoding() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
         {
@@ -2347,7 +2347,7 @@ mod tests {
 
   #[test]
   fn cff2_lacks_encoding() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
         {

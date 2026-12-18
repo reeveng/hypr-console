@@ -5,7 +5,7 @@
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#managing-the-stack>
 //! and <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#pushing-data-onto-the-interpreter-stack>
 
-use read_fonts::tables::glyf::bytecode::InlineOperands;
+use console_core_font_reading::tables::glyf::bytecode::InlineOperands;
 
 use super::{Engine, OpResult};
 
@@ -54,7 +54,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::super::MockEngine;
-  use read_fonts::tables::glyf::bytecode::MockInlineOperands;
+  use console_core_font_reading::tables::glyf::bytecode::MockInlineOperands;
 
   #[test]
   fn stack_ops() -> Result<(), crate::TestFailure> {

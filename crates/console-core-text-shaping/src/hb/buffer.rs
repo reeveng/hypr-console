@@ -14,7 +14,7 @@ use alloc::{string::String, vec::Vec};
 use core::cmp::min;
 use core::convert::TryFrom;
 use core::fmt;
-use read_fonts::types::{F2Dot14, GlyphId, GlyphId16};
+use console_core_font_reading::types::{F2Dot14, GlyphId, GlyphId16};
 
 const CONTEXT_LENGTH: usize = 5;
 

@@ -131,6 +131,7 @@ mod live;
 mod log;
 
 pub use live::LinuxUsage;
+pub use log::recent_sleep;
 
 const UPTIME: &str = "/proc/uptime";
 

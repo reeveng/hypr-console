@@ -16,7 +16,7 @@ console-core-atomic-writes.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-logging = { workspace = true, optional = true, features = ["std"] }
-roxmltree = { package = "console-core-extensible-markup", path = "../console-core-extensible-markup" }
+console-core-extensible-markup = { path = "../console-core-extensible-markup" }
 serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]

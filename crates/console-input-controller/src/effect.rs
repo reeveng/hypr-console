@@ -68,7 +68,7 @@ pub struct Reconnected {
   pub gone: console_core_time::Duration,
 }
 
-pub use console_compositor::{Direction, WorkspaceTarget};
+pub use console_compositor::{RequestedDirection, WorkspaceTarget};
 
 pub type CompositorAction = console_compositor::Action;
 pub type Payload = console_compositor::Carrying;

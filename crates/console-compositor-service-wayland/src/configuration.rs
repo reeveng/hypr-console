@@ -26,6 +26,8 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+mod hardware;
+
 const FILE_NAME: &str = "compositor.json";
 const VERSION: u16 = 1;
 const MAX_FILE_BYTES: u32 = 128 * 1024;
@@ -113,10 +115,16 @@ enum DocumentBytes {
   reason = "the decoder receives at most MAX_FILE_BYTES and checks script references and hook size before installation"
 )]
 struct Document {
+  #[serde(rename = "$schema")]
+  _editor_schema: Option<String>,
+  #[serde(default)]
+  additional_drm_cards: Vec<u8>,
   version: u16,
   focus_policy: Option<FocusDocument>,
   #[serde(default)]
   tiling: TilingAppearance,
+  #[serde(default)]
+  window_rules: Vec<console_compositor_commands::window::Rule>,
   output_scale_percent: Option<u16>,
   #[serde(default)]
   outputs: BTreeMap<String, OutputDocument>,
@@ -150,6 +158,9 @@ struct VirtualOutput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OutputDocument {
+  mirror: Option<String>,
+  #[serde(default)]
+  signal: crate::desktop::output::SignalSettings,
   scale_percent: Option<u16>,
   transform: Option<i64>,
   position: Option<OutputPosition>,
@@ -359,6 +370,7 @@ impl Scripts {
 struct Settings {
   focus_policy: FocusPolicy,
   tiling: TilingAppearance,
+  window_rules: Vec<console_compositor_commands::window::Rule>,
   outputs: OutputSettings,
   touchscreens: BTreeMap<String, TouchscreenRoute>,
   virtual_outputs: Vec<Size<u32>>,
@@ -383,12 +395,20 @@ impl Settings {
   }
 
   fn compile(document: Document) -> io::Result<Self> {
+    for rule in &document.window_rules {
+      rule.validate().map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+    }
+
     let virtual_outputs = document
       .virtual_outputs
       .into_iter()
       .map(VirtualOutput::size)
       .collect::<io::Result<_>>()?;
-    let outputs = compile_outputs(document.output_scale_percent, document.outputs)?;
+    let outputs = compile_outputs(
+      document.output_scale_percent,
+      document.outputs,
+      document.additional_drm_cards,
+    )?;
     let scripts = Scripts::compile(document.scripts)?;
     let touchscreens = document
       .touchscreens
@@ -430,6 +450,7 @@ impl Settings {
     Ok(Self {
       focus_policy,
       tiling: document.tiling,
+      window_rules: document.window_rules,
       outputs,
       touchscreens,
       virtual_outputs,
@@ -444,7 +465,9 @@ impl Settings {
 fn compile_outputs(
   percent: Option<u16>,
   requested: BTreeMap<String, OutputDocument>,
+  additional_cards: Vec<u8>,
 ) -> io::Result<OutputSettings> {
+  let hardware = hardware::compile(additional_cards, &requested)?;
   let default_scale = match percent {
     Some(value) => match DisplayScale::from_percent(value) {
       Ok(scale) => scale,
@@ -477,6 +500,7 @@ fn compile_outputs(
     .collect::<io::Result<_>>()?;
 
   Ok(OutputSettings {
+    hardware,
     default_scale,
     per_output,
   })
@@ -550,6 +574,7 @@ impl Configuration {
       configuration,
       focus_policy: settings.focus_policy,
       tiling: settings.tiling,
+      window_rules: settings.window_rules,
       outputs: settings.outputs,
       touchscreens: settings.touchscreens,
       bindings: settings.bindings,
@@ -597,6 +622,7 @@ impl Configuration {
     self.virtual_displays.validate(&settings.virtual_outputs)?;
     let Ok(()) = desktop.configure_focus(settings.focus_policy);
     let Ok(()) = desktop.configure_tiling(settings.tiling);
+    let Ok(()) = desktop.configure_rules(settings.window_rules);
     let Ok(()) = desktop.request_output_settings(settings.outputs);
     let Ok(()) = desktop.configure_touchscreens(settings.touchscreens);
     let Ok(()) = apply(desktop, settings.bindings, settings.on_reload);
@@ -623,6 +649,7 @@ pub struct Loaded {
   configuration: Configuration,
   focus_policy: FocusPolicy,
   tiling: TilingAppearance,
+  window_rules: Vec<console_compositor_commands::window::Rule>,
   outputs: OutputSettings,
   touchscreens: BTreeMap<String, TouchscreenRoute>,
   bindings: Option<Bindings>,
@@ -635,13 +662,10 @@ impl Loaded {
     Ok(&self.outputs)
   }
 
-  pub fn virtual_outputs(&self) -> Result<&[Size<u32>], Never> {
-    Ok(&self.configuration.virtual_outputs)
-  }
-
   pub fn start(self, desktop: &mut Desktop) -> Result<Configuration, Never> {
     let Ok(()) = desktop.configure_focus(self.focus_policy);
     let Ok(()) = desktop.configure_tiling(self.tiling);
+    let Ok(()) = desktop.configure_rules(self.window_rules);
     let Ok(()) = desktop.request_output_settings(self.outputs);
     let Ok(()) = desktop.configure_touchscreens(self.touchscreens);
     let Ok(()) = apply(desktop, self.bindings, self.on_start);

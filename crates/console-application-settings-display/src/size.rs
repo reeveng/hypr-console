@@ -187,7 +187,7 @@ pub fn at(
   panel.path_for(home, &format!("{NAMED}-{shaped}"))
 }
 
-pub fn current_size(monitors: &[console_compositor::Monitor]) -> Result<Option<Size>, Never> {
+pub fn current_size(monitors: &[console_monitor::Monitor]) -> Result<Option<Size>, Never> {
   let Ok(shown) = console_screen::shown(monitors);
 
   let screen = match shown {

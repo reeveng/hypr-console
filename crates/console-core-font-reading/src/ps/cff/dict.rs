@@ -16,7 +16,7 @@ use crate::{
   types::Fixed,
 };
 use console_core_computer_concepts::Equality;
-use std::ops::Range;
+use core::ops::Range;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Operator {
@@ -227,7 +227,7 @@ fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
         30 => {
           let components = BcdComponents::parse(cursor)?;
           Token::Operand(
-            <crate::ps::cff::stack::Number as ::core::convert::From<::font_types::Fixed>>::from(
+            <crate::ps::cff::stack::Number as ::core::convert::From<::console_core_font_types::Fixed>>::from(
               {
                 let Ok(explicit_value) = components.value(false);
                 explicit_value
@@ -776,7 +776,7 @@ mod tests {
   #[test]
   fn example_top_dict_tokens() -> Result<(), Error> {
     use Operator::*;
-    let top_dict_data = font_test_data::cff2::EXAMPLE
+    let top_dict_data = console_core_font_fixtures::cff2::EXAMPLE
       .get(5..12)
       .ok_or(crate::ReadError::OutOfBounds)?;
     let tokens: Vec<_> = tokens(top_dict_data).collect::<Result<_, _>>()?;
@@ -795,7 +795,7 @@ mod tests {
   #[test]
   fn example_top_dict_entries() -> Result<(), Error> {
     use Entry::*;
-    let top_dict_data = font_test_data::cff2::EXAMPLE
+    let top_dict_data = console_core_font_fixtures::cff2::EXAMPLE
       .get(0x5..=0xB)
       .ok_or(crate::ReadError::OutOfBounds)?;
     let entries: Vec<_> = entries(top_dict_data, None).collect::<Result<_, _>>()?;
@@ -812,11 +812,11 @@ mod tests {
   fn example_private_dict_entries() -> ::core::result::Result<(), crate::test_support::Failure> {
     use Entry::*;
     let private_dict_data = crate::test_support::fixture_value(
-      font_test_data::cff2::EXAMPLE.get(0x4f..=0xc0),
+      console_core_font_fixtures::cff2::EXAMPLE.get(0x4f..=0xc0),
       "CFF2 fixture private DICT",
     )?;
     let variation_data = crate::test_support::fixture_value(
-      font_test_data::cff2::EXAMPLE.get(18..),
+      console_core_font_fixtures::cff2::EXAMPLE.get(18..),
       "CFF2 fixture variation store bytes",
     )?;
     let Ok(store_data) = FontData::new(variation_data);
@@ -871,7 +871,7 @@ mod tests {
   -> ::core::result::Result<(), crate::test_support::Failure> {
     use Entry::*;
     let fixture_value = crate::test_support::fixture_value(
-      FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED),
+      FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
       "fixture value",
     )?;
     let top_dict_data = {
@@ -903,7 +903,7 @@ mod tests {
   #[test]
   fn private_dict_range_avoid_overflow() {
     let private_dict =
-      font_test_data::be_buffer! { (29u8), (-1i32), (29u8), (-1i32), (18u8) }.to_vec();
+      console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (29u8), (-1i32), (18u8) }.to_vec();
 
     let _ = entries(&private_dict, None).count();
   }

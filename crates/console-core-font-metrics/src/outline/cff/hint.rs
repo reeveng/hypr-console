@@ -1,6 +1,6 @@
 //! CFF hinting.
 
-use read_fonts::{
+use console_core_font_reading::{
   ps::{cs::CommandSink, hinting::Blues},
   types::Fixed,
 };
@@ -1321,7 +1321,7 @@ fn midpoint(a: Fixed, b: Fixed) -> Fixed {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use raw::{FontRef, types::F2Dot14};
+  use console_core_font_reading::{FontRef, types::F2Dot14};
 
   fn make_hint_state() -> HintState {
     fn make_blues(values: &[f64]) -> Blues {
@@ -1574,7 +1574,7 @@ mod tests {
 
   #[test]
   fn hint_mapping() {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
     let cff_font = super::super::Outlines::new(&font).unwrap();
     let state = cff_font
       .subfont(

@@ -320,7 +320,7 @@ mod tests {
 
   #[test]
   fn parse_chain_flags_features() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::FOUR)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::FOUR)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_3) = chains.iter();
@@ -346,7 +346,7 @@ mod tests {
 
   #[test]
   fn parse_rearrangement() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::FOUR)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::FOUR)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_4) = chains.iter();
@@ -382,7 +382,7 @@ mod tests {
 
   #[test]
   fn parse_contextual() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::EIGHTEEN)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::EIGHTEEN)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_5) = chains.iter();
@@ -433,7 +433,7 @@ mod tests {
 
   #[test]
   fn parse_ligature() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::FORTY_ONE)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::FORTY_ONE)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_6) = chains.iter();
@@ -518,7 +518,7 @@ mod tests {
 
   #[test]
   fn parse_non_contextual() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::ONE)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::ONE)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_7) = chains.iter();
@@ -568,7 +568,7 @@ mod tests {
 
   #[test]
   fn parse_insertion() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::morx::THIRTY_FOUR)?;
+    let font = FontRef::new(console_core_font_fixtures::morx::THIRTY_FOUR)?;
     let morx = font.morx()?;
     let Ok(chains) = morx.chains();
     let Ok(mut value_8) = chains.iter();

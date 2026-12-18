@@ -1,8 +1,8 @@
 //! Memory allocation for TrueType scaling.
 
-use std::mem::{align_of, size_of};
+use core::mem::{align_of, size_of};
 
-use read_fonts::{
+use console_core_font_reading::{
   tables::glyf::PointFlags,
   types::{F26Dot6, Fixed, Point},
 };

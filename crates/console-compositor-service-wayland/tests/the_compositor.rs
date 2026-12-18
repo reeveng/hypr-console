@@ -50,12 +50,16 @@ mod desktop_shell;
 mod drag;
 #[path = "support/host.rs"]
 mod host;
+#[path = "support/integration.rs"]
+mod integration;
 #[path = "support/output.rs"]
 mod output;
 #[path = "support/pointer_constraints.rs"]
 mod pointer_constraints;
 #[path = "support/presentation_feedback.rs"]
 mod presentation_feedback;
+#[path = "support/primary_selection.rs"]
+mod primary_selection;
 #[path = "support/relative_pointer.rs"]
 mod relative_pointer;
 #[path = "support/toplevels.rs"]
@@ -283,6 +287,11 @@ struct Server {
   control: UnixDatagram,
 }
 
+enum Compatibility {
+  Wayland,
+  Xwayland,
+}
+
 impl Server {
   fn start() -> Result<Self> {
     Self::launch(None)
@@ -304,6 +313,17 @@ impl Server {
     config: Option<&Path>,
     recovery: Option<&Path>,
   ) -> Result<Self> {
+    Self::launch_protocols(BINARY, directory, host, config, recovery, Compatibility::Wayland)
+  }
+
+  fn launch_protocols(
+    executable: &str,
+    directory: PathBuf,
+    host: Option<&Path>,
+    config: Option<&Path>,
+    recovery: Option<&Path>,
+    compatibility: Compatibility,
+  ) -> Result<Self> {
     let display = directory.join("wayland");
     let control = LocalDatagrams::run(unix_datagram::bind(&directory.join("query")))?;
     run_shared(
@@ -313,8 +333,15 @@ impl Server {
       }),
       &control,
     )?;
-    let Ok(mut command) = command_for(BINARY);
+    let Ok(mut command) = command_for(executable);
     command.env("XDG_CONFIG_HOME", &directory);
+
+    match compatibility {
+      Compatibility::Wayland => {}
+      Compatibility::Xwayland => {
+        command.arg("--xwayland").env("XDG_RUNTIME_DIR", &directory);
+      }
+    }
 
     match recovery {
       Some(program) => {
@@ -592,6 +619,7 @@ fn until_handed_within<Subject>(
 #[derive(Default)]
 struct Events {
   presentation: presentation_feedback::Events,
+  primary: primary_selection::Selection,
   desktop_shell: desktop_shell::Events,
   drag: drag::Events,
   output: output::Events,
@@ -599,6 +627,7 @@ struct Events {
   touch: touch::Events,
   configurations: Vec<Configuration>,
   callbacks: Vec<u32>,
+  released: Option<wl_buffer::WlBuffer>,
   pending: Configuration,
   menus: Vec<(u32, (i32, i32, i32, i32))>,
   popup_notices: Vec<PopupNotice>,
@@ -614,6 +643,7 @@ struct Events {
   repeat: Option<(i32, i32)>,
   keys: Vec<(u32, WEnum<wl_keyboard::KeyState>)>,
   clicks: Vec<u32>,
+  selection: Option<console_wayland::protocols::ext::data_control::v1::client::ext_data_control_offer_v1::ExtDataControlOfferV1>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -903,7 +933,25 @@ delegate_noop!(Events: ignore wl_compositor::WlCompositor);
 delegate_noop!(Events: ignore wl_region::WlRegion);
 delegate_noop!(Events: ignore wl_shm::WlShm);
 delegate_noop!(Events: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(Events: ignore wl_buffer::WlBuffer);
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for Events {
+  fn event(
+    state: &mut Self,
+    buffer: &wl_buffer::WlBuffer,
+    event: wl_buffer::Event,
+    _: &(),
+    _: &Connection,
+    _: &QueueHandle<Self>,
+  ) {
+    match (event.opcode(), event) {
+      (wl_buffer::EVT_RELEASE_OPCODE, wl_buffer::Event::Release) => {
+        state.released = Some(buffer.clone())
+      }
+      _ => {}
+    }
+  }
+}
+
 delegate_noop!(Events: ignore wl_subcompositor::WlSubcompositor);
 delegate_noop!(Events: ignore wl_subsurface::WlSubsurface);
 
@@ -1047,10 +1095,14 @@ impl Client {
   }
 
   fn color_buffer(&self, color: [u8; 4]) -> Result<wl_buffer::WlBuffer> {
+    self.pixel_buffer(&color.repeat(4096))
+  }
+
+  fn pixel_buffer(&self, bytes: &[u8]) -> Result<wl_buffer::WlBuffer> {
     let handle = self.queue.handle();
     let descriptor = memfd_create("console-compositor-test", MemfdFlags::CLOEXEC)?;
     let mut pixels = File::from(descriptor);
-    pixels.write_all(&color.repeat(4096))?;
+    pixels.write_all(bytes)?;
     let pool = self.shared.create_pool(pixels.as_fd(), 16_384, &handle, ());
     let buffer = pool.create_buffer(0, 64, 64, 256, wl_shm::Format::Xrgb8888, &handle, ());
     pool.destroy();
@@ -1118,6 +1170,132 @@ impl Client {
 
     self.roundtrip()
   }
+}
+
+#[test]
+fn nested_full_upload_returns_to_partial_repair_and_cursor_composition() -> Result<()> {
+  use console_core_geometry::{Point, Size};
+
+  let directory = LocalTemporaryDirectories::run(private("nested-packed"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut client = Client::connect(&nested)?;
+  let window = client.configure_window("packed")?;
+  host.watch_pixels(vec![Point::default(), Point { x: 90, y: 80 }])?;
+  let size = Size {
+    width: 400,
+    height: 240,
+  };
+  let background = [0x51, 0x33, 0x12, 0xff];
+  let patch = [0x84, 0x10, 0xa2, 0xff];
+
+  for (tag, color) in [
+    (1, [1, 2, 3, 0]),
+    (2, [0x33, 0x55, 0x11, 0xff]),
+    (3, background),
+    (4, patch),
+  ] {
+    let (file, buffer) = desktop_shell::pixels(&client, size)?;
+    file.write_all_at(&color.repeat(96_000), 0)?;
+    window.surface.attach(Some(&buffer), 0, 0);
+
+    match tag {
+      4 => window.surface.damage_buffer(0, 0, 1, 1),
+      _ => window.surface.damage_buffer(0, 0, 400, 240),
+    }
+
+    let _callback = window.surface.frame(&client.queue.handle(), tag);
+    window.surface.commit();
+    await_frame(&mut client, tag)?;
+    let [blue, green, red, _] = color;
+    host.await_pixel(0, [blue, green, red, 255])?;
+    assert_eq!(client.events.released.as_ref(), Some(&buffer));
+    file.write_all_at(&[0_u8; 4].repeat(96_000), 0)?;
+
+    match tag {
+      2 => {
+        let captured = desktop_shell::capture_pixel(&mut client, [90, 80])?;
+        assert_eq!(captured, color);
+      }
+      _ => {}
+    }
+  }
+
+  host.await_pixel(1, background)?;
+  host.send(host::Event::Enter { x: 90.0, y: 80.0 })?;
+  host.await_pixel(1, [0x10, 0x10, 0x10, 0xff])?;
+  host.send(host::Event::Leave)?;
+  host.await_pixel(1, background)?;
+  host.await_pixel(0, patch)?;
+  nested.stop()?;
+  host.stop()
+}
+
+#[test]
+fn nested_redraws_wait_for_the_host_and_keep_the_latest_commit() -> Result<()> {
+  let directory = LocalTemporaryDirectories::run(private("nested-pacing"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut client = Client::connect(&nested)?;
+  let window = client.window("paced")?;
+  host.watch_pixels(vec![console_core_geometry::Point { x: 90, y: 80 }])?;
+  host.hold_frames()?;
+
+  let latest = [0xa1, 0x53, 0x29, 0xff];
+  client.draw_color(&window.surface, 1, [1, 2, 3, 255])?;
+  client.roundtrip()?;
+  client.draw_color(&window.surface, 2, [4, 5, 6, 255])?;
+  client.roundtrip()?;
+  client.draw_color(&window.surface, 3, latest)?;
+  client.roundtrip()?;
+  assert!(!client.events.callbacks.contains(&2));
+  assert!(!client.events.callbacks.contains(&3));
+  let captured_latest = desktop_shell::capture_pixel(&mut client, [90, 80])?;
+  assert_eq!(captured_latest, latest);
+  assert!(!client.events.callbacks.contains(&3));
+
+  host.send(host::Event::ReleaseFrames)?;
+  await_frame(&mut client, 3)?;
+  assert!(client.events.callbacks.contains(&1));
+  assert!(client.events.callbacks.contains(&2));
+  host.await_pixel(0, latest)?;
+  nested.stop()?;
+  host.stop()
+}
+
+#[test]
+fn partial_damage_uses_the_latest_deferred_repaint_as_its_background() -> Result<()> {
+  let directory = LocalTemporaryDirectories::run(private("nested-deferred-damage"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut client = Client::connect(&nested)?;
+  let window = client.window("paced-partial")?;
+  host.hold_frames()?;
+  client.draw_color(&window.surface, 1, [1, 2, 3, 255])?;
+  client.roundtrip()?;
+
+  let background = [0x51, 0x33, 0x12, 0xff];
+  let patch = [0x84, 0x10, 0xa2, 0xff];
+  client.draw_color(&window.surface, 2, background)?;
+  let buffer = client.color_buffer(patch)?;
+  window.surface.attach(Some(&buffer), 0, 0);
+  window.surface.damage_buffer(0, 0, 1, 1);
+  let _callback = window.surface.frame(&client.queue.handle(), 3);
+  window.surface.commit();
+  client.roundtrip()?;
+  let captured_patch = desktop_shell::capture_pixel(&mut client, [0, 0])?;
+  assert_eq!(captured_patch, patch);
+  let captured_background = desktop_shell::capture_pixel(&mut client, [90, 80])?;
+  assert_eq!(captured_background, background);
+  assert!(!client.events.callbacks.contains(&3));
+
+  host.send(host::Event::ReleaseFrames)?;
+  await_frame(&mut client, 3)?;
+  nested.stop()?;
+  host.stop()
 }
 
 #[test]
@@ -1221,6 +1399,54 @@ fn expect_host_damage(
     },
     description,
   )
+}
+
+#[test]
+fn nested_partial_buffer_damage_repaints_every_scaled_sample() -> Result<()> {
+  use console_core_geometry::{Point, Rectangle, Size};
+
+  let directory = LocalTemporaryDirectories::run(private("nested-buffer-damage"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut client = Client::connect(&nested)?;
+  let window = client.window("partial-buffer-damage")?;
+  host.watch_pixels(vec![
+    Point { x: 0, y: 0 },
+    Point { x: 6, y: 3 },
+    Point { x: 7, y: 3 },
+    Point { x: 6, y: 4 },
+  ])?;
+
+  let original = [0x33, 0x66, 0xaa, 0xff];
+  let updated = [0x22, 0x44, 0xee, 0xff];
+  let mut pixels = original.repeat(4096);
+  let first = pixels
+    .first_chunk_mut()
+    .ok_or("missing first buffer pixel")?;
+  *first = updated;
+  let buffer = client.pixel_buffer(&pixels)?;
+  window.surface.attach(Some(&buffer), 0, 0);
+  window.surface.damage_buffer(0, 0, 1, 1);
+  let _callback = window.surface.frame(&client.queue.handle(), 42);
+  window.surface.commit();
+  await_frame(&mut client, 42)?;
+
+  expect_host_scene(
+    &host,
+    Some(Rectangle {
+      origin: Point { x: 0, y: 0 },
+      size: Size {
+        width: 7,
+        height: 4,
+      },
+    }),
+    [updated, updated, original, original],
+    "partial damage missed an output pixel sampled from the updated buffer pixel",
+  )?;
+
+  nested.stop()?;
+  host.stop()
 }
 
 #[test]
@@ -1929,6 +2155,8 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
     "the bar did not receive a window mapping refresh",
   )?;
 
+  expect_bar_window_snapshot(&mut bar)?;
+
   for (carrying, expected) in [(Carrying::Window, 2), (Carrying::None, 3)] {
     let result = Action::MoveWorkspace {
       target: WorkspaceTarget::Relative(1),
@@ -1938,8 +2166,8 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
     .run(&mut controller)?;
     assert_eq!(result, DispatchResult::Success);
     until(next_update, "the bar did not receive a workspace refresh")?;
-    let active_3 = ask(ActiveWorkspace).run(&mut bar)?;
-    assert_eq!(active_3.map(|workspace| workspace.id), Some(expected));
+    let active = ask(ActiveWorkspace).run(&mut bar)?;
+    assert_eq!(active.map(|current| current.id), Some(expected));
   }
 
   let state = native::workspace_state(&at)?;
@@ -1955,9 +2183,32 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
   .dispatch()
   .run(&mut controller)?;
   assert!(matches!(refused, DispatchResult::Failure(_)));
-  let active_4 = ask(ActiveWorkspace).run(&mut bar)?;
-  assert_eq!(active_4.map(|workspace| workspace.id), Some(3));
+  let after_refusal = ask(ActiveWorkspace).run(&mut bar)?;
+  assert_eq!(after_refusal.map(|current| current.id), Some(3));
   server.stop()
+}
+
+fn expect_bar_window_snapshot(bar: &mut ConsoleClient) -> Result<()> {
+  use console_compositor::{ActiveWindow, ActiveWorkspace, Clients, ask, ask_together};
+  use console_compositor::workspace_snapshot::{QueryPlan, capture_with};
+
+  let (windows, workspace) = ask_together(Clients, ActiveWorkspace).run(bar)?;
+  let focused = ask(ActiveWindow).run(bar)?;
+  let front = focused.ok_or("missing focused window")?;
+
+  match Equality::from(front.pid == i64::from(std::process::id())
+    && windows.as_slice() == std::slice::from_ref(&front)
+    && front.address.starts_with("console-")) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Failure::from("bar did not report the focused test window")),
+  }
+
+  let snapshot = capture_with(QueryPlan::Batch).run(bar)?;
+
+  match Equality::from(snapshot.clients == windows && snapshot.front == workspace && snapshot.monitors.len() == 1) {
+    Equality::Equal => Ok(()),
+    Equality::Unequal => Err(Failure::from("bar snapshot disagrees with desktop state")),
+  }
 }
 
 fn expect_initial_desktop_state(bar: &mut ConsoleClient) -> Result<()> {

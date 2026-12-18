@@ -1,7 +1,7 @@
 //! Contains a [`Transform`] object holding values of an affine transformation matrix.
 
 use super::instance::ResolvedPaint;
-use read_fonts::{ReadError, types::Matrix};
+use console_core_font_reading::{ReadError, types::Matrix};
 
 /// A transformation matrix.
 pub type Transform = Matrix<f32>;

@@ -73,6 +73,8 @@ fn battery_controls(profile: &str) -> Result<Vec<Row>, Never> {
   let Ok(mut rows) = battery_rows(Some(profile), status.guard_levels, guard);
   let Ok(limits) = charge_limit_rows(status.charge_limits);
   rows.extend(limits);
+  let Ok(sleep) = crate::adaptive_sleep::rows(status.source);
+  rows.extend(sleep);
   let Ok(inactivity) = inactivity_rows(status.source);
   rows.extend(inactivity);
   Ok(rows)

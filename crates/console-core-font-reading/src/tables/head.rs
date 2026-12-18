@@ -4,7 +4,7 @@ use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
 use console_core_never::Never;
 use core::ops::Range;
-use font_types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
+use console_core_font_types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
 
 fn format_flags(
   output: &mut core::fmt::Formatter<'_>,
@@ -897,8 +897,8 @@ impl<'a> crate::traversal::SomeTable<'a> for Head<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Head<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Head<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn crate::traversal::SomeTable<'a>>(self).fmt(f)
   }
 }

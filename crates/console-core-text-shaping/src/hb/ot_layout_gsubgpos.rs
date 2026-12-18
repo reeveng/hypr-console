@@ -4,7 +4,7 @@ use super::buffer::GlyphInfo;
 use super::buffer::{BufferLimit, BufferState, GlyphPropsFlags, hb_buffer_t};
 use super::cache::hb_cache_t;
 use super::face::Scale;
-use super::hb_font_t;
+use super::Shaper;
 use super::hb_mask_t;
 use super::ot_layout::*;
 use super::ot_layout_common::*;
@@ -14,8 +14,8 @@ use crate::hb::ot_layout_gsubgpos::OT::check_glyph_property;
 use crate::hb::unicode::GeneralCategory;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use read_fonts::tables::layout::SequenceLookupRecord;
-use read_fonts::types::GlyphId;
+use console_core_font_reading::tables::layout::SequenceLookupRecord;
+use console_core_font_reading::types::GlyphId;
 
 pub(crate) type MatchPositions = Vec<u32>;
 
@@ -312,7 +312,7 @@ impl matcher_t {
   }
 
   #[inline(always)]
-  fn may_skip(&self, info: &GlyphInfo, face: &hb_font_t, lookup_props: u32) -> may_skip_t {
+  fn may_skip(&self, info: &GlyphInfo, face: &Shaper, lookup_props: u32) -> may_skip_t {
     match !check_glyph_property(face, info, lookup_props) {
       true => {
         return may_skip_t::SKIP_YES;
@@ -337,7 +337,7 @@ impl matcher_t {
 
 pub struct skipping_iterator_t<'f, 'c, F> {
   pub(crate) buffer: &'c mut hb_buffer_t,
-  face: &'c hb_font_t<'f>,
+  face: &'c Shaper<'f>,
   matcher: &'c matcher_t,
   match_positions: &'c mut MatchPositions,
   buf_len: usize,
@@ -952,7 +952,7 @@ pub mod OT {
   use super::*;
 
   fn match_properties_mark(
-    face: &hb_font_t,
+    face: &Shaper,
     info: &GlyphInfo,
     glyph_props: u16,
     match_props: u32,
@@ -1000,7 +1000,7 @@ pub mod OT {
   }
 
   #[inline(always)]
-  pub fn check_glyph_property(face: &hb_font_t, info: &GlyphInfo, match_props: u32) -> bool {
+  pub fn check_glyph_property(face: &Shaper, info: &GlyphInfo, match_props: u32) -> bool {
     let glyph_props = info.glyph_props();
 
     match glyph_props
@@ -1029,7 +1029,7 @@ pub mod OT {
 
   pub struct hb_ot_apply_context_t<'a> {
     pub table_index: TableIndex,
-    pub face: &'a hb_font_t<'a>,
+    pub face: &'a Shaper<'a>,
     pub scale: Scale,
     pub buffer: &'a mut hb_buffer_t,
     lookup_mask: hb_mask_t,
@@ -1053,7 +1053,7 @@ pub mod OT {
   impl<'a> hb_ot_apply_context_t<'a> {
     pub fn new(
       table_index: TableIndex,
-      face: &'a hb_font_t<'a>,
+      face: &'a Shaper<'a>,
       scale: Scale,
       buffer: &'a mut hb_buffer_t,
     ) -> Self {

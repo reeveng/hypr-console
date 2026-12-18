@@ -218,16 +218,16 @@ impl TupleIndex {
   }
 }
 
-impl font_types::Scalar for TupleIndex {
-  type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for TupleIndex {
+  type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-  fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+  fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
     let Ok(value_1) = self.0.to_raw();
 
     Ok(value_1)
   }
 
-  fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+  fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
     let t = <u16>::from_raw(raw);
     let Ok(value_2) = t;
 
@@ -300,16 +300,16 @@ impl TupleVariationCount {
   }
 }
 
-impl font_types::Scalar for TupleVariationCount {
-  type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for TupleVariationCount {
+  type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-  fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+  fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
     let Ok(value_3) = self.0.to_raw();
 
     Ok(value_3)
   }
 
-  fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+  fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
     let t = <u16>::from_raw(raw);
     let Ok(value_4) = t;
 
@@ -421,7 +421,7 @@ impl<'a> TupleVariationHeader<'a> {
   #[must_use]
   fn tuple_in(
     &self,
-    range: std::ops::Range<u64>,
+    range: core::ops::Range<u64>,
   ) -> core::result::Result<Option<Tuple<'a>>, console_core_never::Never> {
     Ok(match self.data.read_array(range) {
       Ok(values) => Some(Tuple { values }),
@@ -1650,7 +1650,7 @@ pub struct TupleVariationData<'a, T> {
   pub(crate) header_data: FontData<'a>,
 
   pub(crate) serialized_data: FontData<'a>,
-  pub(crate) _marker: std::marker::PhantomData<fn() -> T>,
+  pub(crate) _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'a, T> TupleVariationData<'a, T>
@@ -1682,7 +1682,7 @@ where
         explicit_value
       }),
       serialized_data: self.serialized_data,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     }
   }
 
@@ -1715,7 +1715,7 @@ where
       }),
       serialized_data: self.serialized_data,
       data_offset: 0,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     }
   }
 
@@ -1734,7 +1734,7 @@ pub struct TupleVariationIter<'a, T> {
   parent: TupleVariationData<'a, T>,
   header_iter: TupleVariationHeaderIter<'a>,
   serialized_data: FontData<'a>,
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'a, T> TupleVariationIter<'a, T>
@@ -1792,7 +1792,7 @@ where
       shared_tuples: self.parent.shared_tuples.clone(),
       serialized_data: var_data_2,
       shared_point_numbers: self.parent.shared_point_numbers.clone(),
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     }))
   }
 }
@@ -1817,7 +1817,7 @@ struct ActiveTupleVariationIter<'a, T> {
   header_iter: TupleVariationHeaderIter<'a>,
   serialized_data: FontData<'a>,
   data_offset: u64,
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'a, T> Iterator for ActiveTupleVariationIter<'a, T>
@@ -1868,7 +1868,7 @@ where
               shared_tuples: self.parent.shared_tuples.clone(),
               serialized_data: var_data,
               shared_point_numbers: self.parent.shared_point_numbers.clone(),
-              _marker: std::marker::PhantomData,
+              _marker: core::marker::PhantomData,
             },
             scalar,
           ));
@@ -1888,7 +1888,7 @@ pub struct TupleVariation<'a, T> {
   shared_tuples: Option<ComputedArray<'a, Tuple<'a>>>,
   serialized_data: FontData<'a>,
   shared_point_numbers: Option<PackedPointNumbers<'a>>,
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'a, T> TupleVariation<'a, T>
@@ -2667,7 +2667,7 @@ pub struct TupleDeltaIter<'a, T> {
   points: Option<PackedPointNumbersIter<'a>>,
   next_point: u64,
   values: TupleDeltaValues<'a>,
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'a, T> TupleDeltaIter<'a, T>
@@ -2703,7 +2703,7 @@ where
         migrated_value
       }),
       values,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     })
   }
 }
@@ -2901,7 +2901,7 @@ impl DeltaSetIndexMap<'_> {
       3 => {
         let at = data_2.read_at::<Uint24>(offset)?;
 
-        <::core::primitive::u32 as ::core::convert::From<::font_types::Uint24>>::from(at)
+        <::core::primitive::u32 as ::core::convert::From<::console_core_font_types::Uint24>>::from(at)
       }
       4 => data_2.read_at::<u32>(offset)?,
       _ => {
@@ -3560,7 +3560,7 @@ mod tests {
 
   #[test]
   fn ivs_regions() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let hvar = crate::test_support::fixture_value(font.hvar(), "missing HVAR table")?;
     let ivs = crate::test_support::fixture_value(
       hvar.item_variation_store(),
@@ -4166,7 +4166,7 @@ mod tests {
 
   #[test]
   fn ivs_float_deltas_nearly_match_fixed_deltas() -> Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
     let fvar = font.fvar()?;
     let Ok(axes) = fvar.axis_count();
     let colr = font.colr()?;
@@ -4223,7 +4223,7 @@ mod tests {
 
   #[test]
   fn ivs_data_len_short() -> ::core::result::Result<(), crate::read::ReadError> {
-    let data = font_test_data::be_buffer! { (2u16), (3u16), (5u16), (..([0u16, 1, 2, 3, 4])), (..([1u8; 128])) };
+    let data = console_core_font_fixtures::be_buffer! { (2u16), (3u16), (5u16), (..([0u16, 1, 2, 3, 4])), (..([1u8; 128])) };
 
     let ivs =
       ItemVariationData::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -4247,7 +4247,7 @@ mod tests {
 
   #[test]
   fn ivs_data_len_long() -> ::core::result::Result<(), crate::read::ReadError> {
-    let data = font_test_data::be_buffer! { (2u16), (2u16 | 0x8000), (4u16), (..([0u16, 1, 2])), (..([1u8; 128])) };
+    let data = console_core_font_fixtures::be_buffer! { (2u16), (2u16 | 0x8000), (4u16), (..([0u16, 1, 2])), (..([1u8; 128])) };
 
     let ivs =
       ItemVariationData::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -4286,7 +4286,7 @@ mod tests {
 
   #[test]
   fn accumulate_dense() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let gvar = font.gvar()?;
     let gvar_data = crate::test_support::fixture_value(
       match gvar.glyph_variation_data({
@@ -4351,7 +4351,7 @@ mod tests {
 
   #[test]
   fn accumulate_sparse() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let gvar = font.gvar()?;
     let gvar_data = crate::test_support::fixture_value(
       match gvar.glyph_variation_data({
@@ -4431,7 +4431,7 @@ mod tests {
   fn delta_set_index_map_empty_is_identity() -> ::core::result::Result<(), crate::read::ReadError>
   {
     let Ok(empty) = EntryFormat::empty();
-    let data = font_test_data::be_buffer! { (0u8), (empty), (0u16) };
+    let data = console_core_font_fixtures::be_buffer! { (0u8), (empty), (0u16) };
     let map =
       DeltaSetIndexMap::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],

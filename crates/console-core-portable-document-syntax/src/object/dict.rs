@@ -8,8 +8,12 @@ use crate::object::{Name, ObjectIdentifier};
 use crate::object::{Object, ObjectLike};
 use crate::reader::Reader;
 use crate::reader::{Readable, ReaderContext, ReaderExt, Skippable};
-use crate::sync::Arc;
-use crate::sync::FixedMap;
+#[cfg(not(feature = "std"))]
+use alloc::{collections::BTreeMap, rc::Rc};
+#[cfg(feature = "std")]
+use console_core_perfect_hash::collections::FixedMap;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 use alloc::format;
 use alloc::vec::Vec;
 use console_core_number_conversion::index;
@@ -36,7 +40,10 @@ pub struct Dict<'a>(Inner<'a>);
 #[derive(Clone)]
 enum Inner<'a> {
   Empty,
-  Some(Arc<Repr<'a>>),
+  Some(cfg_select! {
+    feature = "std" => { Arc<Repr<'a>> }
+    _ => { Rc<Repr<'a>> }
+  }),
 }
 
 impl Default for Dict<'_> {
@@ -80,14 +87,14 @@ impl<'a> Dict<'a> {
   > {
     let Ok(offsets) = self.offsets();
 
-    Ok(offsets.map_or(0, FixedMap::len))
+    Ok(offsets.map_or(0, |index| index.len()))
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
     let Ok(offsets) = self.offsets();
 
     Ok(crate::Emptiness::from(
-      offsets.is_none_or(FixedMap::is_empty),
+      offsets.is_none_or(|index| index.is_empty()),
     ))
   }
 
@@ -232,7 +239,13 @@ impl<'a> Dict<'a> {
 
   fn offsets(
     &self,
-  ) -> core::result::Result<Option<&FixedMap<Name<'a>, u64>>, console_core_never::Never> {
+  ) -> core::result::Result<
+    Option<&cfg_select! {
+      feature = "std" => { FixedMap<Name<'a>, u64> }
+      _ => { BTreeMap<Name<'a>, u64> }
+    }>,
+    console_core_never::Never,
+  > {
     Ok(match &self.0 {
       Inner::Empty => None,
       Inner::Some(repr) => Some(&repr.offsets),
@@ -347,7 +360,7 @@ fn read_inner<'a>(
   #[cfg(feature = "std")]
   let mut offsets = FixedMap::with_capacity_and_hasher(8, Default::default());
   #[cfg(not(feature = "std"))]
-  let mut offsets = FixedMap::new();
+  let mut offsets = BTreeMap::new();
 
   let Ok(parsed) = parse_dict_with(
     r,
@@ -366,11 +379,13 @@ fn read_inner<'a>(
     None => return Ok(None),
   };
 
-  Ok(Some(Dict(Inner::Some(Arc::new(Repr {
-    data,
-    offsets,
-    ctx: ctx.clone(),
-  })))))
+  let contents = Repr { data, offsets, ctx: ctx.clone() };
+  let shared = cfg_select! {
+    feature = "std" => { Arc::new(contents) }
+    _ => { Rc::new(contents) }
+  };
+
+  Ok(Some(Dict(Inner::Some(shared))))
 }
 
 pub(crate) struct DictProbe<'a> {
@@ -504,7 +519,10 @@ object!(Dict<'a>, Dict);
 
 struct Repr<'a> {
   data: &'a [u8],
-  offsets: FixedMap<Name<'a>, u64>,
+  offsets: cfg_select! {
+    feature = "std" => { FixedMap<Name<'a>, u64> }
+    _ => { BTreeMap<Name<'a>, u64> }
+  },
   ctx: ReaderContext<'a>,
 }
 

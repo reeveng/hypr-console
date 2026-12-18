@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
-enum Message {
+enum CargoEvent {
   CompilerArtifact {
     profile: Profile,
     executable: Option<String>,
@@ -35,19 +35,21 @@ fn extract(
 ) -> Result<(), Box<dyn Error>> {
   for line in input.lines() {
     let line = line?;
-    let message = serde_json::from_str::<Message>(&line)?;
+    let message = serde_json::from_str::<CargoEvent>(&line)?;
 
     match message {
-      Message::CompilerArtifact {
+      CargoEvent::CompilerArtifact {
         profile: Profile { test: true },
         executable: Some(path),
       } => writeln!(paths, "{path}")?,
-      Message::CompilerMessage {
+      CargoEvent::CompilerMessage {
         message: Diagnostic {
           rendered: Some(text),
         },
       } => diagnostics.write_all(text.as_bytes())?,
-      Message::CompilerArtifact { .. } | Message::CompilerMessage { .. } | Message::Other => {}
+      CargoEvent::CompilerArtifact { .. }
+      | CargoEvent::CompilerMessage { .. }
+      | CargoEvent::Other => {}
     }
   }
 

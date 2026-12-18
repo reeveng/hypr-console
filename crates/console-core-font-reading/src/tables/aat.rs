@@ -369,7 +369,7 @@ impl Lookup<'_> {
 #[derive(Clone)]
 pub struct TypedLookup<'a, T> {
   pub lookup: Lookup<'a>,
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<T: LookupValue> TypedLookup<'_, T> {
@@ -384,7 +384,7 @@ impl<'a, T> FontRead<'a> for TypedLookup<'a, T> {
 
     Ok(Self {
       lookup,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     })
   }
 }
@@ -667,7 +667,7 @@ pub struct ExtendedStateTable<'a, T = NoPayload> {
   pub class_table: LookupU16<'a>,
   state_array: &'a [BigEndian<u16>],
   entry_table: &'a [u8],
-  _marker: std::marker::PhantomData<fn() -> T>,
+  _marker: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<T> ExtendedStateTable<'_, T> {
@@ -783,7 +783,7 @@ impl<'a, T> FontRead<'a> for ExtendedStateTable<'a, T> {
       class_table,
       state_array,
       entry_table,
-      _marker: std::marker::PhantomData,
+      _marker: core::marker::PhantomData,
     })
   }
 }
@@ -825,7 +825,7 @@ mod tests {
             0_u16,
             0, 2, 4, 6, 8, 10, 12, 14, 16,
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(words);
     let lookup = LookupU16::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
@@ -865,7 +865,7 @@ mod tests {
             24, 23, 5,
             28, 25, 6,
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(words);
     let lookup = crate::test_support::fixture_value(
       LookupU16::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -911,7 +911,7 @@ mod tests {
             100, 150,
             8, 6, 7, 9
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(words);
     let lookup = crate::test_support::fixture_value(
       LookupU16::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -965,7 +965,7 @@ mod tests {
             201, 602,
             202, 900,
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(words);
     let lookup = crate::test_support::fixture_value(
       LookupU16::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -1003,7 +1003,7 @@ mod tests {
             7,
             3, 8, 2, 9, 1, 200, 60,
         ];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     buf.extend(words);
     let lookup = crate::test_support::fixture_value(
       LookupU16::read(<crate::font_data::FontData<'_> as ::core::convert::From<
@@ -1045,7 +1045,7 @@ mod tests {
         ];
 
     let mapped = [3_u32, 8, 2902384, 9, 1, u32::MAX, 60];
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     {
       buf.extend(words);
@@ -1112,7 +1112,7 @@ mod tests {
             2, 0, u16::MAX, u16::MAX,
             0, 0, u16::MAX, 0,
         ];
-    let buf = font_test_data::be_buffer! { (..(header)), (..(class_table)), (..(state_array)), (..(entry_table)) };
+    let buf = console_core_font_fixtures::be_buffer! { (..(header)), (..(class_table)), (..(state_array)), (..(entry_table)) };
     let table = ExtendedStateTable::<ContextualData>::read(
       <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
         &*buf,
@@ -1176,7 +1176,7 @@ mod tests {
             32, 0x8114,
             18, 0x8116,
         ];
-    let buf = font_test_data::be_buffer! { (..(header)), (..(class_table)), (..(classes)), (..(state_array)), (..(entry_table)) };
+    let buf = console_core_font_fixtures::be_buffer! { (..(header)), (..(class_table)), (..(classes)), (..(state_array)), (..(entry_table)) };
     let table = crate::test_support::fixture_value(
       StateTable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],

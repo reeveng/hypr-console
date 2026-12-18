@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,6 +25,7 @@ pub(super) fn run(name: &str, arguments: &[String]) -> io::Result<()> {
     ("kernel", [cpu, memory]) => kernel(cpu, memory, Path::new(ESP), Check::Boot),
     ("kernel-storage", []) => kernel_storage(),
     ("kernel-storage-recovery", []) => kernel_storage_recovery(),
+    ("kernel-hibernation", []) => kernel_hibernation(),
     ("kernel-task-scheduling", []) => kernel_task_scheduling(),
     ("kernel-ipc-benchmark", [acceleration]) => kernel_ipc_benchmark(acceleration),
     ("kernel-input", []) => kernel_usb(Path::new(ESP), &[], Lockfile::Default),
@@ -121,6 +122,49 @@ fn check_storage_recovery(esp: &Path, fixture: &Path, mut disk: File) -> io::Res
   kernel("qemu64", "256M", esp, Check::StorageRecovery(fixture, Recovery::RejectCorruption))
 }
 
+fn kernel_hibernation() -> io::Result<()> {
+  let target = target_dir();
+  let esp = target.join("kernel/hibernation/esp");
+  stage_kernel(&esp, &target, &["--locked", "--features", "native-hibernation"])?;
+  let fixture = temporary_dir().join(format!(
+    "console-hibernation-{}.raw", std::process::id()
+  ));
+  let disk = File::create_new(&fixture)?;
+  let checked = check_hibernation(&esp, &fixture, disk);
+  let removed = LocalFiles::run(filesystem::remove_file(fixture));
+  checked.and(removed)
+}
+
+fn check_hibernation(esp: &Path, fixture: &Path, mut disk: File) -> io::Result<()> {
+  disk.write_all(b"CONS-HB1")?;
+  disk.set_len(1_048_576)?;
+  drop(disk);
+
+  let boot = |stage| kernel("qemu64", "256M", esp, Check::StorageRecovery(fixture, stage));
+  boot(Recovery::Hibernate)?;
+  // Damage a byte of the stack, then put it back. A rejected image must
+  // never reach user mode or consume the commit record.
+  let mut disk = File::options().read(true).write(true).open(fixture)?;
+  let last = SeekFrom::Start(19 * 512 - 1);
+  let mut byte = [0];
+  disk.seek(last)?;
+  disk.read_exact(&mut byte)?;
+  disk.seek(last)?;
+  disk.write_all(&byte.map(|value| value ^ 1))?;
+  boot(Recovery::RejectImage)?;
+  disk.seek(last)?;
+  disk.write_all(&byte)?;
+  boot(Recovery::Resume)?;
+
+  let mut header = [0; 512];
+  disk.seek(SeekFrom::Start(8 * 512))?;
+  disk.read_exact(&mut header)?;
+  match header == [0; 512] {
+    true => Ok(()),
+    false => Err(io::Error::other("a resumed image could be replayed")),
+  }
+}
+
 fn kernel_task_scheduling() -> io::Result<()> {
   let esp = Path::new("target/kernel/task-scheduling/esp");
   let target = target_dir().join("kernel-task-scheduling");
@@ -159,6 +203,9 @@ enum Recovery {
   Publish,
   Reopen,
   RejectCorruption,
+  Hibernate,
+  RejectImage,
+  Resume,
 }
 
 fn kernel(cpu: &str, memory: &str, esp: &Path, check: Check<'_>) -> io::Result<()> {
@@ -224,7 +271,10 @@ fn kernel(cpu: &str, memory: &str, esp: &Path, check: Check<'_>) -> io::Result<(
 
   if let Check::StorageRecovery(_, wanted) = check {
     return match (exit.code(), wanted, milestones.recovery) {
-      (Some(1), Recovery::Publish, Some(Recovery::Publish))
+      (Some(1), Recovery::Hibernate, Some(Recovery::Hibernate))
+      | (Some(1), Recovery::Resume, Some(Recovery::Resume))
+      | (Some(3), Recovery::RejectImage, Some(Recovery::RejectImage))
+      | (Some(1), Recovery::Publish, Some(Recovery::Publish))
       | (Some(1), Recovery::Reopen, Some(Recovery::Reopen))
       | (Some(3), Recovery::RejectCorruption, Some(Recovery::RejectCorruption)) => Ok(()),
       (status, _, _) => Err(io::Error::other(format!(
@@ -287,6 +337,15 @@ fn read_serial(serial: impl BufRead) -> io::Result<Milestones> {
       b"console-kernel: every step held" => milestones.finished = true,
       b"console-kernel: the browser page is on the panel" => milestones.displayed = true,
       b"console-kernel: both VirtIO block reads matched" => milestones.read_storage = true,
+      b"console-kernel: ring 3 task hibernated" => {
+        milestones.recovery = Some(Recovery::Hibernate);
+      }
+      b"console-kernel: ring 3 task resumed and returned 42" => {
+        milestones.recovery = Some(Recovery::Resume);
+      }
+      b"console-kernel: hibernation failed: invalid hibernation image (Contents)" => {
+        milestones.recovery = Some(Recovery::RejectImage);
+      }
       b"console-kernel: document 9001 and receipt revision 1 flushed" => {
         milestones.recovery = Some(Recovery::Publish);
       }

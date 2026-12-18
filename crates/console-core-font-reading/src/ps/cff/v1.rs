@@ -211,7 +211,7 @@ mod tests {
 
   #[test]
   fn read_noto_serif_display_cff() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = font.cff()?;
     assert_eq!(cff.header().major(), Ok(1));
     assert_eq!(cff.header().minor(), Ok(0));
@@ -267,14 +267,14 @@ mod tests {
   #[test]
   fn glyph_names() -> Result<(), crate::test_support::Failure> {
     test_glyph_names(
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
       &[".notdef", "i", "j", "k", "l"],
     )
   }
 
   #[test]
   fn icons_glyph_names() -> Result<(), crate::test_support::Failure> {
-    test_glyph_names(font_test_data::MATERIAL_ICONS_SUBSET, &[".notdef", "_10k"])
+    test_glyph_names(console_core_font_fixtures::MATERIAL_ICONS_SUBSET, &[".notdef", "_10k"])
   }
 
   fn test_glyph_names(
@@ -287,7 +287,7 @@ mod tests {
     let charset = crate::test_support::fixture_value(maybe_charset, "CFF charset")?;
     let name_for_sid = |sid| -> Result<&str, crate::test_support::Failure> {
       let bytes = crate::test_support::fixture_value(cff.string(sid), "CFF string ID")?;
-      let name = std::str::from_utf8(bytes)?;
+      let name = core::str::from_utf8(bytes)?;
       Ok(name)
     };
     let names_by_lookup = (0..charset.num_glyphs())

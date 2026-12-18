@@ -71,6 +71,8 @@ impl Capture<'_> {
         transform: picture.transform,
         source: picture.source,
         border: None,
+        buffer_size: picture.frame.size,
+        damage: None,
       })
       .collect();
 
@@ -96,8 +98,8 @@ impl Desktop {
       None => return Ok(None),
     };
 
-    let Ok(width) = fitted::<i32, u32>(window.area.size.width);
-    let Ok(height) = fitted::<i32, u32>(window.area.size.height);
+    let Ok(width) = fitted::<i32, u32>(window.managed.desired.area.size.width);
+    let Ok(height) = fitted::<i32, u32>(window.managed.desired.area.size.height);
     let logical = Size { width, height };
     let Ok(output) = self.window_display(mapping.window);
     let Ok(percent) = output.scale.percent();
@@ -118,7 +120,7 @@ impl Desktop {
       (_, _, _, _) => return Ok(None),
     }
 
-    let origin = window.area.origin;
+    let origin = window.managed.desired.area.origin;
     let mut pictures = Vec::new();
     let Ok(()) = self.compose_window(window, &mut pictures);
 
@@ -167,7 +169,7 @@ impl Announcements {
     self.generation = generation;
     let mut listing = Listing {
       mapping: Mapping {
-        window: window.id,
+        window: window.managed.id,
         generation,
       },
       handles: Vec::new(),
@@ -177,7 +179,7 @@ impl Announcements {
       let Ok(()) = listing.announce(display, listener, window);
     }
 
-    let _previous = self.windows.insert(window.id, listing);
+    let _previous = self.windows.insert(window.managed.id, listing);
 
     Ok(())
   }
@@ -246,8 +248,8 @@ impl Listing {
     let Ok(identifier) = self.mapping.identifier();
     listener.toplevel(&handle);
     handle.identifier(identifier);
-    handle.title(window.title.clone());
-    handle.app_id(window.app_id.clone());
+    handle.title(window.managed.identity.title.clone());
+    handle.app_id(window.managed.identity.app_id.clone());
     handle.done();
     self.handles.push(handle);
 
@@ -273,7 +275,7 @@ impl GlobalDispatch<ExtForeignToplevelListV1, ()> for Desktop {
     let listener = data.init(resource, ());
 
     for window in &desktop.windows {
-      match desktop.foreign_toplevels.windows.get_mut(&window.id) {
+      match desktop.foreign_toplevels.windows.get_mut(&window.managed.id) {
         Some(listing) => {
           let Ok(()) = listing.announce(display, &listener, window);
         }

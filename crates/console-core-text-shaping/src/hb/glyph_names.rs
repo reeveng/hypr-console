@@ -1,4 +1,4 @@
-use read_fonts::{
+use console_core_font_reading::{
   TableProvider,
   ps::cff::charset::Charset,
   tables::{cff::Cff, post::Post},

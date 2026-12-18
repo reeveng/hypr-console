@@ -9,7 +9,7 @@ use super::{
   Engine, F26Dot6, OpResult,
 };
 use console_core_computer_concepts::Equality;
-use read_fonts::tables::glyf::bytecode::Opcode;
+use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
 enum DeltaMovement {
   Move,
@@ -211,7 +211,7 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
   use super::super::{super::zone::ZonePointer, HintErrorKind, MockEngine};
-  use read_fonts::{tables::glyf::bytecode::Opcode, types::Point};
+  use console_core_font_reading::{tables::glyf::bytecode::Opcode, types::Point};
 
   #[test]
   fn deltap() -> Result<(), crate::TestFailure> {

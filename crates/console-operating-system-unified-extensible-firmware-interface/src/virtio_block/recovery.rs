@@ -40,19 +40,8 @@ pub(crate) fn check<Storage: super::BlockStorage>()
 }
 
 pub(super) fn check_local() -> Result<Outcome, Error> {
-  let function = select_device()?;
-  let base = dma_base()?;
-  let device = Device::open(function, base, Completion::Polling, Media::Writable)?;
-  let mut disk = Disk { device, index: 0 };
+  let mut disk = open(FIXTURE)?;
   let empty = [0; 512];
-  let fixture = disk.transfer(Transfer::Read(0), empty)?;
-  let (prefix, rest) = fixture.split_first_chunk::<8>().ok_or(Error::Record)?;
-
-  match Equality::from(*prefix == FIXTURE && rest.iter().all(|byte| *byte == 0)) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Error::Record),
-  }
-
   let sector = disk.transfer(Transfer::Read(RECORD_SECTOR), empty)?;
   let Ok(identifier) = OperationIdentifier::from_wire(9001);
   let operation = identifier.ok_or(Error::Record)?;
@@ -111,6 +100,23 @@ fn decode(sector: &SectorData) -> Result<Store, Error> {
     },
     Equality::Unequal => Err(Error::Record),
   }
+}
+
+fn open(signature: [u8; 8]) -> Result<Disk, Error> {
+  let function = select_device()?;
+  let base = dma_base()?;
+  let device = Device::open(function, base, Completion::Polling, Media::Writable)?;
+  let mut disk = Disk { device, index: 0 };
+  let empty = [0; 512];
+  let fixture = disk.transfer(Transfer::Read(0), empty)?;
+  let (prefix, rest) = fixture.split_first_chunk::<8>().ok_or(Error::Record)?;
+
+  match Equality::from(*prefix == signature && rest.iter().all(|byte| *byte == 0)) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Error::Record),
+  }
+
+  Ok(disk)
 }
 
 struct Disk {
@@ -179,3 +185,6 @@ impl Disk {
     Err(Error::Read(Fault::Timeout))
   }
 }
+
+#[cfg(feature = "native-hibernation")]
+pub(crate) mod hibernation;

@@ -28,10 +28,10 @@ pub use crate::error::Error;
 pub use crate::types::*;
 
 pub fn parse_config_parts(s: &str) -> Result<Vec<ConfigPart>> {
-  let document = roxmltree::Document::parse_with_options(
+  let document = console_core_extensible_markup::Document::parse_with_options(
     s,
-    roxmltree::ParsingOptions {
-      dtd: roxmltree::Dtd::Allow,
+    console_core_extensible_markup::ParsingOptions {
+      dtd: console_core_extensible_markup::Dtd::Allow,
       ..Default::default()
     },
   )?;

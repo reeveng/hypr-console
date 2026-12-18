@@ -7,14 +7,14 @@ use crate::hb::ot_layout_gsubgpos::{
   SubtableExternalCacheMode, WouldApply, WouldApplyContext, apply_lookup, match_always,
   match_backtrack, match_glyph, match_input, match_lookahead, may_skip_t, skipping_iterator_t,
 };
-use read_fonts::tables::gsub::ClassDef;
-use read_fonts::tables::layout::{
+use console_core_font_reading::tables::gsub::ClassDef;
+use console_core_font_reading::tables::layout::{
   ChainedClassSequenceRule, ChainedSequenceContextFormat1, ChainedSequenceContextFormat2,
   ChainedSequenceContextFormat3, ChainedSequenceRule, ClassSequenceRule, SequenceContextFormat1,
   SequenceContextFormat2, SequenceContextFormat3, SequenceLookupRecord, SequenceRule,
 };
-use read_fonts::types::{BigEndian, FixedSize, GlyphId, Offset16};
-use read_fonts::{ArrayOfOffsets, FontData, FontRead};
+use console_core_font_reading::types::{BigEndian, FixedSize, GlyphId, Offset16};
+use console_core_font_reading::{ArrayOfOffsets, FontData, FontRead};
 
 impl WouldApply for SequenceContextFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> bool {

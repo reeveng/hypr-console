@@ -6,7 +6,7 @@
 use console_core_integer_sets::{Domain, Membership};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, wrapped};
-use font_types::{GlyphId, GlyphId16};
+use console_core_font_types::{GlyphId, GlyphId16};
 
 use crate::{
   Presence, ReadError, ResolveOffset, collections::IntSet, tables::variations::NO_VARIATION_INDEX,
@@ -810,7 +810,7 @@ mod tests {
 
   #[test]
   fn test_colr_v0_closure() -> Result<(), ReadError> {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
     let colr = font.colr()?;
     let Ok(mut input) = IntSet::empty();
     let Ok(base) = GlyphId::new(168);
@@ -827,7 +827,7 @@ mod tests {
 
   #[test]
   fn test_colr_v0_closure_not_found() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
     let colr = font.colr()?;
 
     let Ok(mut input_glyph_set) = IntSet::empty();
@@ -853,7 +853,7 @@ mod tests {
 
   #[test]
   fn test_colr_v1_closure_no_var() -> Result<(), ReadError> {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
     let colr = font.colr()?;
     let Ok(mut glyphs) = IntSet::empty();
 
@@ -901,7 +901,7 @@ mod tests {
 
   #[test]
   fn test_colr_v1_closure_w_var() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::COLRV0V1_VARIABLE)?;
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
     let colr = font.colr()?;
 
     let Ok(mut glyph_set) = IntSet::empty();

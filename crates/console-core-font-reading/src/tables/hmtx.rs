@@ -5,7 +5,7 @@ use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::ops::Range;
-use font_types::{BigEndian, FixedSize, GlyphId, Tag};
+use console_core_font_types::{BigEndian, FixedSize, GlyphId, Tag};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, bytemuck::AnyBitPattern)]
 #[repr(C)]
@@ -247,8 +247,8 @@ impl<'a> SomeTable<'a> for Hmtx<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Hmtx<'a> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Hmtx<'a> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
   }
 }
@@ -302,7 +302,7 @@ mod tests {
 
   #[test]
   fn trimmed_advances_retain_separate_bearings() -> Result<(), ReadError> {
-    let metrics = read_font(font_test_data::CBDT)?;
+    let metrics = read_font(console_core_font_fixtures::CBDT)?;
     let Ok(bearings) = metrics.left_side_bearings();
 
     assert!(!bearings.is_empty());
@@ -343,7 +343,7 @@ mod tests {
 
   #[test]
   fn variable_font_metrics_preserve_each_glyph() -> Result<(), ReadError> {
-    let metrics = read_font(font_test_data::VAZIRMATN_VAR)?;
+    let metrics = read_font(console_core_font_fixtures::VAZIRMATN_VAR)?;
 
     for (position, (advance, bearing)) in
       (0u32..).zip([(908, 100), (1336, 29), (1336, 29), (633, 57)])

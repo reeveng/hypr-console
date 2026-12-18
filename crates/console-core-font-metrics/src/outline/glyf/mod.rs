@@ -7,13 +7,13 @@ mod outline;
 use console_core_font_hinting::{FontProgram, GlyphKind};
 pub use console_core_font_hinting::{HintError, HintInstance, HintOutline};
 pub use outline::{Outline, ScaledOutline};
-use raw::{FontRef, ReadError};
+use console_core_font_reading::{FontRef, ReadError};
 
 use super::{DrawError, GlyphHMetrics, Hinting};
 use crate::GLYF_COMPOSITE_RECURSION_LIMIT;
 use memory::{FreeTypeOutlineMemory, HarfBuzzOutlineMemory};
 
-use read_fonts::{
+use console_core_font_reading::{
   TableProvider,
   tables::{
     glyf::{Anchor, CompositeGlyph, CompositeGlyphFlags, Glyf, Glyph, PointMarker, SimpleGlyph},
@@ -49,11 +49,11 @@ impl<'a> Outlines<'a> {
     let head = font.head().ok()?;
 
     let Ok(flags) = head.flags();
-    let Ok(integer_ppem) = flags.contains(read_fonts::tables::head::Flags::FORCE_INTEGER_PPEM);
-    let fractional_size_hinting = matches!(integer_ppem, read_fonts::Presence::Absent);
+    let Ok(integer_ppem) = flags.contains(console_core_font_reading::tables::head::Flags::FORCE_INTEGER_PPEM);
+    let fractional_size_hinting = matches!(integer_ppem, console_core_font_reading::Presence::Absent);
     let loca_format = match head.index_to_loc_format() {
-      Ok(1) => read_fonts::tables::loca::OffsetFormat::Long,
-      Ok(_) => read_fonts::tables::loca::OffsetFormat::Short,
+      Ok(1) => console_core_font_reading::tables::loca::OffsetFormat::Long,
+      Ok(_) => console_core_font_reading::tables::loca::OffsetFormat::Short,
     };
     let loca = font.loca(loca_format).ok()?;
     let glyf = font.glyf().ok()?;
@@ -231,7 +231,7 @@ impl Outlines<'_> {
             value
           }),
         );
-        outline.has_overlaps |= matches!(simple.overlap_flag(), read_fonts::Presence::Present);
+        outline.has_overlaps |= matches!(simple.overlap_flag(), console_core_font_reading::Presence::Present);
       }
       Glyph::Composite(composite) => {
         let (mut count, instructions) = composite.count_and_instructions();
@@ -242,7 +242,7 @@ impl Outlines<'_> {
         let point_base = outline.points;
         for (component, flags) in composite.component_glyphs_and_flags() {
           let Ok(overlap) = flags.contains(CompositeGlyphFlags::OVERLAP_COMPOUND);
-          outline.has_overlaps |= overlap == read_fonts::Presence::Present;
+          outline.has_overlaps |= overlap == console_core_font_reading::Presence::Present;
           let component_glyph = self.loca.get_glyf(component.into(), &self.glyf)?;
           let component_glyph = match component_glyph {
             Some(component_glyph) => component_glyph,
@@ -1171,7 +1171,7 @@ impl Scaler for FreeTypeScaler<'_> {
         .flags
         .contains(CompositeGlyphFlags::USE_MY_METRICS);
 
-      match !(contains == read_fonts::Presence::Present) {
+      match !(contains == console_core_font_reading::Presence::Present) {
         true => {
           self.phantom = phantom;
         }
@@ -1205,7 +1205,7 @@ impl Scaler for FreeTypeScaler<'_> {
       match (({
         let explicit_value = have_xform;
         explicit_value
-      }) == read_fonts::Overlap::Intersecting)
+      }) == console_core_font_reading::Overlap::Intersecting)
       {
         true => {
           let scaled = &mut self.memory.scaled[start_point..end_point];
@@ -1349,7 +1349,7 @@ impl Scaler for FreeTypeScaler<'_> {
           );
           match ({
             let explicit_value = have_xform;
-            (explicit_value == read_fonts::Overlap::Intersecting)
+            (explicit_value == console_core_font_reading::Overlap::Intersecting)
           }) && component.flags
             & (CompositeGlyphFlags::SCALED_COMPONENT_OFFSET
               | CompositeGlyphFlags::UNSCALED_COMPONENT_OFFSET)
@@ -1423,7 +1423,7 @@ impl Scaler for FreeTypeScaler<'_> {
                   let Ok(explicit_value) = component
                     .flags
                     .contains(CompositeGlyphFlags::ROUND_XY_TO_GRID);
-                  (explicit_value == read_fonts::Presence::Present)
+                  (explicit_value == console_core_font_reading::Presence::Present)
                 }) {
                 true => {
                   offset.y = ({
@@ -1837,7 +1837,7 @@ impl Scaler for HarfBuzzScaler<'_> {
         .flags
         .contains(CompositeGlyphFlags::USE_MY_METRICS);
 
-      match !(contains == read_fonts::Presence::Present) {
+      match !(contains == console_core_font_reading::Presence::Present) {
         true => {
           self.phantom = phantom;
         }
@@ -1851,7 +1851,7 @@ impl Scaler for HarfBuzzScaler<'_> {
       let mut transform = match (({
         let explicit_value = have_xform;
         explicit_value
-      }) == read_fonts::Overlap::Intersecting)
+      }) == console_core_font_reading::Overlap::Intersecting)
       {
         true => {
           let xform = &component.transform;
@@ -1878,7 +1878,7 @@ impl Scaler for HarfBuzzScaler<'_> {
           let (mut x, mut y) = (f32::from(x), f32::from(y));
           match ({
             let explicit_value = have_xform;
-            (explicit_value == read_fonts::Overlap::Intersecting)
+            (explicit_value == console_core_font_reading::Overlap::Intersecting)
           }) && component.flags
             & (CompositeGlyphFlags::SCALED_COMPONENT_OFFSET
               | CompositeGlyphFlags::UNSCALED_COMPONENT_OFFSET)
@@ -1953,7 +1953,7 @@ fn map_point(transform: [f32; 6], p: Point<f32>) -> Point<f32> {
 mod tests {
   use super::*;
   use crate::MetadataProvider;
-  use raw::{
+  use console_core_font_reading::{
     FontRead, FontRef, TableProvider,
     tables::{
       glyf::{CompositeGlyphFlags, Glyf, SimpleGlyphFlags},
@@ -1963,7 +1963,7 @@ mod tests {
 
   #[test]
   fn overlap_flags() {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR).unwrap();
     let scaler = Outlines::new(&font).unwrap();
     let glyph_count = ({
       let Ok(value) = font.maxp().unwrap().num_glyphs();
@@ -1981,12 +1981,12 @@ mod tests {
 
   #[test]
   fn interpreter_preference() {
-    let font = FontRef::new(font_test_data::COLRV0V1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1).unwrap();
     let outlines = Outlines::new(&font).unwrap();
 
     assert!(!outlines.prefer_interpreter());
 
-    let font = FontRef::new(font_test_data::TTHINT_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::TTHINT_SUBSET).unwrap();
     let outlines = Outlines::new(&font).unwrap();
 
     assert!(outlines.prefer_interpreter());
@@ -1994,7 +1994,7 @@ mod tests {
 
   #[test]
   fn empty_glyph_advance() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let outlines = Outlines::new(&font).unwrap();
     let coords = [({
       let Ok(value) = F2Dot14::from_f32(0.5);
@@ -2014,7 +2014,7 @@ mod tests {
 
   #[test]
   fn empty_glyphs_have_phantom_points_too() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let outlines = Outlines::new(&font).unwrap();
     let gid = font.charmap().map(' ').unwrap();
     let outline = outlines.outline(gid).unwrap();
@@ -2024,10 +2024,10 @@ mod tests {
 
   #[test]
   fn composite_with_too_many_points() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     let mut outlines = Outlines::new(&font).unwrap();
 
-    let mut glyf_buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut glyf_buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     let simple_glyph_point_count = 40000;
     glyf_buf.extend([1u16]);
@@ -2062,7 +2062,7 @@ mod tests {
     let Ok(glyf_data) = glyf_buf.data();
     outlines.glyf = Glyf::read(glyf_data.into()).unwrap();
 
-    let mut loca_buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut loca_buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
     loca_buf.extend([
       0u32,
       ({
@@ -2077,7 +2077,7 @@ mod tests {
     let Ok(loca_data) = loca_buf.data();
     outlines.loca = Loca::read(
       loca_data.into(),
-      read_fonts::tables::loca::OffsetFormat::Long,
+      console_core_font_reading::tables::loca::OffsetFormat::Long,
     )
     .unwrap();
     let gid = ({
@@ -2101,7 +2101,7 @@ mod tests {
 
   #[test]
   fn fractional_size_hinting() {
-    let font = FontRef::from_index(font_test_data::TINOS_SUBSET, 0).unwrap();
+    let font = FontRef::from_index(console_core_font_fixtures::TINOS_SUBSET, 0).unwrap();
     let outlines = Outlines::new(&font).unwrap();
 
     assert!(!outlines.fractional_size_hinting);

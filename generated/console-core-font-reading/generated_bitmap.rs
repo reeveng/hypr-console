@@ -374,7 +374,7 @@ impl BitmapFlags {
     }
 }
 
-impl std::ops::BitOr for BitmapFlags {
+impl core::ops::BitOr for BitmapFlags {
     type Output = Self;
 
     #[inline]
@@ -385,14 +385,14 @@ impl std::ops::BitOr for BitmapFlags {
     }
 }
 
-impl std::ops::BitOrAssign for BitmapFlags {
+impl core::ops::BitOrAssign for BitmapFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for BitmapFlags {
+impl core::ops::BitXor for BitmapFlags {
     type Output = Self;
 
     #[inline]
@@ -403,14 +403,14 @@ impl std::ops::BitXor for BitmapFlags {
     }
 }
 
-impl std::ops::BitXorAssign for BitmapFlags {
+impl core::ops::BitXorAssign for BitmapFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for BitmapFlags {
+impl core::ops::BitAnd for BitmapFlags {
     type Output = Self;
 
     #[inline]
@@ -421,14 +421,14 @@ impl std::ops::BitAnd for BitmapFlags {
     }
 }
 
-impl std::ops::BitAndAssign for BitmapFlags {
+impl core::ops::BitAndAssign for BitmapFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for BitmapFlags {
+impl core::ops::Sub for BitmapFlags {
     type Output = Self;
 
     #[inline]
@@ -439,14 +439,14 @@ impl std::ops::Sub for BitmapFlags {
     }
 }
 
-impl std::ops::SubAssign for BitmapFlags {
+impl core::ops::SubAssign for BitmapFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for BitmapFlags {
+impl core::ops::Not for BitmapFlags {
     type Output = Self;
 
     #[inline]
@@ -455,8 +455,8 @@ impl std::ops::Not for BitmapFlags {
     }
 }
 
-impl std::fmt::Debug for BitmapFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for BitmapFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             ("HORIZONTAL_METRICS", Self::HORIZONTAL_METRICS),
             ("VERTICAL_METRICS", Self::VERTICAL_METRICS),
@@ -483,38 +483,38 @@ impl std::fmt::Debug for BitmapFlags {
     }
 }
 
-impl std::fmt::Binary for BitmapFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for BitmapFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for BitmapFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for BitmapFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for BitmapFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for BitmapFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for BitmapFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for BitmapFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for BitmapFlags {
-    type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for BitmapFlags {
+    type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u8>::from_raw(raw);
 
         Self::from_bits_truncate(bits)
@@ -689,7 +689,7 @@ impl<'a> SomeRecord<'a> for SmallGlyphMetrics {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtableList<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(index_subtable_records_byte_range) = self.index_subtable_records_byte_range();
 
         Ok(0..index_subtable_records_byte_range.end)
@@ -796,8 +796,8 @@ impl<'a> SomeTable<'a> for IndexSubtableList<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtableList<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtableList<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -867,7 +867,7 @@ impl Format<u16> for IndexSubtable1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtable1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(sbit_offsets_byte_range) = self.sbit_offsets_byte_range();
 
         Ok(0..sbit_offsets_byte_range.end)
@@ -1032,8 +1032,8 @@ impl<'a> SomeTable<'a> for IndexSubtable1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtable1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtable1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1043,7 +1043,7 @@ impl Format<u16> for IndexSubtable2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtable2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(big_metrics_byte_range) = self.big_metrics_byte_range();
 
         Ok(0..big_metrics_byte_range.end)
@@ -1176,8 +1176,8 @@ impl<'a> SomeTable<'a> for IndexSubtable2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtable2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtable2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1187,7 +1187,7 @@ impl Format<u16> for IndexSubtable3<'_> {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtable3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(sbit_offsets_byte_range) = self.sbit_offsets_byte_range();
 
         Ok(0..sbit_offsets_byte_range.end)
@@ -1338,8 +1338,8 @@ impl<'a> SomeTable<'a> for IndexSubtable3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtable3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtable3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1349,7 +1349,7 @@ impl Format<u16> for IndexSubtable4<'_> {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtable4<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_array_byte_range) = self.glyph_array_byte_range();
 
         Ok(0..glyph_array_byte_range.end)
@@ -1486,8 +1486,8 @@ impl<'a> SomeTable<'a> for IndexSubtable4<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtable4<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtable4<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1540,7 +1540,7 @@ impl Format<u16> for IndexSubtable5<'_> {
 }
 
 impl<'a> MinByteRange<'a> for IndexSubtable5<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(glyph_array_byte_range) = self.glyph_array_byte_range();
 
         Ok(0..glyph_array_byte_range.end)
@@ -1708,8 +1708,8 @@ impl<'a> SomeTable<'a> for IndexSubtable5<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for IndexSubtable5<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for IndexSubtable5<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }

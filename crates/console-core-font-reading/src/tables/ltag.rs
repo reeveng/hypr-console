@@ -69,7 +69,7 @@ mod tests {
 
   #[test]
   fn tags() -> ::core::result::Result<(), crate::read::ReadError> {
-    let mut buf = font_test_data::bebuffer::BeBuffer::default();
+    let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
 
     buf.extend([1u32, 0, 3]);
 

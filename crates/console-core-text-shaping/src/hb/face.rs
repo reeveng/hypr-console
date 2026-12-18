@@ -1,8 +1,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_never::Never;
-use read_fonts::types::{F2Dot14, Fixed};
-use read_fonts::{FontRef, TableProvider};
+use console_core_font_reading::types::{F2Dot14, Fixed};
+use console_core_font_reading::{FontRef, TableProvider};
 
 use super::aat::AatTables;
 use super::charmap::{Charmap, cache_t};
@@ -307,7 +307,7 @@ impl<'a> ShaperBuilder<'a> {
       glyph_metrics,
       charmap,
     });
-    hb_font_t {
+    Shaper {
       font,
       units_per_em,
       cmap_cache: &self.data.cmap_cache,
@@ -469,7 +469,7 @@ impl Scale {
   /// Scales glyph extents using HarfBuzz's corner-based float arithmetic:
   /// floor the origin corners and ceil the far corners before deriving the
   /// final width/height.
-  /// hb_font_t::scale_glyph_extents: <https://github.com/harfbuzz/harfbuzz/blob/88adc6437ef561486a5adf1822410297ef4a852b/src/hb-font.hh#L201>'
+  /// Shaper::scale_glyph_extents: <https://github.com/harfbuzz/harfbuzz/blob/88adc6437ef561486a5adf1822410297ef4a852b/src/hb-font.hh#L201>'
   pub(crate) fn scale_extents(&self, mut extents: GlyphExtents) -> GlyphExtents {
     let x1 = extents.x_bearing as f32 * self.x_multf;
     let y1 = extents.y_bearing as f32 * self.y_multf;
@@ -564,7 +564,7 @@ pub fn shape(
   mut buffer: UnicodeBuffer,
   mut options: ShapeOptions<'_>,
 ) -> GlyphBuffer {
-  let hb_font = match hb_font_t::from_font(font) {
+  let hb_font = match Shaper::from_font(font) {
     Some(hb_font) => hb_font,
     None => {
       buffer.clear();
@@ -614,7 +614,7 @@ pub struct BasicFontMetrics {
 
 /// A configured shaper.
 #[derive(Clone)]
-pub struct hb_font_t<'a> {
+pub struct Shaper<'a> {
   pub(crate) font: FontKind<'a>,
   pub(crate) units_per_em: u16,
   pub(crate) cmap_cache: &'a cache_t,

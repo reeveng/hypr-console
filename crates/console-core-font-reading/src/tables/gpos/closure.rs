@@ -14,12 +14,12 @@ use console_core_integer_sets::Overlap;
 use crate::tables::layout::{Intersect, LayoutLookupList, LookupClosure, LookupClosureCtx};
 
 fn required_offsets(
-  offsets: &[font_types::Offset16],
+  offsets: &[console_core_font_types::Offset16],
 ) -> Result<crate::Presence, console_core_never::Never> {
   for offset in offsets {
     match offset.nullness() {
-      Ok(font_types::Nullness::Null) => return Ok(crate::Presence::Absent),
-      Ok(font_types::Nullness::NonNull) => {}
+      Ok(console_core_font_types::Nullness::Null) => return Ok(crate::Presence::Absent),
+      Ok(console_core_font_types::Nullness::NonNull) => {}
     }
   }
 
@@ -36,8 +36,8 @@ impl Gpos<'_> {
     let Ok(script_list_offset) = self.script_list_offset();
     let Ok(script_list_nullness) = script_list_offset.nullness();
     let feature_tables = match script_list_nullness {
-      font_types::Nullness::Null => font_types::Nullness::Null,
-      font_types::Nullness::NonNull => {
+      console_core_font_types::Nullness::Null => console_core_font_types::Nullness::Null,
+      console_core_font_types::Nullness::NonNull => {
         let Ok(feature_list_offset) = self.feature_list_offset();
         let Ok(feature_list_nullness) = feature_list_offset.nullness();
         feature_list_nullness
@@ -45,11 +45,11 @@ impl Gpos<'_> {
     };
 
     match feature_tables {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         let Ok(empty) = IntSet::empty();
         return Ok(empty);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -65,12 +65,12 @@ impl Gpos<'_> {
     let Ok(feature_list_nullness) = feature_list_offset.nullness();
 
     match feature_list_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         let Ok(value_6) = IntSet::empty();
 
         return Ok(value_6);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let feature_list = self.feature_list()?;
@@ -98,10 +98,10 @@ impl Gpos<'_> {
     let Ok(lookup_list_nullness) = lookup_list_offset.nullness();
 
     match lookup_list_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(());
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let lookup_list = self.lookup_list()?;
@@ -277,10 +277,10 @@ where
     let Ok(extension_nullness) = extension_offset.nullness();
 
     match extension_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let extension = self.extension()?;
@@ -304,10 +304,10 @@ impl Intersect for SinglePosFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -322,10 +322,10 @@ impl Intersect for SinglePosFormat2<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -349,10 +349,10 @@ impl Intersect for PairPosFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;
@@ -489,10 +489,10 @@ impl Intersect for CursivePosFormat1<'_> {
     let Ok(coverage_nullness) = coverage_offset.nullness();
 
     match coverage_nullness {
-      font_types::Nullness::Null => {
+      console_core_font_types::Nullness::Null => {
         return Ok(false);
       }
-      font_types::Nullness::NonNull => {}
+      console_core_font_types::Nullness::NonNull => {}
     }
 
     let coverage = self.coverage()?;

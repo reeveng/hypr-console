@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::DrawError;
 use core::ops::Range;
-use raw::{
+use console_core_font_reading::{
   tables::glyf::PointFlags,
   types::{F26Dot6, Point},
 };
@@ -55,7 +55,7 @@ impl UnscaledPoint {
   pub fn is_on_curve(self) -> bool {
     matches!(
       self.flags.curve_membership(),
-      read_fonts::tables::glyf::CurveMembership::OnCurve
+      console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     )
   }
 }
@@ -278,11 +278,11 @@ impl<T: UnscaledOutlineSink> super::OutlinePen for UnscaledPenAdapter<'_, T> {
 mod tests {
   use super::*;
   use crate::{MetadataProvider, outline::OutlinePen, prelude::LocationRef};
-  use raw::{FontRef, types::GlyphId};
+  use console_core_font_reading::{FontRef, types::GlyphId};
 
   #[test]
   fn read_glyf_outline() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     let glyph = font
       .outline_glyphs()
       .get(
@@ -336,7 +336,7 @@ mod tests {
   #[test]
   #[cfg(feature = "spec_next")]
   fn read_cubic_glyf_outline() {
-    let font = FontRef::new(font_test_data::CUBIC_GLYF).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF).unwrap();
     let glyph = font
       .outline_glyphs()
       .get(
@@ -369,7 +369,7 @@ mod tests {
 
   #[test]
   fn read_cff_outline() {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
     let glyph = font
       .outline_glyphs()
       .get(
@@ -412,7 +412,7 @@ mod tests {
 
   #[test]
   fn find_vertical_extrema() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     let glyph = font
       .outline_glyphs()
       .get(
@@ -488,7 +488,7 @@ mod tests {
       .map(|point| {
         matches!(
           point.flags.curve_membership(),
-          read_fonts::tables::glyf::CurveMembership::OnCurve
+          console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         )
       })
       .collect::<Vec<_>>();

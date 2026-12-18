@@ -7,7 +7,7 @@ use super::common::TagExt;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_layout::TableIndex;
 use super::ot_shape_plan::ShapePlan;
-use super::{Language, Script, Tag, hb_font_t, hb_mask_t, tag};
+use super::{Language, Script, Tag, Shaper, hb_mask_t, tag};
 
 use core::mem::{size_of, size_of_val};
 
@@ -170,7 +170,7 @@ pub const F_RANDOM: u32 = 0x0020;
 pub const F_PER_SYLLABLE: u32 = 0x0040;
 
 pub struct hb_ot_map_builder_t<'a> {
-  face: &'a hb_font_t<'a>,
+  face: &'a Shaper<'a>,
   found_script: [bool; 2],
   script_index: [Option<u16>; 2],
   chosen_script: [Option<Tag>; 2],
@@ -205,7 +205,7 @@ const GLOBAL_BIT_MASK: hb_mask_t = 1 << GLOBAL_BIT_SHIFT;
 
 impl<'a> hb_ot_map_builder_t<'a> {
   pub fn new(
-    face: &'a hb_font_t<'a>,
+    face: &'a Shaper<'a>,
     script: Option<Script>,
     language: Option<&Language>,
   ) -> Self {

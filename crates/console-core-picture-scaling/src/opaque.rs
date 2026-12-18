@@ -1,4 +1,4 @@
-//! Packed opaque images, mapped between pixel centers with clamped edges.
+//! Packed opaque or premultiplied images, mapped between pixel centers with clamped edges.
 //!
 //! Axis lengths are u32. Area and coordinate setup use wider integers, and
 //! the Q8 channel weights sum to 256, so the pixel arithmetic fits its lanes.
@@ -52,7 +52,30 @@ pub fn resize_opaque(
     source_size,
     destination,
     destination_size,
-    order,
+    Input::Opaque(order),
+  )
+}
+
+enum Input {
+  Opaque(ChannelOrder),
+  Premultiplied,
+}
+
+#[doc = "Filter all four premultiplied channels together, preserving their order and replacing the destination."]
+pub fn resize_premultiplied(
+  source: &[[u8; 4]],
+  source_size: Size<u32>,
+  destination: &mut [[u8; 4]],
+  destination_size: Size<u32>,
+) -> Result<(), OpaqueResizeError> {
+  let Ok(simd) = Simd::detected();
+  resize_with(
+    simd,
+    source,
+    source_size,
+    destination,
+    destination_size,
+    Input::Premultiplied,
   )
 }
 
@@ -62,7 +85,7 @@ fn resize_with(
   source_size: Size<u32>,
   destination: &mut [[u8; 4]],
   destination_size: Size<u32>,
-  order: ChannelOrder,
+  input: Input,
 ) -> Result<(), OpaqueResizeError> {
   match (
     source_size.width,
@@ -85,18 +108,24 @@ fn resize_with(
   let destination_pixels = destination
     .get_mut(..destination_length)
     .ok_or(OpaqueResizeError::DestinationLength)?;
-  let (blocks, tail) = source_pixels.as_chunks::<16>();
+  let order = match input {
+    Input::Premultiplied => ChannelOrder::Rgba,
+    Input::Opaque(order) => {
+      let (blocks, tail) = source_pixels.as_chunks::<16>();
 
-  let opaque = blocks.iter().all(|block| {
-    block
-      .iter()
-      .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
-      == OPAQUE_ALPHA
-  }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
+      let opaque = blocks.iter().all(|block| {
+        block
+          .iter()
+          .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
+          == OPAQUE_ALPHA
+      }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
 
-  (opaque)
-    .then_some(())
-    .ok_or_else(|| OpaqueResizeError::Translucent)?;
+      (opaque)
+        .then_some(())
+        .ok_or_else(|| OpaqueResizeError::Translucent)?;
+      order
+    }
+  };
 
   match (source_size == destination_size, order) {
     (true, ChannelOrder::Rgba) => {
@@ -451,7 +480,7 @@ mod tests {
           source_size,
           &mut expected,
           destination_size,
-          order,
+          Input::Opaque(order),
         )?;
 
         let Ok(available) = Simd::available();
@@ -464,7 +493,7 @@ mod tests {
             source_size,
             &mut actual,
             destination_size,
-            order,
+            Input::Opaque(order),
           )?;
           assert_eq!(
             actual, expected,

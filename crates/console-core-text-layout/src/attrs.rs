@@ -6,7 +6,7 @@ use core::ops::Range;
 
 use crate::{CacheKeyFlags, Metrics};
 
-pub use fontdb::{Family, Stretch, Style, Weight};
+pub use console_core_font_database::{Family, Stretch, Style, Weight};
 
 #[derive(Clone, Copy, Debug, PartialOrd, Ord, Eq, Hash, PartialEq)]
 pub struct Color(pub u32);

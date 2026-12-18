@@ -166,6 +166,16 @@ impl Presentations {
     Ok(())
   }
 
+  pub(super) fn take_completed(&mut self) -> Result<Option<Vec<Flip>>, Never> {
+    Ok(match &mut self.batch {
+      Batch::Submitted(events) => match events.as_slice() {
+        [] => None,
+        [_, ..] => Some(core::mem::take(events)),
+      },
+      Batch::Idle | Batch::Aborted => None,
+    })
+  }
+
   pub(super) fn finish_batch(&mut self) -> Result<Option<Vec<Flip>>, Never> {
     let Ok(progress) = self.progress();
 
@@ -197,6 +207,30 @@ impl Presentations {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn fast_controller_can_present_twice_before_slow_controller() -> Result<(), &'static str> {
+    let fast = drm::control::from_u32(1).ok_or("fast controller")?;
+    let slow = drm::control::from_u32(2).ok_or("slow controller")?;
+    let mut flips = Presentations::default();
+    let Ok(()) = flips.add(fast);
+    let Ok(()) = flips.add(slow);
+    let Ok(()) = flips.queued(slow, Slot::Second);
+
+    for (slot, sequence) in [(Slot::Second, 1), (Slot::First, 2)] {
+      let Ok(()) = flips.queued(fast, slot);
+      let Ok(()) = flips.complete(fast, Duration::ZERO, sequence);
+      let Ok(events) = flips.take_completed();
+      assert_eq!(events.as_deref().map(<[_]>::len), Some(1));
+      assert_eq!(flips.writable(slow), Ok(None));
+      assert_eq!(flips.take_completed(), Ok(None));
+    }
+
+    let Ok(()) = flips.complete(slow, Duration::ZERO, 1);
+    let Ok(events) = flips.finish_batch();
+    assert_eq!(events.and_then(|mut items| items.pop()).map(|item| item.controller), Some(slow));
+    Ok(())
+  }
 
   #[test]
   fn shared_scanout_does_not_consume_a_writable_software_slot() -> Result<(), &'static str> {

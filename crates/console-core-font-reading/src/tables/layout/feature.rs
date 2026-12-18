@@ -32,7 +32,7 @@ mod tests {
 
   #[test]
   fn feature_list_get() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::NOTOSERIF_AUTOHINT_SHAPING)?;
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING)?;
     let gsub = font.gsub()?;
     let feature_list = gsub.feature_list()?;
     assert_eq!(

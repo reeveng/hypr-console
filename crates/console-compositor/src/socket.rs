@@ -173,9 +173,10 @@ pub fn socket<CompositorConnection: Connection>(
   move |connection: &mut CompositorConnection| {
     let Ok(native) = connection.native_control();
 
-    match native {
-      Some(_endpoint) => return Err(Unplaced::UsesConsoleControl),
-      None => {}
+    match (native, which) {
+      (Some(endpoint), Socket::Events) => return Ok(endpoint.with_extension("events")),
+      (Some(_endpoint), Socket::Requests) => return Err(Unplaced::UsesConsoleControl),
+      (None, _) => {}
     }
 
     let locations = connection.locations();

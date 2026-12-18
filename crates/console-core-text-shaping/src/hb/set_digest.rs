@@ -1,4 +1,4 @@
-use read_fonts::tables::layout::CoverageTable;
+use console_core_font_reading::tables::layout::CoverageTable;
 
 type mask_t = u64;
 

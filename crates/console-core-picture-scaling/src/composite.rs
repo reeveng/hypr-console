@@ -11,6 +11,8 @@ use console_core_screen_orientation::PictureTransform;
 pub enum SourceAlpha {
   Opaque,
   Premultiplied,
+  #[doc = "Replace the visible region with the source over this opaque color in buffer channel order."]
+  PremultipliedOn([u8; 3]),
 }
 
 #[derive(Clone, Copy)]
@@ -98,10 +100,21 @@ pub fn composite_nearest(
 
   match source.alpha {
     SourceAlpha::Opaque => {
-      composite_rows(source, source_rows, destination, vertical, &samples, opaque)
+      composite_rows_opaque(source, source_rows, destination, vertical, &samples)
     }
     SourceAlpha::Premultiplied => {
-      composite_rows(source, source_rows, destination, vertical, &samples, over)
+      composite_rows_premultiplied(source, source_rows, destination, vertical, &samples, None)
+    }
+    SourceAlpha::PremultipliedOn([c0, c1, c2]) => {
+      let color = [c0, c1, c2, u8::MAX];
+      composite_rows_premultiplied(
+        source,
+        source_rows,
+        destination,
+        vertical,
+        &samples,
+        Some(color),
+      )
     }
   }
 }
@@ -115,60 +128,191 @@ pub struct SamplingAxis {
 
 enum Columns {
   Consecutive { first: u64, end: u64 },
+  Strided { first: u64, step: u64 },
   Sampled(Vec<u64>),
 }
 
 impl SamplingAxis {
   fn columns(&self, visible: u64) -> Result<Columns, Never> {
-    Ok(match (self.crop, self.length == u64::from(self.extent)) {
-      (None, true) => Columns::Consecutive {
-        first: self.offset,
-        end: self.offset.saturating_add(visible),
-      },
-      (None, false) | (Some(_), _) => Columns::Sampled(
-        (0..visible)
-          .map(|column| {
-            let Ok(sample) = self.source(column);
-            sample
-          })
-          .collect(),
-      ),
-    })
+    let extent = match self.crop {
+      Some(crop) => {
+        return Ok(Columns::Sampled(
+          (0..visible)
+            .map(|column| {
+              let Ok(sample) = self.cropped_sample(column, crop);
+
+              sample
+            })
+            .collect(),
+        ));
+      }
+      None => u64::from(self.extent),
+    };
+
+    match self.length.cmp(&extent) {
+      core::cmp::Ordering::Equal => {
+        return Ok(Columns::Consecutive {
+          first: self.offset,
+          end: self.offset.saturating_add(visible),
+        });
+      }
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
+    }
+
+    let exact_stride = match extent.checked_rem(self.length) {
+      Some(0) => extent.checked_div(self.length),
+      Some(_) | None => None,
+    };
+
+    match exact_stride {
+      Some(step @ 2..) => {
+        return Ok(Columns::Strided {
+          first: self.offset.saturating_mul(step),
+          step,
+        });
+      }
+      Some(0..=1) | None => {}
+    }
+
+    Ok(Columns::Sampled(
+      (0..visible)
+        .map(|column| {
+          let Ok(sample) = self.uncropped_sample(column);
+
+          sample
+        })
+        .collect(),
+    ))
   }
 
   pub fn source(&self, offset: u64) -> Result<u64, Never> {
+    match self.crop {
+      Some(crop) => self.cropped_sample(offset, crop),
+      None => self.uncropped_sample(offset),
+    }
+  }
+
+  fn cropped_sample(&self, offset: u64, (start, width): (f64, f64)) -> Result<u64, Never> {
     let position = self.offset.saturating_add(offset);
     let length = self.length.max(1);
     let last = self.extent.saturating_sub(1);
+    let Ok(distance) = position.float();
+    let Ok(span) = length.float();
+    let Ok(sample) = toward_zero_u32(start + width * (distance / span));
 
-    match self.crop {
-      Some((start, width)) => {
-        let Ok(distance) = position.float();
-        let Ok(span) = length.float();
-        let Ok(sample) = toward_zero_u32(start + width * (distance / span));
+    Ok(u64::from(sample.min(last)))
+  }
 
-        Ok(u64::from(sample.min(last)))
+  fn uncropped_sample(&self, offset: u64) -> Result<u64, Never> {
+    let position = self.offset.saturating_add(offset);
+
+    match self.length.cmp(&u64::from(self.extent)) {
+      core::cmp::Ordering::Equal => {
+        return Ok(position.min(u64::from(self.extent.saturating_sub(1))));
       }
-      None => {
-        let numerator = u128::from(position).wrapping_mul(u128::from(self.extent));
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
+    }
 
-        match numerator.checked_div(u128::from(length)) {
-          Some(sample) => fitted(sample.min(u128::from(last))),
-          None => Ok(0),
-        }
-      }
+    let length = self.length.max(1);
+    let last = self.extent.saturating_sub(1);
+    let numerator = u128::from(position).wrapping_mul(u128::from(self.extent));
+
+    match numerator.checked_div(u128::from(length)) {
+      Some(sample) => fitted(sample.min(u128::from(last))),
+      None => Ok(0),
     }
   }
 }
 
-fn composite_rows<'pixels>(
+fn composite_rows_opaque<'pixels>(
   source: CompositeSource<'_>,
   layout: RowLayout,
   destinations: impl Iterator<Item = &'pixels mut [u8]>,
   vertical: SamplingAxis,
   columns: &Columns,
-  write: impl Fn(&mut [u8; 4], [u8; 4]) -> Result<(), Never>,
 ) -> Result<(), RowLayoutError> {
+  match source.transform {
+    PictureTransform::NORMAL => {}
+    _transformed => {
+      return composite_transformed(source, destinations, vertical, columns, opaque);
+    }
+  }
+
+  let mut previous: Option<(u64, &[u8])> = None;
+
+  for (row, pixels) in (0..).zip(destinations) {
+    let Ok(source_row) = vertical.source(row);
+
+    match previous.filter(|(sample, _)| *sample == source_row) {
+      Some((_, painted)) => {
+        #[cfg_attr(
+          dylint_lib = "explicit056_no_hidden_panic_api",
+          expect(
+            explicit056_no_hidden_panic_api,
+            reason = "Both rows come from the same clipped RowLayout with equal widths"
+          )
+        )]
+        pixels.copy_from_slice(painted);
+        continue;
+      }
+      None => {}
+    }
+
+    let line = layout.row(source.pixels, source_row)?;
+    let (front, _) = line.as_chunks::<4>();
+    let (back, _) = pixels.as_chunks_mut::<4>();
+
+    match columns {
+      Columns::Consecutive { first, end } => {
+        let Ok(range) = indices(*first..*end);
+        let visible = front.get(range).ok_or(RowLayoutError::Bounds)?;
+
+        for (pixel, &sample) in back.iter_mut().zip(visible) {
+          let Ok(()) = opaque(pixel, sample);
+        }
+      }
+      Columns::Strided { first, step } => {
+        let Ok(start) = index(*first);
+        let Ok(stride) = index(*step);
+        let tail = front.get(start..).ok_or(RowLayoutError::Bounds)?;
+
+        for (pixel, chunk) in back.iter_mut().zip(tail.chunks(stride.max(1))) {
+          let &sample = chunk.first().ok_or(RowLayoutError::Bounds)?;
+          let Ok(()) = opaque(pixel, sample);
+        }
+      }
+      Columns::Sampled(samples) => {
+        for (pixel, &source_column) in back.iter_mut().zip(samples) {
+          let Ok(position) = index(source_column);
+          let &sample = front.get(position).ok_or(RowLayoutError::Bounds)?;
+          let Ok(()) = opaque(pixel, sample);
+        }
+      }
+    }
+
+    previous = Some((source_row, pixels));
+  }
+
+  Ok(())
+}
+
+fn composite_rows_premultiplied<'pixels>(
+  source: CompositeSource<'_>,
+  layout: RowLayout,
+  destinations: impl Iterator<Item = &'pixels mut [u8]>,
+  vertical: SamplingAxis,
+  columns: &Columns,
+  background: Option<[u8; 4]>,
+) -> Result<(), RowLayoutError> {
+  let write = |pixel: &mut [u8; 4], sample| {
+    match background {
+      Some(color) => *pixel = color,
+      None => {}
+    }
+
+    over(pixel, sample)
+  };
+
   match source.transform {
     PictureTransform::NORMAL => {}
     _transformed => return composite_transformed(source, destinations, vertical, columns, write),
@@ -184,16 +328,108 @@ fn composite_rows<'pixels>(
       Columns::Consecutive { first, end } => {
         let Ok(range) = indices(*first..*end);
         let visible = front.get(range).ok_or(RowLayoutError::Bounds)?;
+        let (src_blocks, src_tail) = visible.as_chunks::<8>();
+        let (dst_blocks, dst_tail) = back.as_chunks_mut::<8>();
 
-        for (pixel, &sample) in back.iter_mut().zip(visible) {
+        for (dst_block, src_block) in dst_blocks.iter_mut().zip(src_blocks) {
+          let Ok(()) = over_block(dst_block, src_block, background);
+        }
+
+        for (pixel, &sample) in dst_tail.iter_mut().zip(src_tail) {
+          let Ok(()) = write(pixel, sample);
+        }
+      }
+      Columns::Strided { first, step } => {
+        let Ok(start) = index(*first);
+        let Ok(stride) = index(*step);
+        let tail = front.get(start..).ok_or(RowLayoutError::Bounds)?;
+
+        for (pixel, chunk) in back.iter_mut().zip(tail.chunks(stride.max(1))) {
+          let &sample = chunk.first().ok_or(RowLayoutError::Bounds)?;
           let Ok(()) = write(pixel, sample);
         }
       }
       Columns::Sampled(samples) => {
-        for (pixel, &column) in back.iter_mut().zip(samples) {
-          let Ok(source_column) = index(column);
-          let sample = front.get(source_column).ok_or(RowLayoutError::Bounds)?;
-          let Ok(()) = write(pixel, *sample);
+        for (pixel, &source_column) in back.iter_mut().zip(samples) {
+          let Ok(position) = index(source_column);
+          let &sample = front.get(position).ok_or(RowLayoutError::Bounds)?;
+          let Ok(()) = write(pixel, sample);
+        }
+      }
+    }
+  }
+
+  Ok(())
+}
+
+#[doc = "Blend eight packed pixels. For a byte product p, adding 128 to p and then adding the high byte of that sum before shifting rounds p / 255 exactly."]
+#[inline(always)]
+fn over_block(
+  destination: &mut [[u8; 4]; 8],
+  source: &[[u8; 4]; 8],
+  background: Option<[u8; 4]>,
+) -> Result<(), Never> {
+  let [
+    [_, _, _, a0],
+    [_, _, _, a1],
+    [_, _, _, a2],
+    [_, _, _, a3],
+    [_, _, _, a4],
+    [_, _, _, a5],
+    [_, _, _, a6],
+    [_, _, _, a7],
+  ] = *source;
+  let minimum = a0.min(a1).min(a2.min(a3)).min(a4.min(a5).min(a6.min(a7)));
+  let any_alpha = a0 | a1 | a2 | a3 | a4 | a5 | a6 | a7;
+
+  match (minimum, any_alpha) {
+    (u8::MAX, _) => *destination = *source,
+    (_, 0) => match background {
+      Some(color) => destination.fill(color),
+      None => {}
+    },
+    (_, _) => {
+      match background {
+        Some(color) => destination.fill(color),
+        None => {}
+      }
+
+      let inverse = source.map(|[_, _, _, alpha]| [u8::MAX.wrapping_sub(alpha); 4]);
+      let mut blended = *destination;
+
+      for ((channel, &front), &weight) in blended
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(source.as_flattened())
+        .zip(inverse.as_flattened())
+      {
+        let product = u16::from(*channel).wrapping_mul(u16::from(weight));
+        let rounded = product.wrapping_add(128);
+        let contribution = rounded
+          .wrapping_add(rounded.wrapping_shr(8))
+          .wrapping_shr(8);
+        let Ok(back) = fitted::<u16, u8>(contribution);
+        *channel = front.saturating_add(back);
+      }
+
+      match minimum {
+        0 => {}
+        1.. => {
+          for [_, _, _, alpha] in &mut blended {
+            *alpha = u8::MAX;
+          }
+
+          *destination = blended;
+          return Ok(());
+        }
+      }
+
+      for ((pixel, [first, second, third, _]), [_, _, _, alpha]) in
+        destination.iter_mut().zip(blended).zip(*source)
+      {
+        match alpha {
+          0 => {}
+          1.. => *pixel = [first, second, third, u8::MAX],
         }
       }
     }
@@ -211,28 +447,46 @@ fn composite_transformed<'pixels>(
 ) -> Result<(), RowLayoutError> {
   let (front, _) = source.pixels.as_chunks::<4>();
   let width = u64::from(source.size.width);
-  let (consecutive, sampled) = match columns {
-    Columns::Consecutive { first, end } => (*first..*end, [].as_slice()),
-    Columns::Sampled(samples) => (0..0, samples.as_slice()),
+  let sample_at = |column, y| {
+    let Ok(x) = fitted::<u64, u32>(column);
+    let Ok(stored) = source
+      .transform
+      .pixel_on_storage(source.size, Point { x, y });
+    let offset = u64::from(stored.y)
+      .wrapping_mul(width)
+      .wrapping_add(u64::from(stored.x));
+    let Ok(position) = index(offset);
+
+    front.get(position).copied().ok_or(RowLayoutError::Bounds)
   };
 
   for (row, pixels) in (0..).zip(destinations) {
     let Ok(height) = vertical.source(row);
     let Ok(y) = fitted::<u64, u32>(height);
     let (back, _) = pixels.as_chunks_mut::<4>();
-    let positions = consecutive.clone().chain(sampled.iter().copied());
 
-    for (pixel, column) in back.iter_mut().zip(positions) {
-      let Ok(x) = fitted::<u64, u32>(column);
-      let Ok(stored) = source
-        .transform
-        .pixel_on_storage(source.size, Point { x, y });
-      let offset = u64::from(stored.y)
-        .wrapping_mul(width)
-        .wrapping_add(u64::from(stored.x));
-      let Ok(position) = index(offset);
-      let sample = front.get(position).ok_or(RowLayoutError::Bounds)?;
-      let Ok(()) = write(pixel, *sample);
+    match columns {
+      Columns::Consecutive { first, end } => {
+        for (pixel, column) in back.iter_mut().zip(*first..*end) {
+          let sample = sample_at(column, y)?;
+          let Ok(()) = write(pixel, sample);
+        }
+      }
+      Columns::Strided { first, step } => {
+        let mut column = *first;
+
+        for pixel in back.iter_mut() {
+          let sample = sample_at(column, y)?;
+          let Ok(()) = write(pixel, sample);
+          column = column.saturating_add(*step);
+        }
+      }
+      Columns::Sampled(samples) => {
+        for (pixel, &column) in back.iter_mut().zip(samples) {
+          let sample = sample_at(column, y)?;
+          let Ok(()) = write(pixel, sample);
+        }
+      }
     }
   }
 
@@ -240,17 +494,25 @@ fn composite_transformed<'pixels>(
 }
 
 #[inline]
-fn opaque(destination: &mut [u8; 4], [first, second, third, _]: [u8; 4]) -> Result<(), Never> {
-  *destination = [first, second, third, 255];
+fn opaque(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
+  const ALPHA: u32 = u32::from_le_bytes([0, 0, 0, 255]);
+  *destination = (u32::from_le_bytes(sample) | ALPHA).to_le_bytes();
 
   Ok(())
 }
 
 #[inline]
-fn over(destination: &mut [u8; 4], [first, second, third, alpha]: [u8; 4]) -> Result<(), Never> {
+fn over(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
+  let [first, second, third, alpha] = sample;
+
   match alpha {
-    u8::MAX => return opaque(destination, [first, second, third, alpha]),
-    0..=254 => {}
+    u8::MAX => {
+      *destination = sample;
+
+      return Ok(());
+    }
+    0 => return Ok(()),
+    1..=254 => {}
   }
 
   let [back_first, back_second, back_third, _] = *destination;
@@ -359,6 +621,51 @@ mod tests {
   }
 
   #[test]
+  fn repeated_opaque_rows_respect_the_clip_and_padding() -> Result<(), RowLayoutError> {
+    let source = CompositeSource {
+      pixels: &[1, 2, 3, 0, 4, 5, 6, 0],
+      size: Size {
+        width: 1,
+        height: 2,
+      },
+      transform: PictureTransform::NORMAL,
+      crop: None,
+      alpha: SourceAlpha::Opaque,
+    };
+    let mut bytes = [99; 54];
+    let target = PixelTarget {
+      bytes: &mut bytes,
+      size: Size {
+        width: 2,
+        height: 6,
+      },
+      stride: 9,
+    };
+    let placement = Bounds {
+      x0: 0,
+      y0: 0,
+      x1: 2,
+      y1: 6,
+    };
+    let clip = Bounds {
+      x0: 1,
+      y0: 1,
+      x1: 2,
+      y1: 5,
+    };
+    composite_nearest(source, target, placement, clip)?;
+
+    let first = [99, 99, 99, 99, 1, 2, 3, 255, 99];
+    let last = [99, 99, 99, 99, 4, 5, 6, 255, 99];
+    assert_eq!(
+      bytes,
+      [[99; 9], first, first, last, last, [99; 9]].as_flattened()
+    );
+
+    Ok(())
+  }
+
+  #[test]
   fn an_offset_clip_uses_the_full_placement_and_preserves_odd_row_padding()
   -> Result<(), RowLayoutError> {
     let source = CompositeSource {
@@ -458,6 +765,113 @@ mod tests {
       Err(RowLayoutError::Bounds)
     );
     assert_eq!(complete, [99; 8]);
+
+    Ok(())
+  }
+
+  fn premultiplied_row() -> Result<Vec<u8>, Never> {
+    Ok(
+      (0u8..18)
+        .flat_map(|column| match column {
+          0..=7 => [column, 40, 80, u8::MAX],
+          8..=15 => [0, 0, 0, 0],
+          16 => [50, 20, 10, 128],
+          _ => [120, 90, 60, u8::MAX],
+        })
+        .collect(),
+    )
+  }
+
+  fn reference_row(pixels: &[u8], step: u32) -> Result<Vec<u8>, Never> {
+    let Ok(stride) = index(step);
+    let mut expected = Vec::new();
+
+    for &source in pixels.as_chunks::<4>().0.iter().step_by(stride.max(1)) {
+      let mut destination = [10, 20, 30, u8::MAX];
+      let Ok(()) = over(&mut destination, source);
+      expected.extend_from_slice(&destination);
+    }
+
+    Ok(expected)
+  }
+
+  #[test]
+  fn blended_blocks_match_pixel_over_for_every_alpha_and_background_channel() {
+    for alpha in 0..=u8::MAX {
+      let mut source = [[0; 4]; 8];
+
+      for (pixel, lane) in source.iter_mut().zip(0_u8..) {
+        *pixel = [
+          0,
+          alpha.wrapping_div(2),
+          u8::MAX,
+          alpha.wrapping_add(lane.wrapping_mul(37)),
+        ];
+      }
+
+      for back in 0..=u8::MAX {
+        let mut actual = [[back, back, back, back]; 8];
+        let mut expected = actual;
+
+        for (pixel, sample) in expected.iter_mut().zip(source) {
+          let Ok(()) = over(pixel, sample);
+        }
+
+        let Ok(()) = over_block(&mut actual, &source, None);
+        assert_eq!(actual, expected, "alpha {alpha}, background {back}");
+
+        let mut cleared = [[0x93; 4]; 8];
+        let Ok(()) = over_block(&mut cleared, &source, Some([back; 4]));
+        assert_eq!(cleared, expected, "alpha {alpha}, solid background {back}");
+      }
+    }
+  }
+
+  #[test]
+  fn premultiplied_blocks_and_strided_downsampling_match_pixel_over() -> Result<(), RowLayoutError>
+  {
+    let Ok(source_pixels) = premultiplied_row();
+    let source = CompositeSource {
+      pixels: &source_pixels,
+      size: Size {
+        width: 18,
+        height: 1,
+      },
+      transform: PictureTransform::NORMAL,
+      crop: None,
+      alpha: SourceAlpha::Premultiplied,
+    };
+
+    for (width, step) in [(18_u32, 1), (9, 2)] {
+      let Ok(expected) = reference_row(&source_pixels, step);
+      let Ok(length) = index(width);
+      let placement = Bounds {
+        x0: 0,
+        y0: 0,
+        x1: i64::from(width),
+        y1: 1,
+      };
+      let clip = Bounds {
+        x0: 0,
+        y0: 0,
+        x1: width,
+        y1: 1,
+      };
+
+      for (alpha, initial) in [
+        (SourceAlpha::Premultiplied, [10, 20, 30, u8::MAX]),
+        (SourceAlpha::PremultipliedOn([10, 20, 30]), [0x93; 4]),
+      ] {
+        let mut bytes = initial.repeat(length.min(18));
+        let target = PixelTarget {
+          bytes: &mut bytes,
+          size: Size { width, height: 1 },
+          stride: width.wrapping_mul(4),
+        };
+        composite_nearest(CompositeSource { alpha, ..source }, target, placement, clip)?;
+        assert_eq!(bytes, expected);
+      }
+    }
 
     Ok(())
   }

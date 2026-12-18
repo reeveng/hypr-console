@@ -28,6 +28,7 @@ const LINEAR_MODIFIER: u64 = 0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {
+  Xrgb2101010,
   BlueGreenRedUnused,
   BlueGreenRedAlpha,
   RedGreenBlueUnused,
@@ -37,6 +38,7 @@ pub enum Format {
 impl Format {
   fn from_code(code: u32) -> Result<Option<Self>, Never> {
     Ok(match &code.to_le_bytes() {
+      b"XR30" => Some(Self::Xrgb2101010),
       b"XR24" => Some(Self::BlueGreenRedUnused),
       b"AR24" => Some(Self::BlueGreenRedAlpha),
       b"XB24" => Some(Self::RedGreenBlueUnused),
@@ -47,6 +49,7 @@ impl Format {
 
   fn code(self) -> Result<u32, Never> {
     Ok(u32::from_le_bytes(match self {
+      Self::Xrgb2101010 => *b"XR30",
       Self::BlueGreenRedUnused => *b"XR24",
       Self::BlueGreenRedAlpha => *b"AR24",
       Self::RedGreenBlueUnused => *b"XB24",
@@ -56,7 +59,9 @@ impl Format {
 
   fn pixel_format(self) -> Result<PixelFormat, Never> {
     Ok(match self {
-      Self::BlueGreenRedUnused | Self::RedGreenBlueUnused => PixelFormat::Opaque,
+      Self::Xrgb2101010 | Self::BlueGreenRedUnused | Self::RedGreenBlueUnused => {
+        PixelFormat::Opaque
+      }
       Self::BlueGreenRedAlpha | Self::RedGreenBlueAlpha => PixelFormat::Premultiplied,
     })
   }
@@ -84,7 +89,15 @@ pub trait Importer {
   fn import(&mut self, descriptor: OwnedFd, layout: Layout) -> io::Result<Box<dyn Pixels>>;
 }
 
+#[cfg(feature = "kms")]
+pub(crate) mod scanout;
+
 pub trait Pixels: Send + Sync {
+  #[cfg(feature = "kms")]
+  fn scanout_descriptor(&self) -> Result<Option<std::os::fd::BorrowedFd<'_>>, Never> {
+    Ok(None)
+  }
+
   #[doc = "Wait for the buffer producer and return an owned, tightly packed snapshot in the source channel and row order. Returning ends access to the client buffer."]
   fn snapshot(&self) -> io::Result<Vec<u8>>;
 }
@@ -146,7 +159,11 @@ pub enum Snapshot {
   OtherBuffer,
 }
 
-pub fn snapshot(buffer: &WlBuffer) -> Result<Snapshot, Never> {
+pub fn snapshot(
+  buffer: &WlBuffer,
+  encoding: crate::desktop::color::Encoding,
+  conversion: &crate::desktop::color::Conversion,
+) -> Result<Snapshot, Never> {
   let imported = match buffer.data::<ResourceBuffer>() {
     Some(ResourceBuffer::Imported(imported)) => imported,
     Some(ResourceBuffer::Rejected) => return Ok(Snapshot::Unavailable),
@@ -168,6 +185,13 @@ pub fn snapshot(buffer: &WlBuffer) -> Result<Snapshot, Never> {
       let Ok(()) = imported.layout.normalize(&mut pixels);
       let Ok(format) = imported.layout.format.pixel_format();
 
+      let Ok(()) = match imported.layout.format {
+        Format::Xrgb2101010 => conversion.unpack(encoding, &mut pixels),
+        Format::BlueGreenRedUnused
+        | Format::BlueGreenRedAlpha
+        | Format::RedGreenBlueUnused
+        | Format::RedGreenBlueAlpha => conversion.convert(encoding, &mut pixels, format),
+      };
       Ok(Snapshot::Frame(Frame {
         size: imported.layout.size,
         pixels,
@@ -203,7 +227,7 @@ impl Layout {
 
   fn normalize(self, pixels: &mut [u8]) -> Result<(), Never> {
     match self.format {
-      Format::BlueGreenRedUnused | Format::BlueGreenRedAlpha => {}
+      Format::Xrgb2101010 | Format::BlueGreenRedUnused | Format::BlueGreenRedAlpha => {}
       Format::RedGreenBlueUnused | Format::RedGreenBlueAlpha => {
         let (colors, _) = pixels.as_chunks_mut::<4>();
 

@@ -23,6 +23,9 @@ toplevel-mapping = [
 ]
 
 [dependencies]
+console-compositor-commands.workspace = true
+console-monitor = { workspace = true, features = ["serde"] }
+console-program-lifetime.workspace = true
 console-operating-system-processor-budget-local.workspace = true
 console-compositor-core.workspace = true
 console-applications.workspace = true

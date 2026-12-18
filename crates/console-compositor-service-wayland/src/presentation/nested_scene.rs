@@ -8,6 +8,7 @@ use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Rectangle, Size};
 use console_core_never::Never;
 use console_wayland::surface::retained::{Area, Retained};
+use console_wayland::surface::standing::{AnimationFrame, OpaqueUpload};
 use console_wayland::surface::{Surface, SurfaceError, Visible};
 use console_wayland::{Effect, scale::Scale};
 use std::io;
@@ -20,7 +21,8 @@ pub(super) struct Scene {
 
 struct Rendered {
   configuration: (Size<u32>, Scale),
-  revision: SceneRevision,
+  #[doc = "A directly uploaded frame has no retained scene to repair."]
+  revision: Option<SceneRevision>,
 }
 
 enum Repair {
@@ -52,7 +54,7 @@ impl Scene {
   pub(super) fn draw(
     &mut self,
     surface: &mut Surface,
-    desktop: &Desktop,
+    desktop: &mut Desktop,
     configuration: (Size<u32>, Scale),
     paint: Paint,
   ) -> Result<Visible, SurfaceError> {
@@ -60,6 +62,13 @@ impl Scene {
       Some(before) => Equality::from(before.configuration == configuration),
       None => Equality::Unequal,
     };
+
+    let Ok(frame) = surface.animation_frame();
+
+    match (unchanged, paint, frame) {
+      (Equality::Equal, Paint::Pending, AnimationFrame::Waiting) => return Ok(Visible::NotYet),
+      (Equality::Unequal, _, _) | (_, Paint::Current, _) | (_, _, AnimationFrame::Ready) => {}
+    }
 
     let submitted = match (unchanged, paint, self.submitted) {
       (Equality::Equal, Paint::Current, Visible::Yes) => Visible::Yes,
@@ -69,10 +78,7 @@ impl Scene {
         visible
       }
       (Equality::Unequal, _, _) | (Equality::Equal, Paint::Pending, _) => {
-        let draw = Surface::draw_retained_with(|retained, extent, scene: &mut Self| {
-          scene.update(retained, desktop, configuration, unchanged, extent)
-        });
-        let visible = draw.run(&mut (surface, &mut *self))?;
+        let visible = self.repaint(surface, desktop, configuration, unchanged)?;
 
         visible
       }
@@ -80,6 +86,69 @@ impl Scene {
     self.submitted = submitted;
 
     Ok(submitted)
+  }
+
+  fn repaint(
+    &mut self,
+    surface: &mut Surface,
+    desktop: &mut Desktop,
+    configuration: (Size<u32>, Scale),
+    unchanged: Equality,
+  ) -> Result<Visible, SurfaceError> {
+    let Ok(device) = configuration.1.device(configuration.0);
+    let Ok(opaque) = desktop.pending_opaque(device);
+
+    match opaque {
+      Some((source, offset)) => {
+        let uploaded = surface.perform(Surface::draw_opaque_paced(device, source, offset))?;
+
+        match uploaded {
+          OpaqueUpload::Submitted(snapshot) => {
+            let Ok(()) = desktop.uploaded(snapshot);
+            self.drawn = Some(Rendered {
+              configuration,
+              revision: None,
+            });
+            return Ok(Visible::Yes);
+          }
+          OpaqueUpload::Waiting => return Ok(Visible::NotYet),
+          OpaqueUpload::Unsupported => {}
+        }
+      }
+      None => {}
+    }
+
+    let Ok(pending) = desktop.pending_full_frame(device);
+    let Ok(()) = desktop.resolve_buffers();
+    let Ok(direct) = match pending {
+      Some(size) => direct_pixels(desktop, size),
+      None => Ok(None),
+    };
+
+    match direct {
+      Some(pixels) => {
+        let visible = surface.perform(Surface::draw_packed_paced(device, pixels))?;
+
+        match visible {
+          Visible::Yes => {
+            self.drawn = Some(Rendered {
+              configuration,
+              revision: None,
+            })
+          }
+          Visible::NotYet => {}
+        }
+
+        Ok(visible)
+      }
+      None => {
+        let draw = Surface::draw_retained_paced_with(|retained, extent, scene: &mut Self| {
+          scene.update(retained, desktop, configuration, unchanged, extent)
+        });
+
+        draw.run(&mut (surface, &mut *self))
+      }
+    }
   }
 
   fn update(
@@ -93,8 +162,12 @@ impl Scene {
     let Ok(display) = desktop.primary_display();
     let Ok(cursor) = desktop.cursor_image_on(display);
     let Ok(revision) = desktop.scene_revision(display, cursor);
-    let Ok(change) = match (&self.drawn, unchanged) {
-      (Some(before), Equality::Equal) => revision.changes(&before.revision, extent),
+    let previous = self
+      .drawn
+      .as_ref()
+      .and_then(|frame| frame.revision.as_ref());
+    let Ok(change) = match (previous, unchanged) {
+      (Some(before), Equality::Equal) => revision.changes(before, extent),
       (_, Equality::Unequal) | (None, Equality::Equal) => Ok(SceneDamage::Full),
     };
     let logical = display.geometry.logical;
@@ -161,11 +234,29 @@ impl Scene {
 
     self.drawn = Some(Rendered {
       configuration,
-      revision,
+      revision: Some(revision),
     });
 
     Ok(())
   }
+}
+
+fn direct_pixels(desktop: &Desktop, extent: Size<u32>) -> Result<Option<&[u8]>, Never> {
+  let Ok(display) = desktop.primary_display();
+  let Ok(cursor) = desktop.cursor_image_on(display);
+
+  match (cursor, desktop.gains) {
+    (super::CursorImage::Hidden, [256, 256, 256]) => {}
+    _ => return Ok(None),
+  }
+
+  let Ok(source) = super::packed_output(desktop, display, super::Audience::Display);
+  let frame = match source.filter(|frame| frame.size == extent) {
+    Some(frame) => frame,
+    None => return Ok(None),
+  };
+
+  frame.opaque_pixels()
 }
 
 impl Repair {

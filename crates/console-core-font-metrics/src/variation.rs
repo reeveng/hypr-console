@@ -2,7 +2,7 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::avar::Avar,
   tables::fvar::{self, Fvar},
@@ -155,8 +155,8 @@ impl<'a> AxisCollection<'a> {
   /// ```rust
   /// # use console_core_font_metrics::prelude::*;
   /// # fn wrapper(font: &FontRef) {
-  /// let opsz = Tag::new(b"opsz");
-  /// assert_eq!(({ let Ok(value) = font.axes(); value }).get_by_tag(opsz).unwrap().tag(), opsz);
+  /// let Ok(opsz) = Tag::new(b"opsz");
+  /// assert_eq!(font.axes().get_by_tag(opsz).map(|axis| axis.tag()), Some(opsz));
   /// # }
   /// ```
   pub fn get_by_tag(&self, tag: Tag) -> Option<Axis> {
@@ -179,7 +179,7 @@ impl<'a> AxisCollection<'a> {
   /// ```rust
   /// # use console_core_font_metrics::prelude::*;
   /// # fn wrapper(font: &FontRef) {
-  /// let location = ({ let Ok(value) = font.axes(); value }).location([("wght", 250.0), ("wdth", 75.0)]);
+  /// let location = font.axes().location([("wght", 250.0), ("wdth", 75.0)]);
   /// # }
   /// ```
   pub fn location<I>(&self, settings: I) -> Location
@@ -210,7 +210,7 @@ impl<'a> AxisCollection<'a> {
   /// ```rust
   /// # use console_core_font_metrics::prelude::*;
   /// # fn wrapper(font: &FontRef) {
-  /// let axes = ({ let Ok(value) = font.axes(); value });
+  /// let axes = font.axes();
   /// let mut location = vec![NormalizedCoord::default(); axes.len()];
   /// axes.location_to_slice([("wght", 250.0), ("wdth", 75.0)], &mut location);
   /// # }
@@ -261,7 +261,7 @@ impl<'a> AxisCollection<'a> {
   /// # fn wrapper(font: &FontRef) {
   /// // Assuming a font contains a single "wght" (weight) axis with range
   /// // 100-900:
-  /// let axes = ({ let Ok(value) = font.axes(); value });
+  /// let axes = font.axes();
   /// let filtered: Vec<_> = axes
   ///     .filter([("wght", 400.0), ("opsz", 100.0), ("wght", 1200.0)])
   ///     .collect();
@@ -454,10 +454,10 @@ impl<'a> NamedInstanceCollection<'a> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::MetadataProvider as _;
-  use font_test_data::VAZIRMATN_VAR;
-  use read_fonts::FontRef;
-  use std::str::FromStr;
+  use crate::MetadataProvider;
+  use console_core_font_fixtures::VAZIRMATN_VAR;
+  use console_core_font_reading::FontRef;
+  use core::str::FromStr;
 
   #[test]
   fn axis() {

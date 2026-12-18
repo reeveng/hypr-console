@@ -1,6 +1,6 @@
 //! Primary attributes typically used for font classification and selection.
 
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::{
     head::{Head, MacStyle},
@@ -46,12 +46,12 @@ impl Attributes {
 
     let Ok(fs_selection) = os2.fs_selection();
     let Ok(contains) = fs_selection.contains(SelectionFlags::ITALIC);
-    let style = match (contains == read_fonts::Presence::Present) {
+    let style = match (contains == console_core_font_reading::Presence::Present) {
       true => Style::Italic,
       false => {
         let Ok(fs_selection_contains) = fs_selection.contains(SelectionFlags::OBLIQUE);
 
-        match (fs_selection_contains == read_fonts::Presence::Present) {
+        match (fs_selection_contains == console_core_font_reading::Presence::Present) {
           true => {
             let angle = post.map(|post| {
               ({
@@ -80,13 +80,13 @@ impl Attributes {
     let Ok(mac_style) = head.mac_style();
     let Ok(italic) = mac_style.contains(MacStyle::ITALIC);
     let style = match italic {
-      read_fonts::Presence::Present => Style::Italic,
-      read_fonts::Presence::Absent => Default::default(),
+      console_core_font_reading::Presence::Present => Style::Italic,
+      console_core_font_reading::Presence::Absent => Default::default(),
     };
     let Ok(bold) = mac_style.contains(MacStyle::BOLD);
     let weight = match bold {
-      read_fonts::Presence::Present => Weight::BOLD,
-      read_fonts::Presence::Absent => Default::default(),
+      console_core_font_reading::Presence::Present => Weight::BOLD,
+      console_core_font_reading::Presence::Absent => Default::default(),
     };
     Self {
       stretch: Stretch::default(),
@@ -265,7 +265,7 @@ mod tests {
 
   #[test]
   fn missing_os2() {
-    let font = FontRef::new(font_test_data::CMAP12_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1).unwrap();
     let attrs = font.attributes();
     assert_eq!(attrs.stretch, Stretch::NORMAL);
     assert_eq!(attrs.style, Style::Italic);
@@ -274,7 +274,7 @@ mod tests {
 
   #[test]
   fn so_stylish() {
-    let font = FontRef::new(font_test_data::CMAP14_FONT1).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1).unwrap();
     let attrs = font.attributes();
     assert_eq!(attrs.stretch, Stretch::SEMI_CONDENSED);
     assert_eq!(attrs.style, Style::Oblique(Some(-14.0)));

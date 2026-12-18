@@ -235,7 +235,7 @@ mod tests {
 
   #[test]
   fn segment_maps() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let avar = font.avar()?;
     assert_eq!(avar.axis_count(), Ok(1));
     let expected_segment_maps = &[vec![
@@ -318,7 +318,7 @@ mod tests {
       }),
     ];
 
-    let data = font_test_data::be_buffer! { (MajorMinor::VERSION_1_0), (0u16), (2u16), (3u16), (..match segment_one_maps { [_explicit_element, ..] => _explicit_element }), (..match segment_one_maps { [_, _explicit_element, ..] => _explicit_element }), (..match segment_one_maps { [_, _, _explicit_element, ..] => _explicit_element }), (2u16), (..match segment_two_maps { [_explicit_element, ..] => _explicit_element }), (..match segment_two_maps { [_, _explicit_element, ..] => _explicit_element }) };
+    let data = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_0), (0u16), (2u16), (3u16), (..match segment_one_maps { [_explicit_element, ..] => _explicit_element }), (..match segment_one_maps { [_, _explicit_element, ..] => _explicit_element }), (..match segment_one_maps { [_, _, _explicit_element, ..] => _explicit_element }), (2u16), (..match segment_two_maps { [_explicit_element, ..] => _explicit_element }), (..match segment_two_maps { [_, _explicit_element, ..] => _explicit_element }) };
 
     let avar = super::Avar::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
@@ -364,7 +364,7 @@ mod tests {
 
   #[test]
   fn piecewise_linear() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR)?;
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR)?;
     let avar = font.avar()?;
     let Ok(axis_segment_maps) = avar.axis_segment_maps();
     let segment_map = crate::test_support::fixture_value(
@@ -402,7 +402,7 @@ mod tests {
 
   #[test]
   fn avar2() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::AVAR2_CHECKER)?;
+    let font = FontRef::new(console_core_font_fixtures::AVAR2_CHECKER)?;
     let avar = font.avar()?;
     assert_eq!(avar.version(), Ok(MajorMinor::VERSION_2_0));
     assert!(matches!(avar.axis_index_map_offset(), Ok(Some(_))));
@@ -423,22 +423,22 @@ mod tests {
     let maps = [
       AxisValueMap {
         from_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::NEG_ONE),
         to_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::NEG_ONE),
       },
       AxisValueMap {
         from_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::ZERO),
         to_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from({
             let Ok(value) = F2Dot14::from_f32(-0.25);
             value
@@ -446,12 +446,12 @@ mod tests {
       },
       AxisValueMap {
         from_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::ZERO),
         to_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from({
             let Ok(value) = F2Dot14::from_f32(0.25);
             value
@@ -459,18 +459,18 @@ mod tests {
       },
       AxisValueMap {
         from_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::ONE),
         to_coordinate:
-          <::font_types::BigEndian<::font_types::F2Dot14> as ::core::convert::From<
-            ::font_types::F2Dot14,
+          <::console_core_font_types::BigEndian<::console_core_font_types::F2Dot14> as ::core::convert::From<
+            ::console_core_font_types::F2Dot14,
           >>::from(F2Dot14::ONE),
       },
     ];
     let segment_map = SegmentMaps {
       position_map_count:
-        <::font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
+        <::console_core_font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
           ::core::primitive::u16,
         >>::from({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(maps.len());

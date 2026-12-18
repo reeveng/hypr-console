@@ -18,7 +18,7 @@ mod storage;
 use crate::GlyphKind;
 use console_core_never::Never;
 
-use read_fonts::{
+use console_core_font_reading::{
   tables::glyf::bytecode::Instruction,
   types::{F2Dot14, F26Dot6, Point},
 };

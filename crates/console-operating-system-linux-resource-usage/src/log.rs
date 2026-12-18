@@ -1,6 +1,6 @@
 //! Read the Linux log with a fixed limit per record.
 
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use console_core_atomic_writes::{
@@ -10,6 +10,54 @@ use console_core_atomic_writes::{
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, of};
+
+#[doc = "Bound the work of opening Battery independently of the log lifetime."]
+#[must_use]
+pub fn recent_sleep<Files: FileSystem>(
+  at: &Path,
+) -> impl Effect<Option<console_resource_usage::Sleep>, io::Error, Files> {
+  move |files: &mut Files| {
+    let mut log = match files.open_read_only(at) {
+      Ok(log) => log,
+      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => return Ok(None),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+      },
+    };
+    sleep_in_tail(&mut log)
+  }
+}
+
+fn sleep_in_tail(
+  log: &mut (impl Read + Seek),
+) -> io::Result<Option<console_resource_usage::Sleep>> {
+  const LIMIT: u64 = 256 * 1024;
+  let end = log.seek(SeekFrom::End(0))?;
+  let start = end.saturating_sub(LIMIT);
+  log.seek(SeekFrom::Start(start))?;
+  let bound = end.min(LIMIT);
+  let Ok(length) = console_core_number_conversion::index(bound);
+  let mut bytes = Vec::with_capacity(length.min(262_144));
+  let copied = io::copy(&mut log.take(bound), &mut bytes)?;
+
+  match copied.cmp(&bound) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+      return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+    }
+  }
+
+  let records = match start {
+    0 => bytes.as_slice(),
+    _ => match bytes.splitn(2, |byte| *byte == b'\n').nth(1) {
+      Some(complete) => complete,
+      None => return Ok(None),
+    },
+  };
+  let Ok(moments) = read_moments(records);
+  let Ok(sleep) = console_resource_usage::last_battery_sleep(&moments);
+  Ok(sleep)
+}
 
 #[must_use]
 pub(super) fn read_log<Files: FileSystem>(
@@ -89,6 +137,22 @@ mod tests {
 
     assert_eq!(timestamps, [1, 4]);
 
+    Ok(())
+  }
+
+  #[test]
+  fn sleep_is_read_from_the_tail_in_capture_order() -> io::Result<()> {
+    let mut log = vec![b'x'; 300_000];
+    log.extend_from_slice(br#"
+{"at":3700,"up":3700,"slept":3598,"energy":11,"power":{"sample":"after_sleep","supply":"battery","boot":"a","monotonic_ns":102}}
+{"at":100,"up":100,"slept":0,"energy":12,"power":{"sample":"before_sleep","supply":"battery","boot":"a","monotonic_ns":100}}
+{"at":3800,"up":3800}
+"#);
+    let sleep = sleep_in_tail(&mut io::Cursor::new(log))?;
+    assert_eq!(
+      sleep.map(|s| s.asleep),
+      Some(console_resource_usage::Seconds(3598.0))
+    );
     Ok(())
   }
 

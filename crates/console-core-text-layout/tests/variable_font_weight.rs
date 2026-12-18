@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use console_core_text_layout::{
-  Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, fontdb,
+  Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, console_core_font_database,
 };
 
 #[test]
@@ -25,7 +25,7 @@ fn variable_font_all_weights_match() -> Result<(), Box<dyn std::error::Error>> {
     let Ok(metrics) = Metrics::new(16.0, console_core_text_layout::LineHeight(20.0));
     let Ok(mut buffer) = Buffer::new(&mut font_system, metrics);
 
-    let glyph_font_ids: Vec<fontdb::ID>;
+    let glyph_font_ids: Vec<console_core_font_database::ID>;
 
     {
       let Ok(mut buffer_2) = buffer.borrow_with(&mut font_system);

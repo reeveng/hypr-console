@@ -1117,3 +1117,74 @@ fn colored_glyphs_keep_red_and_blue_in_waylands_channel_order() -> Result<(), Bo
 
   Ok(())
 }
+
+#[test]
+fn replacing_a_frame_filters_premultiplied_channels_and_ignores_padding()
+-> Result<(), Box<dyn Error>> {
+  use console_core_shapes::Cropped;
+
+  let points = Size {
+    width: 3,
+    height: 2,
+  };
+
+  for device in [
+    points,
+    Size {
+      width: 8,
+      height: 5,
+    },
+    Size {
+      width: 49,
+      height: 33,
+    },
+    Size {
+      width: 2,
+      height: 1,
+    },
+  ] {
+    let source = Pixels {
+      width: points.width,
+      height: points.height,
+      stride: 13,
+      bytes: vec![
+        255, 0, 0, 0, 0, 255, 0, 127, 0, 0, 255, 255, 123, 15, 221, 100, 160, 255, 255, 255, 1,
+        23, 45, 98, 53,
+      ],
+    };
+    let frame = Frame { device, points };
+    let Ok(picture) = Picture::rectangular(Point::default(), points, source);
+    let Ok(area) = device.area();
+    let Ok(length) = index(area.saturating_mul(4));
+    let mut actual = vec![0x75; length.min(6468)];
+    let mut reference = actual.clone();
+    onto(&mut actual, frame, &[Shape::Picture(picture.clone())])?;
+    onto(
+      &mut reference,
+      frame,
+      &[Shape::Cropped(Cropped {
+        picture,
+        from: Point::default(),
+        seen: Size {
+          width: 3.0,
+          height: 2.0,
+        },
+      })],
+    )?;
+
+    let tolerance = u8::from(device != points);
+
+    for (got, expected) in actual.iter().zip(reference) {
+      assert!(
+        got.abs_diff(expected) <= tolerance,
+        "{device:?}: {got} vs {expected}"
+      );
+    }
+
+    for [r, g, b, a] in actual.as_chunks::<4>().0 {
+      assert!(r <= a && g <= a && b <= a);
+    }
+  }
+
+  Ok(())
+}

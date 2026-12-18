@@ -22,6 +22,7 @@ pub mod document_store;
 pub mod events;
 pub mod frame_mappings;
 pub mod heap;
+pub mod hibernation;
 pub mod interprocess_communication;
 pub mod interrupts;
 pub mod locking;

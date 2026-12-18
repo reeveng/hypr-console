@@ -3,7 +3,7 @@
 use super::metrics::BlueZones;
 use super::shape::{ShaperCoverageKind, VisitedLookupSet};
 use alloc::vec::Vec;
-use raw::types::{GlyphId, Tag};
+use console_core_font_reading::types::{GlyphId, Tag};
 
 /// Defines the script and style associated with a single glyph.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -506,13 +506,13 @@ include!("../../../../../generated/console-core-font-metrics/generated_autohint_
 #[cfg(test)]
 mod tests {
   use super::{super::shape::ShaperMode, *};
-  use crate::{FontRef, MetadataProvider, raw::TableProvider};
+  use crate::{FontRef, MetadataProvider, console_core_font_reading::TableProvider};
 
   /// Ensure that style mapping accurately applies the DIGIT bit to
   /// ASCII digit glyphs.
   #[test]
   fn capture_digit_styles() {
-    let font = FontRef::new(font_test_data::AHEM).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::AHEM).unwrap();
     let shaper = Shaper::new(&font, ShaperMode::Nominal);
     let num_glyphs = ({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
@@ -638,7 +638,7 @@ mod tests {
       (96, Some(("Adlam", true))),
       (97, Some(("Adlam", false))),
     ];
-    check_styles(font_test_data::AUTOHINT_CMAP, ShaperMode::Nominal, expected);
+    check_styles(console_core_font_fixtures::AUTOHINT_CMAP, ShaperMode::Nominal, expected);
   }
 
   #[test]
@@ -655,7 +655,7 @@ mod tests {
       (8, Some(("Latin small capitals from capitals", false))),
     ];
     check_styles(
-      font_test_data::NOTOSERIF_AUTOHINT_SHAPING,
+      console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING,
       ShaperMode::BestEffort,
       expected,
     );

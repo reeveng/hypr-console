@@ -74,7 +74,6 @@ use console_core_time::Duration;
 use console_waiting::clock::SystemMonotonicClock;
 use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -269,34 +268,11 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
   })
 }
 
-fn read(handle: &mut File) -> Result<String, Never> {
-  let mut said = String::new();
-  let metadata = match filesystem::file_metadata().run(&mut &*handle) {
-    Ok(information) => information,
-    Err(_the_lock_is_gone) => return Ok(said),
-  };
-
-  let regular = match metadata.is_file().then_some(handle) {
-    Some(file) => file,
-    None => return Ok(said),
-  };
-
-  match regular.seek(SeekFrom::Start(0)) {
-    Ok(_start) => {}
-    Err(_the_lock_cannot_be_read) => return Ok(said),
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "this is a regular local lock file and reads at most 4096 bytes"
-    )
-  )]
-  let _a_short_lock_record_can_still_name_its_owner =
-    regular.take(4096).read_to_string(&mut said);
-
-  Ok(said)
+fn read(mut handle: &File) -> Result<String, Never> {
+  Ok(match filesystem::read_lock_record::<4096>().run(&mut handle) {
+    Ok(record) => record,
+    Err(_record_cannot_be_read) => String::new(),
+  })
 }
 
 fn write_owner(handle: &mut File, name: &str) -> Result<(), Never> {
@@ -361,7 +337,7 @@ pub fn console_put_away() -> Result<Away, Never> {
 }
 
 fn told_to_go(where_: &Path) -> Result<Away, Never> {
-  let mut handle =
+  let handle =
     match LocalFiles::run(filesystem::open_lock_record(where_, LockRecord::Existing)) {
       Ok(handle) => handle,
       Err(_unreadable) => return Ok(Away::None),
@@ -374,7 +350,7 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
     Took::Not => {}
   }
 
-  let Ok(said) = read(&mut handle);
+  let Ok(said) = read(&handle);
   let Ok(resident) = resident_door(&said);
 
   match resident.map(|_| dismiss_resident()) {
@@ -497,7 +473,7 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     Took::Not => {}
   }
 
-  let Ok(said) = read(&mut handle);
+  let Ok(said) = read(&handle);
   let Ok(resident) = resident_door(&said);
 
   match resident {

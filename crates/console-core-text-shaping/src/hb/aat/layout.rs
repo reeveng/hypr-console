@@ -5,7 +5,7 @@ use super::{layout_kerx_table, layout_morx_table, layout_trak_table};
 use crate::Feature;
 use crate::hb::aat::layout_common::{AatApplyContext, HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED};
 use crate::hb::{
-  GlyphInfo, Tag, buffer::hb_buffer_t, face::Scale, hb_font_t, ot_shape_plan::ShapePlan,
+  GlyphInfo, Tag, buffer::hb_buffer_t, face::Scale, Shaper, ot_shape_plan::ShapePlan,
 };
 
 pub type FeatureType = u8;
@@ -466,7 +466,7 @@ pub const DELETED_GLYPH: u32 = 0xFFFF;
 #[doc(alias = "hb_aat_layout_substitute")]
 pub fn substitute(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   buffer: &mut hb_buffer_t,
   features: &[Feature],
 ) {
@@ -513,7 +513,7 @@ pub fn remove_deleted_glyphs(buffer: &mut hb_buffer_t) {
 ///
 /// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout.cc#L363>
 #[doc(alias = "hb_aat_layout_position")]
-pub fn position(plan: &ShapePlan, face: &hb_font_t, scale: Scale, buffer: &mut hb_buffer_t) {
+pub fn position(plan: &ShapePlan, face: &Shaper, scale: Scale, buffer: &mut hb_buffer_t) {
   let mut c = AatApplyContext::new(plan, face, scale, buffer);
   layout_kerx_table::apply(&mut c);
 }
@@ -524,7 +524,7 @@ pub fn position(plan: &ShapePlan, face: &hb_font_t, scale: Scale, buffer: &mut h
 #[doc(alias = "hb_aat_layout_track")]
 pub fn track(
   plan: &ShapePlan,
-  face: &hb_font_t,
+  face: &Shaper,
   scale: Scale,
   point_size: Option<f32>,
   buffer: &mut hb_buffer_t,

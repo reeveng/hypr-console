@@ -373,7 +373,10 @@ impl Patch {
     let Ok(top) = index(rows.top);
     let Ok(height) = index(rows.height);
     let Ok(bytes) = index(rows.wide.saturating_mul(u64::from(rows.height)));
-    let mut patch = Vec::with_capacity(bytes.min(pixels.len()));
+    let mut patch = Vec::new();
+    patch
+      .try_reserve_exact(bytes.min(pixels.len()))
+      .map_err(io::Error::other)?;
 
     for line in pixels.chunks_exact(stride.max(1)).skip(top).take(height) {
       let span = rows.span(line)?;
@@ -422,7 +425,9 @@ impl Patch {
     crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))
   }
 
-  fn apply(&self, size: Size<u32>, pixels: &mut [u8]) -> io::Result<()> {
+  #[doc = "Restore the captured rectangle into a full frame, preserving all other pixels."]
+  pub fn apply(&self, size: Size<u32>, pixels: &mut [u8]) -> io::Result<()> {
+    require_size(size, pixels)?;
     let rows = self.area.rows(size)?;
     let Ok(stride) = index(rows.stride);
     let Ok(top) = index(rows.top);
@@ -679,6 +684,20 @@ impl Ownership {
   }
 }
 
+enum PartialUpload {
+  ContiguousBand,
+  PerRow,
+}
+
+impl From<bool> for PartialUpload {
+  fn from(coalesce: bool) -> Self {
+    match coalesce {
+      true => Self::ContiguousBand,
+      false => Self::PerRow,
+    }
+  }
+}
+
 #[derive(Default)]
 pub struct Retained {
   size: Size<u32>,
@@ -687,6 +706,13 @@ pub struct Retained {
 }
 
 impl Retained {
+  #[doc = "Keep the revision sequence so a spare cannot match a new scene by accident."]
+  pub(super) fn discard(&mut self) -> Result<(), Never> {
+    self.size = Size::default();
+    self.pixels.clear();
+    self.invalidate(Change::Full)
+  }
+
   pub(super) fn inherit(
     &mut self,
     device: Size<u32>,
@@ -831,23 +857,42 @@ impl Retained {
       Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))?,
       Change::Partial(area) => {
         let rows = area.rows(self.size)?;
-        let Ok(stride) = index(rows.stride);
-        let Ok(top) = index(rows.top);
-        let Ok(height) = index(rows.height);
-        let sources = self
-          .pixels
-          .chunks_exact(stride.max(1))
-          .enumerate()
-          .skip(top)
-          .take(height);
+        let coalesce = PartialUpload::from(
+          rows.height > 1 && rows.wide.saturating_mul(4) >= rows.stride.saturating_mul(3),
+        );
 
-        for (row, source) in sources {
-          let pixels = rows.span(source)?;
-          let Ok(row_index) = fixed_index(row);
-          let offset = row_index
-            .saturating_mul(rows.stride)
-            .saturating_add(rows.left);
-          crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
+        match coalesce {
+          PartialUpload::ContiguousBand => {
+            let start = u64::from(rows.top).saturating_mul(rows.stride);
+            let length = u64::from(rows.height).saturating_mul(rows.stride);
+            let Ok(from) = index(start);
+            let Ok(to) = index(start.saturating_add(length));
+            let band = match self.pixels.get(from..to) {
+              Some(band) => band,
+              None => return invalid_pixels(),
+            };
+            crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(band, start))?;
+          }
+          PartialUpload::PerRow => {
+            let Ok(stride) = index(rows.stride);
+            let Ok(top) = index(rows.top);
+            let Ok(height) = index(rows.height);
+            let sources = self
+              .pixels
+              .chunks_exact(stride.max(1))
+              .enumerate()
+              .skip(top)
+              .take(height);
+
+            for (row, source) in sources {
+              let pixels = rows.span(source)?;
+              let Ok(row_index) = fixed_index(row);
+              let offset = row_index
+                .saturating_mul(rows.stride)
+                .saturating_add(rows.left);
+              crate::memory::LocalSharedMemory::run(buffer.write_pixels_at(pixels, offset))?;
+            }
+          }
         }
       }
     }
@@ -876,6 +921,51 @@ impl Retained {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_patch_rejects_a_truncated_frame_before_writing() -> io::Result<()> {
+    let size = Size {
+      width: 2,
+      height: 2,
+    };
+    let area = Area {
+      left: 0,
+      top: 0,
+      right: 1,
+      bottom: 1,
+    };
+    let patch = Patch::extract(size, &[7; 16], area)?;
+    let mut short = [0; 15];
+    assert!(
+      matches!(patch.apply(size, &mut short), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
+    );
+    assert_eq!(short, [0; 15]);
+    Ok(())
+  }
+
+  #[test]
+  fn a_spare_from_before_a_packed_upload_cannot_match_the_next_scene() -> io::Result<()> {
+    let size = Size {
+      width: 4,
+      height: 2,
+    };
+    let mut retained = Retained::default();
+    let mut spare = retained.inherit(size, vec![7; 32])?;
+    let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
+    crate::memory::LocalSharedMemory::run(destination.write_pixels(&[7; 32]))?;
+
+    let Ok(()) = retained.discard();
+    let Ok(empty) = retained.size();
+    assert_eq!(empty, Size::default());
+    let _next = retained.inherit(size, vec![19; 32])?;
+    let damage = retained.prepare(&destination, &mut spare, BufferRevision::default())?;
+    let mut actual = [0; 32];
+    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
+    assert_eq!(damage, Change::Full);
+    assert_eq!(actual, [19; 32]);
+
+    Ok(())
+  }
 
   #[test]
   fn adopting_a_displayed_frame_keeps_the_first_update_damage_local() -> io::Result<()> {

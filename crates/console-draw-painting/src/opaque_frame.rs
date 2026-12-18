@@ -17,19 +17,10 @@ pub(super) fn paint(
   frame: Frame,
   picture: &Picture<&Pixels>,
 ) -> Result<OpaquePaint, Never> {
-  let rectangle = match picture.geometry {
-    PictureGeometry::Rectangle(rectangle) => rectangle,
-    PictureGeometry::Circle(_) | PictureGeometry::Triangle(_) => {
-      return Ok(OpaquePaint::Fallback);
-    }
-  };
+  let Ok(covered) = covers(frame, picture);
   let source = picture.pixels;
-  let Ok(points) = frame.points.map(f64::from);
-  let fits = rectangle.origin == Point::default()
-    && rectangle.size == points
-    && frame.points.width != 0
-    && frame.points.height != 0
-    && source.width.checked_mul(4) == Some(source.stride);
+  let fits =
+    matches!(covered, FastPath::Available) && source.width.checked_mul(4) == Some(source.stride);
 
   match FastPath::from(fits) {
     FastPath::Available => {}
@@ -54,4 +45,22 @@ pub(super) fn paint(
     Ok(()) => OpaquePaint::Painted,
     Err(_incompatible_pixels) => OpaquePaint::Fallback,
   })
+}
+
+pub(super) fn covers(frame: Frame, picture: &Picture<&Pixels>) -> Result<FastPath, Never> {
+  let rectangle = match picture.geometry {
+    PictureGeometry::Rectangle(rectangle) => rectangle,
+    PictureGeometry::Circle(_) | PictureGeometry::Triangle(_) => {
+      return Ok(FastPath::Fallback);
+    }
+  };
+  let source = picture.pixels;
+  let Ok(points) = frame.points.map(f64::from);
+  let fits = rectangle.origin == Point::default()
+    && rectangle.size == points
+    && frame.points.width != 0
+    && frame.points.height != 0
+    && source.width != 0
+    && source.height != 0;
+  Ok(FastPath::from(fits))
 }

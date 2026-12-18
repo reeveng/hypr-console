@@ -2,13 +2,13 @@
 
 include!("../../../../generated/console-core-font-reading/generated_ift.rs");
 
-use std::str;
+use core::str;
 
-pub const IFT_TAG: font_types::Tag = {
+pub const IFT_TAG: console_core_font_types::Tag = {
   let Ok(value) = Tag::new(b"IFT ");
   value
 };
-pub const IFTX_TAG: font_types::Tag = {
+pub const IFTX_TAG: console_core_font_types::Tag = {
   let Ok(value) = Tag::new(b"IFTX");
   value
 };
@@ -87,16 +87,16 @@ impl TryFrom<MatchModeAndCount> for u64 {
   }
 }
 
-impl font_types::Scalar for MatchModeAndCount {
-  type Raw = <u8 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for MatchModeAndCount {
+  type Raw = <u8 as console_core_font_types::Scalar>::Raw;
 
-  fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+  fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
     let Ok(value_1) = self.0.to_raw();
 
     Ok(value_1)
   }
 
-  fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+  fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
     let t = <u8>::from_raw(raw);
     let Ok(value_2) = t;
 
@@ -158,11 +158,11 @@ impl CompatibilityId {
 impl Scalar for CompatibilityId {
   type Raw = [u8; 16];
 
-  fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+  fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
     Ok(CompatibilityId(raw))
   }
 
-  fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+  fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
     Ok(self.0)
   }
 }
@@ -471,7 +471,7 @@ impl Iterator for GidToEntryIter<'_> {
     }
     .map(|entry_index| {
       (
-        <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(cur_gid),
+        <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(cur_gid),
         entry_index.0,
       )
     })
@@ -622,7 +622,7 @@ mod tests {
 
   #[test]
   fn format_1_gid_to_u8_entry_iter() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::simple_format1()?;
+    let data = console_core_font_fixtures::ift::simple_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -646,15 +646,15 @@ mod tests {
       entries,
       vec![
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(1u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(1u32),
           2
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(2u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(2u32),
           1
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(4u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(4u32),
           1
         )
       ]
@@ -666,7 +666,7 @@ mod tests {
   #[test]
   fn format_1_gid_to_u16_entry_iter() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let data = font_test_data::ift::u16_entries_format1()?;
+    let data = console_core_font_fixtures::ift::u16_entries_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -690,23 +690,23 @@ mod tests {
       entries,
       vec![
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(2u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(2u32),
           0x50
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(3u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(3u32),
           0x51
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(4u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(4u32),
           0x12c
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(5u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(5u32),
           0x12c
         ),
         (
-          <::font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(6u32),
+          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(6u32),
           0x50
         )
       ]
@@ -717,7 +717,7 @@ mod tests {
 
   #[test]
   fn format_1_feature_map() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::feature_map_format1()?;
+    let data = console_core_font_fixtures::ift::feature_map_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -797,7 +797,7 @@ mod tests {
   #[test]
   fn format_1_get_charstrings_offset() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let data = font_test_data::ift::simple_format1()?;
+    let data = console_core_font_fixtures::ift::simple_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -818,7 +818,7 @@ mod tests {
     assert_eq!(map.cff_charstrings_offset(), Ok(None));
     assert_eq!(map.cff2_charstrings_offset(), Ok(None));
 
-    let data_2 = font_test_data::ift::simple_format1_with_one_charstrings_offset()?;
+    let data_2 = console_core_font_fixtures::ift::simple_format1_with_one_charstrings_offset()?;
     let table_2 = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data_2);
@@ -839,7 +839,7 @@ mod tests {
     assert_eq!(map_2.cff_charstrings_offset(), Ok(Some(456)));
     assert_eq!(map_2.cff2_charstrings_offset(), Ok(None));
 
-    let data_3 = font_test_data::ift::simple_format1_with_two_charstrings_offsets()?;
+    let data_3 = console_core_font_fixtures::ift::simple_format1_with_two_charstrings_offsets()?;
     let table_3 = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data_3);
@@ -866,7 +866,7 @@ mod tests {
   #[test]
   fn format_2_get_charstrings_offset() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let data = font_test_data::ift::codepoints_only_format2()?;
+    let data = console_core_font_fixtures::ift::codepoints_only_format2()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -887,7 +887,7 @@ mod tests {
     assert_eq!(map.cff_charstrings_offset(), Ok(None));
     assert_eq!(map.cff2_charstrings_offset(), Ok(None));
 
-    let data_2 = font_test_data::ift::format2_with_one_charstrings_offset()?;
+    let data_2 = console_core_font_fixtures::ift::format2_with_one_charstrings_offset()?;
     let table_2 = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data_2);
@@ -908,7 +908,7 @@ mod tests {
     assert_eq!(map_2.cff_charstrings_offset(), Ok(Some(456)));
     assert_eq!(map_2.cff2_charstrings_offset(), Ok(None));
 
-    let data_3 = font_test_data::ift::format2_with_two_charstrings_offset()?;
+    let data_3 = console_core_font_fixtures::ift::format2_with_two_charstrings_offset()?;
     let table_3 = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data_3);
@@ -934,7 +934,7 @@ mod tests {
 
   #[test]
   fn invalid_format_number() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut data = font_test_data::ift::codepoints_only_format2()?;
+    let mut data = console_core_font_fixtures::ift::codepoints_only_format2()?;
     data.write_at("format", 3u8)?;
 
     let err = match Ift::read({
@@ -956,7 +956,7 @@ mod tests {
 
   #[test]
   fn compatibility_id() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::simple_format1()?;
+    let data = console_core_font_fixtures::ift::simple_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -984,7 +984,7 @@ mod tests {
 
   #[test]
   fn is_entry_applied() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::simple_format1()?;
+    let data = console_core_font_fixtures::ift::simple_format1()?;
     let table = crate::test_support::fixture_value(
       Ift::read({
         let Ok(explicit_value) = FontData::new(&data);
@@ -1012,7 +1012,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let data = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
         {
@@ -1075,7 +1075,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_u24_ids()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::glyf_u24_glyph_patches()?;
+    let data = console_core_font_fixtures::ift::glyf_u24_glyph_patches()?;
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
         {
@@ -1138,7 +1138,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_multiple_tables()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let data = font_test_data::ift::glyf_and_gvar_u16_glyph_patches()?;
+    let data = console_core_font_fixtures::ift::glyf_and_gvar_u16_glyph_patches()?;
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
         {
@@ -1212,7 +1212,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_non_ascending_gids()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let mut builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     builder.write_at("gid_8", 6)?;
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
@@ -1256,7 +1256,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_duplicate_gids()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let mut builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     builder.write_at("gid_8", 7)?;
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
@@ -1300,7 +1300,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_non_ascending_offsets()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let mut builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     let gid_13 = {
       let offset_for = builder.offset_for("gid_13_data")?;
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset_for);
@@ -1365,12 +1365,12 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_gids_truncated()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     let len = builder.offset_for("table_count")?;
     let Ok(position) = console_core_number_conversion::index(len);
     let data = builder
       .get(..position)
-      .ok_or(font_test_data::bebuffer::BufferError::InvalidOffset(len))?;
+      .ok_or(console_core_font_fixtures::bebuffer::BufferError::InvalidOffset(len))?;
 
     let err = match GlyphPatches::read(
       {
@@ -1394,12 +1394,12 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_data_truncated()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     let len = builder.offset_for("gid_8_and_9_data")?;
     let Ok(position) = console_core_number_conversion::index(len);
     let data = builder
       .get(..position)
-      .ok_or(font_test_data::bebuffer::BufferError::InvalidOffset(len))?;
+      .ok_or(console_core_font_fixtures::bebuffer::BufferError::InvalidOffset(len))?;
 
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
@@ -1448,12 +1448,12 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_offset_array_truncated()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let builder = font_test_data::ift::glyf_u16_glyph_patches()?;
+    let builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
     let len = builder.offset_for("gid_9_offset")?;
     let Ok(position) = console_core_number_conversion::index(len);
     let data = builder
       .get(..position)
-      .ok_or(font_test_data::bebuffer::BufferError::InvalidOffset(len))?;
+      .ok_or(console_core_font_fixtures::bebuffer::BufferError::InvalidOffset(len))?;
 
     let derp = crate::test_support::fixture_value(
       GlyphPatches::read(

@@ -38,6 +38,7 @@ pub(super) fn run(arguments: &[String]) -> io::Result<()> {
       | "kernel"
       | "kernel-storage"
       | "kernel-storage-recovery"
+      | "kernel-hibernation"
       | "kernel-task-scheduling"
       | "kernel-ipc-benchmark"
       | "kernel-input"

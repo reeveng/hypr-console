@@ -5,6 +5,7 @@ use crate::buffers::{Buffer, BufferError, BufferSpec, Pool};
 use crate::desktop::Desktop;
 use crate::popup::Shell;
 use console_compositor_core::WindowMode;
+use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_screen_orientation::{PictureTransform, Reflection, Transform};
 use console_wayland::protocols::xdg::shell::server::{
@@ -105,7 +106,7 @@ impl Dispatch<wl_compositor::WlCompositor, ()> for Desktop {
       (REQ_CREATE_SURFACE_SINCE.., Request::CreateSurface { id }) => {
         match state.room_for_surface() {
           Ok(()) => {
-            let surface = data.init(id, ());
+            let surface = data.init(id, crate::desktop::color::SurfaceColor::default());
             let Ok(()) = state.add_surface(&surface);
           }
           Err(fault) => compositor.post_error(0_u32, format!("surface unavailable: {fault:?}")),
@@ -122,13 +123,13 @@ impl Dispatch<wl_compositor::WlCompositor, ()> for Desktop {
   }
 }
 
-impl Dispatch<wl_surface::WlSurface, ()> for Desktop {
+impl Dispatch<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> for Desktop {
   fn request(
     state: &mut Self,
     _: &Client,
     surface: &wl_surface::WlSurface,
     request: wl_surface::Request,
-    _: &(),
+    _: &crate::desktop::color::SurfaceColor,
     display: &DisplayHandle,
     data: &mut DataInit<'_, Self>,
   ) {
@@ -179,9 +180,22 @@ impl Dispatch<wl_surface::WlSurface, ()> for Desktop {
           }
         }
       }
+      (REQ_DAMAGE_SINCE.., Request::Damage { x, y, width, height }) => state.damage_surface(
+        surface,
+        Rectangle {
+          origin: Point { x, y },
+          size: Size { width, height },
+        },
+      ),
+      (REQ_DAMAGE_BUFFER_SINCE.., Request::DamageBuffer { x, y, width, height }) => state
+        .damage_buffer(
+          surface,
+          Rectangle {
+            origin: Point { x, y },
+            size: Size { width, height },
+          },
+        ),
       (REQ_DESTROY_SINCE.., Request::Destroy)
-      | (REQ_DAMAGE_SINCE.., Request::Damage { .. })
-      | (REQ_DAMAGE_BUFFER_SINCE.., Request::DamageBuffer { .. })
       | (REQ_SET_OPAQUE_REGION_SINCE.., Request::SetOpaqueRegion { .. }) => Ok(()),
       (_, _) => {
         let Ok(()) = unsupported_request(surface, opcode);
@@ -199,7 +213,7 @@ impl Dispatch<wl_surface::WlSurface, ()> for Desktop {
     }
   }
 
-  fn destroyed(state: &mut Self, _: ClientId, surface: &wl_surface::WlSurface, _: &()) {
+  fn destroyed(state: &mut Self, _: ClientId, surface: &wl_surface::WlSurface, _: &crate::desktop::color::SurfaceColor) {
     let Ok(()) = state.forget_surface(surface.id());
   }
 }

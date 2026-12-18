@@ -91,7 +91,7 @@ mod tests {
   #[test]
   fn read_example_cff2_table() -> ::core::result::Result<(), crate::read::ReadError> {
     let cff2 = Cff2::read({
-      let Ok(explicit_value) = FontData::new(font_test_data::cff2::EXAMPLE);
+      let Ok(explicit_value) = FontData::new(console_core_font_fixtures::cff2::EXAMPLE);
       explicit_value
     })?;
     assert_eq!(cff2.header().major_version(), Ok(2));
@@ -104,7 +104,7 @@ mod tests {
 
   #[test]
   fn read_cantarell() -> ::core::result::Result<(), crate::read::ReadError> {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED)?;
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let cff2 = font.cff2()?;
     assert_eq!(cff2.header().major_version(), Ok(2));
     assert_eq!(cff2.header().minor_version(), Ok(0));

@@ -49,7 +49,7 @@ pub use chroma::{
 pub use composite::{CompositeSource, SamplingAxis, SourceAlpha, composite_nearest};
 #[cfg(feature = "std")]
 pub use cubic::{Channels, ResizeError, catmull_rom};
-pub use opaque::{ChannelOrder, OpaqueResizeError, resize_opaque};
+pub use opaque::{ChannelOrder, OpaqueResizeError, resize_opaque, resize_premultiplied};
 
 const WEIGHT_BITS: u32 = 14;
 

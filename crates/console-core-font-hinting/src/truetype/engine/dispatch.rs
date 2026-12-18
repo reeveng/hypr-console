@@ -1,7 +1,7 @@
 //! Instruction decoding and dispatch.
 
 use console_core_never::Never;
-use read_fonts::tables::glyf::bytecode::Opcode;
+use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
 use super::{super::program::Program, Engine, HintError, HintErrorKind, Instruction};
 

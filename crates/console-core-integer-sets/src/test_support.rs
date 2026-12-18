@@ -1,6 +1,6 @@
 //! Test expectations report absence and preserve unexpected faults through the test result.
 
-use std::fmt::{self, Debug};
+use core::fmt::{self, Debug};
 
 pub(crate) enum TestFailure {
   MissingValue,

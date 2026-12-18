@@ -1,7 +1,7 @@
 use crate::codegen_prelude::*;
 
 impl<'a> MinByteRange<'a> for Stat<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(offset_to_axis_value_offsets_byte_range) = self.offset_to_axis_value_offsets_byte_range();
 
         Ok(0..offset_to_axis_value_offsets_byte_range.end)
@@ -220,8 +220,8 @@ impl<'a> SomeTable<'a> for Stat<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for Stat<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for Stat<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -277,7 +277,7 @@ impl<'a> SomeRecord<'a> for AxisRecord {
 }
 
 impl<'a> MinByteRange<'a> for AxisValueArray<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(axis_value_offsets_byte_range) = self.axis_value_offsets_byte_range();
 
         Ok(0..axis_value_offsets_byte_range.end)
@@ -380,8 +380,8 @@ impl<'a> SomeTable<'a> for AxisValueArray<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AxisValueArray<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AxisValueArray<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -469,7 +469,7 @@ impl<'a> FontRead<'a> for AxisValue<'a> {
 }
 
 impl<'a> MinByteRange<'a> for AxisValue<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         match self {
             Self::Format1(item) => item.min_byte_range(),
             Self::Format2(item) => item.min_byte_range(),
@@ -501,8 +501,8 @@ impl<'a> AxisValue<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl std::fmt::Debug for AxisValue<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for AxisValue<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.dyn_inner().fmt(f)
     }
 }
@@ -527,7 +527,7 @@ impl Format<u16> for AxisValueFormat1<'_> {
 }
 
 impl<'a> MinByteRange<'a> for AxisValueFormat1<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(value_byte_range) = self.value_byte_range();
 
         Ok(0..value_byte_range.end)
@@ -669,8 +669,8 @@ impl<'a> SomeTable<'a> for AxisValueFormat1<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AxisValueFormat1<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AxisValueFormat1<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -680,7 +680,7 @@ impl Format<u16> for AxisValueFormat2<'_> {
 }
 
 impl<'a> MinByteRange<'a> for AxisValueFormat2<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(range_max_value_byte_range) = self.range_max_value_byte_range();
 
         Ok(0..range_max_value_byte_range.end)
@@ -838,8 +838,8 @@ impl<'a> SomeTable<'a> for AxisValueFormat2<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AxisValueFormat2<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AxisValueFormat2<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -849,7 +849,7 @@ impl Format<u16> for AxisValueFormat3<'_> {
 }
 
 impl<'a> MinByteRange<'a> for AxisValueFormat3<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(linked_value_byte_range) = self.linked_value_byte_range();
 
         Ok(0..linked_value_byte_range.end)
@@ -992,8 +992,8 @@ impl<'a> SomeTable<'a> for AxisValueFormat3<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AxisValueFormat3<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AxisValueFormat3<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1003,7 +1003,7 @@ impl Format<u16> for AxisValueFormat4<'_> {
 }
 
 impl<'a> MinByteRange<'a> for AxisValueFormat4<'a> {
-    fn min_byte_range(&self) -> std::result::Result<Range<u64>, console_core_never::Never> {
+    fn min_byte_range(&self) -> core::result::Result<Range<u64>, console_core_never::Never> {
         let Ok(axis_values_byte_range) = self.axis_values_byte_range();
 
         Ok(0..axis_values_byte_range.end)
@@ -1141,8 +1141,8 @@ impl<'a> SomeTable<'a> for AxisValueFormat4<'a> {
 }
 
 #[cfg(feature = "experimental_traverse")]
-impl<'a> std::fmt::Debug for AxisValueFormat4<'a> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<'a> core::fmt::Debug for AxisValueFormat4<'a> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         ::core::convert::identity::<&dyn SomeTable<'a>>(self).fmt(f)
     }
 }
@@ -1304,7 +1304,7 @@ impl AxisValueTableFlags {
     }
 }
 
-impl std::ops::BitOr for AxisValueTableFlags {
+impl core::ops::BitOr for AxisValueTableFlags {
     type Output = Self;
 
     #[inline]
@@ -1315,14 +1315,14 @@ impl std::ops::BitOr for AxisValueTableFlags {
     }
 }
 
-impl std::ops::BitOrAssign for AxisValueTableFlags {
+impl core::ops::BitOrAssign for AxisValueTableFlags {
     #[inline]
     fn bitor_assign(&mut self, other: Self) {
         self.bits |= other.bits;
     }
 }
 
-impl std::ops::BitXor for AxisValueTableFlags {
+impl core::ops::BitXor for AxisValueTableFlags {
     type Output = Self;
 
     #[inline]
@@ -1333,14 +1333,14 @@ impl std::ops::BitXor for AxisValueTableFlags {
     }
 }
 
-impl std::ops::BitXorAssign for AxisValueTableFlags {
+impl core::ops::BitXorAssign for AxisValueTableFlags {
     #[inline]
     fn bitxor_assign(&mut self, other: Self) {
         self.bits ^= other.bits;
     }
 }
 
-impl std::ops::BitAnd for AxisValueTableFlags {
+impl core::ops::BitAnd for AxisValueTableFlags {
     type Output = Self;
 
     #[inline]
@@ -1351,14 +1351,14 @@ impl std::ops::BitAnd for AxisValueTableFlags {
     }
 }
 
-impl std::ops::BitAndAssign for AxisValueTableFlags {
+impl core::ops::BitAndAssign for AxisValueTableFlags {
     #[inline]
     fn bitand_assign(&mut self, other: Self) {
         self.bits &= other.bits;
     }
 }
 
-impl std::ops::Sub for AxisValueTableFlags {
+impl core::ops::Sub for AxisValueTableFlags {
     type Output = Self;
 
     #[inline]
@@ -1369,14 +1369,14 @@ impl std::ops::Sub for AxisValueTableFlags {
     }
 }
 
-impl std::ops::SubAssign for AxisValueTableFlags {
+impl core::ops::SubAssign for AxisValueTableFlags {
     #[inline]
     fn sub_assign(&mut self, other: Self) {
         self.bits &= !other.bits;
     }
 }
 
-impl std::ops::Not for AxisValueTableFlags {
+impl core::ops::Not for AxisValueTableFlags {
     type Output = Self;
 
     #[inline]
@@ -1385,8 +1385,8 @@ impl std::ops::Not for AxisValueTableFlags {
     }
 }
 
-impl std::fmt::Debug for AxisValueTableFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl core::fmt::Debug for AxisValueTableFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let members: &[(&str, Self)] = &[
             (
                 "OLDER_SIBLING_FONT_ATTRIBUTE",
@@ -1416,38 +1416,38 @@ impl std::fmt::Debug for AxisValueTableFlags {
     }
 }
 
-impl std::fmt::Binary for AxisValueTableFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Binary::fmt(&self.bits, f)
+impl core::fmt::Binary for AxisValueTableFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Binary::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::Octal for AxisValueTableFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::Octal::fmt(&self.bits, f)
+impl core::fmt::Octal for AxisValueTableFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Octal::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::LowerHex for AxisValueTableFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::LowerHex::fmt(&self.bits, f)
+impl core::fmt::LowerHex for AxisValueTableFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.bits, f)
     }
 }
 
-impl std::fmt::UpperHex for AxisValueTableFlags {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.bits, f)
+impl core::fmt::UpperHex for AxisValueTableFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::UpperHex::fmt(&self.bits, f)
     }
 }
 
-impl font_types::Scalar for AxisValueTableFlags {
-    type Raw = <u16 as font_types::Scalar>::Raw;
+impl console_core_font_types::Scalar for AxisValueTableFlags {
+    type Raw = <u16 as console_core_font_types::Scalar>::Raw;
 
-    fn to_raw(self) -> std::result::Result<Self::Raw, console_core_never::Never> {
+    fn to_raw(self) -> core::result::Result<Self::Raw, console_core_never::Never> {
         self.bits.to_raw()
     }
 
-    fn from_raw(raw: Self::Raw) -> std::result::Result<Self, console_core_never::Never> {
+    fn from_raw(raw: Self::Raw) -> core::result::Result<Self, console_core_never::Never> {
         let Ok(bits) = <u16>::from_raw(raw);
 
         Self::from_bits_truncate(bits)

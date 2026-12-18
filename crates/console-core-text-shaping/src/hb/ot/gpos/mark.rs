@@ -3,7 +3,7 @@ use crate::hb::ot_layout_common::lookup_flags;
 use crate::hb::ot_layout_gpos_table::attach_type;
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, MatchSource, match_t, skipping_iterator_t};
-use read_fonts::tables::gpos::{
+use console_core_font_reading::tables::gpos::{
   AnchorTable, MarkArray, MarkBasePosFormat1, MarkLigPosFormat1, MarkMarkPosFormat1,
 };
 

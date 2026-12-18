@@ -19,7 +19,9 @@ use console_core_time::Duration;
 use console_operating_system_linux::descriptor_wait::{LocalPolling, PollFd, PollFlags, Wake};
 use console_operating_system_linux::files::open_nonblocking_lock_file;
 use console_operating_system_linux::unix_stream::{self, LocalSocket};
-use console_operating_system_process_supervision_local::{BoundToParent, LocalSignals, alongside};
+use console_operating_system_process_supervision_local::{
+  BoundToParent, LocalSignals, alongside,
+};
 use console_program_lifetime::{Effect, LocalChildren, capture_output, wait_for_exit};
 use console_session::switching_compositor;
 use console_signals::Signal;
@@ -124,7 +126,10 @@ impl Switch {
     let directory = Runtime(location);
     let path = directory.0.join("s");
     let listener = LocalSocket::run(unix_stream::bind(&path))?;
-    LocalSocket::run(unix_stream::listener_mode(&listener, unix_stream::Mode::Nonblocking))?;
+    LocalSocket::run(unix_stream::listener_mode(
+      &listener,
+      unix_stream::Mode::Nonblocking,
+    ))?;
 
     Ok(Self {
       listener,
@@ -134,7 +139,9 @@ impl Switch {
   }
 
   fn control(&self) -> io::Result<Option<PathBuf>> {
-    let at = self.path.with_extension(switching_compositor::CONTROL_RECORD);
+    let at = self
+      .path
+      .with_extension(switching_compositor::CONTROL_RECORD);
 
     match LocalFiles::run(console_core_atomic_writes::read_bounded_text(&at, 512)) {
       Ok(control) => {
@@ -154,8 +161,93 @@ impl Switch {
   }
 }
 
+struct CardName(OsString);
+
+impl CardName {
+  fn from_directory_entry(name: OsString) -> Result<Option<Self>, console_core_never::Never> {
+    let digits = match name.to_str().and_then(|text| text.strip_prefix("card")) {
+      Some(number) => number,
+      None => return Ok(None),
+    };
+
+    Ok(match (digits, digits.bytes().find(|byte| !byte.is_ascii_digit())) {
+      ("", _) | (_, Some(_)) => None,
+      (_, None) => Some(Self(name)),
+    })
+  }
+}
+
+impl AsRef<Path> for CardName {
+  fn as_ref(&self) -> &Path {
+    Path::new(&self.0)
+  }
+}
+
+fn sole_card(
+  entries: impl IntoIterator<Item = io::Result<OsString>>,
+) -> io::Result<Option<PathBuf>> {
+  let mut cards = entries
+    .into_iter()
+    .filter_map(|entry| match entry {
+      Ok(name) => {
+        let Ok(card) = CardName::from_directory_entry(name);
+
+        card.map(Ok)
+      }
+      Err(fault) => Some(Err(fault)),
+    })
+    .fuse();
+  let first = cards.next().transpose()?;
+  let second = cards.next().transpose()?;
+
+  Ok(match (first, second) {
+    (Some(only), None) => Some(Path::new("/dev/dri").join(only)),
+    (Some(_), Some(_)) | (None, _) => None,
+  })
+}
+
+fn fallback_card(requested: Option<&Path>) -> io::Result<Option<PathBuf>> {
+  let default = Path::new("/dev/dri/card0");
+
+  match requested.cmp(&Some(default)) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => return Ok(None),
+  }
+
+  let directory = match LocalFiles::run(filesystem::metadata(default)) {
+    Ok(_) => return Ok(None),
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => Path::new("/dev/dri"),
+      Ordering::Less | Ordering::Greater => return Err(fault),
+    },
+  };
+
+  let entries = LocalFiles::run(filesystem::read_directory(directory))?;
+
+  sole_card(entries.map(|entry| entry.map(|held| held.file_name())))
+}
+
 pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
-  let login = Login::read(options)?;
+  let mut login = Login::read(options)?;
+  let fallback = match fallback_card(login.card) {
+    Ok(card) => card,
+    Err(fault) => {
+      console_core_logging::warn!("session-start: looking for the display card: {fault}");
+      None
+    }
+  };
+
+  match fallback.as_deref() {
+    None => {}
+    Some(card) => {
+      console_core_logging::info!(
+        "session-start: using {} because /dev/dri/card0 is absent",
+        card.display()
+      );
+      login.card = Some(card);
+    }
+  }
+
   let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
   let root = runtime.ok_or("XDG_RUNTIME_DIR must be an absolute path for the graphical login")?;
   let lock = LocalFiles::run(open_nonblocking_lock_file(
@@ -180,7 +272,10 @@ pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
 enum SessionEnd {
   Switch,
   Logout,
-  Exited { status: ExitStatus, activation: Activation },
+  Exited {
+    status: ExitStatus,
+    activation: Activation,
+  },
   Unavailable(io::Error),
 }
 
@@ -209,9 +304,9 @@ impl Backend {
             Next::Finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
           }
           (Self::Console, Activation::Starting) => Next::RecoverAfterExit(status),
-          (Self::Console, Activation::ReadyOrUnknown) => {
-            Next::Finish(Err(Failure::from(format!("the Console compositor exited ({status})"))))
-          }
+          (Self::Console, Activation::ReadyOrUnknown) => Next::Finish(Err(Failure::from(
+            format!("the Console compositor exited ({status})"),
+          ))),
         },
       },
       (Self::Hyprland, SessionEnd::Unavailable(fault)) => Next::Finish(Err(Failure::from(fault))),
@@ -492,6 +587,25 @@ fn manager_command(arguments: &[&str]) -> Result<Command, console_core_never::Ne
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_an_unambiguous_display_card_can_replace_the_missing_default() -> Result<(), Failure> {
+    let choose = |names: &[&str]| sole_card(names.iter().map(|name| Ok(OsString::from(name))));
+
+    let only = choose(&["by-path", "renderD128", "card1"])?;
+    let ambiguous = choose(&["card1", "card2"])?;
+    let unrelated = choose(&["card", "card1-DP-1", "renderD128", "/card1", "card1/../card2"])?;
+    let unspecified = fallback_card(None)?;
+    let specified = fallback_card(Some(Path::new("/dev/dri/card3")))?;
+
+    assert_eq!(only, Some(PathBuf::from("/dev/dri/card1")));
+    assert_eq!(ambiguous, None);
+    assert_eq!(unrelated, None);
+    assert_eq!(unspecified, None);
+    assert_eq!(specified, None);
+
+    Ok(())
+  }
 
   #[test]
   fn an_active_console_failure_ends_the_login() -> Result<(), Failure> {

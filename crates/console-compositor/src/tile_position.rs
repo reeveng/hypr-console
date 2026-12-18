@@ -325,6 +325,50 @@ fn perform(
   })
 }
 
+pub(crate) fn anchor(
+  clients: &[crate::Window],
+  moving: &crate::Window,
+  column: TileColumn,
+  edge: TileEdge,
+) -> Result<Option<String>, Never> {
+  use console_core_number_conversion::fitted;
+  let clients_2 = clients
+    .iter()
+    .filter(|client| client.workspace == moving.workspace)
+    .map(|client| {
+      let Ok(x) = fitted(client.at.0);
+      let Ok(y) = fitted(client.at.1);
+      let Ok(width) = fitted(client.size.0);
+      let Ok(height) = fitted(client.size.1);
+      Tile {
+        address: client.address.clone(),
+        workspace: WorkspaceId {
+          id: client.workspace,
+        },
+        at: [x, y],
+        size: [width, height],
+        mapped: true,
+        hidden: false,
+        floating: client.floating == crate::Floating::Yes,
+        fullscreen: u8::from(client.filling != crate::Filling::None),
+        grouped: Vec::new(),
+      }
+    })
+    .collect();
+  let snapshot = Snapshot {
+    focus: Focus::Window {
+      address: moving.address.clone(),
+    },
+    workspaces: vec![Workspace {
+      id: moving.workspace,
+      layout: "dwindle".to_owned(),
+    }],
+    clients: clients_2,
+  };
+  let Ok(plan) = snapshot.plan(Placement { column, edge });
+  Ok(plan.map(|place| place.anchor))
+}
+
 pub(crate) fn place(
   column: TileColumn,
   edge: TileEdge,

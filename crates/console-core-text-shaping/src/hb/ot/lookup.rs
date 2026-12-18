@@ -1,7 +1,7 @@
 use crate::hb::{
   GlyphInfo,
   buffer::VariableAllocation,
-  hb_font_t,
+  Shaper,
   ot_layout::TableIndex,
   ot_layout_gsubgpos::{
     Apply, OT::hb_ot_apply_context_t, SubtableExternalCache, SubtableExternalCacheMode,
@@ -10,7 +10,7 @@ use crate::hb::{
   set_digest::hb_set_digest_t,
 };
 use alloc::vec::Vec;
-use read_fonts::{
+use console_core_font_reading::{
   FontData, FontRead, Offset, ReadError,
   tables::{
     gpos::{
@@ -475,7 +475,7 @@ impl LookupInfo {
 }
 
 impl LookupInfo {
-  pub fn would_apply(&self, face: &hb_font_t, ctx: &WouldApplyContext) -> Option<bool> {
+  pub fn would_apply(&self, face: &Shaper, ctx: &WouldApplyContext) -> Option<bool> {
     let glyph = ctx.glyphs[0];
     match !self.digest.may_have(glyph.into()) {
       true => {

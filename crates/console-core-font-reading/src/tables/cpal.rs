@@ -9,7 +9,7 @@ mod tests {
 
   #[test]
   fn read_sample() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font = FontRef::new(font_test_data::COLR_GRADIENT_RECT)?;
+    let font = FontRef::new(console_core_font_fixtures::COLR_GRADIENT_RECT)?;
     let table = font.cpal()?;
     assert_eq!(table.version(), Ok(0));
     assert_eq!(table.num_palette_entries(), Ok(2));

@@ -4,7 +4,7 @@ mod hint;
 
 use super::{GlyphHMetrics, OutlinePen};
 use hint::{HintParams, HintState, HintingSink};
-use read_fonts::{
+use console_core_font_reading::{
   FontData, FontRead, FontRef, ReadError, TableProvider,
   ps::{
     cff::{CffVersion, blend::BlendState, dict, fd_select::FdSelect, index::Index},
@@ -15,7 +15,7 @@ use read_fonts::{
   tables::variations::ItemVariationStore,
   types::{F2Dot14, Fixed, GlyphId},
 };
-use std::ops::Range;
+use core::ops::Range;
 
 /// Type for loading, scaling and hinting outlines in CFF/CFF2 tables.
 ///
@@ -891,14 +891,14 @@ mod tests {
     outline::{HintingInstance, HintingOptions},
     prelude::{LocationRef, Size},
   };
-  use font_test_data::bebuffer::BeBuffer;
-  use raw::tables::cff2::Cff2;
-  use read_fonts::FontRef;
-  use read_fonts::ps::hinting::Blues;
+  use console_core_font_fixtures::bebuffer::BeBuffer;
+  use console_core_font_reading::tables::cff2::Cff2;
+  use console_core_font_reading::FontRef;
+  use console_core_font_reading::ps::hinting::Blues;
 
   #[test]
   fn read_cff_static() {
-    let font = FontRef::new(font_test_data::NOTO_SERIF_DISPLAY_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED).unwrap();
     let cff = Outlines::new(&font).unwrap();
     assert!(!cff.is_cff2());
     assert!(cff.top_dict.var_store.is_none());
@@ -920,7 +920,7 @@ mod tests {
 
   #[test]
   fn read_cff2_static() {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
     let cff = Outlines::new(&font).unwrap();
     assert!(cff.is_cff2());
     assert!(cff.top_dict.var_store.is_some());
@@ -944,7 +944,7 @@ mod tests {
   fn read_example_cff2_table() {
     let cff2 = Cff2::read(
       ({
-        let Ok(value) = FontData::new(font_test_data::cff2::EXAMPLE);
+        let Ok(value) = FontData::new(console_core_font_fixtures::cff2::EXAMPLE);
         value
       }),
     )
@@ -969,22 +969,22 @@ mod tests {
   #[test]
   fn cff2_variable_outlines_match_freetype() {
     compare_glyphs(
-      font_test_data::CANTARELL_VF_TRIMMED,
-      font_test_data::CANTARELL_VF_TRIMMED_GLYPHS,
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED,
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED_GLYPHS,
     );
   }
 
   #[test]
   fn cff_static_outlines_match_freetype() {
     compare_glyphs(
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED_GLYPHS,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED_GLYPHS,
     );
   }
 
   #[test]
   fn unhinted_ends_with_close() {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
     let glyph = font
       .outline_glyphs()
       .get(
@@ -1001,7 +1001,7 @@ mod tests {
 
   #[test]
   fn hinted_ends_with_close() {
-    let font = FontRef::new(font_test_data::CANTARELL_VF_TRIMMED).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
     let glyphs = font.outline_glyphs();
     let hinter = HintingInstance::new(
       &glyphs,
@@ -1026,7 +1026,7 @@ mod tests {
   /// Ensure we don't reject an empty Private DICT
   #[test]
   fn empty_private_dict() {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET).unwrap();
     let outlines = super::Outlines::new(&font).unwrap();
     assert!(outlines.top_dict.private_dict_range.is_empty());
     assert!(
@@ -1042,7 +1042,7 @@ mod tests {
   /// See <https://issues.oss-fuzz.com/issues/377965575>
   #[test]
   fn subrs_offset_overflow() {
-    let private_dict = font_test_data::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
+    let private_dict = console_core_font_fixtures::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
 
     assert!(
       PrivateDict::new(
@@ -1062,7 +1062,7 @@ mod tests {
 
   #[test]
   fn top_dict_ivs_offset_overflow() {
-    let top_dict = font_test_data::be_buffer! { (29u8), (-1i32), (24u8) }.to_vec();
+    let top_dict = console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (24u8) }.to_vec();
 
     assert!(TopDict::new(&[], &top_dict, true).is_err());
   }
@@ -1075,7 +1075,7 @@ mod tests {
   /// unscaled draw request.
   #[test]
   fn proper_scaling_when_factor_equals_fixed_one() {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET).unwrap();
     assert_eq!(
       ({
         let Ok(value) = font.head().unwrap().units_per_em();
@@ -1155,10 +1155,10 @@ mod tests {
 
   #[test]
   fn capture_family_other_blues() {
-    let private_dict_data = &font_test_data::cff2::EXAMPLE[0x4f..=0xc0];
+    let private_dict_data = &console_core_font_fixtures::cff2::EXAMPLE[0x4f..=0xc0];
     let store = ItemVariationStore::read(
       ({
-        let Ok(value) = FontData::new(&font_test_data::cff2::EXAMPLE[18..]);
+        let Ok(value) = FontData::new(&console_core_font_fixtures::cff2::EXAMPLE[18..]);
         value
       }),
     )
@@ -1195,7 +1195,7 @@ mod tests {
 
   #[test]
   fn implied_seac() {
-    let font = FontRef::new(font_test_data::CHARSTRING_PATH_OPS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CHARSTRING_PATH_OPS).unwrap();
     let glyphs = font.outline_glyphs();
     let gid = ({
       let Ok(value) = GlyphId::new(3);
@@ -1213,7 +1213,7 @@ mod tests {
 
   #[test]
   fn implied_seac_clears_hints() {
-    let font = FontRef::new(font_test_data::CHARSTRING_PATH_OPS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CHARSTRING_PATH_OPS).unwrap();
     let outlines = Outlines::from_cff(&font, 1000).unwrap();
     let subfont = outlines.subfont(0, Some(16.0), &[]).unwrap();
     let Ok(cff_data) = outlines.offset_data.as_bytes();
@@ -1295,7 +1295,7 @@ mod tests {
   /// See <https://github.com/googlefonts/fontations/issues/1638>
   #[test]
   fn nested_font_matrices() {
-    let font = FontRef::new(font_test_data::MATERIAL_ICONS_SUBSET_MATRIX).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX).unwrap();
     let outlines = Outlines::from_cff(&font, 512).unwrap();
 
     let top_matrix = outlines.top_dict.font_matrix.unwrap();

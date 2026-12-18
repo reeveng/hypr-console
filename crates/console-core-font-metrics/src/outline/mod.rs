@@ -31,7 +31,7 @@
 //! let settings = DrawSettings::unhinted(Size::new(16.0), LocationRef::default());
 //!
 //! // Alternatively, we can apply variations like so:
-//! let var_location = ({ let Ok(value) = font.axes(); value }).location(&[("wght", 650.0), ("wdth", 100.0)]);
+//! let var_location = font.axes().location([("wght", 650.0), ("wdth", 100.0)]);
 //! let settings = DrawSettings::unhinted(Size::new(16.0), &var_location);
 //!
 //! // At this point, we need a "sink" to receive the resulting path. This
@@ -101,7 +101,7 @@ pub use hint::{
   SymmetricRendering, Target,
 };
 use metrics::GlyphHMetrics;
-use raw::FontRef;
+use console_core_font_reading::FontRef;
 #[doc(inline)]
 pub use {error::DrawError, pen::OutlinePen};
 
@@ -112,7 +112,7 @@ use super::{
 };
 use core::fmt::Debug;
 use pen::PathStyle;
-use read_fonts::{TableProvider, types::GlyphId};
+use console_core_font_reading::{TableProvider, types::GlyphId};
 
 /// Source format for an outline glyph.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -533,7 +533,7 @@ impl<'a> OutlineGlyph<'a> {
     size: Size,
     location: impl Into<LocationRef<'a>>,
     user_memory: Option<&mut [u8]>,
-    mut callback: impl FnMut(&glyf::ScaledOutline<'_, raw::types::F26Dot6>) -> Result<R, DrawError>,
+    mut callback: impl FnMut(&glyf::ScaledOutline<'_, console_core_font_reading::types::F26Dot6>) -> Result<R, DrawError>,
   ) -> Result<R, DrawError> {
     let ppem = size.ppem();
     let coords = location.into().effective_coords();
@@ -804,7 +804,7 @@ mod tests {
   use super::*;
   use crate::{MetadataProvider, instance::Location, outline::pen::SvgPen};
   use kurbo::{Affine, BezPath, PathEl, Point};
-  use read_fonts::{FontRef, TableProvider, types::GlyphId};
+  use console_core_font_reading::{FontRef, TableProvider, types::GlyphId};
 
   const PERIOD: u32 = 0x2E_u32;
   const COMMA: u32 = 0x2C_u32;
@@ -812,16 +812,16 @@ mod tests {
   #[test]
   fn outline_glyph_formats() {
     let font_format_pairs = [
-      (font_test_data::VAZIRMATN_VAR, OutlineGlyphFormat::Glyf),
+      (console_core_font_fixtures::VAZIRMATN_VAR, OutlineGlyphFormat::Glyf),
       (
-        font_test_data::CANTARELL_VF_TRIMMED,
+        console_core_font_fixtures::CANTARELL_VF_TRIMMED,
         OutlineGlyphFormat::Cff2,
       ),
       (
-        font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
+        console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
         OutlineGlyphFormat::Cff,
       ),
-      (font_test_data::COLRV0V1_VARIABLE, OutlineGlyphFormat::Glyf),
+      (console_core_font_fixtures::COLRV0V1_VARIABLE, OutlineGlyphFormat::Glyf),
     ];
     for (font_data, format) in font_format_pairs {
       assert_eq!(
@@ -834,30 +834,30 @@ mod tests {
   #[test]
   fn vazirmatin_var() {
     compare_glyphs(
-      font_test_data::VAZIRMATN_VAR,
-      font_test_data::VAZIRMATN_VAR_GLYPHS,
+      console_core_font_fixtures::VAZIRMATN_VAR,
+      console_core_font_fixtures::VAZIRMATN_VAR_GLYPHS,
     );
   }
 
   #[test]
   fn cantarell_vf() {
     compare_glyphs(
-      font_test_data::CANTARELL_VF_TRIMMED,
-      font_test_data::CANTARELL_VF_TRIMMED_GLYPHS,
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED,
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED_GLYPHS,
     );
   }
 
   #[test]
   fn noto_serif_display() {
     compare_glyphs(
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED_GLYPHS,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED_GLYPHS,
     );
   }
 
   #[test]
   fn overlap_flags() {
-    let font = FontRef::new(font_test_data::VAZIRMATN_VAR).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::VAZIRMATN_VAR).unwrap();
     let outlines = font.outline_glyphs();
     let glyph_count = ({
       let Ok(value) = font.maxp().unwrap().num_glyphs();
@@ -1093,12 +1093,12 @@ mod tests {
   #[test]
   fn always_get_closing_lines() {
     let period = draw_commands(
-      font_test_data::INTERPOLATE_THIS,
+      console_core_font_fixtures::INTERPOLATE_THIS,
       PERIOD,
       Size::unscaled().into(),
     );
     let comma = draw_commands(
-      font_test_data::INTERPOLATE_THIS,
+      console_core_font_fixtures::INTERPOLATE_THIS,
       COMMA,
       Size::unscaled().into(),
     );
@@ -1116,12 +1116,12 @@ mod tests {
   #[test]
   fn triangle_and_square_retain_compatibility() {
     let period = drawn_points(
-      font_test_data::INTERPOLATE_THIS,
+      console_core_font_fixtures::INTERPOLATE_THIS,
       PERIOD,
       Size::unscaled().into(),
     );
     let comma = drawn_points(
-      font_test_data::INTERPOLATE_THIS,
+      console_core_font_fixtures::INTERPOLATE_THIS,
       COMMA,
       Size::unscaled().into(),
     );
@@ -1190,7 +1190,7 @@ mod tests {
   fn starting_off_curve_walk_backwards_like_freetype() {
     assert_walked_backwards_like_freetype(
       &STARTING_OFF_CURVE_POINTS,
-      font_test_data::STARTING_OFF_CURVE,
+      console_core_font_fixtures::STARTING_OFF_CURVE,
     );
   }
 
@@ -1198,7 +1198,7 @@ mod tests {
   fn mostly_off_curve_walk_backwards_like_freetype() {
     assert_walked_backwards_like_freetype(
       &MOSTLY_OFF_CURVE_POINTS,
-      font_test_data::MOSTLY_OFF_CURVE,
+      console_core_font_fixtures::MOSTLY_OFF_CURVE,
     );
   }
 
@@ -1206,7 +1206,7 @@ mod tests {
   fn starting_off_curve_walk_forwards_like_hbdraw() {
     assert_walked_forwards_like_harfbuzz(
       &STARTING_OFF_CURVE_POINTS,
-      font_test_data::STARTING_OFF_CURVE,
+      console_core_font_fixtures::STARTING_OFF_CURVE,
     );
   }
 
@@ -1214,7 +1214,7 @@ mod tests {
   fn mostly_off_curve_walk_forwards_like_hbdraw() {
     assert_walked_forwards_like_harfbuzz(
       &MOSTLY_OFF_CURVE_POINTS,
-      font_test_data::MOSTLY_OFF_CURVE,
+      console_core_font_fixtures::MOSTLY_OFF_CURVE,
     );
   }
 
@@ -1314,7 +1314,7 @@ mod tests {
 
   #[test]
   fn draw_icon_freetype_style_at_default() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     assert_glyph_path_start_with(
       &font,
       MATERIAL_SYMBOL_GID_MAIL_AT_DEFAULT,
@@ -1330,7 +1330,7 @@ mod tests {
 
   #[test]
   fn draw_icon_harfbuzz_style_at_default() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     assert_glyph_path_start_with(
       &font,
       MATERIAL_SYMBOL_GID_MAIL_AT_DEFAULT,
@@ -1346,7 +1346,7 @@ mod tests {
 
   #[test]
   fn draw_icon_freetype_style_off_default() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     assert_glyph_path_start_with(
       &font,
       MATERIAL_SYMBOL_GID_MAIL_OFF_DEFAULT,
@@ -1362,7 +1362,7 @@ mod tests {
 
   #[test]
   fn draw_icon_harfbuzz_style_off_default() {
-    let font = FontRef::new(font_test_data::MATERIAL_SYMBOLS_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET).unwrap();
     assert_glyph_path_start_with(
       &font,
       MATERIAL_SYMBOL_GID_MAIL_OFF_DEFAULT,
@@ -1391,7 +1391,7 @@ mod tests {
 
   #[test]
   fn draw_nonuniform_scale_component_freetype() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_NON_UNIFORM_SCALE,
@@ -1409,7 +1409,7 @@ mod tests {
 
   #[test]
   fn draw_nonuniform_scale_component_harfbuzz() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_NON_UNIFORM_SCALE,
@@ -1427,7 +1427,7 @@ mod tests {
 
   #[test]
   fn draw_scaled_component_offset_freetype() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_SCALED_COMPONENT_OFFSET,
@@ -1439,7 +1439,7 @@ mod tests {
 
   #[test]
   fn draw_no_scaled_component_offset_freetype() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_NO_SCALED_COMPONENT_OFFSET,
@@ -1451,7 +1451,7 @@ mod tests {
 
   #[test]
   fn draw_scaled_component_offset_harfbuzz() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_SCALED_COMPONENT_OFFSET,
@@ -1463,7 +1463,7 @@ mod tests {
 
   #[test]
   fn draw_no_scaled_component_offset_harfbuzz() {
-    let font = FontRef::new(font_test_data::GLYF_COMPONENTS).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS).unwrap();
     assert_glyph_path_start_with(
       &font,
       GLYF_COMPONENT_GID_NO_SCALED_COMPONENT_OFFSET,
@@ -1482,7 +1482,7 @@ mod tests {
   #[test]
   #[cfg(feature = "spec_next")]
   fn draw_cubic() {
-    let font = FontRef::new(font_test_data::CUBIC_GLYF).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF).unwrap();
     assert_glyph_path_start_with(
       &font,
       CUBIC_GLYPH,
@@ -1506,7 +1506,7 @@ mod tests {
   /// <https://github.com/googlefonts/fontations/issues/936>
   #[test]
   fn tthint_with_subset() {
-    let font = FontRef::new(font_test_data::TTHINT_SUBSET).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::TTHINT_SUBSET).unwrap();
     let glyphs = font.outline_glyphs();
     let hinting = HintingInstance::new(
       &glyphs,
@@ -1531,7 +1531,7 @@ mod tests {
 
   #[test]
   fn empty_glyph_advance_unhinted() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let outlines = font.outline_glyphs();
     let coords = [({
       let Ok(value) = NormalizedCoord::from_f32(0.5);
@@ -1552,7 +1552,7 @@ mod tests {
 
   #[test]
   fn empty_glyph_advance_hinted() {
-    let font = FontRef::new(font_test_data::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP).unwrap();
     let outlines = font.outline_glyphs();
     let coords = [({
       let Ok(value) = NormalizedCoord::from_f32(0.5);
@@ -1579,7 +1579,7 @@ mod tests {
   /// fractional_size_hinting flag
   #[test]
   fn fractional_size_hinting_matters() {
-    let font = FontRef::from_index(font_test_data::TINOS_SUBSET, 0).unwrap();
+    let font = FontRef::from_index(console_core_font_fixtures::TINOS_SUBSET, 0).unwrap();
     let mut outlines = font.outline_glyphs();
     let instance = HintingInstance::new(
       &outlines,
@@ -1617,13 +1617,13 @@ mod tests {
 
   #[test]
   fn cff2_advance_widths() {
-    check_cff_hinted_and_unhinted_advance_widths(font_test_data::CANTARELL_VF_TRIMMED, true);
+    check_cff_hinted_and_unhinted_advance_widths(console_core_font_fixtures::CANTARELL_VF_TRIMMED, true);
   }
 
   #[test]
   fn cff_advance_widths() {
     check_cff_hinted_and_unhinted_advance_widths(
-      font_test_data::NOTO_SERIF_DISPLAY_TRIMMED,
+      console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
       false,
     );
   }

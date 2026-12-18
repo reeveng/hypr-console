@@ -13,6 +13,7 @@ test = false
 [features]
 effect-smoke = ["dep:console-core-effect"]
 native-ipc-benchmark = ["native-task-scheduling"]
+native-hibernation = ["native-task-scheduling", "virtio-block-recovery", "dep:console-operating-system-sleep"]
 native-task-scheduling = ["dep:console-concurrency", "dep:console-core-effect"]
 virtio-block-smoke = ["dep:console-core-effect", "dep:console-kernel-paravirtual-devices"]
 virtio-block-recovery = ["virtio-block-smoke"]
@@ -22,6 +23,7 @@ console-core-computer-concepts.workspace = true
 console-kernel = { path = "../console-kernel" }
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+console-operating-system-sleep = { workspace = true, optional = true }
 console-application-calculator-configuration.workspace = true
 console-concurrency = { path = "../console-concurrency", default-features = false, optional = true }
 console-core-bitmap-font.workspace = true

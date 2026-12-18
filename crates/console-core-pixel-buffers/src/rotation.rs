@@ -184,7 +184,7 @@ mod tests {
   -> Result<(), RowLayoutError> {
     let panel: Size<u32> = Size {
       width: 9,
-      height: 73,
+      height: 2568,
     };
 
     for (transform, stride) in
@@ -338,7 +338,8 @@ fn transpose_rows<Element>(
   turn: QuarterTurn,
   pixels: impl Fn(&mut [Element]) -> &mut [[u8; 4]] + Copy,
 ) -> Result<(), RowLayoutError> {
-  const ROWS_PER_STRIP: u64 = 32;
+  #[doc = "Two strips span the handheld panel’s 2560 rows."]
+  const ROWS_PER_STRIP: u64 = 1280;
   let Ok(pitch) = index(grid.stride);
   let Ok(strip_length) = index(u64::from(grid.stride).saturating_mul(ROWS_PER_STRIP));
   let source_width = u64::from(source.area.size.width);
@@ -359,9 +360,34 @@ fn transpose_rows<Element>(
       QuarterTurn::Counterclockwise => first..after,
     });
 
-    for (row_number, row) in source_rows.clone().enumerate() {
-      let Ok(source_row) = fixed_index(row_number);
-      let samples = row.get(span.clone()).ok_or(RowLayoutError::Bounds)?;
+    let mut rows = source_rows.clone().map(|row| row.get(span.clone()));
+    let groups = source_height.wrapping_div(4);
+
+    for group in 0..groups {
+      let a = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
+      let b = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
+      let c = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
+      let d = rows.next().flatten().ok_or(RowLayoutError::Bounds)?;
+      let first_column = group.saturating_mul(4);
+      let columns = strip_rows.chunks_mut(pitch.max(1)).map(pixels);
+
+      match turn {
+        QuarterTurn::Clockwise => {
+          copy_four_columns(
+            columns.rev(),
+            left.saturating_add(first_column),
+            [a, b, c, d],
+          )?;
+        }
+        QuarterTurn::Counterclockwise => {
+          let offset = source_height.saturating_sub(4).saturating_sub(first_column);
+          copy_four_columns(columns, left.saturating_add(offset), [d, c, b, a])?;
+        }
+      }
+    }
+
+    for (source_row, row) in (groups.saturating_mul(4)..).zip(rows) {
+      let samples = row.ok_or(RowLayoutError::Bounds)?;
       let columns = strip_rows.chunks_mut(pitch.max(1)).map(pixels);
 
       match turn {
@@ -376,6 +402,52 @@ fn transpose_rows<Element>(
       }
     }
   }
+
+  Ok(())
+}
+
+fn copy_four_columns<'rows>(
+  mut rows: impl Iterator<Item = &'rows mut [[u8; 4]]>,
+  column: u64,
+  [a, b, c, d]: [&[[u8; 4]]; 4],
+) -> Result<(), RowLayoutError> {
+  let (blocks_a, tail_a) = a.as_chunks::<4>();
+  let (blocks_b, tail_b) = b.as_chunks::<4>();
+  let (blocks_c, tail_c) = c.as_chunks::<4>();
+  let (blocks_d, tail_d) = d.as_chunks::<4>();
+  let blocks = blocks_a
+    .iter()
+    .zip(blocks_b)
+    .zip(blocks_c.iter().zip(blocks_d));
+
+  for (([a0, a1, a2, a3], [b0, b1, b2, b3]), ([c0, c1, c2, c3], [d0, d1, d2, d3])) in blocks {
+    write_four(rows.next(), column, [*a0, *b0, *c0, *d0])?;
+    write_four(rows.next(), column, [*a1, *b1, *c1, *d1])?;
+    write_four(rows.next(), column, [*a2, *b2, *c2, *d2])?;
+    write_four(rows.next(), column, [*a3, *b3, *c3, *d3])?;
+  }
+
+  for ((first, second), (third, fourth)) in
+    tail_a.iter().zip(tail_b).zip(tail_c.iter().zip(tail_d))
+  {
+    write_four(rows.next(), column, [*first, *second, *third, *fourth])?;
+  }
+
+  Ok(())
+}
+
+#[inline]
+fn write_four(
+  row: Option<&mut [[u8; 4]]>,
+  column: u64,
+  samples: [[u8; 4]; 4],
+) -> Result<(), RowLayoutError> {
+  let Ok(offset) = index(column);
+  let target = row
+    .and_then(|line| line.get_mut(offset..))
+    .and_then(|rest| rest.first_chunk_mut::<4>())
+    .ok_or(RowLayoutError::Bounds)?;
+  *target = samples;
 
   Ok(())
 }

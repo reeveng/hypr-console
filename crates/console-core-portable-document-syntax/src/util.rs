@@ -1,4 +1,7 @@
-use crate::sync::OnceLock;
+#[cfg(not(feature = "std"))]
+use core::cell::OnceCell;
+#[cfg(feature = "std")]
+use std::sync::OnceLock;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_never::Never;
@@ -84,7 +87,12 @@ pub(crate) fn findr_needle(haystack: &[u8], needle: &[u8]) -> Result<Option<u64>
   }))
 }
 
-pub(crate) struct SegmentList<T, const C: usize>([OnceLock<Box<[OnceLock<T>]>>; C]);
+pub(crate) struct SegmentList<T, const C: usize>(
+  cfg_select! {
+    feature = "std" => { [OnceLock<Box<[OnceLock<T>]>>; C] }
+    _ => { [OnceCell<Box<[OnceCell<T>]>>; C] }
+  },
+);
 
 struct SegmentPosition {
   segment: u32,
@@ -111,7 +119,7 @@ impl SegmentPosition {
 
 impl<T, const C: usize> SegmentList<T, C> {
   pub(crate) fn new() -> Result<Self, Never> {
-    Ok(Self(core::array::from_fn(|_| OnceLock::new())))
+    Ok(Self(core::array::from_fn(|_| Default::default())))
   }
 
   pub(crate) fn get(&self, position: u64) -> Result<Option<&T>, Never> {
@@ -127,9 +135,9 @@ impl<T, const C: usize> SegmentList<T, C> {
       self
         .0
         .get(segment_index)
-        .and_then(OnceLock::get)
+        .and_then(|cell| cell.get())
         .and_then(|segment| segment.get(cell_index))
-        .and_then(OnceLock::get),
+        .and_then(|cell| cell.get()),
     )
   }
 
@@ -150,7 +158,7 @@ impl<T, const C: usize> SegmentList<T, C> {
     };
     let cells = segment.get_or_init(|| {
       (0..location.length)
-        .map(|_| OnceLock::new())
+        .map(|_| Default::default())
         .collect::<Vec<_>>()
         .into_boxed_slice()
     });
@@ -178,7 +186,7 @@ mod tests {
     }
 
     for s in 0..8 {
-      let segment = e.0.get(s).and_then(OnceLock::get).required()?;
+      let segment = e.0.get(s).and_then(|cell| cell.get()).required()?;
       assert!(segment.iter().all(|cell| cell.get().is_some()));
     }
 

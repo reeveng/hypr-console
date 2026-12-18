@@ -4,8 +4,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use core::{mem, ops::Range};
-use fontdb::Family;
-use unicode_script::Script;
+use console_core_font_database::Family;
+use console_core_writing_scripts::Script;
 
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
@@ -200,7 +200,7 @@ pub struct MonospaceFallbackInfo {
   font_weight_diff: Option<u16>,
   codepoint_non_matches: Option<u32>,
   font_weight: u16,
-  id: fontdb::ID,
+  id: console_core_font_database::ID,
 }
 
 #[derive(Debug)]
@@ -215,7 +215,7 @@ pub struct FontFallbackIter<'a> {
   common_i: u32,
   other_i: u32,
   end: bool,
-  ideal_weight: fontdb::Weight,
+  ideal_weight: console_core_font_database::Weight,
 }
 
 impl<'a> FontFallbackIter<'a> {
@@ -225,7 +225,7 @@ impl<'a> FontFallbackIter<'a> {
     default_families: &'a [&'a Family<'a>],
     scripts: &'a [Script],
     word: &'a str,
-    ideal_weight: fontdb::Weight,
+    ideal_weight: console_core_font_database::Weight,
   ) -> Result<Self, console_core_never::Never> {
     {
       let Ok(()) = font_system
@@ -302,7 +302,7 @@ impl<'a> FontFallbackIter<'a> {
     Ok(())
   }
 
-  pub fn face_name(&self, id: fontdb::ID) -> Result<&str, console_core_never::Never> {
+  pub fn face_name(&self, id: console_core_font_database::ID) -> Result<&str, console_core_never::Never> {
     {
       let Ok(db) = self.font_system.db();
       let Ok(db_face) = db.face(id);
@@ -322,7 +322,7 @@ impl<'a> FontFallbackIter<'a> {
 
   fn face_contains_family(
     &self,
-    id: fontdb::ID,
+    id: console_core_font_database::ID,
     family_name: &str,
   ) -> Result<crate::Presence, console_core_never::Never> {
     {
@@ -533,7 +533,7 @@ impl<'a> FontFallbackIter<'a> {
     }
   }
 
-  fn script_monospace_ids(&self) -> Result<Vec<fontdb::ID>, console_core_never::Never> {
+  fn script_monospace_ids(&self) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
     let scripts = self.scripts.iter().filter_map(|script| {
       let Ok(short_name) = script.short_name();
       let lower = short_name.to_lowercase();
@@ -672,7 +672,7 @@ fn monospace_info(
   system: &mut FontSystem,
   key: FontMatchKey,
   word: &str,
-  weight: fontdb::Weight,
+  weight: console_core_font_database::Weight,
   word_size: u32,
 ) -> Result<Option<MonospaceFallbackInfo>, console_core_never::Never> {
   let Ok(supported) = system.get_font_supported_codepoints_in_word(key.id, weight, word);
@@ -715,8 +715,8 @@ fn queue_monospace(
 
 fn monospace_spacing(
   system: &FontSystem,
-  scripts: &[fontdb::ID],
-  id: fontdb::ID,
+  scripts: &[console_core_font_database::ID],
+  id: console_core_font_database::ID,
 ) -> Result<crate::Spacing, console_core_never::Never> {
   match scripts {
     [] => system.is_monospace(id),

@@ -11,7 +11,7 @@ use super::face::Tracking;
 use super::ot_map::*;
 use super::ot_shape::*;
 use super::ot_shaper::*;
-use super::{Direction, Feature, Language, Script, hb_font_t, hb_mask_t};
+use super::{Direction, Feature, Language, Script, Shaper, hb_mask_t};
 
 /// A reusable plan for shaping a text buffer.
 pub struct ShapePlan {
@@ -51,13 +51,13 @@ pub struct ShapePlan {
 pub trait AnyFont {
   fn with_font<F, R>(&self, f: F) -> R
   where
-    F: FnOnce(Option<&hb_font_t>) -> R;
+    F: FnOnce(Option<&Shaper>) -> R;
 }
 
-impl AnyFont for hb_font_t<'_> {
+impl AnyFont for Shaper<'_> {
   fn with_font<F, R>(&self, f: F) -> R
   where
-    F: FnOnce(Option<&hb_font_t>) -> R,
+    F: FnOnce(Option<&Shaper>) -> R,
   {
     f(Some(self))
   }
@@ -66,9 +66,9 @@ impl AnyFont for hb_font_t<'_> {
 impl AnyFont for crate::font::FontInstance {
   fn with_font<F, R>(&self, f: F) -> R
   where
-    F: FnOnce(Option<&hb_font_t>) -> R,
+    F: FnOnce(Option<&Shaper>) -> R,
   {
-    let hb_font = hb_font_t::from_font(self);
+    let hb_font = Shaper::from_font(self);
     f(hb_font.as_ref())
   }
 }

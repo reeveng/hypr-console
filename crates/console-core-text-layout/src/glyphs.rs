@@ -28,12 +28,12 @@ use console_core_path_rasterizer::{FillRule, Mask, Path, PathBuilder, Transform}
 use console_core_picture_scaling::Source;
 use core::cmp::Ordering;
 use core::fmt;
-use skrifa::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
-use skrifa::outline::{
+use console_core_font_metrics::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
+use console_core_font_metrics::outline::{
   DrawSettings, HintingInstance, HintingMode, LcdLayout, LinearMetrics, OutlinePen,
 };
-use skrifa::prelude::{FontRef, GlyphId, LocationRef, Size};
-use skrifa::{MetadataProvider, Tag};
+use console_core_font_metrics::prelude::{FontRef, GlyphId, LocationRef, Size};
+use console_core_font_metrics::{MetadataProvider, Tag};
 
 use crate::{CacheKey, CacheKeyFlags, Color, FontSystem, HashMap};
 
@@ -76,7 +76,7 @@ pub struct GlyphImage {
   pub data: Vec<u8>,
 }
 
-type Hinted = (fontdb::ID, fontdb::Weight, u32);
+type Hinted = (console_core_font_database::ID, console_core_font_database::Weight, u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphStretch(u32);

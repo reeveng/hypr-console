@@ -11,7 +11,8 @@
 //! use console_core_font_metrics::{string::NameId, MetadataProvider};
 //!
 //! fn print_well_known_strings<'a>(font: &impl MetadataProvider<'a>) {
-//!     for id in NameId::predefined() {
+//!     let Ok(names) = NameId::predefined();
+//!     for id in names {
 //!         let strings = font.localized_strings(id);
 //!         if strings.clone().next().is_some() {
 //!             println!("[{:?}]", id);
@@ -23,7 +24,7 @@
 //! }
 //! ```
 
-use read_fonts::{
+use console_core_font_reading::{
   FontRef, TableProvider,
   tables::name::{CharIter, Name, NameRecord, NameString},
 };
@@ -31,7 +32,7 @@ use read_fonts::{
 use core::fmt;
 
 #[doc(inline)]
-pub use read_fonts::types::NameId;
+pub use console_core_font_reading::types::NameId;
 
 /// Iterator over the characters of a string.
 #[derive(Clone)]
@@ -633,11 +634,11 @@ mod tests {
   use crate::MetadataProvider;
 
   use super::*;
-  use read_fonts::FontRef;
+  use console_core_font_reading::FontRef;
 
   #[test]
   fn localized() {
-    let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
     let mut subfamily_names = font
       .localized_strings(NameId::SUBFAMILY_NAME)
       .map(|s| (s.language().unwrap().to_string(), s.to_string()))
@@ -656,7 +657,7 @@ mod tests {
 
   #[test]
   fn find_by_language() {
-    let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
     assert_eq!(
       font
         .localized_strings(NameId::SUBFAMILY_NAME)
@@ -669,7 +670,7 @@ mod tests {
 
   #[test]
   fn english_or_first() {
-    let font = FontRef::new(font_test_data::NAMES_ONLY).unwrap();
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
     assert_eq!(
       font
         .localized_strings(NameId::SUBFAMILY_NAME)

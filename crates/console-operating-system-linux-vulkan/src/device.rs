@@ -126,13 +126,29 @@ impl Device {
   }
 
   pub(super) fn memory_type(&self, allowed: u32, required: vk::MemoryPropertyFlags) -> io::Result<u32> {
-    let Ok(count) = index(self.memory.memory_type_count);
-
-    (0_u32..).zip(self.memory.memory_types.iter().take(count)).find_map(|(index, memory)| {
-      ((allowed & 1_u32.wrapping_shl(index)) != 0 && memory.property_flags.contains(required))
-        .then_some(index)
-    }).ok_or_else(|| io::Error::other("no matching Vulkan memory type"))
+    select_memory(&self.memory, allowed, required, vk::BufferUsageFlags::empty())
   }
+}
+
+fn select_memory(
+  properties: &vk::PhysicalDeviceMemoryProperties,
+  allowed: u32,
+  required: vk::MemoryPropertyFlags,
+  usage: vk::BufferUsageFlags,
+) -> io::Result<u32> {
+  let Ok(count) = index(properties.memory_type_count);
+
+  (0_u32..)
+    .zip(properties.memory_types.iter().take(count))
+    .filter(|(slot, memory)| {
+      (allowed & 1_u32.wrapping_shl(*slot)) != 0 && memory.property_flags.contains(required)
+    })
+    .min_by_key(|(_, memory)| {
+      usage.contains(vk::BufferUsageFlags::TRANSFER_DST)
+        && !memory.property_flags.contains(vk::MemoryPropertyFlags::HOST_CACHED)
+    })
+    .map(|(slot, _)| slot)
+    .ok_or_else(|| io::Error::other("no matching Vulkan memory type"))
 }
 
 struct Physical {
@@ -293,8 +309,12 @@ impl Buffer {
     let mut buffer = Self::unbound(device, bytes, &info)?;
     // SAFETY: The buffer was created on this device and is currently unbound.
     let requirements = unsafe { device.raw.get_buffer_memory_requirements(buffer.handle) };
-    let kind = device.memory_type(requirements.memory_type_bits,
-      vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)?;
+    let kind = select_memory(
+      &device.memory,
+      requirements.memory_type_bits,
+      vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+      usage,
+    )?;
     let allocation = vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(kind);
     // SAFETY: Allocation size and memory type come from this buffer's requirements.
     let memory = unsafe { device.raw.allocate_memory(&allocation, None) }.map_err(fault)?;
@@ -389,5 +409,47 @@ impl Drop for Mapping<'_> {
   fn drop(&mut self) {
     // SAFETY: The currently mapped allocation is uniquely borrowed and live.
     unsafe { self.buffer.raw.unmap_memory(self.buffer.memory) };
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn readback_prefers_cached_memory_within_the_allowed_coherent_types() -> io::Result<()> {
+    let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
+    let coherent = visible | vk::MemoryPropertyFlags::HOST_COHERENT;
+    let cached = vk::MemoryPropertyFlags::HOST_CACHED;
+    let mut properties = vk::PhysicalDeviceMemoryProperties {
+      memory_type_count: 3,
+      ..Default::default()
+    };
+
+    for (memory, flags) in properties.memory_types.iter_mut().zip([
+      coherent,
+      visible | cached,
+      coherent | cached,
+    ]) {
+      memory.property_flags = flags;
+    }
+
+    let download = vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::STORAGE_BUFFER;
+    let upload = vk::BufferUsageFlags::TRANSFER_SRC;
+    let preferred = select_memory(&properties, 7, coherent, download)?;
+    assert_eq!(preferred, 2);
+    let fallback = select_memory(&properties, 3, coherent, download)?;
+    assert_eq!(fallback, 0);
+    let source = select_memory(&properties, 7, coherent, upload)?;
+    assert_eq!(source, 0);
+    let external = select_memory(&properties, 7, visible, vk::BufferUsageFlags::empty())?;
+    assert_eq!(external, 0);
+    let missing = select_memory(&properties, 2, coherent, download).expect_err("not coherent");
+    assert_eq!(missing.kind(), io::ErrorKind::Other);
+    properties.memory_type_count = 2;
+    let excluded = select_memory(&properties, 4, coherent, download).expect_err("out of range");
+    assert_eq!(excluded.kind(), io::ErrorKind::Other);
+
+    Ok(())
   }
 }

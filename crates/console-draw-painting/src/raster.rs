@@ -37,7 +37,24 @@ pub struct Canvas<'a> {
 pub(crate) struct ClipMask {
   key: ClipKey,
   opaque: Option<FloatRectangle>,
-  mask: Mask,
+  outer: Option<FloatRectangle>,
+  exact: Option<ClipBounds>,
+  mask: Option<Mask>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ClipBounds {
+  pub(crate) left: u32,
+  pub(crate) top: u32,
+  pub(crate) right: u32,
+  pub(crate) bottom: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ClipCoverage {
+  WithinOpaque,
+  Outside,
+  NeedsMask,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -48,15 +65,71 @@ struct ClipKey {
   size: Size<u32>,
 }
 
-enum BoundsCoverage {
+enum BoundsRelation {
+  Outside,
   WithinOpaque,
-  NeedsMask,
+  Partial,
+}
+
+enum Containment {
+  Inside,
+  Outside,
+}
+
+impl From<bool> for Containment {
+  fn from(inside: bool) -> Self {
+    match inside {
+      true => Self::Inside,
+      false => Self::Outside,
+    }
+  }
+}
+
+impl BoundsRelation {
+  fn classify(
+    outside: Containment,
+    opaque: Option<FloatRectangle>,
+    span: [Point; 2],
+  ) -> Result<Self, Never> {
+    Ok(match outside {
+      Containment::Inside => Self::Outside,
+      Containment::Outside => match opaque {
+        Some(inner) => {
+          let [near, far] = span;
+          let Ok(x) = inner.left();
+          let Ok(y) = inner.top();
+          let Ok(end_x) = inner.right();
+          let Ok(end_y) = inner.bottom();
+
+          match Containment::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y) {
+            Containment::Inside => Self::WithinOpaque,
+            Containment::Outside => Self::Partial,
+          }
+        }
+        None => Self::Partial,
+      },
+    })
+  }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CacheSave {
   Stored,
   Skipped,
+}
+
+enum MaskPresence {
+  Ready,
+  Deferred,
+}
+
+impl From<bool> for MaskPresence {
+  fn from(ready: bool) -> Self {
+    match ready {
+      true => Self::Ready,
+      false => Self::Deferred,
+    }
+  }
 }
 
 enum ClipReuse {
@@ -73,42 +146,59 @@ impl From<bool> for ClipReuse {
   }
 }
 
-impl From<bool> for BoundsCoverage {
-  fn from(contained: bool) -> Self {
-    match contained {
-      true => Self::WithinOpaque,
-      false => Self::NeedsMask,
-    }
-  }
-}
-
 impl ClipMask {
   fn load(key: ClipKey) -> Result<Self, Cannot> {
-    let cached = LAST_CLIP.try_with(|last| {
+    let cached = match LAST_CLIP.try_with(|last| {
       let mut saved = match last.try_borrow_mut() {
         Ok(saved) => saved,
         Err(_borrow) => return None,
       };
 
       saved.take().filter(|clip| clip.key == key)
-    });
+    }) {
+      Ok(found) => found,
+      Err(_thread_local_unavailable) => None,
+    };
 
     match cached {
-      Ok(Some(clip)) => Ok(clip),
-      Ok(None) => Self::rasterize(key),
-      Err(_thread_local_unavailable) => Self::rasterize(key),
+      Some(clip) => return Ok(clip),
+      None => {}
+    }
+
+    let Ok(bounds) = clip_rect(key);
+    let regions = match bounds {
+      Some(rect) => {
+        let Ok(covered) = clip_regions(rect, key.transform, key.device);
+        covered
+      }
+      None => ClipRegions {
+        opaque: None,
+        outer: None,
+        exact: None,
+      },
+    };
+
+    match regions.exact {
+      Some(exact) => Ok(Self {
+        key,
+        opaque: regions.opaque,
+        outer: regions.outer,
+        exact: Some(exact),
+        mask: None,
+      }),
+      None => Self::rasterize(key),
     }
   }
 
-  fn rasterize(key: ClipKey) -> Result<Self, Cannot> {
+  fn rasterize_mask(key: ClipKey) -> Result<Option<Mask>, Never> {
     let Ok(mask) = Mask::new(key.device.width, key.device.height);
-    let mut mask_2 = mask.ok_or(Cannot::Mask)?;
-    let Ok(x) = narrow_f32(f64::from(key.at.x));
-    let Ok(y) = narrow_f32(f64::from(key.at.y));
-    let Ok(width) = narrow_f32(f64::from(key.size.width));
-    let Ok(height) = narrow_f32(f64::from(key.size.height));
-    let Ok(bounds) = FloatRectangle::from_xywh(x, y, width, height);
-    let opaque = match bounds {
+    let mut mask_2 = match mask {
+      Some(mask_2) => mask_2,
+      None => return Ok(None),
+    };
+    let Ok(bounds) = clip_rect(key);
+
+    match bounds {
       Some(rect) => {
         let Ok(path) = PathBuilder::from_rect(rect);
         let Ok(()) = mask_2.fill_path(
@@ -117,16 +207,35 @@ impl ClipMask {
           console_core_path_rasterizer::CoverageMode::Antialiased,
           key.transform,
         );
-        let Ok(covered) = opaque_pixels(rect, key.transform);
+      }
+      None => {}
+    }
+
+    Ok(Some(mask_2))
+  }
+
+  fn rasterize(key: ClipKey) -> Result<Self, Cannot> {
+    let Ok(built_mask) = Self::rasterize_mask(key);
+    let mask_2 = built_mask.ok_or(Cannot::Mask)?;
+    let Ok(bounds) = clip_rect(key);
+    let regions = match bounds {
+      Some(rect) => {
+        let Ok(covered) = clip_regions(rect, key.transform, key.device);
         covered
       }
-      None => None,
+      None => ClipRegions {
+        opaque: None,
+        outer: None,
+        exact: None,
+      },
     };
 
     Ok(Self {
       key,
-      opaque,
-      mask: mask_2,
+      opaque: regions.opaque,
+      outer: regions.outer,
+      exact: regions.exact,
+      mask: Some(mask_2),
     })
   }
 
@@ -155,27 +264,36 @@ impl ClipMask {
   }
 
   #[must_use]
-  pub(crate) fn mask(&self) -> Result<&Mask, Never> {
-    Ok(&self.mask)
+  pub(crate) fn ensure_mask(&mut self) -> Result<Option<&Mask>, Never> {
+    match MaskPresence::from(self.mask.is_some()) {
+      MaskPresence::Ready => {}
+      MaskPresence::Deferred => {
+        let Ok(built) = Self::rasterize_mask(self.key);
+        self.mask = built;
+      }
+    }
+
+    Ok(self.mask.as_ref())
   }
 
   #[must_use]
-  pub(crate) fn mask_for(
+  pub(crate) fn exact_bounds(&self) -> Result<Option<ClipBounds>, Never> {
+    Ok(self.exact)
+  }
+
+  #[must_use]
+  pub(crate) fn coverage_for(
     &self,
     bounds: FloatRectangle,
     transform: Transform,
-  ) -> Result<Option<&Mask>, Never> {
+  ) -> Result<ClipCoverage, Never> {
     let Ok(skew) = transform.has_skew();
 
     match skew {
       HasSkewAnswer::No => {}
-      HasSkewAnswer::Yes => return Ok(Some(&self.mask)),
+      HasSkewAnswer::Yes => return Ok(ClipCoverage::NeedsMask),
     }
 
-    let opaque = match self.opaque {
-      Some(opaque) => opaque,
-      None => return Ok(Some(&self.mask)),
-    };
     let Ok(left) = bounds.left();
     let Ok(top) = bounds.top();
     let Ok(right) = bounds.right();
@@ -187,19 +305,40 @@ impl ClipMask {
     };
     let Ok(()) = transform.map_point(&mut near);
     let Ok(()) = transform.map_point(&mut far);
-    let Ok(x) = opaque.left();
-    let Ok(y) = opaque.top();
-    let Ok(end_x) = opaque.right();
-    let Ok(end_y) = opaque.bottom();
 
-    let coverage =
-      BoundsCoverage::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y);
+    let relation = match (self.outer, self.opaque) {
+      (Some(outer), opaque) => {
+        let Ok(outer_left) = outer.left();
+        let Ok(outer_top) = outer.top();
+        let Ok(outer_right) = outer.right();
+        let Ok(outer_bottom) = outer.bottom();
+        let outside = Containment::from(
+          far.x <= outer_left
+            || near.x >= outer_right
+            || far.y <= outer_top
+            || near.y >= outer_bottom,
+        );
+        let Ok(classified) = BoundsRelation::classify(outside, opaque, [near, far]);
+        classified
+      }
+      (None, _) => BoundsRelation::Outside,
+    };
 
-    Ok(match coverage {
-      BoundsCoverage::WithinOpaque => None,
-      BoundsCoverage::NeedsMask => Some(&self.mask),
+    Ok(match relation {
+      BoundsRelation::Outside => ClipCoverage::Outside,
+      BoundsRelation::WithinOpaque => ClipCoverage::WithinOpaque,
+      BoundsRelation::Partial => ClipCoverage::NeedsMask,
     })
   }
+}
+
+fn clip_rect(key: ClipKey) -> Result<Option<FloatRectangle>, Never> {
+  let Ok(x) = narrow_f32(f64::from(key.at.x));
+  let Ok(y) = narrow_f32(f64::from(key.at.y));
+  let Ok(width) = narrow_f32(f64::from(key.size.width));
+  let Ok(height) = narrow_f32(f64::from(key.size.height));
+
+  FloatRectangle::from_xywh(x, y, width, height)
 }
 
 impl<'a> Canvas<'a> {
@@ -260,11 +399,22 @@ impl<'a> Canvas<'a> {
     rule: FillRule,
   ) -> Result<(), Never> {
     let Ok(bounds) = path.bounds();
-    let mask = self.clip.as_ref().and_then(|clip| {
-      let Ok(mask) = clip.mask_for(bounds, self.transform);
+    let mask = match self.clip.as_mut() {
+      Some(clip) => {
+        let Ok(coverage) = clip.coverage_for(bounds, self.transform);
 
-      mask
-    });
+        match coverage {
+          ClipCoverage::WithinOpaque => None,
+          ClipCoverage::Outside => return Ok(()),
+          ClipCoverage::NeedsMask => {
+            let Ok(built) = clip.ensure_mask();
+
+            built
+          }
+        }
+      }
+      None => None,
+    };
 
     self
       .pixels
@@ -313,15 +463,28 @@ impl<'a> Canvas<'a> {
   }
 }
 
-fn opaque_pixels(
+struct ClipRegions {
+  opaque: Option<FloatRectangle>,
+  outer: Option<FloatRectangle>,
+  exact: Option<ClipBounds>,
+}
+
+fn clip_regions(
   rect: FloatRectangle,
   transform: Transform,
-) -> Result<Option<FloatRectangle>, Never> {
+  device: Size<u32>,
+) -> Result<ClipRegions, Never> {
   let Ok(skew) = transform.has_skew();
 
   match skew {
     HasSkewAnswer::No => {}
-    HasSkewAnswer::Yes => return Ok(None),
+    HasSkewAnswer::Yes => {
+      return Ok(ClipRegions {
+        opaque: None,
+        outer: None,
+        exact: None,
+      });
+    }
   }
 
   let Ok(left) = rect.left();
@@ -335,8 +498,41 @@ fn opaque_pixels(
   };
   let Ok(()) = transform.map_point(&mut near);
   let Ok(()) = transform.map_point(&mut far);
+  let Ok(opaque) =
+    FloatRectangle::from_ltrb(near.x.ceil(), near.y.ceil(), far.x.floor(), far.y.floor());
+  let Ok(outer) =
+    FloatRectangle::from_ltrb(near.x.floor(), near.y.floor(), far.x.ceil(), far.y.ceil());
+  let exact = match (
+    near.x.fract().to_bits(),
+    near.y.fract().to_bits(),
+    far.x.fract().to_bits(),
+    far.y.fract().to_bits(),
+  ) {
+    (0, 0, 0, 0) => {
+      let Ok(clamped_left) =
+        console_core_number_conversion::toward_zero_u32(f64::from(near.x).clamp(0.0, f64::from(device.width)));
+      let Ok(clamped_top) =
+        console_core_number_conversion::toward_zero_u32(f64::from(near.y).clamp(0.0, f64::from(device.height)));
+      let Ok(clamped_right) =
+        console_core_number_conversion::toward_zero_u32(f64::from(far.x).clamp(0.0, f64::from(device.width)));
+      let Ok(clamped_bottom) =
+        console_core_number_conversion::toward_zero_u32(f64::from(far.y).clamp(0.0, f64::from(device.height)));
 
-  FloatRectangle::from_ltrb(near.x.ceil(), near.y.ceil(), far.x.floor(), far.y.floor())
+      Some(ClipBounds {
+        left: clamped_left.min(device.width),
+        top: clamped_top.min(device.height),
+        right: clamped_right.min(device.width),
+        bottom: clamped_bottom.min(device.height),
+      })
+    }
+    _ => None,
+  };
+
+  Ok(ClipRegions {
+    opaque,
+    outer,
+    exact,
+  })
 }
 
 impl Drop for Canvas<'_> {
@@ -551,9 +747,13 @@ mod tests {
         checked_value
       }
       .save();
-      let observed = ClipMask::load(next)?;
+      let mut observed = ClipMask::load(next)?;
       let expected = ClipMask::rasterize(next)?;
-      assert_eq!(observed.mask.data(), expected.mask.data());
+      let Ok(observed_mask) = observed.ensure_mask();
+      assert_eq!(
+        observed_mask.map(super::Mask::data),
+        expected.mask.as_ref().map(super::Mask::data)
+      );
       assert_eq!(observed.opaque, expected.opaque);
       let empty = LAST_CLIP.try_with(|last| last.try_borrow().map(|saved| saved.is_none()));
       assert!(matches!(empty, Ok(Ok(true))));

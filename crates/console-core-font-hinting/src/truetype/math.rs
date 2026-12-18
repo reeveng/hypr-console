@@ -5,7 +5,7 @@ use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use core::num::Wrapping;
-use read_fonts::types::{Fixed, Point};
+use console_core_font_reading::types::{Fixed, Point};
 
 pub struct Padding {
   pub value: i32,
@@ -263,7 +263,7 @@ pub fn normalize14(point: Point<i32>) -> Result<Point<i32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use read_fonts::types::{F2Dot14, Fixed};
+  use console_core_font_reading::types::{F2Dot14, Fixed};
 
   const FLOAT_TOLERANCE: f32 = 1e-4;
 
@@ -439,7 +439,7 @@ mod tests {
       ((0, -0x4000), (0, -0x4000)),
     ];
     for ((x, y), expected) in cases {
-      let Ok(n) = super::normalize14(read_fonts::types::Point { x, y });
+      let Ok(n) = super::normalize14(console_core_font_reading::types::Point { x, y });
       assert_eq!((n.x, n.y), expected);
 
       let Ok(nx) = console_core_number_conversion::fitted::<_, i16>(n.x);

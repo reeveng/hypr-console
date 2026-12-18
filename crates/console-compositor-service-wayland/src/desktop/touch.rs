@@ -183,7 +183,7 @@ impl Desktop {
     {
       Some(window) => {
         let _focused = self.workspace_request(Request::Focus {
-          window: window.id,
+          window: window.managed.id,
           visit: Visit::Stay,
         });
       }

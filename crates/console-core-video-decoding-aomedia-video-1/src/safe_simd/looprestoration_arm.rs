@@ -131,7 +131,7 @@ use crate::include::common::intops::iclip;
 #[cfg(target_arch = "aarch64")]
 use crate::src::looprestoration::padding;
 #[cfg(target_arch = "aarch64")]
-use crate::src::strided::Strided as _;
+use crate::src::strided::Strided;
 #[cfg(target_arch = "aarch64")]
 use crate::src::tables::dav1d_sgr_x_by_x;
 
@@ -1718,7 +1718,7 @@ pub(crate) fn lr_filter_dispatch<BD: BitDepth>(
   use crate::include::common::bitdepth::BPC;
   use crate::src::ablate::{Family, is_off, note};
   use crate::src::safe_simd::pixel_access::reinterpret_slice;
-  use archmage::SimdToken as _;
+  use archmage::SimdToken;
 
   let RestorationPadding {
     picture,

@@ -1,5 +1,6 @@
 //! Import a linear shared graphics buffer for direct scanout.
 
+use super::DynamicRange;
 use console_core_effect::portable::Effect;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -17,6 +18,7 @@ pub struct SharedFrame<'buffer> {
   pub size: Size<u32>,
   pub stride: u32,
   pub offset: u32,
+  pub range: DynamicRange,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,7 +51,7 @@ impl SharedFrame<'_> {
     }
   }
 
-  #[doc = "Import one linear plane in the DRM XRGB8888 format. Row padding is permitted."]
+  #[doc = "Import one linear plane in the DRM format for the selected signal. Row padding is permitted."]
   pub(super) fn import(
     self,
     card: &impl Device,
@@ -61,6 +63,7 @@ impl SharedFrame<'_> {
       size: self.size,
       stride: self.stride,
       offset: self.offset,
+      range: self.range,
       handle,
     };
     let framebuffer = card.add_planar_framebuffer(&plane, FbCmd2Flags::MODIFIERS);
@@ -103,6 +106,7 @@ struct ImportedPlane {
   size: Size<u32>,
   stride: u32,
   offset: u32,
+  range: DynamicRange,
   handle: Handle,
 }
 
@@ -112,7 +116,10 @@ impl PlanarBuffer for ImportedPlane {
   }
 
   fn format(&self) -> DrmFourcc {
-    DrmFourcc::Xrgb8888
+    match self.range {
+      DynamicRange::Sdr => DrmFourcc::Xrgb8888,
+      DynamicRange::Hdr10 => DrmFourcc::Xrgb2101010,
+    }
   }
 
   fn modifier(&self) -> Option<DrmModifier> {
@@ -290,6 +297,7 @@ mod tests {
       },
       stride: 64,
       offset: 128,
+      range: DynamicRange::Sdr,
     })
   }
 

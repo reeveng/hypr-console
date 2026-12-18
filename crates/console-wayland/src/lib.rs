@@ -15,6 +15,8 @@ pub mod scale;
 pub mod surface;
 pub mod waiting;
 
+pub use wayland_client;
+
 pub mod client {
   pub use wayland_client::*;
 }

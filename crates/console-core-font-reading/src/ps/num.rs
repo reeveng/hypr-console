@@ -2,7 +2,7 @@
 
 use super::error::Error;
 use crate::Cursor;
-use font_types::Fixed;
+use console_core_font_types::Fixed;
 
 #[inline]
 pub(crate) fn parse_int(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {

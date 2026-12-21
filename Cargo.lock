@@ -6264,6 +6264,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-real-time-communication"
+version = "0.1.0"
+dependencies = [
+ "console-core-audio-decoding-opus",
+ "console-core-effect",
+ "console-core-external-programs",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-processes",
+ "console-core-state-machine",
+ "console-core-time",
+ "console-operating-system-process-supervision-local",
+]
+
+[[package]]
 name = "console-recovery"
 version = "0.1.0"
 dependencies = [
@@ -6404,6 +6419,17 @@ dependencies = [
  "console-core-places",
  "console-core-screen-orientation",
  "console-core-temporary-directories",
+]
+
+[[package]]
+name = "console-security-keys"
+version = "0.1.0"
+dependencies = [
+ "console-core-checksums",
+ "console-core-effect",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine",
 ]
 
 [[package]]

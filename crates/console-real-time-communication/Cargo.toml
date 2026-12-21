@@ -1,0 +1,21 @@
+[package]
+name = "console-real-time-communication"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+console-core-audio-decoding-opus.workspace = true
+console-core-effect.workspace = true
+console-core-external-programs.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-processes.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system-process-supervision-local.workspace = true
+
+[lints]
+workspace = true

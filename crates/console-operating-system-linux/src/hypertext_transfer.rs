@@ -9,7 +9,7 @@ use console_core_interprocess_communication::shared_memory::sealed_bytes;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_processes::commands::{CaptureBudget, capture_stdout};
 use console_core_time::Duration;
-use console_hypertext_transfer_client::{Method, Request, Response, Transport};
+use console_hypertext_transfer_client::{Authorization, Method, Request, Response, Transport};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
@@ -134,9 +134,14 @@ fn configuration(request: &Request<'_>) -> io::Result<String> {
   let mut config = format!("request = {method}\n");
   let target = request.target;
   let kind = request.content_type;
+  let authorization = match request.authorization {
+    Some(Authorization::Basic(credentials)) => Some(("Basic", credentials)),
+    Some(Authorization::Bearer(token)) => Some(("Bearer", token)),
+    None => None,
+  };
   let unsafe_text = [target, kind]
     .into_iter()
-    .chain(request.bearer)
+    .chain(authorization.map(|(_, value)| value))
     .any(|text| {
       text
         .bytes()
@@ -151,8 +156,10 @@ fn configuration(request: &Request<'_>) -> io::Result<String> {
   config.push_str(&format!("url = \"{}{target}\"\n", request.origin));
   config.push_str(&format!("header = \"Content-Type: {kind}\"\n"));
 
-  match request.bearer {
-    Some(token) => config.push_str(&format!("header = \"Authorization: Bearer {token}\"\n")),
+  match authorization {
+    Some((scheme, token)) => {
+      config.push_str(&format!("header = \"Authorization: {scheme} {token}\"\n"))
+    }
     None => {}
   }
 
@@ -222,13 +229,23 @@ mod tests {
       method: Method::Get,
       origin: "https://example.test",
       target: "/records",
-      bearer: Some("example"),
+      authorization: Some(Authorization::Bearer("example")),
       content_type: "application/json",
       body: &[],
       response_limit: 100,
     };
     let settings = configuration(&request)?;
     assert!(settings.contains("Authorization: Bearer example"));
+
+    let basic = configuration(&Request {
+      authorization: Some(Authorization::Basic("YTpi")),
+      ..request
+    })?;
+    assert!(basic.contains("Authorization: Basic YTpi"));
+    invalid_input(Request {
+      authorization: Some(Authorization::Basic("x\r\nnext")),
+      ..request
+    })?;
 
     for origin in [
       "http://example.test",
@@ -249,7 +266,7 @@ mod tests {
     }
 
     invalid_input(Request {
-      bearer: Some("x\r\nnext"),
+      authorization: Some(Authorization::Bearer("x\r\nnext")),
       ..request
     })?;
     Ok(())

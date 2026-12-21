@@ -17,11 +17,18 @@ pub enum Method {
 }
 
 #[derive(Clone, Copy)]
+pub enum Authorization<'a> {
+  Basic(&'a str),
+  Bearer(&'a str),
+}
+
+#[derive(Clone, Copy)]
+#[must_use = "this effect does nothing until it is run"]
 pub struct Request<'a> {
   pub method: Method,
   pub origin: &'a str,
   pub target: &'a str,
-  pub bearer: Option<&'a str>,
+  pub authorization: Option<Authorization<'a>>,
   pub content_type: &'a str,
   pub body: &'a [u8],
   pub response_limit: u32,
@@ -44,11 +51,17 @@ pub trait Transport {
   fn exchange(&mut self, request: Request<'_>) -> Result<Response, Self::Error>;
 }
 
+impl<Provider: Transport> Effect<Response, Provider::Error, Provider> for Request<'_> {
+  fn run(self, host: &mut Provider) -> Result<Response, Provider::Error> {
+    host.exchange(self)
+  }
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn exchange<Provider: Transport>(
   request: Request<'_>,
 ) -> impl Effect<Response, Provider::Error, Provider> {
-  move |host: &mut Provider| host.exchange(request)
+  request
 }
 
 #[doc = "Encode one path component or query value as UTF-8 percent escapes."]

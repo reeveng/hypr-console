@@ -1,10 +1,12 @@
 //! Document windows share launch, session reporting, frame invalidation and shutdown.
 //! Applications restore their own documents and decide when their position changes.
 
+use console_core_effect::portable::Effect;
 use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
 use console_core_time::Duration;
 use std::fmt::Display;
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -219,50 +221,82 @@ pub fn drive<App: Document>(
   present: impl FnMut(&mut App, &mut Surface, Update) -> Result<(), SurfaceError>,
   events: impl FnMut(&mut App, &mut Surface, Size<u32>, Update) -> Result<Update, Never>,
 ) -> Result<(), SurfaceError> {
-  let Ok(initial) = Frame::initialize(&None, None);
-  let ended = iterate(
-    (app, surface, present, events, Update::Redraw, initial.state),
-    |(state, drawing, mut show, mut receive, update, frame)| {
-      let scene = match update {
+  let mut context = (app, present, events);
+  drive_with(
+    &mut context,
+    |(state, show, _), drawing, update| show(state, drawing, update),
+    |(owner, _, receive), drawing| {
+      let state = &mut **owner;
+      let Ok(clipboard) = state.clipboard();
+      let Ok(descriptor) = clipboard.descriptor();
+      let wake = wait_for_input(drawing, descriptor.as_slice(), timeout)?;
+      let update = match wake {
+        Wake::Input(size) => {
+          let Ok(input) = handle_input(state, drawing, size);
+          let Ok(next) = receive(state, drawing, size, input);
+          next
+        }
+        Wake::Close => Update::Exit,
+        Wake::Ended => return Ok(None),
+      };
+
+      match update {
         Update::Exit => {
           let Ok(edits) = state.edits();
           let Ok(outcome) = edits.confirm_close();
-
-          match outcome {
-            ActionOutcome::Close => return Ok(Step::Halt(show(state, drawing, Update::Exit))),
-            ActionOutcome::Stay => Scene::Different,
-          }
+          Ok(Some(match outcome {
+            ActionOutcome::Close => Update::Exit,
+            ActionOutcome::Stay => Update::Redraw,
+          }))
         }
-        Update::Redraw => Scene::Different,
-        Update::None => Scene::Same,
-      };
-      let Ok(room) = logical_size(drawing);
-      let Ok(target) = Target::at(drawing, room);
-      let context = (&mut *state, &mut *drawing, &mut show);
-      let Ok(drawn) = present_frame(
-        frame,
-        target,
-        scene,
-        context,
-        |(content, canvas, paint), action| paint(content, canvas, action),
-      );
-
-      Ok(match wait(state, drawing, timeout) {
-        Ok(Wake::Input(size)) => {
-          let Ok(input) = handle_input(state, drawing, size);
-          let Ok(next) = receive(state, drawing, size, input);
-          Step::Again((state, drawing, show, receive, next, drawn))
-        }
-        Ok(Wake::Close) => Step::Again((state, drawing, show, receive, Update::Exit, drawn)),
-        Ok(Wake::Ended) => Step::Halt(Ok(())),
-        Err(fault) => Step::Halt(Err(fault)),
-      })
+        Update::None | Update::Redraw => Ok(Some(update)),
+      }
     },
-  );
+  )
+  .run(surface)
+}
 
-  match ended {
-    Ok(result) => result,
-    Err(Endless) => Ok(()),
+#[doc = "Drive a window whose owner waits on additional sources and handles close requests."]
+#[doc = "Return None when the surface has gone away, or Exit for a final presentation."]
+#[must_use = "the window runs when supplied a surface"]
+pub fn drive_with<App>(
+  app: &mut App,
+  present: impl FnMut(&mut App, &mut Surface, Update) -> Result<(), SurfaceError>,
+  events: impl FnMut(&mut App, &mut Surface) -> Result<Option<Update>, SurfaceError>,
+) -> impl Effect<(), SurfaceError, Surface> {
+  move |surface: &mut Surface| {
+    let Ok(initial) = Frame::initialize(&None, None);
+    let ended = iterate(
+      (app, surface, present, events, Update::Redraw, initial.state),
+      |(state, drawing, mut show, mut receive, update, frame)| {
+        let scene = match update {
+          Update::Exit => return Ok(Step::Halt(show(state, drawing, Update::Exit))),
+          Update::Redraw => Scene::Different,
+          Update::None => Scene::Same,
+        };
+        let Ok(room) = logical_size(drawing);
+        let Ok(target) = Target::at(drawing, room);
+        let context = (&mut *state, &mut *drawing, &mut show);
+        let Ok(drawn) = present_frame(
+          frame,
+          target,
+          scene,
+          context,
+          |(content, canvas, paint), action| paint(content, canvas, action),
+        );
+
+        Ok(match receive(state, drawing) {
+          Ok(Some(next)) => Step::Again((state, drawing, show, receive, next, drawn)),
+          Ok(None) => Step::Halt(Ok(())),
+          Err(fault) => Step::Halt(Err(fault)),
+        })
+      },
+    );
+
+    match ended {
+      Ok(result) => result,
+      Err(Endless) => Ok(()),
+    }
   }
 }
 
@@ -288,20 +322,18 @@ fn present_frame<Context>(
   })
 }
 
-enum Wake {
+pub enum Wake {
   Input(Size<u32>),
   Close,
   Ended,
 }
 
-fn wait(
-  app: &impl Document,
+pub fn wait_for_input(
   surface: &mut Surface,
+  descriptors: &[BorrowedFd<'_>],
   timeout: Option<Duration>,
 ) -> Result<Wake, SurfaceError> {
-  let Ok(clipboard) = app.clipboard();
-  let Ok(descriptor) = clipboard.descriptor();
-  surface.perform(Surface::wait(descriptor.as_slice(), timeout))?;
+  surface.perform(Surface::wait(descriptors, timeout))?;
 
   let Ok(request) = surface.take_window_close_request();
 
@@ -369,7 +401,7 @@ pub fn redraw(
   surface.perform(Surface::redraw(painting))
 }
 
-fn handle_input(
+pub fn handle_input(
   responder: &mut impl Responder,
   surface: &mut Surface,
   room: Size<u32>,

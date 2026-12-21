@@ -1,6 +1,6 @@
 # Settings intermittently inaccessible from the top bar
 
-Open · Touch coverage and contact recovery changes pending device verification
+Console 0.1.40 frame mapping failure reproduced · Device verification pending
 
 On the Legion Go with Console 0.1.39 (`6907eb24`) and Hyprland, the user
 reported no response when tapping the Wi-Fi, battery or sound controls.
@@ -54,6 +54,22 @@ reproduces this with a reused contact ID. A reused ID now starts a fresh
 press. Hiding Home also clears contacts before the next surface appears.
 This failure alone would affect workspace taps on the same bar too.
 
+## Confirmed failure on Console 0.1.40
+
+The 15:04 CET report identified Console 0.1.40 and Hyprland 0.57.2.
+After a restart, the log recorded bar requests for Calendar and Settings.
+Settings closed before presenting its first frame, even when opened directly.
+Hyprland reported `wl_shm_pool` error 2, `Couldn't mmap from fd`.
+
+The 0.1.40 client added `F_SEAL_WRITE` when retaining a frame or importing
+its pixels. The seal affects every duplicate of the file descriptor.
+[Hyprland's shared-memory pool](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/protocols/core/Shm.cpp)
+requests a shared, writable mapping. On Linux this failed with `EPERM`
+when the seal was set and succeeded with just the size seals.
+The [client](../../crates/console-wayland/src/buffer.rs) now retains
+the size seals and keeps cached frames out of the writable buffer pool.
+This also applies to the prepared frames used by Overview and Control Center.
+
 ## Reproduction and verification
 
 Use the top placement with no hidden items, optional Settings shortcuts
@@ -62,7 +78,11 @@ Try a single tap on each of Sound, Bluetooth, Wi-Fi and Battery, then
 switch between them with Launcher open and after dismissing Control Center.
 Compare with Legion Right. Repeat after suspend and resume.
 
-Within the same attempt, tap a workspace number, tap the clock, then tap
+First verify that opening Settings directly produces a visible layer and
+a first presentation. Close it and repeat to exercise the cached frame.
+Check the user journal for new shared-memory errors.
+
+Within the same session, tap a workspace number, tap the clock, then tap
 Wi-Fi. The number switches workspaces through the compositor. The clock
 and Wi-Fi request Calendar and Settings through the panel service. Check
 the panel timing log for both requests. On an empty workspace, try a Home

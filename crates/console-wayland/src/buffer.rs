@@ -1,4 +1,9 @@
 //! Shared-memory buffers in the compositor's four-byte pixel formats.
+//!
+//! Hyprland maps wl_shm pools with MAP_SHARED and PROT_READ | PROT_WRITE.
+//! A write seal on any duplicate would also prevent mapping the original,
+//! even if the create_pool request is already in flight. Keep the size seals
+//! and use Reuse::Retained to keep painters off the cached pixels.
 
 use std::io;
 
@@ -28,16 +33,8 @@ pub struct PreparedFrame {
   memory: Shared,
 }
 
-#[doc = "Seal retained pixels so the compositor can reuse them across duplicate descriptors."]
-fn retain_pixels(memory: &Shared) -> Result<(), Never> {
-  let Ok(fd) = memory.descriptor();
-
-  match rustix::fs::fcntl_add_seals(fd, rustix::fs::SealFlags::WRITE) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::debug!("could not seal retained pixels: {fault}"),
-  }
-
-  Ok(())
+fn share_retained(memory: &Shared) -> io::Result<Shared> {
+  crate::memory::LocalSharedMemory::run(memory.duplicate())
 }
 
 impl PreparedFrame {
@@ -193,8 +190,7 @@ impl ShmBuffer {
     State: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
   {
     let dimensions = Dimensions::new(prepared.size)?;
-    let memory = crate::memory::LocalSharedMemory::run(prepared.memory.duplicate())?;
-    let Ok(()) = retain_pixels(&memory);
+    let memory = share_retained(&prepared.memory)?;
 
     Self::from_memory(shm, hand, dimensions, wl_shm::Format::Argb8888, memory)
   }
@@ -251,8 +247,7 @@ impl ShmBuffer {
   }
 
   pub(crate) fn keep_painted(&mut self, size: Size<u32>) -> io::Result<PreparedFrame> {
-    let memory = crate::memory::LocalSharedMemory::run(self.memory.duplicate())?;
-    let Ok(()) = retain_pixels(&memory);
+    let memory = share_retained(&self.memory)?;
     self.pixels = None;
     self.scratch_contents = ScratchContents::Empty;
 
@@ -380,16 +375,24 @@ mod tests {
   use super::*;
 
   #[test]
-  fn retaining_pixels_prevents_writes_through_every_duplicate() -> io::Result<()> {
+  fn retained_frames_allow_writable_pool_mappings_without_resizing() -> io::Result<()> {
     use crate::memory::LocalSharedMemory;
+    use rustix::fs::{SealFlags, fcntl_get_seals};
+
     let original = LocalSharedMemory::run(Shared::of(4))?;
     LocalSharedMemory::run(original.write_pixels(&[1, 2, 3, 4]))?;
-    let retained = LocalSharedMemory::run(original.duplicate())?;
-    let Ok(()) = retain_pixels(&retained);
-    let overwrite = LocalSharedMemory::run(original.write_pixels(&[0; 4]));
-    assert!(matches!(overwrite, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
+    let retained = share_retained(&original)?;
+    let reopened = share_retained(&retained)?;
+
+    for shared in [&original, &retained, &reopened] {
+      let Ok(fd) = shared.descriptor();
+      let seals = fcntl_get_seals(fd)?;
+      assert!(seals.contains(SealFlags::GROW | SealFlags::SHRINK));
+      assert!(!seals.intersects(SealFlags::WRITE | SealFlags::FUTURE_WRITE));
+    }
+
     let mut pixels = [0; 4];
-    LocalSharedMemory::run(retained.read_pixels_at(&mut pixels, 0))?;
+    LocalSharedMemory::run(reopened.read_pixels_at(&mut pixels, 0))?;
     assert_eq!(pixels, [1, 2, 3, 4]);
     Ok(())
   }
